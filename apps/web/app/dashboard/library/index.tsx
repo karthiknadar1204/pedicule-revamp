@@ -59,7 +59,9 @@ export function Library({
   project,
   workspace,
   state,
+  setup,
 }: {
+  setup: boolean;
   project: Project;
   workspace: Workspace;
   state: LibraryState;
@@ -67,7 +69,7 @@ export function Library({
   const router = useRouter();
   const path = workspacePath(workspace.id) + "/projects/" + project.id;
   const back = portfolio(workspace.id) + "&project=" + project.id;
-  const [section, setSection] = useState("Questions");
+  const [section, setSection] = useState(setup ? "Setup" : "Questions");
   const [pending, start] = useTransition();
   const [panel, setPanel] = useState<Panel | null>(null);
   const [error, setError] = useState("");

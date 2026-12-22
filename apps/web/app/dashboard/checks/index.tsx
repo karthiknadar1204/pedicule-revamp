@@ -2,6 +2,7 @@
 
 import {
   can,
+  type AnalysisHistory,
   type CheckDetail,
   type CheckStatus,
   type CheckSummary,
@@ -16,7 +17,8 @@ import { useRefresh } from "../refresh";
 import { Progress, Cancel } from "./progress";
 import { portfolio, workspacePath } from "../paths";
 import { payers, route, routeSuppliers, time, usd } from "../providers/format";
-import { Evidence, CaptureDetails } from "./evidence";
+import { CaptureDetails } from "./evidence";
+import { Analysis } from "./analysis";
 import { Suggestions } from "./suggestions";
 import ui from "../workspace.module.css";
 import styles from "../library/library.module.css";
@@ -302,10 +304,7 @@ function Cards({
             {item.answer ? (
               <>
                 <div className={css.excerpt}>{item.answer.text}</div>
-                <p>
-                  {item.answer.citations.length} citations captured ·{" "}
-                  {item.answer.entities.length} names matched
-                </p>
+                <p>{item.answer.citations.length} citations captured</p>
               </>
             ) : (
               <p>{message(item)}</p>
@@ -352,27 +351,31 @@ export function Details({
   workspace,
   project,
   initial: check,
+  analysis,
   comparison,
   progress,
   reviewed,
 }: Scope & {
   initial: CheckDetail;
+  analysis: AnalysisHistory | null;
   comparison: CheckDetail[];
   progress: RunProgress;
   reviewed: boolean;
 }) {
   const back = portfolio(workspace.id) + "&project=" + project.id;
-  const path =
-    workspacePath(workspace.id) +
-    "/projects/" +
-    project.id +
-    "/checks/" +
-    check.id;
+  const projectPath = workspacePath(workspace.id) + "/projects/" + project.id;
+  const path = projectPath + "/checks/" + check.id;
   const owner = can(workspace.role, "spend");
   const setup = check.purpose === "onboarding";
   const { answer, capture } = check;
   const note = message(check);
-  useRefresh(progress.pending > 0 || comparison.some(active), 2500);
+  useRefresh(
+    progress.pending > 0 ||
+      comparison.some(active) ||
+      !!analysis?.pending ||
+      analysis?.versions[0]?.assessment === "pending",
+    2500,
+  );
   return (
     <>
       <Link
@@ -498,7 +501,19 @@ export function Details({
             owner={owner}
           />
         )}
-        {answer && !setup && <Evidence answer={answer} />}
+        {answer && analysis && (
+          <Analysis
+            answer={answer}
+            capture={capture}
+            history={analysis}
+            path={projectPath + "/answers/" + answer.id}
+            library={back + "&view=library&section=setup"}
+            comparison={comparison.filter((item) => item.answer).length > 1}
+            manage={can(workspace.role, "prompts.manage")}
+            owner={owner}
+            funding={check.funding}
+          />
+        )}
         {(answer || capture || check.receiptId) && (
           <section className={styles.card}>
             <h2>Provider response</h2>

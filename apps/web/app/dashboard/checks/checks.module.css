@@ -84,3 +84,37 @@ a.link:hover {
 .groups summary {
   line-height: 1.5;
 }
+
+.highlight {
+  border-radius: 4px;
+  background: #ddf5e7;
+  color: #07583d;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.highlight[data-kind="domain"] {
+  background: #eef3f0;
+  color: #41564f;
+}
+
+.highlight[data-review="true"] {
+  color: #755122;
+  background: #fbf1dc;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.versions {
+  max-width: 100%;
+}
+
+.roles {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tone {
+  text-transform: capitalize;
+}

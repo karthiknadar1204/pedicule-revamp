@@ -360,13 +360,17 @@ function Estimate({
             <div className={styles.grid}>
               <label className={styles.check}>
                 <input type="checkbox" name="judgment" />
-                Include judgments
+                Estimate judgment costs
               </label>
               <label className={styles.check}>
                 <input type="checkbox" name="rendering" />
                 Include page rendering
               </label>
             </div>
+            <p>
+              Judgment estimates are for planning only. Approve an assessment
+              separately after opening a saved answer.
+            </p>
           </>
         )}
         <p>Previewing a quote is free. A paid request needs your approval.</p>

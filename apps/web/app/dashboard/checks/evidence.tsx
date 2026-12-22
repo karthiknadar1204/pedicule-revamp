@@ -1,7 +1,14 @@
-import type { Answer, CheckDetail } from "@repo/contracts";
+import type {
+  Answer,
+  AnswerSource,
+  CheckDetail,
+  Mention,
+  SourceEvidence,
+} from "@repo/contracts";
 import type { ReactNode } from "react";
 import { logins, time } from "../providers/format";
 import styles from "../library/library.module.css";
+import ui from "../workspace.module.css";
 import css from "./checks.module.css";
 
 function reported(value: boolean | null | undefined) {
@@ -56,7 +63,7 @@ export function CaptureDetails({ check }: { check: CheckDetail }) {
   );
 }
 
-function Source({ url, label }: { url: string; label: string }) {
+function Source({ url, label }: { url: string; label: ReactNode }) {
   let target: URL;
   try {
     target = new URL(url);
@@ -82,92 +89,186 @@ function Source({ url, label }: { url: string; label: string }) {
   );
 }
 
-function CitedText({ text, citations }: Pick<Answer, "text" | "citations">) {
+export function AnswerText({
+  answer,
+  mentions,
+}: {
+  answer: Answer;
+  mentions: Mention[];
+}) {
+  const { text, citations } = answer;
+  const ordered = [...mentions].sort((a, b) => a.start - b.start);
+  let index = 0;
+  function marked(from: number, to: number) {
+    const nodes: ReactNode[] = [];
+    let cursor = from;
+    while (index < ordered.length) {
+      const item = ordered[index]!;
+      if (item.start >= to) break;
+      if (item.end <= cursor || item.end > text.length) {
+        index++;
+        continue;
+      }
+      const start = Math.max(cursor, item.start);
+      const end = Math.min(to, item.end);
+      nodes.push(text.slice(cursor, start));
+      nodes.push(
+        <mark
+          key={start}
+          className={css.highlight}
+          data-review={!!item.review}
+          data-name={item.review ? undefined : item.name}
+          data-kind={item.kind}
+          title={item.review ? "Needs review" : item.name}
+        >
+          {text.slice(start, end)}
+        </mark>,
+      );
+      cursor = end;
+      if (item.end > to) break;
+      index++;
+    }
+    nodes.push(text.slice(cursor, to));
+    return nodes;
+  }
+
   const parts: ReactNode[] = [];
   let offset = 0;
   for (const { start, end, url } of [...citations].sort(
     (a, b) => a.start - b.start,
   )) {
     if (start < offset || start >= end || end > text.length) continue;
-    parts.push(text.slice(offset, start));
-    parts.push(<Source key={start} url={url} label={text.slice(start, end)} />);
+    parts.push(marked(offset, start));
+    parts.push(<Source key={start} url={url} label={marked(start, end)} />);
     offset = end;
   }
-  parts.push(text.slice(offset));
+  parts.push(marked(offset, text.length));
   return <div className={css.text}>{parts}</div>;
 }
 
-function Links({ urls }: { urls: string[] }) {
+const roles = {
+  cited: "Cited",
+  linked: "Linked",
+  fetched: "Fetched",
+  returned: "Returned in search",
+  domain: "Domain only",
+} satisfies Record<AnswerSource["role"], string>;
+
+function groupPages(sources: AnswerSource[]) {
+  const pages = new Map<string, AnswerSource[]>();
+  for (const entry of sources) {
+    const key = entry.page ?? entry.originalUrl ?? entry.host;
+    const group = pages.get(key);
+    if (group) group.push(entry);
+    else pages.set(key, [entry]);
+  }
+  return [...pages.values()];
+}
+
+function PageEvidence({ entries }: { entries: AnswerSource[] }) {
+  const first = entries.find((item) => item.role === "cited") ?? entries[0]!;
+  const url = first.page;
+  const kinds = new Set(entries.map((item) => item.role));
   return (
-    <ul className={css.sources}>
-      {urls.map((url, index) => (
-        <li key={index}>
-          <Source label={url} url={url} />
-        </li>
-      ))}
-    </ul>
+    <li className={styles.record}>
+      <div className={styles.info}>
+        <div className={css.roles}>
+          {[...kinds].map((kind) => (
+            <span
+              key={kind}
+              className={kind === "cited" ? styles.good : styles.badge}
+            >
+              {roles[kind]}
+            </span>
+          ))}
+        </div>
+        <strong>
+          {url ? (
+            <Source url={url} label={first.title || first.host} />
+          ) : (
+            first.host
+          )}
+        </strong>
+        {url && <span>{url}</span>}
+        {!url && first.originalUrl && <p>Destination unknown</p>}
+        {first.originalUrl && (
+          <details>
+            <summary>Source records ({entries.length})</summary>
+            <ol className={css.sources}>
+              {entries.map(
+                ({ originalUrl, destination, role, start, end }, i) => (
+                  <li key={i}>
+                    {roles[role]}
+                    {start !== null &&
+                      end !== null &&
+                      " · Characters " + (start + 1) + "–" + end}
+                    {originalUrl && (
+                      <p>
+                        <Source url={originalUrl} label={originalUrl} />
+                      </p>
+                    )}
+                    {destination && destination !== originalUrl && (
+                      <p>
+                        Destination ·{" "}
+                        <Source url={destination} label={destination} />
+                      </p>
+                    )}
+                  </li>
+                ),
+              )}
+            </ol>
+          </details>
+        )}
+      </div>
+    </li>
   );
 }
 
-export function Evidence({ answer }: { answer: Answer }) {
-  const { citations, bodyLinks, searches, entities } = answer;
+export function Sources({ evidence }: { evidence: SourceEvidence }) {
+  const { sources, queries, queryState } = evidence;
+  const pages = groupPages(sources);
+  const cited = pages.filter((items) =>
+    items.some((item) => item.firstCitation),
+  );
+  const other = pages.filter(
+    (items) => !items.some((item) => item.firstCitation),
+  );
+  const list = (groups: AnswerSource[][]) => (
+    <ul className={styles.questions}>
+      {groups.map((entries, i) => (
+        <PageEvidence entries={entries} key={i} />
+      ))}
+    </ul>
+  );
   return (
-    <>
-      <section className={styles.card}>
-        <h2>Answer</h2>
-        <CitedText text={answer.text} citations={citations} />
-        <div className={styles.inset}>
-          <strong>Names found in the answer</strong>
-          <p>
-            {entities.length ? entities.join(" · ") : "No literal matches."}
-          </p>
-        </div>
-      </section>
-      <section className={styles.card}>
+    <section className={styles.card}>
+      <div className={ui.row}>
         <h2>Sources and evidence</h2>
-        <strong>Captured citations ({citations.length})</strong>
-        {citations.length ? (
+        <span className={styles.badge}>
+          {cited.length} cited {cited.length === 1 ? "page" : "pages"}
+        </span>
+      </div>
+      {cited.length ? list(cited) : <p>No page citations identified.</p>}
+      {other.length > 0 && (
+        <details>
+          <summary>Other sources ({other.length})</summary>
+          <p>Only citations with a known page count toward cited pages.</p>
+          {list(other)}
+        </details>
+      )}
+      <div>
+        <strong>Search queries</strong>
+        {queries.length > 0 && (
           <ol className={css.sources}>
-            {citations.map(({ url, title }, index) => (
-              <li key={index}>
-                <Source url={url} label={title || url} />
-                {title && <p>{url}</p>}
-              </li>
+            {queries.map((text, i) => (
+              <li key={i}>{text}</li>
             ))}
           </ol>
-        ) : (
-          <p>No citations captured.</p>
         )}
-        <strong>Search actions ({searches.length})</strong>
-        {searches.length ? (
-          searches.map(({ type, queries, urls }, index) => (
-            <div className={styles.inset} key={index}>
-              <strong>{type}</strong>
-              {queries === null ? (
-                <p>Query text unknown</p>
-              ) : (
-                queries.map((query, i) => <p key={i}>{query}</p>)
-              )}
-              {urls.length ? (
-                <details>
-                  <summary>Returned URLs ({urls.length})</summary>
-                  <Links urls={urls} />
-                </details>
-              ) : (
-                <p>No URLs captured.</p>
-              )}
-            </div>
-          ))
-        ) : (
-          <p>No search actions reported.</p>
-        )}
-        <strong>Links in the answer ({bodyLinks.length})</strong>
-        {bodyLinks.length ? (
-          <Links urls={bodyLinks} />
-        ) : (
-          <p>No links found in the answer text.</p>
-        )}
-      </section>
-    </>
+        {queryState === "no_search" && <p>No search ran.</p>}
+        {queryState === "unknown" && <p>Query text unknown.</p>}
+        {queryState === "partial" && <p>Some query text was unavailable.</p>}
+      </div>
+    </section>
   );
 }

@@ -1,5 +1,6 @@
 import {
   activities,
+  analysisHistory,
   can,
   checkComparison,
   checkDetail,
@@ -101,6 +102,7 @@ type Query = {
   project?: string;
   view?: string;
   check?: string;
+  section?: string;
 };
 
 export default async function Dashboard({
@@ -155,6 +157,15 @@ export default async function Dashboard({
                 path + "/checks/" + check.id + "/comparison",
                 checkComparison,
               );
+        const selectedCheck =
+          comparison.find((item) => item.id === check.id) ?? check;
+        const analysis =
+          selectedCheck.answer && selectedCheck.purpose === "measurement"
+            ? await read(
+                path + "/answers/" + selectedCheck.answer.id + "/analysis",
+                analysisHistory,
+              )
+            : null;
         const reviewed = check.decision
           ? (await read(path + "/site-profile", siteState)).profile.reviewed
           : false;
@@ -162,7 +173,8 @@ export default async function Dashboard({
           <Details
             key={check.id}
             {...details}
-            initial={comparison.find((item) => item.id === check.id) ?? check}
+            initial={selectedCheck}
+            analysis={analysis}
             comparison={comparison}
             progress={progress}
             reviewed={reviewed}
@@ -199,7 +211,8 @@ export default async function Dashboard({
     } else if (view === "library") {
       content = (
         <Library
-          key={selected.id}
+          key={selected.id + (query.section === "setup" ? "-setup" : "")}
+          setup={query.section === "setup"}
           {...details}
           state={await read(path + "/library", libraryState)}
         />

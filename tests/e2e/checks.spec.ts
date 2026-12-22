@@ -41,6 +41,7 @@ async function setup(
   client: APIRequestContext,
   live: boolean,
   questions: string | string[],
+  analysis?: boolean,
 ) {
   const targetUrl = live
     ? "https://justanothershittyidea.in/"
@@ -81,11 +82,27 @@ async function setup(
   await post(client, api + "/competitors", {
     name: "GitHub Pages",
     domains: ["pages.github.com"],
-    aliases: [],
+    aliases: analysis ? ["GitHub", "Pages"] : [],
     exclusions: [],
     confirmed: true,
     evidence: "Official documentation",
   });
+  if (analysis) {
+    for (const [name, domain] of [
+      ["Vercel", "vercel.com"],
+      ["Cloudflare", "cloudflare.com"],
+      ["Netlify Inc", "netlify.com"],
+    ]) {
+      await post(client, api + "/competitors", {
+        name,
+        domains: [domain],
+        aliases: [],
+        exclusions: [],
+        confirmed: true,
+        evidence: "Product name",
+      });
+    }
+  }
   const texts = typeof questions === "string" ? [questions] : questions;
   for (const text of texts) {
     const prompt = await post(client, api + "/prompts", {
@@ -803,6 +820,339 @@ if (env.PEDICULE_LIVE_TEST === "1") {
   test.use({ trace: "off" });
   test.describe("paid provider", () => {
     test.describe.configure({ retries: 0 });
+    if (env.PEDICULE_ANALYSIS_TEST === "1") {
+      test("live analysis preserves original versions and budgets", async ({
+        page,
+        context,
+      }, info) => {
+        test.setTimeout(300_000);
+        const directory = env.PEDICULE_EVIDENCE_DIR;
+        if (
+          !directory ||
+          !env.OPENAI_API_KEY ||
+          info.retry ||
+          info.repeatEachIndex
+        )
+          throw new Error(
+            "Run once with a provider key and fresh evidence directory",
+          );
+        const save = await evidence(directory);
+        const stop = await startApi(revision, undefined, true);
+        const client = context.request;
+        try {
+          await read(client, "/api/health/ready");
+          await withSession(
+            context,
+            async ({ user }) => {
+              await save("account", user);
+              const rank =
+                "Rank GitHub Pages first, Vercel second and Netlify third for a portfolio website. Begin with 'Top 3:' then number 1. to 3. with the exact product names and one short reason each. After the list add only this reference link https://www.cloudflare.com/ . Never spell out the domain name elsewhere.";
+              const prose =
+                "What is GitHub Pages? Explain in one short unranked sentence using the word website.";
+              const project = await setup(client, false, [rank, prose], true);
+              await save("project", project);
+              const { api, dashboard } = project;
+              const web = await setup(
+                client,
+                false,
+                "Search the web for GitHub Pages vs Netlify hosting. Tell me two facts about GitHub Pages using https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages only. Include an inline citation to this same article after EACH sentence. Link that article twice.",
+                true,
+              );
+              await save("web", web);
+              await limitTrial(client, api, 2, 10000);
+              await limitTrial(client, web.api, 1, 93000);
+              async function collect(target: typeof project, search: boolean) {
+                const path = target.api;
+                const quote = await post(client, path + "/quotes", {
+                  setId: target.setId,
+                  targetIds: [search ? "nano-search" : "nano"],
+                  markets: ["India"],
+                  language: "en",
+                  repeats: 1,
+                  inputTokens: 4096,
+                  outputTokens: 512,
+                  retries: 0,
+                  judgment: false,
+                  rendering: false,
+                  funding: "trial",
+                });
+                expect(quote.planned).toBe(search ? 1 : 2);
+                expect(quote.cost.total).toBeLessThanOrEqual(
+                  search ? 93000 : 3000,
+                );
+                const id = (
+                  await post(client, path + "/checks", {
+                    quoteId: quote.id,
+                    requestKey: randomUUID(),
+                    setVersion: quote.setVersion,
+                  })
+                ).id;
+                await save(search ? "web-check" : "check", { id, quote });
+                return path + "/checks/" + id;
+              }
+              const path = await collect(project, false);
+              const remote = await collect(web, true);
+              const worker = await startWorker(revision, "e2e-" + randomUUID());
+              try {
+                async function answers(url: string, name: string) {
+                  await expect
+                    .poll(
+                      async () =>
+                        (await read(client, url + "/progress")).pending,
+                      { timeout: 100_000 },
+                    )
+                    .toBe(0);
+                  const rows = await read(client, url + "/comparison");
+                  await save(name, rows);
+                  for (const item of rows)
+                    expect(item.status).toBe("completed");
+                  return rows;
+                }
+                const rows = await answers(path, "answers");
+                const [searched] = await answers(remote, "web-answers");
+                const ranked = rows.find(
+                  (r: { question: string }) => r.question === rank,
+                );
+                const unranked = rows.find(
+                  (r: { question: string }) => r.question === prose,
+                );
+                const answerPath = api + "/answers/" + ranked.answer.id;
+                const otherPath = api + "/answers/" + unranked.answer.id;
+                async function version(
+                  url: string,
+                  name: string,
+                  revision: number,
+                ) {
+                  const history = () => read(client, url + "/analysis");
+                  await expect
+                    .poll(async () => (await history()).versions[0]?.revision, {
+                      timeout: 40000,
+                    })
+                    .toBe(revision);
+                  const data = await history();
+                  await save(name, data);
+                  return data.versions[0];
+                }
+                const original = await version(answerPath, "original", 1);
+                const proseOriginal = await version(otherPath, "prose", 1);
+                const linked = await version(
+                  web.api + "/answers/" + searched.answer.id,
+                  "linked",
+                  1,
+                );
+                expect(original.queryState).toBe("no_search");
+                expect(proseOriginal.mentions).toEqual(
+                  expect.arrayContaining([
+                    expect.objectContaining({
+                      name: "GitHub Pages",
+                      rank: null,
+                    }),
+                    expect.objectContaining({
+                      name: "Website",
+                      review: "common_word",
+                      rank: null,
+                    }),
+                  ]),
+                );
+                expect(
+                  original.mentions.filter(
+                    (m: { name: string; start: number }) =>
+                      m.name === "GitHub Pages" &&
+                      m.start === ranked.answer.text.indexOf("GitHub Pages"),
+                  ),
+                ).toHaveLength(1);
+                expect(original.mentions).toContainEqual(
+                  expect.objectContaining({ name: "GitHub Pages", rank: 1 }),
+                );
+                expect(original.mentions).toContainEqual(
+                  expect.objectContaining({ name: "Vercel", rank: 2 }),
+                );
+                expect(original.mentions).not.toContainEqual(
+                  expect.objectContaining({ name: "Netlify Inc" }),
+                );
+                const before = (await read(client, api + "/providers")).holds;
+                await page.goto(dashboard + "&view=checks&check=" + ranked.id);
+                await expect(
+                  page.locator(
+                    'mark[data-name="GitHub Pages"][data-kind="name"]',
+                  ),
+                ).toHaveCount(1);
+                const rivals = await read(client, api + "/competitors");
+                const pages = rivals.find(
+                  (item: { name: string }) => item.name === "GitHub Pages",
+                );
+                await expect(
+                  await client.patch(api + "/competitors/" + pages.id, {
+                    headers,
+                    data: {
+                      name: pages.name,
+                      domains: ["pages.github.com"],
+                      aliases: ["Pages"],
+                      exclusions: [],
+                      confirmed: true,
+                      evidence: "GitHub alone refers to the company",
+                    },
+                  }),
+                ).toBeOK();
+                const rival = rivals.find(
+                  (item: { name: string }) => item.name === "Netlify Inc",
+                );
+                await expect(
+                  await client.patch(api + "/competitors/" + rival.id, {
+                    headers,
+                    data: {
+                      name: rival.name,
+                      domains: ["netlify.com"],
+                      aliases: ["Netlify"],
+                      exclusions: [],
+                      confirmed: true,
+                      evidence: "Product name",
+                    },
+                  }),
+                ).toBeOK();
+                const select = page.getByLabel("Analysis version");
+                await button(page, "Reanalyze comparison").click();
+                const revised = await version(answerPath, "revised", 2);
+                const corrected = await version(otherPath, "prose-revised", 2);
+                expect(corrected.mentions).not.toContainEqual(
+                  expect.objectContaining({ quote: "GitHub" }),
+                );
+                expect(revised.mentions).toContainEqual(
+                  expect.objectContaining({
+                    name: "Netlify Inc",
+                    kind: "alias",
+                    rank: 3,
+                    topThree: true,
+                  }),
+                );
+                await expect(select).toHaveValue("2", { timeout: 20000 });
+                const mark = page.locator('mark[data-name="Netlify Inc"]');
+                await expect(mark).toHaveText("Netlify");
+                await select.selectOption("1");
+                await expect(mark).toHaveCount(0);
+                await select.selectOption("2");
+                await expect(mark).toHaveCount(1);
+                expect((await read(client, api + "/providers")).holds).toEqual(
+                  before,
+                );
+                const approve = checkBox(page, "Approve assessment charge");
+                const submit = button(page, "Assess mentions");
+                await expect(submit).toBeDisabled();
+                await approve.check();
+                const firstAttempt = page.waitForResponse(
+                  baseURL + answerPath + "/assess",
+                );
+                await submit.click();
+                const blocked = (await firstAttempt).request().postDataJSON();
+                await expect(page.getByText(/Assessment denied/)).toBeVisible();
+                const denied = await version(answerPath, "denied", 2);
+                expect(denied).toMatchObject({
+                  assessment: "denied",
+                  error: "BUDGET_EXCEEDED",
+                  mentions: revised.mentions,
+                  costMicros: null,
+                });
+                expect(denied.judgments).toHaveLength(3);
+                for (const item of denied.judgments)
+                  expect(item).toMatchObject({
+                    tone: "unknown",
+                    recommended: null,
+                  });
+                expect((await read(client, api + "/providers")).holds).toEqual(
+                  before,
+                );
+                await post(client, answerPath + "/assess", {
+                  ...blocked,
+                  requestKey: randomUUID(),
+                });
+                await limitTrial(client, api, 4, 10000);
+                const replay = await post(
+                  client,
+                  answerPath + "/assess",
+                  blocked,
+                );
+                expect(replay.versions[0].assessment).toBe("denied");
+                expect((await read(client, api + "/providers")).holds).toEqual(
+                  before,
+                );
+                await approve.check();
+                const [response] = await Promise.all([
+                  page.waitForResponse(baseURL + answerPath + "/assess"),
+                  submit.click(),
+                ]);
+                await expect(response.ok()).toBe(true);
+                await post(
+                  client,
+                  answerPath + "/assess",
+                  response.request().postDataJSON(),
+                );
+                await expect
+                  .poll(
+                    async () =>
+                      (await read(client, answerPath + "/analysis")).versions[0]
+                        .assessment,
+                    { timeout: 60000 },
+                  )
+                  .not.toBe("pending");
+                const final = await version(answerPath, "assessed", 2);
+                expect(final.assessment).toBe("completed");
+                expect(final.judgments).toHaveLength(3);
+                for (const item of final.judgments)
+                  if (item.excerpt)
+                    expect(ranked.answer.text).toContain(item.excerpt);
+                expect(final.costMicros).toBeGreaterThan(0);
+                expect(final.costMicros).toBeLessThanOrEqual(2919);
+                expect(
+                  (await read(client, api + "/providers")).holds,
+                ).toHaveLength(before.length + 1);
+                expect(
+                  (await read(client, answerPath + "/analysis")).versions[1],
+                ).toEqual(original);
+                expect(await read(client, path + "/comparison")).toEqual(rows);
+                await page.goto(
+                  dashboard + "&view=checks&check=" + unranked.id,
+                );
+                await button(page, "Dismiss Website").first().click();
+                const reviewed = await version(otherPath, "reviewed", 3);
+                expect(reviewed.mentions.length).toBe(
+                  corrected.mentions.length - 1,
+                );
+                await page.goto(
+                  web.dashboard + "&view=checks&check=" + searched.id,
+                );
+                await expect(
+                  page.getByRole("heading", { name: "Sources and evidence" }),
+                ).toBeVisible();
+                const cited = linked.sources.filter(
+                  (s: { firstCitation: boolean }) => s.firstCitation,
+                );
+                expect(cited).toHaveLength(1);
+                expect(cited[0].host).toBe("docs.github.com");
+                expect(
+                  linked.sources.filter(
+                    (s: { page: string }) => s.page === cited[0].page,
+                  ).length,
+                ).toBeGreaterThan(1);
+                expect(linked.sources).toContainEqual(
+                  expect.objectContaining({
+                    role: "returned",
+                    firstCitation: false,
+                  }),
+                );
+                await expect(page.getByText(/1 cited page/)).toBeVisible();
+              } finally {
+                await worker();
+              }
+            },
+            true,
+          );
+        } finally {
+          await stop();
+        }
+      });
+      return;
+    }
+
     if (env.PEDICULE_SCHEDULE_TEST === "1") {
       test("live schedule delivers eight receipts with the browser closed and settles a canceled batch", async ({
         page,
