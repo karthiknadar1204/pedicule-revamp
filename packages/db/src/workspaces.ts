@@ -29,7 +29,7 @@ function visibleProjects(
     .select({
       id: projects.id,
       name: projects.name,
-      scheduled: sql<boolean>`${serviceGrants.id} is not null`,
+      scheduled: sql<boolean>`${serviceGrants.projectId} is not null`,
     })
     .from(projects)
     .leftJoin(

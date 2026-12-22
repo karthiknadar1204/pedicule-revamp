@@ -16,6 +16,9 @@ export DATABASE_URL_UNPOOLED="$owner/fresh?sslmode=require"
 bun packages/db/src/provision.ts "$cluster/runtime.env"
 runtime="$(sed -n 's/^DATABASE_URL=//p' "$cluster/runtime.env")"
 test -n "$runtime"
+bun packages/db/src/provision.ts "$cluster/worker.env" worker
+worker="$(sed -n 's/^WORKER_DATABASE_URL=//p' "$cluster/worker.env")"
+test -n "$worker"
 output() {
   printf '::add-mask::%s\n' "$2"
   printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"
@@ -23,4 +26,5 @@ output() {
 output fresh "$DATABASE_URL_UNPOOLED"
 output upgrade "$owner/upgrade?sslmode=require"
 output runtime "$runtime"
+output worker "$worker"
 output upgrade_runtime "${runtime%/*}/upgrade?sslmode=require"

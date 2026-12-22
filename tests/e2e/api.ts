@@ -10,7 +10,9 @@ import { createInterface } from "node:readline";
 export const baseURL = "http://127.0.0.1:3200";
 export const apiDirectory = new URL("../../apps/api/", import.meta.url);
 export const apiEnv = {
-  ...env,
+  PATH: env.PATH,
+  DATABASE_URL: env.DATABASE_URL,
+  DATABASE_POOL_MAX: env.DATABASE_POOL_MAX,
   BETTER_AUTH_URL: baseURL,
   BETTER_AUTH_SECRET: randomBytes(48).toString("base64url"),
   GOOGLE_CLIENT_ID: "e2e.apps.googleusercontent.com",

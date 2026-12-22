@@ -112,15 +112,13 @@ export function membershipService({ actor, directory, scoped, audit }: Tenant) {
             eq(projectAccess.userId, userId),
           ),
         );
-      await tx
-        .insert(projectAccess)
-        .values(
-          access.projectIds.map((projectId) => ({
-            workspaceId,
-            userId,
-            projectId,
-          })),
-        );
+      await tx.insert(projectAccess).values(
+        access.projectIds.map((projectId) => ({
+          workspaceId,
+          userId,
+          projectId,
+        })),
+      );
       await audit(tx, workspaceId, null, "member.updated", email);
       return { ok: true };
     });
@@ -221,15 +219,13 @@ export function membershipService({ actor, directory, scoped, audit }: Tenant) {
         .onConflictDoNothing()
         .returning({ id: invitations.id });
       if (!created) throw new WorkspaceError(409, "INVITATION_PENDING");
-      await tx
-        .insert(invitationProjects)
-        .values(
-          projectIds.map((projectId) => ({
-            workspaceId,
-            projectId,
-            invitationId: created.id,
-          })),
-        );
+      await tx.insert(invitationProjects).values(
+        projectIds.map((projectId) => ({
+          workspaceId,
+          projectId,
+          invitationId: created.id,
+        })),
+      );
       await audit(tx, workspaceId, null, "invitation.created", email);
       return { token };
     });
@@ -248,7 +244,9 @@ export function membershipService({ actor, directory, scoped, audit }: Tenant) {
 
   function accept(token: string) {
     return directory(async (tx) => {
-      const [row] = await tx.execute<{ id: string | null }>(
+      const {
+        rows: [row],
+      } = await tx.execute<{ id: string | null }>(
         sql`select pedicule.accept_invitation(${digest(token)}) as id`,
       );
       const id = required(row?.id);

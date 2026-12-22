@@ -17,7 +17,10 @@ function branch(env: Record<string, string | undefined>) {
   const { DATABASE_URL_UNPOOLED: url } = readMigrationConfig(env);
   const { DATABASE_URL } = readDatabaseConfig(env);
   const runtimeTarget = new URL(DATABASE_URL);
-  if (runtimeUrl(url, runtimeTarget.password) !== runtimeTarget.href) {
+  if (
+    runtimeUrl(url, runtimeTarget.password, "pedicule_runtime") !==
+    runtimeTarget.href
+  ) {
     throw new Error("Runtime and owner must connect to the same database");
   }
   const owner = connect(url, 1);

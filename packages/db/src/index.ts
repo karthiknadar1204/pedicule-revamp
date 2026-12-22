@@ -1,7 +1,7 @@
 import type { DatabaseConfig } from "@repo/config";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/bun-sql";
-import { connect, type Endpoint } from "./connection";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { connectRuntime, type Endpoint } from "./connection";
 import { apiBuilds } from "./schema";
 export * as authSchema from "./auth-schema";
 
@@ -24,7 +24,7 @@ async function measure<T>(operation: string, query: PromiseLike<T>) {
 }
 
 export function openDatabase(config: DatabaseConfig, endpoint?: Endpoint) {
-  const client = connect(
+  const client = connectRuntime(
     config.DATABASE_URL,
     config.DATABASE_POOL_MAX,
     endpoint,
@@ -73,7 +73,7 @@ export function openDatabase(config: DatabaseConfig, endpoint?: Endpoint) {
     db,
     registerBuild,
     observeBuild,
-    close: () => client.close({ timeout: 2 }),
+    close: () => client.end(),
   };
 }
 

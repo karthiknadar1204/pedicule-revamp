@@ -41,15 +41,18 @@ jobs:
           DATABASE_URL_UNPOOLED: ${{ steps.local.outputs.fresh }}
           UPGRADE_DATABASE_URL_UNPOOLED: ${{ steps.local.outputs.upgrade }}
           DATABASE_URL: ${{ steps.local.outputs.runtime }}
+          WORKER_DATABASE_URL: ${{ steps.local.outputs.worker }}
           UPGRADE_DATABASE_URL: ${{ steps.local.outputs.upgrade_runtime }}
         run: bun run test:migrations
       - name: Run integration and browser tests
         env:
           DATABASE_URL: ${{ steps.local.outputs.runtime }}
+          WORKER_DATABASE_URL: ${{ steps.local.outputs.worker }}
         run: bunx turbo run test:integration test:e2e
       - name: Repeat live tests with cached builds
         env:
           DATABASE_URL: ${{ steps.local.outputs.runtime }}
+          WORKER_DATABASE_URL: ${{ steps.local.outputs.worker }}
         run: bunx turbo run test:integration test:e2e
       - name: Stop local PostgreSQL
         if: always() && steps.local.outputs.cluster != ''

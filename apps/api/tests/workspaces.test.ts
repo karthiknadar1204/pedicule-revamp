@@ -167,10 +167,35 @@ test("only the email recipient can redeem a current project grant, exactly once"
     client.request("POST", accept, ticket),
   ]);
   expect(claims.map((r) => r.status).sort()).toEqual([200, 404]);
-  const visible = await client.request("GET", base + "/projects");
+  const [
+    portfolio,
+    visible,
+    denied,
+    outside,
+    team,
+    pendingInvites,
+    events,
+    granted,
+  ] = await Promise.all([
+    owner.request("GET", base + "/projects"),
+    client.request("GET", base + "/projects"),
+    client.request("GET", hiddenPath),
+    outsider.request("GET", assignedPath),
+    owner.request("GET", base + "/members"),
+    owner.request("GET", endpoint),
+    owner.request("GET", base + "/activity"),
+    client.request("GET", assignedPath),
+  ]);
+  expect(projects.parse(await portfolio.json())).toEqual([assigned, hidden]);
   expect(projects.parse(await visible.json())).toEqual([assigned]);
-  expect((await client.request("GET", hiddenPath)).status).toBe(404);
-  expect((await outsider.request("GET", assignedPath)).status).toBe(404);
+  expect(denied.status).toBe(404);
+  expect(outside.status).toBe(404);
+  expect(await team.json()).toHaveLength(2);
+  expect(await pendingInvites.json()).toEqual([]);
+  expect(activities.parse(await events.json())).toContainEqual(
+    expect.objectContaining({ action: "invitation.accepted" }),
+  );
+  expect(project.parse(await granted.json())).toEqual(assigned);
   expect(
     (await client.request("PATCH", assignedPath, { scheduled: true })).status,
   ).toBe(403);

@@ -29,6 +29,13 @@
       "when": 1797935401325,
       "tag": "0003_workspace_isolation",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797935941732,
+      "tag": "0004_worker_access",
+      "breakpoints": true
     }
   ]
 }

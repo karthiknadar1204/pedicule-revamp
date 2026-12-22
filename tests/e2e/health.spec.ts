@@ -7,9 +7,14 @@ import { expect, test } from "@playwright/test";
 import { startApi } from "./api.js";
 
 async function verifyWorker(revision: string) {
-  const worker = spawn("bun", ["dist/index.js"], {
+  const worker = spawn("bun", ["--no-env-file", "dist/index.js"], {
     cwd: new URL("../../apps/worker/", import.meta.url),
-    env: { ...env, BUILD_REVISION: revision },
+    env: {
+      PATH: env.PATH,
+      WORKER_DATABASE_URL: env.WORKER_DATABASE_URL,
+      DATABASE_POOL_MAX: env.DATABASE_POOL_MAX,
+      BUILD_REVISION: revision,
+    },
   });
   let output = "";
   worker.stdout.on("data", (chunk) => {

@@ -7,10 +7,10 @@ for (const { command, signal } of [
   { command: ["dist/index.js"], signal: "SIGTERM" },
 ] as const) {
   test(`worker starts and exits on ${signal}`, async () => {
-    const worker = spawn(process.execPath, command, {
+    const worker = spawn(process.execPath, ["--no-env-file", ...command], {
       env: {
         BUILD_REVISION: "integration",
-        DATABASE_URL: process.env.DATABASE_URL,
+        WORKER_DATABASE_URL: process.env.WORKER_DATABASE_URL,
       },
     });
     const options = { signal: AbortSignal.timeout(4000) };
@@ -32,9 +32,15 @@ for (const { command, signal } of [
 }
 
 test("a missing revision prevents worker startup", () => {
-  const result = Bun.spawnSync([process.execPath, "dist/index.js"], {
-    env: { SERVER_SECRET: "private-test-value" },
-  });
+  const result = Bun.spawnSync(
+    [process.execPath, "--no-env-file", "dist/index.js"],
+    {
+      env: {
+        WORKER_DATABASE_URL: process.env.WORKER_DATABASE_URL,
+        SERVER_SECRET: "private-test-value",
+      },
+    },
+  );
   expect(result.exitCode).not.toBe(0);
   expect(result.stderr.toString()).toContain("BUILD_REVISION");
   expect(result.stderr.toString()).not.toContain("private-test-value");

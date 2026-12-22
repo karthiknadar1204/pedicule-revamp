@@ -11,16 +11,22 @@ const db = {
     "postgresql://pedicule_runtime:example@ep-test-pooler.region.neon.tech/db?sslmode=verify-full",
 };
 
+const worker = {
+  WORKER_DATABASE_URL:
+    "postgresql://pedicule_worker:example@ep-test-pooler.region.neon.tech/db?sslmode=verify-full",
+};
+
 test("each process receives only its own settings", () => {
   const env = {
     ...db,
+    ...worker,
     DATABASE_URL_UNPOOLED: "private",
     BUILD_REVISION: "a13b",
     API_PORT: "4100",
     TOKEN: "private",
   };
   expect(readWorkerConfig(env)).toEqual({
-    ...db,
+    DATABASE_URL: worker.WORKER_DATABASE_URL,
     DATABASE_POOL_MAX: 4,
     BUILD_REVISION: "a13b",
   });
@@ -35,7 +41,10 @@ test("each process receives only its own settings", () => {
 });
 
 test("invalid settings report only the field names", () => {
-  expect(() => readWorkerConfig(db)).toThrow(
+  expect(() => readWorkerConfig({ ...db, BUILD_REVISION: "ok" })).toThrow(
+    /^Invalid configuration: WORKER_DATABASE_URL$/,
+  );
+  expect(() => readWorkerConfig(worker)).toThrow(
     /^Invalid configuration: BUILD_REVISION$/,
   );
   expect(() =>
