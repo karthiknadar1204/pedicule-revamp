@@ -52,6 +52,12 @@
 .filters {
   margin-top: 10px;
 }
+.options:not([hidden]) {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .search {
   min-width: 145px;
   flex: 1 1 190px;

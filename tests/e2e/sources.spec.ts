@@ -180,12 +180,13 @@ test("Sources ties each citation and review to project evidence, retains version
         await page
           .getByRole("searchbox", { name: "Search sources" })
           .fill("guide");
+        await button("Source filters").click();
         await page
           .getByLabel("Competitor", { exact: true })
           .selectOption("Orbit");
         await button("Apply").click();
         await expect(pages.getByRole("rowheader")).toHaveCount(1);
-        await button("Save view").click();
+        await button("Saved views").click();
         await page.getByLabel("View name").fill("Freelancer guides");
         await button("Save").click();
         await expect

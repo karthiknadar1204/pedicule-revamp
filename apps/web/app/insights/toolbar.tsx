@@ -19,7 +19,6 @@ import {
   Bookmark,
   CalendarDays,
   ListFilter,
-  BookmarkPlus,
   ChevronDown,
   LoaderCircle,
 } from "lucide-react";
@@ -76,7 +75,7 @@ const extra = {
   login: "Access",
   promptId: "Question",
 };
-type Panel = "Filters" | "Save view" | "Saved views";
+type Panel = "Filters" | "Saved views";
 
 function tabParams({
   by,
@@ -107,6 +106,47 @@ function tabSuffix(input: Parameters<typeof tabParams>[0]) {
       ([name, value]) => "&" + name + "=" + encodeURIComponent(String(value)),
     )
     .join("");
+}
+
+export function BreakdownSelect({
+  by,
+  dimensions,
+  base,
+}: {
+  by: string;
+  dimensions: Record<string, string>;
+  base: string;
+}) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  return (
+    <label className={ui.selector}>
+      <span className={ui.muted}>Group by</span>
+      <select
+        value={by}
+        disabled={pending}
+        onChange={(event) => {
+          const href = base + "&by=" + event.currentTarget.value;
+          start(() => router.push(href, { scroll: false }));
+        }}
+      >
+        {Object.entries(dimensions).map(([value, label]) => (
+          <option value={value} key={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+      {pending ? (
+        <LoaderCircle
+          aria-hidden
+          size={13}
+          className="motion-safe:animate-spin"
+        />
+      ) : (
+        <ChevronDown aria-hidden size={13} />
+      )}
+    </label>
+  );
 }
 
 export function Toolbar(props: Props) {
@@ -179,7 +219,7 @@ export function Toolbar(props: Props) {
         )}
         <h1 className={ui.title}>{props.title}</h1>
         <div className={ui.row}>
-          <label className={ui.cohort}>
+          <label className={ui.selector}>
             <select
               aria-label="Question type"
               value={cohort}
@@ -211,35 +251,25 @@ export function Toolbar(props: Props) {
           </label>
           <Button
             variant="outline"
-            title={periodName(f.from, f.to)}
+            aria-label="Filters"
+            aria-description={periodName(f.from, f.to)}
+            title="Dates and filters"
             onClick={() => setPanel("Filters")}
           >
             <CalendarDays />
             {periodName(f.from, f.to)}
-          </Button>
-          <Button variant="outline" onClick={() => setPanel("Filters")}>
             <ListFilter />
-            Filters
           </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Saved views"
-            title="Saved views"
-            onClick={() => setPanel("Saved views")}
-          >
-            <Bookmark />
-          </Button>
-          {canManage && (
+          {(canManage || views.length > 0) && (
             <Button
               variant="outline"
               size="icon"
-              title="Save view"
+              aria-label="Saved views"
+              title="Saved views"
               disabled={filtering}
-              aria-label="Save view"
-              onClick={() => setPanel("Save view")}
+              onClick={() => setPanel("Saved views")}
             >
-              <BookmarkPlus />
+              <Bookmark />
             </Button>
           )}
         </div>
@@ -360,7 +390,7 @@ export function Toolbar(props: Props) {
                 </div>
               </form>
             )}
-            {panel === "Save view" && (
+            {panel === "Saved views" && canManage && (
               <form
                 className={ui.stack}
                 onSubmit={(event) => {
@@ -385,8 +415,8 @@ export function Toolbar(props: Props) {
                   <input name="name" required maxLength={80} />
                 </label>
                 <p className={ui.muted}>
-                  Project members can open this view with these dates and
-                  filters. New answers in this period will appear automatically.
+                  Share these dates and filters with your project. New answers
+                  in this period appear automatically.
                 </p>
                 {validation && <p role="alert">{validation}</p>}
                 <Button type="submit" disabled={pending}>

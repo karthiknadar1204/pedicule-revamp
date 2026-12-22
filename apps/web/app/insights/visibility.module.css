@@ -4,30 +4,6 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 13px;
 }
-.groups {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px;
-}
-.breakdown .groups a {
-  padding: 5px 10px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--muted-foreground);
-}
-.breakdown .groups a:hover {
-  color: var(--foreground);
-  background: var(--muted);
-  text-decoration: none;
-}
-.breakdown .groups a[aria-current] {
-  background: var(--secondary);
-  border-color: var(--input);
-  color: var(--foreground);
-}
 .breakdown table {
   border-bottom: 1px solid var(--border);
 }
@@ -53,9 +29,6 @@
   color: var(--highlight);
 }
 @media (max-width: 720px) {
-  .breakdown .groups a {
-    padding-inline: 7px;
-  }
   .breakdown table td {
     padding-block: 4px;
   }

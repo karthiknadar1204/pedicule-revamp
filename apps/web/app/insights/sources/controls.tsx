@@ -1,6 +1,12 @@
 "use client";
 
-import { Download, LoaderCircle, Search, ScanText } from "lucide-react";
+import {
+  SlidersHorizontal,
+  Download,
+  LoaderCircle,
+  Search,
+  ScanText,
+} from "lucide-react";
 import type { PageAudit, SourceFilters, SourcePage } from "@repo/contracts";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -50,6 +56,14 @@ export function SearchSources({
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
+  const [expanded, setExpanded] = useState(
+    Boolean(
+      filters.ownership ||
+      filters.publisher ||
+      filters.presence ||
+      filters.rival,
+    ),
+  );
   const opportunities = filters.view === "opportunities";
   const owned = filters.view === "owned";
   return (
@@ -80,57 +94,70 @@ export function SearchSources({
           maxLength={160}
         />
       </div>
-      {!owned && !opportunities && (
-        <select
-          name="ownership"
-          aria-label="Ownership"
-          defaultValue={filters.ownership}
-        >
-          <option value="">All sources</option>
-          <option value="external">External</option>
-          <option value="owned">Owned</option>
-        </select>
-      )}
       {!owned && (
-        <select
-          name="publisher"
-          aria-label="Publisher type"
-          defaultValue={filters.publisher}
+        <Button
+          type="button"
+          variant="outline"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
         >
-          <option value="">All publishers</option>
-          {publishers.map((value) => (
-            <option key={value} value={value}>
-              {value[0]!.toUpperCase() + value.slice(1)}
-            </option>
-          ))}
-        </select>
-      )}
-      {!owned && !opportunities && (
-        <select
-          name="presence"
-          aria-label="Brand presence"
-          defaultValue={filters.presence}
-        >
-          <option value="">All answers</option>
-          <option value="mentioned">Brand mentioned</option>
-          <option value="missed">Brand missed</option>
-        </select>
-      )}
-      {!owned && rivals.length > 0 && (
-        <select
-          name="rival"
-          aria-label="Competitor"
-          defaultValue={filters.rival}
-        >
-          <option value="">All competitors</option>
-          {rivals.map((name) => (
-            <option key={name}>{name}</option>
-          ))}
-        </select>
+          <SlidersHorizontal />
+          Source filters
+        </Button>
       )}
       <Button variant="secondary" type="submit" disabled={pending}>
         {pending && <LoaderCircle className="animate-spin" />}Apply
       </Button>
+      {!owned && (
+        <div hidden={!expanded} className={css.options}>
+          {!opportunities && (
+            <select
+              name="ownership"
+              aria-label="Ownership"
+              defaultValue={filters.ownership}
+            >
+              <option value="">All sources</option>
+              <option value="external">External</option>
+              <option value="owned">Owned</option>
+            </select>
+          )}
+          <select
+            name="publisher"
+            aria-label="Publisher type"
+            defaultValue={filters.publisher}
+          >
+            <option value="">All publishers</option>
+            {publishers.map((value) => (
+              <option key={value} value={value}>
+                {value[0]!.toUpperCase() + value.slice(1)}
+              </option>
+            ))}
+          </select>
+          {!opportunities && (
+            <select
+              name="presence"
+              aria-label="Brand presence"
+              defaultValue={filters.presence}
+            >
+              <option value="">All answers</option>
+              <option value="mentioned">Brand mentioned</option>
+              <option value="missed">Brand missed</option>
+            </select>
+          )}
+          {rivals.length > 0 && (
+            <select
+              name="rival"
+              aria-label="Competitor"
+              defaultValue={filters.rival}
+            >
+              <option value="">All competitors</option>
+              {rivals.map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
     </form>
   );
 }

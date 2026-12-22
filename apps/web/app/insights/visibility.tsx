@@ -21,6 +21,7 @@ import {
   Rate,
   Summary,
 } from "./summary";
+import { BreakdownSelect } from "./toolbar";
 import { VisibilityTrend, type Daily } from "./trend";
 import ui from "./insights.module.css";
 import css from "./visibility.module.css";
@@ -152,23 +153,18 @@ export async function Visibility({ report, query, base, live, path }: Props) {
       )}
       <section className={css.breakdown} aria-label="Breakdown">
         <div className={ui.spread}>
-          <h2>Breakdown</h2>
+          <div className={ui.row}>
+            <h2>Breakdown</h2>
+            <BreakdownSelect
+              by={by}
+              dimensions={dimensions}
+              base={navigation}
+            />
+          </div>
           <span className={ui.muted}>
             {by === "day" ? "Newest first" : "Lowest mention rate first"}
           </span>
         </div>
-        <nav className={css.groups} aria-label="Group by">
-          {Object.entries(dimensions).map(([key, label]) => (
-            <Link
-              prefetch={false}
-              key={key}
-              aria-current={key === by ? "page" : undefined}
-              href={navigation + "&by=" + key}
-            >
-              {label}
-            </Link>
-          ))}
-        </nav>
         {by === "specificity" && (
           <p className={ui.detail}>
             Saved labels take priority. For unlabeled questions, the estimate

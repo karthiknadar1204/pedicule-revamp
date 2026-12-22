@@ -33,11 +33,6 @@
   justify-content: space-between;
 }
 
-.header > a {
-  color: var(--primary-foreground);
-  font-size: 13px;
-}
-
 .tabs {
   gap: 2px;
   background: var(--card);
@@ -527,9 +522,6 @@
   .tabs a {
     flex: auto;
     text-align: center;
-  }
-  .header > a {
-    margin-left: auto;
   }
 }
 

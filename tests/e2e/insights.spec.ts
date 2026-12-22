@@ -158,7 +158,7 @@ test("14A · A rate opens its matching and eligible answers and a saved view res
           timeZone: "UTC",
           project: projectId,
         });
-        await button(page, "Save view").click();
+        await button(page, "Saved views").click();
         await page.getByLabel("View name").fill(viewName);
         await button(page, "Save").click();
         await expect
@@ -180,12 +180,13 @@ test("14A · A rate opens its matching and eligible answers and a saved view res
         await post(viewer, "/api/v1/invitations/accept", invite);
         await viewer.goto(url("visibility", mixed));
         await button(viewer, "Saved views").click();
+        await expect(viewer.getByLabel("View name")).toHaveCount(0);
+        await expect(button(viewer, "Save")).toHaveCount(0);
         await link(viewer, viewName).click();
         await expect(viewer).toHaveURL(/from=2026-01-01/);
         await expect(link(viewer, "Brand mention rate")).toContainText(
           "3 / 10",
         );
-        await expect(button(viewer, "Save view")).toHaveCount(0);
         await viewer.goto(evidenceUrl);
         await expect(link(viewer, question)).toHaveCount(3);
         await link(viewer, question).first().click();
@@ -310,7 +311,9 @@ test("Recommendation, citation and sentiment evidence preserve the matching and 
     );
     expect(new URL(page.url()).searchParams.get("snapshotId")).toBe(snapshot);
     await link(page, "Back to visibility").click();
-    await link(page, "Specificity").click();
+    await page
+      .getByRole("combobox", { name: "Group by" })
+      .selectOption("specificity");
     const levels = page.getByRole("table", {
       name: "Visibility by Specificity",
     });
@@ -320,7 +323,9 @@ test("Recommendation, citation and sentiment evidence preserve the matching and 
       page.getByRole("heading", { name: "Mention evidence" }),
     ).toBeVisible();
     await link(page, "Back to visibility").click();
-    await link(page, "Target page").click();
+    await page
+      .getByRole("combobox", { name: "Group by" })
+      .selectOption("targetUrl");
     const targets = page.getByRole("table", {
       name: "Visibility by Target page",
     });
@@ -328,7 +333,9 @@ test("Recommendation, citation and sentiment evidence preserve the matching and 
     await targets.locator('a[href*="metric=exactPage"]').first().click();
     await expect(link(page, "Eligible (8)")).toBeVisible();
     await link(page, "Back to visibility").click();
-    await link(page, "Assistant").click();
+    await page
+      .getByRole("combobox", { name: "Group by" })
+      .selectOption("assistant");
     const breakdown = page.getByRole("table", {
       name: "Visibility by Assistant",
     });
@@ -563,7 +570,7 @@ test("Home distinguishes setup from partial data, and excluded checks explain mi
       page.getByRole("heading", { name: "Start tracking visibility" }),
     ).toBeVisible();
     await expect(link(page, "Set up website")).toBeVisible();
-    await expect(button(page, "Save view")).toHaveCount(0);
+    await expect(button(page, "Saved views")).toHaveCount(0);
     await page.goto(url("home", first));
     await expect(
       page.getByText("Partial coverage", { exact: true }),
@@ -603,7 +610,9 @@ test("Visibility compares periods and keeps the selected breakdown when returnin
         first,
     );
     await expect(page.getByText("Too few matches").first()).toBeVisible();
-    await link(page, "Country").click();
+    await page
+      .getByRole("combobox", { name: "Group by" })
+      .selectOption("market");
     const table = page.getByRole("table", { name: "Visibility by Country" });
     await expect(table).toContainText("10 / 12");
     await link(table, "India").click();
@@ -616,7 +625,76 @@ test("Visibility compares periods and keeps the selected breakdown when returnin
     await link(page, "Back to visibility").click();
     await expect(link(page, "Eligible (12)")).toBeVisible();
     await link(page, "Back to visibility").click();
-    await expect(link(page, "Country")).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("combobox", { name: "Group by" })).toHaveValue(
+      "market",
+    );
     await expect(table).toContainText("10 / 12");
+  });
+});
+
+test("16.5 · Project navigation keeps report dates and opens workspace tools and mobile project search", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await withSession(page.context(), async ({ user }) => {
+    const { url, projectId, otherId } = setup(user.id);
+    await page.goto(url("home", first));
+    const primary = page.getByRole("navigation", { name: "Primary" });
+    await expect(primary.getByRole("link")).toHaveText([
+      "Home",
+      "Visibility",
+      "Prompts",
+      "Competitors",
+      "Sources",
+    ]);
+    await page
+      .locator("summary")
+      .filter({ hasText: /coverage/ })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Sample coverage" }),
+    ).toBeVisible();
+    await link(page, "All activity").click();
+    await expect(
+      page.getByRole("combobox", { name: "Project", exact: true }),
+    ).toHaveValue(projectId);
+    await expect(link(page, "Team")).toBeVisible();
+    await link(page, "Brand").click();
+    await expect(page).toHaveURL(new RegExp("project=" + projectId));
+    await page.goto(url("visibility", first));
+    await link(page, "Checks").click();
+    await expect(page).toHaveURL(/view=checks/);
+    await link(page, "Reports").click();
+    await expect(page).toHaveURL(/view=reports/);
+    await link(primary, "Prompts").click();
+    await link(page, "Question library").click();
+    await expect(
+      page.getByRole("heading", { name: "Buyer questions" }),
+    ).toBeVisible();
+    expect(Object.fromEntries(new URL(page.url()).searchParams)).toMatchObject({
+      project: projectId,
+      from: first,
+      to: first,
+      view: "library",
+    });
+    await page.keyboard.press("Control+k");
+    const dialog = page.getByRole("dialog");
+    await expect(link(dialog, "Operations")).toHaveCount(0);
+    const search = dialog.getByRole("textbox", { name: "Search pages" });
+    await search.fill("providers and budgets");
+    await search.press("Enter");
+    await expect(
+      page.getByRole("heading", { name: "AI providers" }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await button(page, "Toggle navigation").click();
+    await button(page, "Switch project, Accounting").click();
+    const projects = dialog.getByRole("textbox", { name: "Search projects" });
+    await projects.fill("Retained answers");
+    await projects.press("Enter");
+    await expect(page).toHaveURL(new RegExp("project=" + otherId));
+    await expect(dialog).toHaveCount(0);
+    await expect(primary).toBeHidden();
+    await fitsPhone(page);
   });
 });

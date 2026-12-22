@@ -54,12 +54,13 @@
   line-height: 1.22;
   font-weight: 525;
 }
-.cohort {
+.selector {
   display: inline-flex;
+  gap: 8px;
   position: relative;
   align-items: center;
 }
-.cohort select {
+.selector select {
   font-size: 13px;
   appearance: none;
   line-height: 1.4;
@@ -70,10 +71,10 @@
   color: var(--foreground);
   background: var(--muted);
 }
-.cohort select:hover {
+.selector select:hover {
   background: var(--accent);
 }
-.cohort svg {
+.selector svg {
   pointer-events: none;
   position: absolute;
   right: 8px;
