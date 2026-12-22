@@ -1,14 +1,16 @@
-import type { SiteRead } from "@repo/contracts";
+import type { PageAudit, PageAuditInput, SiteRead } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import type { Database } from "./index";
 
 const taskQueues = {
   summary: "analysis",
+  page_audit: "website",
   site_read: "website",
   verification: "website",
 } as const;
 
 type SiteInput =
+  | { kind: "page_audit"; page: PageAuditInput }
   | { kind: "site_read"; url: string }
   | {
       kind: "verification";
@@ -64,6 +66,13 @@ export function taskRunner({ db }: Database) {
     return rows[0]?.input ?? null;
   }
 
+  async function completePage(id: string, version: number, audit: PageAudit) {
+    const { rows } = await db.execute<{ saved: boolean }>(
+      sql`select pedicule.finish_page(${id},${version},${JSON.stringify(audit)}::jsonb) as saved`,
+    );
+    return rows[0]?.saved === true;
+  }
+
   async function completeSite(
     id: string,
     version: number,
@@ -89,6 +98,7 @@ export function taskRunner({ db }: Database) {
     completeSummary,
     siteInput,
     completeSite,
+    completePage,
     failAttempt,
   };
 }

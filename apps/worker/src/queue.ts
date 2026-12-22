@@ -1,4 +1,9 @@
-import { resourceId, siteRead } from "@repo/contracts";
+import {
+  pageAudit,
+  pageAuditInput,
+  resourceId,
+  siteRead,
+} from "@repo/contracts";
 import type { taskRunner } from "@repo/db";
 import { Queue, Worker, type Job } from "bullmq";
 import { Redis } from "ioredis";
@@ -7,7 +12,7 @@ import {
   type CheckKeys,
   type CheckRunner,
 } from "./check-processor";
-import { checkProof, readWebsite } from "./website";
+import { auditPage, checkProof, readWebsite } from "./website";
 
 type Runner = ReturnType<typeof taskRunner>;
 type Config = {
@@ -205,6 +210,10 @@ export function startDispatcher(
 async function processWebsite(runner: Runner, id: string, version: number) {
   const input = await runner.siteInput(id, version);
   if (input === null) return runner.completeSite(id, version, null);
+  if (input.kind === "page_audit") {
+    const audit = await auditPage(pageAuditInput.parse(input.page));
+    return runner.completePage(id, version, pageAudit.parse(audit));
+  }
   if (input.kind === "verification") {
     const proof = await checkProof(input);
     return runner.completeSite(id, version, { proof });

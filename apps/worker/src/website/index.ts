@@ -1,3 +1,5 @@
+import type { PageAudit, PageAuditInput } from "@repo/contracts";
+import { audit } from "./audit";
 import { Resolver } from "node:dns/promises";
 import { verify, type Challenge } from "./proof";
 import { read } from "./reader";
@@ -19,3 +21,7 @@ const network: Network = {
 
 export const readWebsite = (url: string) => read(network, url);
 export const checkProof = (challenge: Challenge) => verify(network, challenge);
+
+export async function auditPage(input: PageAuditInput): Promise<PageAudit> {
+  return audit(network, input);
+}

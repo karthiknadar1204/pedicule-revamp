@@ -1,101 +1,17 @@
 import { createHash } from "node:crypto";
 import type { SiteRead } from "@repo/contracts";
-import { load } from "cheerio/slim";
-import robotsParser from "robots-parser";
+import type { Network } from "./network";
 import {
-  agent,
-  publicClient,
-  SiteError,
-  websiteUrl,
-  type Client,
-  type Network,
-} from "./network";
+  candidate,
+  clean,
+  pageRequest,
+  visible,
+  inventory,
+  type PageDocument,
+} from "./document";
 
-const redirectCodes = [301, 302, 303, 307, 308];
-type Rules = ReturnType<typeof robotsParser>;
-
-function redirect(from: URL, headers: Headers, hop: number) {
-  const next = headers.get("location");
-  if (!next || hop >= 5) throw new SiteError("blocked", "redirect_limit");
-  const url = websiteUrl(next, from);
-  if (from.protocol === "https:" && url.protocol === "http:")
-    throw new SiteError("blocked", "invalid_url");
-  return url;
-}
-
-async function rulesFor(get: Client, page: URL) {
-  const initial = new URL("/robots.txt", page);
-  let url = initial;
-  for (let hop = 0; ; hop++) {
-    const { status, headers, body } = await get(url, "robots");
-    if (redirectCodes.includes(status)) {
-      url = redirect(url, headers, hop);
-      continue;
-    }
-    if (![200, 404, 410].includes(status))
-      throw new SiteError("blocked", "robots_denied");
-    return robotsParser(initial.href, body);
-  }
-}
-
-function candidate(value: string | undefined, base: URL) {
-  if (!value) return null;
-  try {
-    const url = websiteUrl(value, base);
-    return url.origin === base.origin ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
-async function inventory(get: Client, page: URL, rules: Rules) {
-  const [declared] = rules.getSitemaps();
-  const href = candidate(declared ?? "/sitemap.xml", page);
-  if (!href || !rules.isAllowed(href, agent) || rules.getCrawlDelay(agent))
-    return [];
-  const { status, body } = await get(new URL(href), "sitemap");
-  if (status !== 200 || /<!DOCTYPE|<!ENTITY/i.test(body)) return [];
-  const $ = load(body, { xml: true });
-  const urls = new Set<string>();
-  $("urlset > url > loc")
-    .slice(0, 100)
-    .each((_, element) => {
-      const link = candidate($(element).text().trim(), page);
-      if (link && rules.isAllowed(link, agent)) urls.add(link);
-      return urls.size < 50;
-    });
-  return [...urls];
-}
-
-function clean(value: string | undefined, limit: number) {
-  return (
-    value
-      ?.replaceAll("\u0000", "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, limit)
-      .replace(/[\uD800-\uDFFF]/gu, "")
-      .trimEnd() || null
-  );
-}
-
-function extract(page: URL, body: string, headers: Headers) {
-  const $ = load(body);
-  const robots = [
-    headers.get("x-robots-tag"),
-    ...$('meta[name="robots" i],meta[name="pediculebot" i]')
-      .map((_i, el) => $(el).attr("content"))
-      .get(),
-  ].join(",");
-  if (
-    /\b(?:noarchive|nosnippet|noindex|none)\b|\bmax-snippet:\s*0\b/i.test(
-      robots,
-    )
-  )
-    throw new SiteError("blocked", "robots_denied");
-  $(
-    "script,style,noscript,template,form,iframe,svg,[hidden],[aria-hidden=true],[data-nosnippet]",
-  ).remove();
+function extract({ $, page, body, headers }: PageDocument) {
+  visible($);
   const meta = (selector: string) => $(selector).first().attr("content");
   const name = clean(
     meta('meta[property="og:site_name" i]') ||
@@ -145,48 +61,33 @@ export async function read(
   network: Network,
   originalUrl: string,
 ): Promise<SiteRead> {
-  const signal = AbortSignal.timeout(12_000);
-  const get = publicClient(network, signal);
-  const policies = new Map<string, Rules>();
-  let finalUrl: string | null = null;
+  const { visit, trace, get, failure } = pageRequest(network);
   try {
-    let page = websiteUrl(originalUrl);
-    for (let hop = 0; ; hop++) {
-      finalUrl = page.href;
-      const rules = policies.get(page.origin) ?? (await rulesFor(get, page));
-      policies.set(page.origin, rules);
-      if (!rules.isAllowed(page.href, agent))
-        throw new SiteError("blocked", "robots_denied");
-      const { status, headers, body } = await get(page, "page");
-      if (redirectCodes.includes(status)) {
-        page = redirect(page, headers, hop);
-        continue;
-      }
-      if ([401, 403, 429].includes(status))
-        throw new SiteError("blocked", "access_denied");
-      if (status !== 200) throw new SiteError("unreadable", `http_${status}`);
-      const data = extract(page, body, headers);
-      const complete = !!(data.name && data.description);
-      const candidates = await inventory(get, page, rules).catch(() => []);
-      return {
-        ...data,
-        originalUrl,
-        finalUrl,
-        candidates,
-        status: !complete ? "incomplete" : hop ? "redirected" : "ready",
-        reason: complete ? null : "missing_metadata",
-      };
-    }
+    const document = await visit(originalUrl);
+    const data = extract(document);
+    const complete = !!(data.name && data.description);
+    const { urls: candidates } = await inventory(
+      get,
+      document.page,
+      document.rules,
+    );
+    return {
+      ...data,
+      originalUrl,
+      finalUrl: trace.finalUrl,
+      candidates,
+      status: !complete
+        ? "incomplete"
+        : trace.redirects.length
+          ? "redirected"
+          : "ready",
+      reason: complete ? null : "missing_metadata",
+    };
   } catch (error) {
     return {
       originalUrl,
-      finalUrl,
-      status: error instanceof SiteError ? error.status : "unreadable",
-      reason: signal.aborted
-        ? "timeout"
-        : error instanceof SiteError
-          ? error.message
-          : "network_error",
+      finalUrl: trace.finalUrl,
+      ...failure(error),
       name: null,
       description: null,
       language: null,
