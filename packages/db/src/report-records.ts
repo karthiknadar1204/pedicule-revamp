@@ -58,6 +58,7 @@ type Raw = Pick<
   hits: Mention[];
   pages: string[];
   judgments: Judgment[];
+  specificityLabel: ReportRecord["specificity"] | null;
 };
 type Day = {
   day: string;
@@ -107,6 +108,7 @@ function record(day: string, raw: Raw): ReportRecord {
     rivals: frozen,
     hits,
     judgments,
+    specificityLabel,
     pages,
     route,
     capture,
@@ -144,6 +146,12 @@ function record(day: string, raw: Raw): ReportRecord {
     : [];
   return reportRecord.parse({
     ...fields,
+    specificity: specificityLabel ?? undefined,
+    assessments: judgments.map(({ name, tone, recommended }) => ({
+      name,
+      tone,
+      recommended,
+    })),
     day,
     company,
     rivals,
@@ -230,7 +238,7 @@ export async function reportDays(
    from stamps s left join report_daily d on ${useDaily}
      and d.workspace_id=${workspaceId} and d.project_id=${projectId}
      and d.time_zone=${timeZone} and d.version=${metricVersion} and d.day=s.day and d.stamp=s.stamp
-     and d.records->0->>'buyerId' is not null and d.records->0->>'source' is not null
+     and d.records->0->'assessments' is not null and d.records->0->>'buyerId' is not null and d.records->0->>'source' is not null
  ), questions as materialized (
    select ps.version,m.prompt_id,m.revision,m.kind,r.buyer_id,r.topic_id, r.data,ps.context->>'company' as company,
     ps.context->>'hostname' as hostname,
@@ -241,7 +249,7 @@ export async function reportDays(
    where ps.workspace_id=${workspaceId} and ps.project_id=${projectId} and ps.version in (select version from samples)
  ), facts as (
    select s.*,q.buyer_id as "buyerId",q.data->>'source' as source,q.topic_id as "topicId",q.data->>'productId' as "productId",q.data->>'journey' as journey,
-    q.data->>'targetUrl' as "targetUrl",q.data->>'track' as track,q.kind,q.company,q.hostname,q.rivals,
+    q.data->>'specificity' as "specificityLabel",q.data->>'targetUrl' as "targetUrl",q.data->>'track' as track,q.kind,q.company,q.hostname,q.rivals,
     array(select h.data from entity_mentions h where h.answer_id=s."answerId" and h.revision=s."analysisRevision" order by h.position) as hits,
     array(select j.data from judgments j where j.answer_id=s."answerId" and j.revision=s."analysisRevision") as judgments,
     array(select p.data->>'page' from answer_sources p where p.answer_id=s."answerId" and p.revision=s."analysisRevision" and p.data->>'role'='cited' and p.data->>'firstCitation'='true' and p.data->>'page' is not null) as pages

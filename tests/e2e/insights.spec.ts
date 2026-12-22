@@ -310,6 +310,25 @@ test("Recommendation, citation and sentiment evidence preserve the matching and 
     );
     expect(new URL(page.url()).searchParams.get("snapshotId")).toBe(snapshot);
     await link(page, "Back to visibility").click();
+    await link(page, "Specificity").click();
+    const levels = page.getByRole("table", {
+      name: "Visibility by Specificity",
+    });
+    await expect(levels).toContainText("estimated");
+    await levels.getByRole("link").first().click();
+    await expect(
+      page.getByRole("heading", { name: "Mention evidence" }),
+    ).toBeVisible();
+    await link(page, "Back to visibility").click();
+    await link(page, "Target page").click();
+    const targets = page.getByRole("table", {
+      name: "Visibility by Target page",
+    });
+    await expect(targets).toContainText("Exact page citations");
+    await targets.locator('a[href*="metric=exactPage"]').first().click();
+    await expect(link(page, "Eligible (8)")).toBeVisible();
+    await link(page, "Back to visibility").click();
+    await link(page, "Assistant").click();
     const breakdown = page.getByRole("table", {
       name: "Visibility by Assistant",
     });

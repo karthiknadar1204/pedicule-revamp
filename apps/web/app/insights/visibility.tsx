@@ -35,6 +35,8 @@ type Props = {
 const dimensions = {
   assistant: "Assistant",
   journey: "Buyer journey",
+  specificity: "Specificity",
+  targetUrl: "Target page",
   productId: "Product",
   topicId: "Topic",
   buyerId: "Buyer",
@@ -114,6 +116,9 @@ export async function Visibility({ report, query, base, live, path }: Props) {
   const parsed = groupBy.safeParse(query.by ?? "assistant");
   if (!parsed.success) notFound();
   const by = parsed.data;
+  const citationKey = by === "targetUrl" ? "exactPage" : "ownedPage";
+  const citationHeading =
+    by === "targetUrl" ? "Exact page citations" : "Owned citations";
   const navigation = query.snapshotId ? base : live;
   const first = base + "&by=" + by;
   const params = new URLSearchParams({ by, limit: "20" });
@@ -164,6 +169,21 @@ export async function Visibility({ report, query, base, live, path }: Props) {
             </Link>
           ))}
         </nav>
+        {by === "specificity" && (
+          <p className={ui.detail}>
+            Saved labels take priority. For unlabeled questions, the estimate
+            uses question length and constraint words. General has up to 14
+            words and no constraints. Niche has over 22 words or at least two
+            constraints. The rest are mid.
+          </p>
+        )}
+        {by === "targetUrl" && (
+          <p className={ui.detail}>
+            A match requires a citation to the intended page. Other pages on the
+            same domain count only toward owned citations. Only complete
+            citation data is eligible.
+          </p>
+        )}
         {groups.rows.length ? (
           <table
             className={ui.table}
@@ -174,13 +194,13 @@ export async function Visibility({ report, query, base, live, path }: Props) {
                 <th>{dimensions[by]}</th>
                 <th>Mentions</th>
                 <th>Recommended</th>
-                <th>Owned citations</th>
+                <th>{citationHeading}</th>
                 {report.filters.previousFrom && <th>Change</th>}
               </tr>
             </thead>
             <tbody>
               {groups.rows.map(
-                ({ value, label, channel, metrics: m, trend }) => {
+                ({ value, label, channel, metrics: m, trend, estimated }) => {
                   const group =
                     carry(first, query, ["groupCursor"]) +
                     "&" +
@@ -192,7 +212,8 @@ export async function Visibility({ report, query, base, live, path }: Props) {
                     ? evidenceLink(group, "mentionRate")
                     : group + "&metric=mentionRate&result=eligible";
                   const rateLink = (
-                    metric: "ownedPage" | "recommendationAmongAnswers",
+                    metric:
+                      "ownedPage" | "exactPage" | "recommendationAmongAnswers",
                   ) =>
                     m[metric].numerator
                       ? evidenceLink(group, metric)
@@ -205,10 +226,14 @@ export async function Visibility({ report, query, base, live, path }: Props) {
                           href={mentions}
                           className={css.label}
                         >
-                          {label} <Icon name="up" />
+                          {by === "specificity"
+                            ? label.charAt(0).toUpperCase() + label.slice(1)
+                            : label}{" "}
+                          <Icon name="up" />
                         </Link>
                         <small>
                           {channels[channel]} · {m.eligible} eligible
+                          {estimated ? " · " + estimated + " estimated" : ""}
                         </small>
                       </th>
                       <td data-label="Mentions">
@@ -237,15 +262,15 @@ export async function Visibility({ report, query, base, live, path }: Props) {
                           </small>
                         )}
                       </td>
-                      <td data-label="Owned citations">
-                        {m.ownedPage.denominator ? (
+                      <td data-label={citationHeading}>
+                        {m[citationKey].denominator ? (
                           <>
-                            <Link prefetch={false} href={rateLink("ownedPage")}>
-                              {percent(m.ownedPage.value)}
+                            <Link prefetch={false} href={rateLink(citationKey)}>
+                              {percent(m[citationKey].value)}
                             </Link>
                             <small>
-                              {m.ownedPage.numerator} /{" "}
-                              {m.ownedPage.denominator}
+                              {m[citationKey].numerator} /{" "}
+                              {m[citationKey].denominator}
                             </small>
                           </>
                         ) : (

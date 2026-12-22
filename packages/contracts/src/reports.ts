@@ -1,6 +1,7 @@
 import { z } from "zod/mini";
 import { outcome } from "./checks";
-import { question, questionKind } from "./library";
+import { judgment } from "./analysis";
+import { question, questionKind, specificity } from "./library";
 import { timing } from "./schedules";
 import { item } from "./text";
 import { resourceId } from "./workspaces";
@@ -86,6 +87,10 @@ export const reportRecord = z.object({
   productId: resourceId,
   journey: z.string(),
   targetUrl: z.nullable(z.string()),
+  specificity: z.optional(specificity),
+  assessments: z.optional(
+    z.array(z.pick(judgment, { name: true, tone: true, recommended: true })),
+  ),
   channel,
   assistant: z.string(),
   supplier: z.string(),
@@ -209,6 +214,8 @@ export const evidenceQuery = z.strictObject({
 
 export const groupBy = z.enum([
   "assistant",
+  "specificity",
+  "targetUrl",
   "buyerId",
   "journey",
   "productId",
@@ -242,6 +249,7 @@ export const reportGroup = z.object({
   label: z.string(),
   channel,
   metrics,
+  estimated: z.optional(count),
   trend: z.nullable(trend),
   question: z.optional(question),
 });
@@ -263,6 +271,8 @@ export const dashboardRecordsQuery = z
     topicId: dimensions.topicId,
     productId: dimensions.productId,
     promptId: dimensions.promptId,
+    specificity: z.optional(specificity),
+    targetUrl: z.optional(item(4096)),
     day: z.optional(date),
     observationId: z.optional(resourceId),
     answerId: z.optional(resourceId),

@@ -109,6 +109,8 @@ const response = z.object({
   channel: reportRecord.shape.channel,
   period: z.enum(["current", "previous"]),
   customer: z.boolean(),
+  brand: z.string(),
+  assessments: reportRecord.shape.assessments,
   citations: z.boolean(),
   mentions: z.array(mention),
   results: z.array(result),

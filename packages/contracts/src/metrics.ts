@@ -4,7 +4,7 @@ export { comparePeriods } from "./comparison";
 
 type Interval = [number, number];
 
-function wilson95(successes: number, total: number): Interval {
+export function wilson95(successes: number, total: number): Interval {
   const z = 1.959963984540054;
   const center = successes + z ** 2 / 2;
   const margin =

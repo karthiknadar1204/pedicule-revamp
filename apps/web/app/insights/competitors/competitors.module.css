@@ -348,3 +348,25 @@
     padding: 14px;
   }
 }
+.share {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.share span {
+  display: block;
+  width: min(6vw, 88px);
+  height: 5px;
+  border-radius: 4px;
+  background: var(--border);
+  overflow: hidden;
+}
+.share i {
+  display: block;
+  height: 100%;
+  background: var(--muted-foreground);
+}
+.share i[data-brand="true"] {
+  background: var(--highlight);
+}

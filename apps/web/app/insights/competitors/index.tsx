@@ -4,6 +4,7 @@ import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { read } from "../../dashboard/api";
 import { carry, channels, percent, periodName, type Query } from "../links";
+import { Voice } from "./voice";
 import { MissedQuestions } from "./missed";
 import { Claims } from "./claims";
 import { Candidates } from "./candidates";
@@ -183,6 +184,7 @@ export async function Competitors({
               />
             ) : null;
           })}
+          <Voice data={data} />
           <MissedQuestions data={data} base={frozen} />
         </>
       ) : (
@@ -222,6 +224,7 @@ export async function Competitors({
                 </Link>
               ))}
           </section>
+          <Voice data={data} />
           {pending.length > 0 && (
             <section className={ui.card}>
               <div className={ui.bar}>

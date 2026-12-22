@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   calculateMetrics,
+  dimensionValue,
   comparePeriods,
   metricIncludes,
   rateMatches,
@@ -68,7 +69,7 @@ export function recordsPage(
   const selected = records.filter((row) => {
     if (
       !variant(row.source, variants) ||
-      keys.some((k) => row[k] !== filters[k])
+      keys.some((k) => dimensionValue(row, k) !== filters[k])
     )
       return false;
     if (row.answered) {
@@ -130,7 +131,7 @@ function buckets(
       const value =
         by === "day" && period === "previous"
           ? new Date(Date.parse(row.day) + shift).toISOString().slice(0, 10)
-          : row[by];
+          : dimensionValue(row, by);
       if (!value) continue;
       const key = row.channel + ":" + value;
       let group = groups.get(key);
@@ -196,6 +197,9 @@ export async function groupsPage(
       label,
       channel,
       metrics,
+      ...(by === "specificity"
+        ? { estimated: current.filter((r) => !r.specificity).length }
+        : {}),
       trend: filters.previousFrom ? comparePeriods(previous, current) : null,
     }),
   );

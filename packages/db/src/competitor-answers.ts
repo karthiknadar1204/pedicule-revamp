@@ -191,7 +191,9 @@ function compare(
     channel,
     citations,
     period,
-    customer: row.mentions > 0,
+    brand: row.company,
+    assessments: row.assessments,
+    customer: mentions.some((m) => m.name === row.company),
     mentions,
     results,
   };

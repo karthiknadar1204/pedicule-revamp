@@ -133,6 +133,12 @@ test("competitors and dated claims use saved answers without changing the origin
         await button("Accept competitor").click();
         const loss = link("Beacon · Losses · 1");
         await expect(loss).toBeVisible();
+        const voice = page
+          .getByRole("table", { name: /Share of voice by company/ })
+          .filter({ hasText: "Beacon" })
+          .first();
+        await expect(voice).toContainText("Avg. prominence");
+        await expect(voice).toContainText("Your brand");
         await post("/candidates", { action: "exclude", id: beacon.id }, 409);
         const roster = async () => (await current()).answers[0].results;
         const tracked = expect.objectContaining({ name: "Beacon" });
