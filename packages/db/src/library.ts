@@ -27,9 +27,11 @@ import {
   eq,
   inArray,
   max,
+  sql,
   type SQLWrapper,
 } from "drizzle-orm";
 import type { Database } from "./index";
+import { matches as inProject, type ProviderScope } from "./provider-targets";
 import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
 import { projects } from "./workspace-schema";
 import { products, siteProfiles, projectDomains } from "./site-schema";
@@ -94,6 +96,30 @@ function expandData<T extends { data: object }>(row: T) {
   return { ...fields, ...data } as Omit<T, "data"> & T["data"];
 }
 
+export async function reportQuestions(
+  tx: Tx,
+  scope: ProviderScope,
+  ids: string[] | undefined,
+) {
+  const rows = await tx
+    .selectDistinctOn([prompts.id], {
+      ...revisionFields,
+      status: prompts.status,
+      kind: reviews.kind,
+    })
+    .from(prompts)
+    .innerJoin(revisions, joinRevision(prompts))
+    .innerJoin(reviews, joinRevision(reviews))
+    .where(
+      and(
+        inProject(scope, prompts),
+        ids ? inArray(prompts.id, ids) : undefined,
+      ),
+    )
+    .orderBy(prompts.id, desc(reviews.createdAt), desc(reviews.id));
+  return rows.map(expandData);
+}
+
 export function libraryService(
   database: Database,
   actor: CurrentUser,
@@ -104,7 +130,12 @@ export function libraryService(
   const scope = { workspaceId, projectId };
   const stamp = { actorId: actor.id, actorName: actor.name };
   const matches = (table: { workspaceId: SQLWrapper; projectId: SQLWrapper }) =>
-    and(eq(table.workspaceId, workspaceId), eq(table.projectId, projectId));
+    and(
+      inProject(scope, table),
+      table === savedViews
+        ? sql`${savedViews.data}->'report' is null`
+        : undefined,
+    );
 
   function access<T>(
     mode: "read" | "write",

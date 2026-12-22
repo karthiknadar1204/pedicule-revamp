@@ -1,5 +1,9 @@
 import {
+  dashboardRecordsQuery,
+  dashboardViewInput,
   evidenceQuery,
+  reportGroupsQuery,
+  unmeasuredPromptsQuery,
   rebuildInput,
   reportQuery,
   resourceId,
@@ -35,6 +39,42 @@ export function reportRoutes(database: Database) {
     const result = reportQuery.safeParse(params);
     if (!result.success) return c.json({ code: "INVALID_INPUT" }, 400);
     return c.json(await c.var.reports.report(result.data));
+  });
+  api.get("/status", async (c) => c.json(await c.var.reports.status()));
+  api.get("/views", async (c) => c.json(await c.var.reports.views()));
+  api.post("/views", json(dashboardViewInput), async (c) =>
+    c.json(await c.var.reports.saveView(c.req.valid("json")), 201),
+  );
+  api.delete("/views/:id", async (c) => {
+    await c.var.reports.deleteView(id(c.req.param("id"), resourceId));
+    return c.body(null, 204);
+  });
+  api.get("/:id/groups", async (c) => {
+    const query = reportGroupsQuery.safeParse(c.req.query());
+    if (!query.success) return c.json({ code: "INVALID_INPUT" }, 400);
+    return c.json(
+      await c.var.reports.groups(id(c.req.param("id"), resourceId), query.data),
+    );
+  });
+  api.get("/:id/records", async (c) => {
+    const query = dashboardRecordsQuery.safeParse(c.req.query());
+    if (!query.success) return c.json({ code: "INVALID_INPUT" }, 400);
+    return c.json(
+      await c.var.reports.records(
+        id(c.req.param("id"), resourceId),
+        query.data,
+      ),
+    );
+  });
+  api.get("/:id/unmeasured", async (c) => {
+    const query = unmeasuredPromptsQuery.safeParse(c.req.query());
+    if (!query.success) return c.json({ code: "INVALID_INPUT" }, 400);
+    return c.json(
+      await c.var.reports.unmeasured(
+        id(c.req.param("id"), resourceId),
+        query.data,
+      ),
+    );
   });
   api.get("/:id/evidence", async (c) => {
     const query = evidenceQuery.safeParse(c.req.query());

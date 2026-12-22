@@ -40,6 +40,7 @@ function conditions(r: ReportRecord) {
     analysis: r.rule,
     access: JSON.stringify([r.target, r.channel, r.assistant, r.login]),
     capability: r.capabilityVersion,
+    buyer: r.buyerId,
     product: r.productId,
     topic: r.topicId,
     market: r.market,

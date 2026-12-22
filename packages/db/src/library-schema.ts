@@ -1,5 +1,6 @@
 import type {
   Aliases,
+  DashboardViewInput,
   LibraryContext,
   LibraryFilters,
   QuestionInput,
@@ -84,7 +85,10 @@ function catalog<T>(
 export const buyers = catalog<{ evidence: string }>("buyers");
 export const topics = catalog<{ evidence: string }>("topics");
 export const competitors = catalog<Omit<RivalInput, "name">>("competitors");
-export const savedViews = catalog<{ filters: LibraryFilters }>("saved_views");
+export const savedViews = catalog<{
+  filters: LibraryFilters;
+  report?: Omit<DashboardViewInput, "name">;
+}>("saved_views");
 
 export const prompts = pgTable(
   "prompts",

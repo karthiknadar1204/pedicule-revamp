@@ -26,6 +26,8 @@ type Raw = Pick<
   | "promptId"
   | "checkId"
   | "answerId"
+  | "buyerId"
+  | "source"
   | "topicId"
   | "createdAt"
   | "productId"
@@ -221,7 +223,7 @@ export async function reportDays(
      and ${window}
      and c.input->>'purpose'='measurement'
  ), stamps as (
-   select day,md5(string_agg(jsonb_build_array("observationId",status,outcome,capture,"answerId",analysis,"analysisStatus",assessment)::text,',' order by "observationId")) as stamp
+   select day,md5('buyer-source:' || string_agg(jsonb_build_array("observationId",status,outcome,capture,"answerId",analysis,"analysisStatus",assessment)::text,',' order by "observationId")) as stamp
    from samples s group by day
  ), days as materialized (
    select s.day,s.stamp,d.records,d.metrics
@@ -229,7 +231,7 @@ export async function reportDays(
      and d.workspace_id=${workspaceId} and d.project_id=${projectId}
      and d.time_zone=${timeZone} and d.version=${metricVersion} and d.day=s.day and d.stamp=s.stamp
  ), questions as materialized (
-   select ps.version,m.prompt_id,m.revision,m.kind,r.topic_id, r.data,ps.context->>'company' as company,
+   select ps.version,m.prompt_id,m.revision,m.kind,r.buyer_id,r.topic_id, r.data,ps.context->>'company' as company,
     ps.context->>'hostname' as hostname,
     array(select rival->>'name' from jsonb_array_elements(ps.context->'competitors') rival where rival->>'confirmed'='true') as rivals
    from prompt_sets ps
@@ -237,7 +239,7 @@ export async function reportDays(
     join prompt_revisions r on (r.workspace_id,r.project_id,r.prompt_id,r.revision)=(m.workspace_id,m.project_id,m.prompt_id,m.revision)
    where ps.workspace_id=${workspaceId} and ps.project_id=${projectId} and ps.version in (select version from samples)
  ), facts as (
-   select s.*,q.topic_id as "topicId",q.data->>'productId' as "productId",q.data->>'journey' as journey,
+   select s.*,q.buyer_id as "buyerId",q.data->>'source' as source,q.topic_id as "topicId",q.data->>'productId' as "productId",q.data->>'journey' as journey,
     q.data->>'targetUrl' as "targetUrl",q.data->>'track' as track,q.kind,q.company,q.hostname,q.rivals,
     array(select h.data from entity_mentions h where h.answer_id=s."answerId" and h.revision=s."analysisRevision" order by h.position) as hits,
     array(select j.data from judgments j where j.answer_id=s."answerId" and j.revision=s."analysisRevision") as judgments,

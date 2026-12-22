@@ -1,6 +1,6 @@
 import { z } from "zod/mini";
 import { outcome } from "./checks";
-import { questionKind } from "./library";
+import { question, questionKind } from "./library";
 import { timing } from "./schedules";
 import { item } from "./text";
 import { resourceId } from "./workspaces";
@@ -23,6 +23,7 @@ const dimensions = {
   channel: z.optional(channel),
   track: z.optional(track),
   productId: z.optional(resourceId),
+  buyerId: z.optional(resourceId),
   topicId: z.optional(resourceId),
   promptId: z.optional(resourceId),
   target: z.optional(item(120)),
@@ -37,7 +38,7 @@ const dimensions = {
   previousTo: z.optional(date),
 };
 const version = z.literal(metricVersion);
-const reportFilters = z.strictObject({
+export const reportFilters = z.strictObject({
   ...period,
   ...dimensions,
   cohort,
@@ -79,6 +80,8 @@ export const reportRecord = z.object({
   question: z.string(),
   kind: questionKind,
   track,
+  buyerId: z.optional(resourceId),
+  source: z.optional(question.shape.source),
   topicId: resourceId,
   productId: resourceId,
   journey: z.string(),
@@ -180,7 +183,9 @@ export const visibilityReport = z.object({
   excludedCohort: count,
   analysisVersions: z.array(count),
   freshness: z.nullable(instant),
-  channels: z.array(z.object({ channel, metrics })),
+  channels: z.array(
+    z.object({ channel, metrics, trend: z.optional(z.nullable(trend)) }),
+  ),
   rivals: z.array(z.string()),
   trend: z.nullable(trend),
 });
@@ -197,3 +202,105 @@ export const evidenceQuery = z.strictObject({
   offset: z.optional(z.coerce.number().check(z.int(), z.gte(0))),
   limit: z.optional(z.coerce.number().check(z.int(), z.gte(1), z.lte(100))),
 });
+
+export const groupBy = z.enum([
+  "assistant",
+  "buyerId",
+  "journey",
+  "productId",
+  "topicId",
+  "market",
+  "language",
+  "promptId",
+  "day",
+]);
+export type GroupBy = z.infer<typeof groupBy>;
+export const dashboardCursor = z
+  .string()
+  .check(z.regex(/^[A-Za-z0-9_-]{1,256}$/));
+const page = {
+  limit: evidenceQuery.shape.limit,
+  cursor: z.optional(dashboardCursor),
+  variants: z.optional(z.enum(["true", "false"])),
+};
+const next = z.nullable(dashboardCursor);
+export const reportGroupsQuery = z
+  .strictObject({
+    ...page,
+    channel: dimensions.channel,
+    by: groupBy,
+    misses: z.optional(z.enum(["true", "false"])),
+  })
+  .check(z.refine((q) => q.misses !== "true" || q.by === "promptId"));
+export type ReportGroupsQuery = z.infer<typeof reportGroupsQuery>;
+export const reportGroup = z.object({
+  value: z.string(),
+  label: z.string(),
+  channel,
+  metrics,
+  trend: z.nullable(trend),
+  question: z.optional(question),
+});
+export type ReportGroup = z.infer<typeof reportGroup>;
+export const reportGroups = z.object({ rows: z.array(reportGroup), next });
+export type ReportGroups = z.infer<typeof reportGroups>;
+export const dashboardRecordsQuery = z.strictObject({
+  ...page,
+  result: z.optional(z.enum(["eligible", "mentioned", "missed", "all"])),
+  channel: dimensions.channel,
+  assistant: dimensions.assistant,
+  journey: dimensions.journey,
+  market: dimensions.market,
+  language: dimensions.language,
+  buyerId: dimensions.buyerId,
+  topicId: dimensions.topicId,
+  productId: dimensions.productId,
+  promptId: dimensions.promptId,
+  day: z.optional(date),
+  observationId: z.optional(resourceId),
+  answerId: z.optional(resourceId),
+  metric: evidenceQuery.shape.metric,
+  period: evidenceQuery.shape.period,
+});
+export type DashboardRecordsQuery = z.infer<typeof dashboardRecordsQuery>;
+export const dashboardRecords = z.object({
+  rows: z.array(reportRecord),
+  total: count,
+  eligible: count,
+  mentioned: count,
+  next,
+});
+export type DashboardRecords = z.infer<typeof dashboardRecords>;
+export const unmeasuredPromptsQuery = z.strictObject(page);
+export type UnmeasuredPromptsQuery = z.infer<typeof unmeasuredPromptsQuery>;
+export const unmeasuredPrompts = z.object({ rows: z.array(question), next });
+export type UnmeasuredPrompts = z.infer<typeof unmeasuredPrompts>;
+export const dashboardViewInput = z.strictObject({
+  name: item(80),
+  filters: reportFilters.check(
+    z.refine((v) => reportQuery.safeParse(v).success),
+  ),
+  page: z.enum(["home", "visibility", "prompts"]),
+  by: z.optional(groupBy),
+  variants: z.optional(z.boolean()),
+  misses: z.optional(z.boolean()),
+});
+export type DashboardViewInput = z.infer<typeof dashboardViewInput>;
+export const dashboardView = z.object({
+  id: resourceId,
+  ...dashboardViewInput.shape,
+});
+export type DashboardView = z.infer<typeof dashboardView>;
+export const dashboardViews = z.array(dashboardView);
+export type DashboardViews = z.infer<typeof dashboardViews>;
+export const dashboardStatus = z.object({
+  latest: z.nullable(instant),
+  running: count,
+  timeZone,
+  reviewed: z.boolean(),
+  company: z.nullable(z.string()),
+  markets: z.array(z.string()),
+  languages: z.array(z.string()),
+  assistants: z.array(z.string()),
+});
+export type DashboardStatus = z.infer<typeof dashboardStatus>;
