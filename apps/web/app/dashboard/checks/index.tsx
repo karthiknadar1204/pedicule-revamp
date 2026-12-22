@@ -45,7 +45,9 @@ const outcomes = {
 
 function message(check: CheckDetail) {
   if (check.error === "OPENAI_QUOTA_EXHAUSTED")
-    return "The OpenAI account is out of API credits. The budget hold was released. Add credits to that account before approving another request.";
+    return "The OpenAI account is out of API credits. There was no charge for this request. Add credits before approving another request.";
+  if (check.error === "BUDGET_EXCEEDED")
+    return "Another request in this comparison exceeded its quoted maximum. This request was stopped before submission.";
   if (check.outcome === "no_overview")
     return "The provider confirmed the Google results page had no AI Overview.";
   if (check.outcome === "refused")

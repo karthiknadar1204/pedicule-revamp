@@ -88,6 +88,8 @@ INSERT INTO provider_capabilities(id,version,permission_at,verified_at,reason,se
  ('google-mode',1,NULL,NULL,'Collection permissions, signed-out access and market evidence have not been verified.','{"assistant":"Google AI Mode","channel":"app","supplier":"dataforseo","model":"Google Search","login":"signed-out","search":true,"markets":["India","Canada","United States","United Kingdom","Australia"],"languages":["en"],"capabilities":{"text":false,"inlineCitations":false,"sources":false,"queries":false,"location":false}}','google-mode-v1'),
  ('router',1,NULL,NULL,'Routing and tool prices have no verified hard cap.','{"assistant":"OpenRouter","channel":"router","supplier":"openrouter","model":"openai/gpt-5.4-mini","login":"api-key","search":false,"markets":["India","Canada","United States","United Kingdom","Australia"],"languages":["en"],"capabilities":{"text":false,"inlineCitations":false,"sources":false,"queries":false,"location":false}}',NULL);
 --> statement-breakpoint
+UPDATE observations SET repeat=1 WHERE repeat=0;
+--> statement-breakpoint
 UPDATE checks c SET comparison_id=c.id,ordinal=0,
   input=c.input||jsonb_build_object('repeat',1,'promptId',(SELECT prompt_id FROM observations WHERE check_id=c.id),
     'route',(q.data->'targets'->0)-ARRAY['markets','languages','capabilities','disabledMarkets','unavailable','price']),
@@ -111,7 +113,7 @@ BEGIN
     cost_micros=CASE WHEN failure='OPENAI_QUOTA_EXHAUSTED' THEN 0 ELSE amount END
     WHERE id=check_key RETURNING hold_id INTO h;
   UPDATE public.external_tasks SET finished_at=clock_timestamp() WHERE check_id=check_key;
-  PERFORM FROM public.spend_holds WHERE id=h FOR UPDATE;
+  PERFORM FROM public.spend_holds WHERE id=h FOR NO KEY UPDATE;
   IF EXISTS (SELECT FROM public.checks WHERE hold_id=h AND finished_at IS NULL) THEN RETURN; END IF;
   IF NOT EXISTS (SELECT FROM public.checks WHERE hold_id=h AND status='unresolved') THEN
     UPDATE public.spend_holds SET status=CASE WHEN EXISTS(SELECT FROM public.usage_events WHERE hold_id=h)
@@ -147,7 +149,7 @@ BEGIN
     RETURN NULL;
   END IF;
   IF c.status<>'analyzing' THEN
-    SELECT * INTO STRICT h FROM public.spend_holds WHERE id=c.hold_id FOR UPDATE;
+    SELECT * INTO STRICT h FROM public.spend_holds WHERE id=c.hold_id FOR NO KEY UPDATE;
     SELECT data INTO STRICT q FROM public.spend_quotes WHERE id=c.quote_id;
     PERFORM set_config('pedicule.workspace',ws::text,true),set_config('pedicule.project',c.project_id::text,true),set_config('pedicule.actor',c.owner_id,true);
     IF h.funding='customer' THEN
@@ -174,6 +176,14 @@ BEGIN
           AND p.settings->'markets' ? (c.input->>'market') AND p.settings->'languages' ? (c.input->>'language')
       ) THEN
         PERFORM pedicule.end_check(c.id,'failed','ROUTE_UNAVAILABLE',NULL);
+        RETURN NULL;
+      END IF;
+      IF EXISTS (
+        SELECT FROM public.usage_events u JOIN public.billable_attempts b ON b.id=u.attempt_id
+          JOIN public.provider_work w ON w.id=b.work_id
+          WHERE u.hold_id=h.id AND u.amount_micros>w.attempt_micros
+      ) THEN
+        PERFORM pedicule.end_check(c.id,'failed','BUDGET_EXCEEDED',NULL);
         RETURN NULL;
       END IF;
       PERFORM pedicule.lock_entitlement(ws,h.funding);

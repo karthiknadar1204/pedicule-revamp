@@ -286,7 +286,7 @@ export function checkService(
               target: target.id,
               capabilityVersion: target.capabilityVersion,
               market,
-              repeat: slot,
+              repeat: input.repeat,
             },
           };
         });

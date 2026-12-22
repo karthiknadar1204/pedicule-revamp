@@ -417,6 +417,12 @@ test("a comparison holds its full budget until the final independent attempt end
     status: 404,
   });
   const ids = group.map((c) => c.id);
+  const stored: { repeat: number }[] =
+    await db`select o.repeat from observations o join checks c on c.id=o.check_id
+    where c.quote_id=${quote.id} order by c.ordinal`;
+  expect(stored.map((item) => item.repeat)).toEqual(
+    group.map((item) => item.repeat),
+  );
   const attempts = await Promise.all(ids.map((id) => runner.claim(id)));
   expect(new Set(attempts.map((j) => j!.input.attemptId)).size).toBe(4);
   const keyless = { state: "rejected" as const, error: "PROVIDER_UNAVAILABLE" };
@@ -454,4 +460,51 @@ test("withdrawing live verification prevents a queued supplier call", async () =
   } finally {
     await db`update provider_capabilities set verified_at=${old!.verified_at} where id='nano'`;
   }
+});
+
+test("settling one check can proceed while another charge references its hold", async () => {
+  const { checks, plan } = fixture;
+  const { input } = await request({ ...plan, repeats: 2 });
+  const { id } = await checks.start(input);
+  const [first, second] = await checks.comparison(id);
+  const jobs = await Promise.all([
+    runner.claim(first!.id),
+    runner.claim(second!.id),
+  ]);
+  const reservation = await hold(input.quoteId);
+  await db.begin(async (tx) => {
+    await tx`select id from spend_holds where id=${reservation.id} for key share`;
+    await worker.db.transaction(async (connection) => {
+      await connection.execute(sql`set local lock_timeout = '2s'`);
+      const { rows } = await connection.execute(sql`
+        select pedicule.record_response(${id},${jobs[0]!.lease},'rejected',null,null,'PROVIDER_UNAVAILABLE') as saved
+      `);
+      expect(rows[0]?.saved).toBe(true);
+    });
+  });
+  expect((await hold(input.quoteId)).status).toBe("running");
+  await runner.record(second!.id, jobs[1]!.lease, {
+    state: "rejected",
+    error: "PROVIDER_UNAVAILABLE",
+  });
+  expect((await hold(input.quoteId)).status).toBe("released");
+});
+
+test("a charge above its individual limit stops remaining paid submissions", async () => {
+  const { checks, plan } = fixture;
+  const { input } = await request({ ...plan, repeats: 2 });
+  const { id } = await checks.start(input);
+  const [first, second] = await checks.comparison(id);
+  const job = await runner.claim(first!.id);
+  const amount = first!.maximumMicros + 1;
+  await db`insert into usage_events(workspace_id, project_id, hold_id, attempt_id, supplier, account, receipt, amount_micros, units)
+    select workspace_id, project_id, hold_id, id, 'openai', 'platform', gen_random_uuid()::text, ${amount}, 1
+    from billable_attempts where id=${job!.input.attemptId}`;
+  await runner.record(first!.id, job!.lease, {
+    state: "unknown",
+    error: "SUBMISSION_UNCERTAIN",
+  });
+  expect(await runner.claim(second!.id)).toBeNull();
+  expect((await checks.detail(second!.id)).error).toBe("BUDGET_EXCEEDED");
+  expect((await hold(input.quoteId)).status).toBe("running");
 });
