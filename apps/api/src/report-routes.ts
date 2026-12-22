@@ -1,4 +1,9 @@
 import {
+  candidateAction,
+  claimInput,
+  claimReviewInput,
+  factInput,
+  competitorMode,
   dashboardRecordsQuery,
   dashboardViewInput,
   evidenceQuery,
@@ -9,13 +14,19 @@ import {
   resourceId,
   type CurrentUser,
 } from "@repo/contracts";
-import { reportService, reportWorkspace, type Database } from "@repo/db";
+import {
+  competitorService,
+  reportService,
+  reportWorkspace,
+  type Database,
+} from "@repo/db";
 import { Hono } from "hono";
 import { id, json } from "./validation";
 
 export function reportRoutes(database: Database) {
   type Variables = {
     actor: CurrentUser;
+    competitors: ReturnType<typeof competitorService>;
     reports: ReturnType<typeof reportService>;
   };
   const api = new Hono<{ Variables: Variables }>();
@@ -28,6 +39,10 @@ export function reportRoutes(database: Database) {
     c.set(
       "reports",
       reportService(database, c.var.actor, workspaceId, projectId),
+    );
+    c.set(
+      "competitors",
+      competitorService(database, c.var.actor, workspaceId, projectId),
     );
     c.header("Cache-Control", "private, no-store");
     await next();
@@ -48,6 +63,44 @@ export function reportRoutes(database: Database) {
   api.delete("/views/:id", async (c) => {
     await c.var.reports.deleteView(id(c.req.param("id"), resourceId));
     return c.body(null, 204);
+  });
+  api.get("/:id/competitors", async (c) => {
+    const mode = competitorMode.safeParse(c.req.query("mode") ?? "original");
+    if (!mode.success) return c.json({ code: "INVALID_INPUT" }, 400);
+    return c.json(
+      await c.var.competitors.report(
+        id(c.req.param("id"), resourceId),
+        mode.data,
+      ),
+    );
+  });
+  api.post("/:id/competitors/candidates", json(candidateAction), async (c) => {
+    await c.var.competitors.candidates(
+      id(c.req.param("id"), resourceId),
+      c.req.valid("json"),
+    );
+    return c.json({ ok: true });
+  });
+  api.post("/:id/competitors/claims", json(claimInput), async (c) => {
+    await c.var.competitors.claims(
+      id(c.req.param("id"), resourceId),
+      c.req.valid("json"),
+    );
+    return c.json({ ok: true });
+  });
+  api.post("/:id/competitors/facts", json(factInput), async (c) => {
+    await c.var.competitors.facts(
+      id(c.req.param("id"), resourceId),
+      c.req.valid("json"),
+    );
+    return c.json({ ok: true });
+  });
+  api.post("/:id/competitors/reviews", json(claimReviewInput), async (c) => {
+    await c.var.competitors.reviews(
+      id(c.req.param("id"), resourceId),
+      c.req.valid("json"),
+    );
+    return c.json({ ok: true });
   });
   api.get("/:id/groups", async (c) => {
     const query = reportGroupsQuery.safeParse(c.req.query());

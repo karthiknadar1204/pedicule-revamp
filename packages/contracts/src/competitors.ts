@@ -1,5 +1,6 @@
 import { z } from "zod/mini";
 import { rival, rivalInput } from "./library";
+import { mention } from "./mentions";
 import { reportRecord } from "./reports";
 import { bounded, item } from "./text";
 import { resourceId } from "./workspaces";
@@ -104,10 +105,12 @@ const response = z.object({
   market: z.string(),
   productId: id,
   assistant: z.string(),
+  search: z.boolean(),
   channel: reportRecord.shape.channel,
   period: z.enum(["current", "previous"]),
   customer: z.boolean(),
   citations: z.boolean(),
+  mentions: z.array(mention),
   results: z.array(result),
 });
 export const competitorReport = z.object({
