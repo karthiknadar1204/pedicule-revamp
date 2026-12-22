@@ -32,3 +32,5 @@ export const currentUser = z.object({
 });
 
 export type CurrentUser = z.infer<typeof currentUser>;
+
+export * from "./workspaces";

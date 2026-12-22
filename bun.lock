@@ -113,6 +113,7 @@
       "name": "@repo/db",
       "dependencies": {
         "@repo/config": "workspace:*",
+        "@repo/contracts": "workspace:*",
         "drizzle-orm": "0.45.4",
       },
       "devDependencies": {
