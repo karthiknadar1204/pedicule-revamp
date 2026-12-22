@@ -114,7 +114,13 @@ async function request(
     const data = JSON.parse(raw);
     if (!response.ok) {
       if (!read && rejected.has(response.status) && data?.error && !data.id)
-        return { state: "rejected", error: "OPENAI_" + response.status };
+        return {
+          state: "rejected",
+          error:
+            data.error.code === "credit_balance_exhausted"
+              ? "OPENAI_QUOTA_EXHAUSTED"
+              : "OPENAI_" + response.status,
+        };
       return unknown;
     }
     if (

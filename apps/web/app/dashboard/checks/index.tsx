@@ -68,6 +68,8 @@ function Status({ check }: { check: CheckSummary }) {
 }
 
 function cost(check: CheckSummary) {
+  if (check.status === "failed" && check.costMicros === null)
+    return "No charge";
   if (check.costMicros !== null) return usd(check.costMicros);
   return active(check) ? "Pending" : "Unknown";
 }
@@ -240,7 +242,9 @@ export function Details({
           {messages[check.status] && (
             <div className={styles.inset}>
               <p>
-                {messages[check.status]}{" "}
+                {check.error === "OPENAI_QUOTA_EXHAUSTED"
+                  ? "The OpenAI account is out of API credits. The budget hold was released. Add credits to that account before approving another request."
+                  : messages[check.status]}{" "}
                 {active(check) &&
                   "This page updates automatically. You can close it and return from Checks."}
               </p>

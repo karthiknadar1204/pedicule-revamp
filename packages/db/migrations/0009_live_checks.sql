@@ -109,7 +109,7 @@ CREATE FUNCTION pedicule.end_check(check_key uuid,outcome text,failure text,amou
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE h uuid;
 BEGIN
-  UPDATE public.checks SET status=outcome,error=failure,finished_at=clock_timestamp(),lease=NULL,cost_micros=amount
+  UPDATE public.checks SET status=outcome,error=failure,finished_at=clock_timestamp(),lease=NULL,cost_micros=CASE WHEN failure='OPENAI_QUOTA_EXHAUSTED' THEN 0 ELSE amount END
     WHERE id=check_key RETURNING hold_id INTO h;
   IF outcome<>'unresolved' THEN
     UPDATE public.spend_holds SET status=CASE WHEN amount IS NULL THEN 'released' ELSE 'settled' END WHERE id=h AND status IN ('reserved','running');
@@ -234,6 +234,13 @@ BEGIN
   SELECT * INTO c FROM public.checks WHERE id=check_key AND lease=token AND status='analyzing' FOR UPDATE;
   IF NOT FOUND THEN RETURN false; END IF;
   SELECT * INTO STRICT a FROM public.check_attempts WHERE check_id=c.id;
+  IF amount IS NULL AND a.raw::json->>'status'='failed'
+    AND a.raw::json#>>'{error,code}'='credit_balance_exhausted'
+    AND a.raw::json->>'usage' IS NULL AND json_array_length(a.raw::json->'output')=0
+    AND a.raw::json#>>'{tool_usage,web_search,num_requests}'='0' THEN
+    PERFORM pedicule.end_check(c.id,'failed','OPENAI_QUOTA_EXHAUSTED',NULL);
+    RETURN true;
+  END IF;
   IF amount IS NULL OR amount<0 OR a.raw IS NULL OR a.receipt_id IS NULL THEN
     PERFORM pedicule.end_check(c.id,'unresolved','USAGE_UNCONFIRMED',NULL);
     RETURN false;
