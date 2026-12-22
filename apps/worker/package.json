@@ -12,7 +12,10 @@
   },
   "dependencies": {
     "@repo/config": "workspace:*",
-    "@repo/db": "workspace:*"
+    "@repo/contracts": "workspace:*",
+    "@repo/db": "workspace:*",
+    "bullmq": "5.81.6",
+    "ioredis": "5.11.1"
   },
   "devDependencies": {
     "@repo/eslint-config": "workspace:*",
