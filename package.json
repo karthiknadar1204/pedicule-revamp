@@ -4,6 +4,7 @@
   "scripts": {
     "build": "turbo run build",
     "dev": "BUILD_REVISION=$(git rev-parse --short=12 HEAD) turbo run dev --filter=web --filter=api --filter=worker",
+    "dev:live": "node scripts/dev-live.mjs",
     "lint": "turbo run lint",
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
     "check-types": "turbo run check-types",
