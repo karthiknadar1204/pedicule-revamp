@@ -284,6 +284,7 @@ export const dashboardViewInput = z.strictObject({
   by: z.optional(groupBy),
   variants: z.optional(z.boolean()),
   misses: z.optional(z.boolean()),
+  unmeasured: z.optional(z.boolean()),
 });
 export type DashboardViewInput = z.infer<typeof dashboardViewInput>;
 export const dashboardView = z.object({

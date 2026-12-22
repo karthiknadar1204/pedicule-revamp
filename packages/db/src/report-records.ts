@@ -223,13 +223,14 @@ export async function reportDays(
      and ${window}
      and c.input->>'purpose'='measurement'
  ), stamps as (
-   select day,md5('buyer-source:' || string_agg(jsonb_build_array("observationId",status,outcome,capture,"answerId",analysis,"analysisStatus",assessment)::text,',' order by "observationId")) as stamp
+   select day,md5(string_agg(jsonb_build_array("observationId",status,outcome,capture,"answerId",analysis,"analysisStatus",assessment)::text,',' order by "observationId")) as stamp
    from samples s group by day
  ), days as materialized (
    select s.day,s.stamp,d.records,d.metrics
    from stamps s left join report_daily d on ${useDaily}
      and d.workspace_id=${workspaceId} and d.project_id=${projectId}
      and d.time_zone=${timeZone} and d.version=${metricVersion} and d.day=s.day and d.stamp=s.stamp
+     and d.records->0->>'buyerId' is not null and d.records->0->>'source' is not null
  ), questions as materialized (
    select ps.version,m.prompt_id,m.revision,m.kind,r.buyer_id,r.topic_id, r.data,ps.context->>'company' as company,
     ps.context->>'hostname' as hostname,

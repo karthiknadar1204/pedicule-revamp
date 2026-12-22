@@ -439,7 +439,7 @@ export function reportService(
       }
       const [view] = await tx
         .insert(savedViews)
-        .values({ ...scope, name, data: { filters: {}, report } })
+        .values({ ...scope, name, data: { report } })
         .onConflictDoNothing()
         .returning({ id: savedViews.id });
       if (!view) throw new WorkspaceError(409, "DUPLICATE_NAME");

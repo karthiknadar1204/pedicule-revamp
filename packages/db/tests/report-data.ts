@@ -133,6 +133,8 @@ const questions = [
   "What software can reconcile transactions?",
   "How should I track expenses?",
   "Can Acme track my spending?",
+  "Which tools track contractor invoices?",
+  "What are affordable Canadian bookkeeping options?",
 ];
 const rival = (name: string) => ({
   name,
@@ -150,6 +152,7 @@ type Sample = {
   text: string;
   outcome?: Outcome;
   citations?: string[];
+  returned?: string[];
   capture?: Partial<Capture>;
   recommend?: boolean;
   changedSupplier?: boolean;
@@ -225,6 +228,8 @@ async function store(
   actor: CurrentUser,
   scope: Scope,
   set: QuestionSet,
+  targetId: string,
+  market: string,
   samples: Sample[],
 ) {
   const { workspaceId, projectId } = scope;
@@ -237,7 +242,7 @@ async function store(
   );
   const quote = await spending.preview({
     setId: set.id,
-    targetIds: [samples[0]?.retained?.route.id ?? "google-overview"],
+    targetIds: [targetId],
     markets: [market],
     language,
     repeats: 1,
@@ -347,7 +352,13 @@ async function store(
       outputTokens: null,
       searchCalls: capture.searchRan ? 1 : 0,
       searches: capture.searchRan
-        ? [{ type: "search", queries: [question.text], urls: [] }]
+        ? [
+            {
+              type: "search",
+              queries: [question.text],
+              urls: sample.returned ?? [],
+            },
+          ]
         : [],
       citations: (sample.citations ?? []).map((url) => ({
         url,
@@ -456,7 +467,7 @@ async function catalog(
   return library.freeze();
 }
 
-async function initialize(actor: CurrentUser) {
+async function initialize(actor: CurrentUser, dashboards: boolean) {
   const agency = workspaceService(api, actor);
   const workspaceId = (await agency.createWorkspace("Report test")).id;
   const projectId = (await agency.createProject(workspaceId, "Accounting")).id;
@@ -471,7 +482,15 @@ async function initialize(actor: CurrentUser) {
     targetUrl,
     questions.slice(0, 3),
   );
-  await store(actor, scope, set, initialSamples());
+  const samples = initialSamples();
+  await store(
+    actor,
+    scope,
+    set,
+    "google-overview",
+    market,
+    dashboards ? samples.filter(({ date }) => date < "2026-02") : samples,
+  );
   const replay = { workspaceId, projectId: otherId };
   const previous = await catalog(
     actor,
@@ -481,7 +500,7 @@ async function initialize(actor: CurrentUser) {
     githubArticle,
     [github.question],
   );
-  await store(actor, replay, previous, [
+  await store(actor, replay, previous, github.route.id, market, [
     {
       date: github.answer.observedAt,
       prompt: 0,
@@ -489,11 +508,94 @@ async function initialize(actor: CurrentUser) {
       retained: github,
     },
   ]);
-  const { productId, topicId } = required(set.questions[0]);
+  const { productId, topicId, buyerId } = required(set.questions[0]);
   const promptId = required(
     set.questions.find((q) => q.text === questions[0]),
   ).id;
-  return { ...scope, otherId, topicId, productId, promptId };
+  const ids = { ...scope, otherId, topicId, productId, promptId, buyerId };
+  if (!dashboards) return ids;
+
+  const library = libraryService(api, actor, workspaceId, projectId);
+  const { id: secondBuyerId } = await library.saveLabel("buyers", null, {
+    name: "Finance leads",
+    evidence: "",
+  });
+  const base = {
+    buyerId,
+    topicId,
+    productId,
+    targetUrl,
+    language,
+    market,
+    journey: "decision",
+    intent: "Research",
+    source: "manual",
+    track: "monitoring",
+    constraints: "",
+    evidence: "",
+  } as const;
+  const invoices = await library.create({
+    ...base,
+    buyerId: secondBuyerId,
+    text: required(questions[4]),
+  });
+  const canadian = await library.create({
+    ...base,
+    market: "Canada",
+    text: required(questions[5]),
+  });
+  await library.review({ items: [invoices, canadian], status: "approved" });
+  await library.create({
+    ...base,
+    source: "variant",
+    track: "experiment",
+    constraints: "Under $25",
+    text: "Which accounting tools cost less than $25?",
+  });
+  const mixed = await library.freeze();
+  const date = "2026-02-01T12:00:00Z";
+  const miss = {
+    date,
+    prompt: 1,
+    text: "Orbit automatically reconciles monthly transactions.",
+    citations: ["https://orbit.invalid/reconcile"],
+    returned: ["https://orbit.invalid/guide"],
+  };
+  await store(actor, scope, mixed, "google-overview", market, [
+    { date, prompt: 0, text: "Acme supports freelancers." },
+    miss,
+    miss,
+    { date, prompt: 4, text: "Acme tracks contractor invoices." },
+  ]);
+  await store(actor, scope, mixed, "nano-search", market, [
+    { date, prompt: 0, text: "I recommend Acme." },
+    { date, prompt: 0, text: "Acme offers automatic imports." },
+    miss,
+    miss,
+  ]);
+  await store(actor, scope, mixed, "nano-search", "Canada", [
+    { date, prompt: 5, text: "Acme supports Canadian accounts." },
+  ]);
+  return { ...ids, secondBuyerId };
+}
+
+async function lateAnswer(actor: CurrentUser, scope: Scope) {
+  const library = libraryService(
+    api,
+    actor,
+    scope.workspaceId,
+    scope.projectId,
+  );
+  const set = await library.getSet(required((await library.sets())[0]).id);
+  if (set.context.hostname !== "reports.invalid" || set.version !== 2)
+    throw new Error("Expected a dedicated dashboard project");
+  await store(actor, scope, set, "nano-search", market, [
+    {
+      date: "2026-02-01T13:00:00Z",
+      prompt: 0,
+      text: "Acme is suitable for freelancers.",
+    },
+  ]);
 }
 
 async function extend(actor: CurrentUser, scope: Scope) {
@@ -507,7 +609,7 @@ async function extend(actor: CurrentUser, scope: Scope) {
   if (old.context.hostname !== "reports.invalid" || old.version !== 1)
     throw new Error("Expected a dedicated report project");
   const date = "2026-01-04T12:00:00Z";
-  await store(actor, scope, old, [
+  await store(actor, scope, old, "google-overview", market, [
     { date, prompt: 0, text: "Acme" },
     { date, prompt: 1, text: "Acme", changedSupplier: true },
   ]);
@@ -529,21 +631,27 @@ async function extend(actor: CurrentUser, scope: Scope) {
     evidence: "",
   });
   await library.review({ items: [branded], status: "approved" });
-  await store(actor, scope, await library.freeze(), [
+  await store(actor, scope, await library.freeze(), "google-overview", market, [
     { date, prompt: 2, text: "Juniper or Acme" },
     { date, prompt: 3, text: "Acme" },
   ]);
 }
 
 try {
-  const [actorId, workspaceId, projectId] = process.argv.slice(2);
+  const [actorId, workspaceId, projectId, action] = process.argv.slice(2);
   const [user] = await owner.db
     .select()
     .from(authSchema.user)
     .where(eq(authSchema.user.id, required(actorId)));
   const actor = required(user);
-  if (workspaceId && projectId) await extend(actor, { workspaceId, projectId });
-  else console.log(JSON.stringify(await initialize(actor)));
+  if (workspaceId && projectId) {
+    const scope = { workspaceId, projectId };
+    if (action === "late") await lateAnswer(actor, scope);
+    else await extend(actor, scope);
+  } else
+    console.log(
+      JSON.stringify(await initialize(actor, workspaceId === "insights")),
+    );
 } finally {
   await Promise.all([api.close(), owner.close()]);
 }

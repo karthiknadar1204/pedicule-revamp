@@ -1,16 +1,26 @@
 import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
-import { libraryState, questionSet, type QuestionInput } from "@repo/contracts";
+import {
+  dashboardRecords,
+  dashboardViewInput,
+  libraryState,
+  questionSet,
+  reportGroups,
+  unmeasuredPrompts,
+  type QuestionInput,
+} from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import {
   authSchema,
   libraryService,
   openDatabase,
+  reportService,
   siteService,
   workspaceService,
 } from "../src";
 import { connect } from "../src/connection";
-import { setScope } from "../src/tenant";
+import { required, setScope } from "../src/tenant";
 
 function actor(name: string) {
   const id = crypto.randomUUID();
@@ -23,7 +33,7 @@ function actor(name: string) {
   };
 }
 
-test("only assigned writers can revise and approve project questions, with immutable history and sets", async () => {
+function localDatabase() {
   const config = readDatabaseConfig(process.env);
   const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
   for (const url of [config.DATABASE_URL, DATABASE_URL_UNPOOLED]) {
@@ -32,6 +42,11 @@ test("only assigned writers can revise and approve project questions, with immut
   }
   const db = connect(DATABASE_URL_UNPOOLED, 1);
   const api = openDatabase(config);
+  return { db, api };
+}
+
+test("only assigned writers can revise and approve project questions, with immutable history and sets", async () => {
+  const { db, api } = localDatabase();
   const owner = actor("Owner"),
     editor = actor("Editor"),
     viewer = actor("Viewer");
@@ -275,6 +290,198 @@ test("only assigned writers can revise and approve project questions, with immut
         );
       }),
     ).rejects.toMatchObject({ cause: { code: "23505" } });
+  } finally {
+    await db`delete from "user" where id in (${owner.id},${editor.id},${viewer.id})`;
+    await Promise.all([db.close(), api.close()]);
+  }
+}, 30000);
+
+test("dashboard filters, cursors and shared views stay within the selected project and snapshot", async () => {
+  const { db, api } = localDatabase();
+  const owner = actor("Owner"),
+    editor = actor("Editor"),
+    viewer = actor("Viewer");
+  try {
+    await api.db.insert(authSchema.user).values([owner, editor, viewer]);
+    const {
+      workspaceId,
+      projectId,
+      otherId,
+      buyerId,
+      promptId,
+    }: {
+      workspaceId: string;
+      projectId: string;
+      otherId: string;
+      buyerId: string;
+      promptId: string;
+    } = JSON.parse(
+      execFileSync(
+        "bun",
+        ["--no-env-file", "tests/report-data.ts", owner.id, "insights"],
+        { cwd: new URL("../", import.meta.url), encoding: "utf8" },
+      ),
+    );
+    const agency = workspaceService(api, owner);
+    for (const [member, role] of [
+      [editor, "editor"],
+      [viewer, "viewer"],
+    ] as const) {
+      const invite = await agency.invite(workspaceId, {
+        email: member.email,
+        role,
+        projectIds: [projectId],
+      });
+      await workspaceService(api, member).accept(invite.token);
+    }
+    const admin = reportService(api, owner, workspaceId, projectId);
+    const writer = reportService(api, editor, workspaceId, projectId);
+    const reader = reportService(api, viewer, workspaceId, projectId);
+    const other = reportService(api, owner, workspaceId, otherId);
+    const library = libraryService(api, editor, workspaceId, projectId);
+    const status = await reader.status();
+    expect(status).toMatchObject({
+      latest: "2026-02-01T12:00:00.000Z",
+      running: 0,
+      reviewed: true,
+      company: "Acme",
+      timeZone: "UTC",
+      markets: ["Canada", "India"],
+      languages: ["en"],
+    });
+    expect(status.assistants).toHaveLength(2);
+    const day = { from: "2026-02-01", to: "2026-02-01", timeZone: "UTC" };
+    const query = {
+      ...day,
+      market: "India",
+      buyerId,
+      previousFrom: "2026-01-01",
+      previousTo: "2026-01-01",
+    };
+    const snapshot = await reader.report(query);
+    const id = snapshot.snapshotId;
+    expect(snapshot.metrics.eligible).toBe(7);
+    expect(
+      snapshot.channels.find((c) => c.channel === "app")?.trend?.previousCount,
+    ).toBe(10);
+    expect(
+      snapshot.channels.find((c) => c.channel === "api")?.trend?.previousCount,
+    ).toBe(0);
+    await admin.rebuild(day);
+    expect((await reader.report(query)).snapshotId).toBe(id);
+    await db`update report_daily set records=(select jsonb_agg(r-'buyerId'-'source') from jsonb_array_elements(records) r)
+      where workspace_id=${workspaceId} and project_id=${projectId}`;
+    expect((await reader.report(query)).snapshotId).toBe(id);
+
+    const first = reportGroups.parse(
+      await reader.groups(id, { by: "assistant", limit: 1 }),
+    );
+    expect(first.rows).toMatchObject([
+      {
+        channel: "app",
+        metrics: { mentionRate: { numerator: 1, denominator: 3 } },
+      },
+    ]);
+    const cursor = required(first.next);
+    const last = await reader.groups(id, { by: "assistant", cursor, limit: 1 });
+    expect(last.rows).toMatchObject([
+      {
+        channel: "api",
+        metrics: { mentionRate: { numerator: 2, denominator: 4 } },
+      },
+    ]);
+    expect(last.next).toBeNull();
+    await expect(
+      reader.groups(id, { by: "journey", cursor }),
+    ).rejects.toMatchObject({ code: "INVALID_CURSOR" });
+    const misses = reportGroups.parse(
+      await reader.groups(id, {
+        by: "promptId",
+        misses: "true",
+        channel: "api",
+      }),
+    );
+    expect(misses.rows).toMatchObject([
+      {
+        metrics: { eligible: 2 },
+        question: { status: "approved", revision: 1 },
+      },
+    ]);
+    const missedId = required(misses.rows[0]).value;
+    const scoped = {
+      promptId: missedId,
+      channel: "api",
+      result: "missed",
+      limit: 1,
+    } as const;
+    const a = dashboardRecords.parse(await reader.records(id, scoped));
+    expect(a).toMatchObject({
+      eligible: 2,
+      mentioned: 0,
+      total: 2,
+      rows: [{ buyerId, source: "csv", promptId: missedId }],
+    });
+    const b = await reader.records(id, { ...scoped, cursor: required(a.next) });
+    expect(b.rows).toHaveLength(1);
+    expect(b.next).toBeNull();
+    expect(b.rows[0]?.observationId).not.toBe(a.rows[0]?.observationId);
+    const all = await reader.report(day);
+    await expect(
+      reader.records(all.snapshotId, { ...scoped, cursor: required(a.next) }),
+    ).rejects.toMatchObject({ code: "INVALID_CURSOR" });
+    expect(
+      (await reader.records(id, { promptId, result: "mentioned" })).total,
+    ).toBe(3);
+    const variants = unmeasuredPrompts.parse(
+      await reader.unmeasured(id, { variants: "true" }),
+    );
+    expect(variants.rows).toMatchObject([
+      { source: "variant", status: "draft" },
+    ]);
+    expect(
+      (await reader.groups(id, { by: "promptId", variants: "true" })).rows,
+    ).toEqual([]);
+
+    const input = dashboardViewInput.parse({
+      name: "Variants",
+      filters: snapshot.filters,
+      page: "prompts",
+      variants: true,
+      unmeasured: true,
+    });
+    const view = await writer.saveView(input);
+    const legacy = await library.saveView({
+      name: "Library",
+      filters: { buyerId },
+    });
+    expect(await reader.views()).toEqual([view]);
+    expect(await library.views()).toEqual([legacy]);
+    expect(await other.views()).toEqual([]);
+    await expect(writer.saveView(input)).rejects.toMatchObject({
+      code: "DUPLICATE_NAME",
+    });
+    await expect(reader.saveView(input)).rejects.toMatchObject({ status: 403 });
+    await expect(reader.deleteView(view.id)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(library.deleteView(view.id)).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(writer.deleteView(legacy.id)).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(other.deleteView(view.id)).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(other.groups(id, { by: "assistant" })).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(other.records(id, {})).rejects.toMatchObject({ status: 404 });
+    await expect(other.unmeasured(id, {})).rejects.toMatchObject({
+      status: 404,
+    });
+    await writer.deleteView(view.id);
+    expect(await reader.views()).toEqual([]);
   } finally {
     await db`delete from "user" where id in (${owner.id},${editor.id},${viewer.id})`;
     await Promise.all([db.close(), api.close()]);

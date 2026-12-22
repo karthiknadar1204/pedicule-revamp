@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import {
   classifyQuestion,
   duplicateKey,
+  libraryView,
+  type LibraryView,
   type Aliases,
   type CurrentUser,
   type LibraryContext,
@@ -130,12 +132,11 @@ export function libraryService(
   const scope = { workspaceId, projectId };
   const stamp = { actorId: actor.id, actorName: actor.name };
   const matches = (table: { workspaceId: SQLWrapper; projectId: SQLWrapper }) =>
-    and(
-      inProject(scope, table),
-      table === savedViews
-        ? sql`${savedViews.data}->'report' is null`
-        : undefined,
-    );
+    inProject(scope, table);
+  const libraryViews = and(
+    matches(savedViews),
+    sql`${savedViews.data}->'filters' is not null`,
+  );
 
   function access<T>(
     mode: "read" | "write",
@@ -288,10 +289,23 @@ export function libraryService(
     });
   }
 
+  async function views(tx: Tx): Promise<LibraryView[]> {
+    return tx
+      .select({
+        id: savedViews.id,
+        name: savedViews.name,
+        filters: sql<LibraryFilters>`${savedViews.data}->'filters'`,
+      })
+      .from(savedViews)
+      .where(libraryViews)
+      .orderBy(savedViews.name);
+  }
   function saveView({ name, filters }: ViewInput) {
     return access("write", async (tx, site) => {
       references(await context(tx, site), filters);
-      return saveEntry(tx, savedViews, null, name, { filters });
+      return libraryView.parse(
+        await saveEntry(tx, savedViews, null, name, { filters }),
+      );
     });
   }
 
@@ -299,7 +313,7 @@ export function libraryService(
     return access("write", async (tx) => {
       const [deleted] = await tx
         .delete(savedViews)
-        .where(and(matches(savedViews), eq(savedViews.id, id)))
+        .where(and(libraryViews, eq(savedViews.id, id)))
         .returning({ id: savedViews.id });
       required(deleted);
       return { deleted: true };
@@ -698,7 +712,7 @@ export function libraryService(
         ...catalog,
         prompts: await current(tx, catalog),
         sets: await summaries(tx),
-        views: await entries(tx, savedViews),
+        views: await views(tx),
       };
     });
   }
@@ -719,7 +733,7 @@ export function libraryService(
     prompts: () =>
       access("read", async (tx, site) => current(tx, await context(tx, site))),
     sets: () => access("read", summaries),
-    views: () => access("read", (tx) => entries(tx, savedViews)),
+    views: () => access("read", views),
     saveLabel,
     saveRival,
     saveView,
