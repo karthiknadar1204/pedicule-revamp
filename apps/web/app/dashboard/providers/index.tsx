@@ -16,7 +16,6 @@ import {
   type Schedule,
   type Workspace,
 } from "@repo/contracts";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Modal } from "../modal";
@@ -217,20 +216,8 @@ export function Providers({
 
   return (
     <>
-      <Link className={ui.back} prefetch={false} href={back}>
-        ← {project.name}
-      </Link>
       <div className={styles.head}>
-        <div className={ui.row}>
-          <h1>Providers and budgets</h1>
-          <Link
-            className={ui.secondary}
-            prefetch={false}
-            href={back + "&view=checks"}
-          >
-            Checks
-          </Link>
-        </div>
+        <h1>Providers and budgets</h1>
         <p>
           {project.name} ·{" "}
           {spend

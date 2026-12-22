@@ -1,5 +1,7 @@
 .head p {
   margin-top: 5px;
+  color: var(--muted-foreground);
+  font-size: 13px;
 }
 
 .stack,
@@ -20,8 +22,8 @@
 .inset > button {
   justify-self: start;
 }
-.dialog {
-  margin-top: 20px;
+.head {
+  margin-bottom: 20px;
 }
 .tabs,
 .toolbar,

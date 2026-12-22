@@ -139,9 +139,6 @@ export async function Reports({
   const snapshot = base + "&snapshotId=" + report.snapshotId;
   return (
     <>
-      <Link className={ui.back} prefetch={false} href={back}>
-        ← {project.name}
-      </Link>
       <div className={styles.stack}>
         <div className={ui.row}>
           <h1>Reports</h1>

@@ -163,9 +163,6 @@ export function Checks({
   useRefresh(initial.some(active), 2500);
   return (
     <>
-      <Link className={ui.back} prefetch={false} href={back}>
-        ← {project.name}
-      </Link>
       <div className={styles.stack}>
         <div className={ui.row}>
           <h1>Checks</h1>
@@ -174,7 +171,7 @@ export function Checks({
             prefetch={false}
             href={back + "&view=providers"}
           >
-            Providers and budgets
+            Plan a check
           </Link>
         </div>
         <p>
@@ -381,7 +378,7 @@ export function Details({
   return (
     <>
       <Link
-        aria-label="Checks"
+        aria-label="Back to checks"
         className={ui.back}
         prefetch={false}
         href={back + "&view=checks"}

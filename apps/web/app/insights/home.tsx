@@ -183,7 +183,7 @@ export async function Home({
             <div className={ui.spread}>
               <h2>Sample coverage</h2>
               <Link prefetch={false} href={base + "&metric=collection"}>
-                Checks <Icon name="arrow" />
+                Check details <Icon name="arrow" />
               </Link>
             </div>
             <div className={ui.spread}>

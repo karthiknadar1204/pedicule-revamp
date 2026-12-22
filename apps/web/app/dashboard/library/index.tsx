@@ -11,7 +11,6 @@ import {
   type Review,
   type Workspace,
 } from "@repo/contracts";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Modal } from "../modal";
@@ -149,20 +148,8 @@ export function Library({
 
   return (
     <>
-      <Link className={ui.back} prefetch={false} href={back}>
-        ← {project.name}
-      </Link>
       <div className={styles.head}>
-        <div className={ui.row}>
-          <h1>Buyer questions</h1>
-          <Link
-            className={ui.secondary}
-            prefetch={false}
-            href={back + "&view=providers"}
-          >
-            Providers and budgets
-          </Link>
-        </div>
+        <h1>Buyer questions</h1>
         <p>
           {state.company} · {state.hostname}
           {!manage && " · Read only"}

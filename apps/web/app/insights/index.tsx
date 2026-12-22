@@ -12,6 +12,8 @@ import {
   type DashboardStatus,
 } from "@repo/contracts";
 import Link from "next/link";
+import { ChartLine } from "lucide-react";
+import { buttonVariants } from "@/components/ui/button";
 import { notFound, redirect } from "next/navigation";
 import { AppShell } from "../app-shell";
 import { account, read } from "../dashboard/api";
@@ -125,6 +127,7 @@ export async function Dashboard({
   const base = live + "&snapshotId=" + report.snapshotId;
   const canManage = status.reviewed && can(workspace.role, "prompts.manage");
   const detail = page === "prompts" ? !!query.promptIdDetail : !!query.metric;
+  const beforeFirstCheck = !status.latest && !report.metrics.scheduled;
   const props = { path, report, query, base, live, canManage };
   const context =
     page === "prompts" ? ["misses", "variants", "unmeasured"] : ["by"];
@@ -168,9 +171,47 @@ export async function Dashboard({
             <ProfileSetup workspace={workspace} project={selected} />
           </section>
         ) : page === "prompts" ? (
-          <Prompts {...props} buyers={buyers} topics={topics} />
+          <Prompts
+            {...props}
+            buyers={buyers}
+            topics={topics}
+            beforeFirstCheck={beforeFirstCheck}
+          />
         ) : detail ? (
           <Evidence {...props} page={page} />
+        ) : page === "visibility" && beforeFirstCheck ? (
+          <section className={ui.start}>
+            <ChartLine size={27} aria-hidden />
+            <h2>See how often AI mentions {selected.name}</h2>
+            {status.reviewed ? (
+              <>
+                <p>
+                  Start with a buyer question. After your first check, you can
+                  compare mentions, citations and rank by assistant.
+                </p>
+                <div className={ui.row}>
+                  <Link
+                    prefetch={false}
+                    href={base.replace("/visibility?", "/prompts?")}
+                    className={buttonVariants()}
+                  >
+                    View prompts
+                  </Link>
+                  {can(workspace.role, "spend") && (
+                    <Link
+                      prefetch={false}
+                      className={buttonVariants({ variant: "outline" })}
+                      href={settings + "&view=providers"}
+                    >
+                      Plan a check
+                    </Link>
+                  )}
+                </div>
+              </>
+            ) : (
+              <ProfileSetup workspace={workspace} project={selected} />
+            )}
+          </section>
         ) : page === "visibility" ? (
           <Visibility {...props} />
         ) : (
@@ -185,7 +226,7 @@ export async function Dashboard({
         <footer className={ui.spread}>
           <span className={ui.muted}>
             {current} · {query.snapshotId ? "Snapshot" : "Live view"} ·{" "}
-            {report.filters.timeZone} · {report.snapshotId.slice(0, 8)}
+            {report.filters.timeZone}
           </span>
           <Link prefetch={false} href={active}>
             {query.snapshotId ? "Live data" : "Open snapshot"}{" "}

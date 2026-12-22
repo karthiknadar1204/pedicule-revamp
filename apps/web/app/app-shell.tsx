@@ -12,6 +12,7 @@ import {
   FolderKanban,
   House,
   MessagesSquare,
+  LoaderCircle,
   PanelLeft,
   Search,
   Settings2,
@@ -20,7 +21,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Image from "next/image";
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -109,6 +110,17 @@ function destinations({ workspace, project, view, dashboard }: Props) {
   return [...groups, { label: "Workspace", items }];
 }
 
+function LinkProgress() {
+  const { pending } = useLinkStatus();
+  return pending ? (
+    <LoaderCircle
+      size={14}
+      aria-hidden
+      className="ml-auto motion-safe:animate-spin"
+    />
+  ) : null;
+}
+
 export function AppShell(props: Props) {
   const { workspace, project, user, picker, children } = props;
   const [toggled, setToggled] = useState(false);
@@ -191,6 +203,7 @@ export function AppShell(props: Props) {
                 >
                   <Icon size={16} />
                   {name}
+                  <LinkProgress />
                 </Link>
               ))}
             </nav>
@@ -224,7 +237,15 @@ export function AppShell(props: Props) {
             <PanelLeft />
           </Button>
           <Separator orientation="vertical" className="h-4! self-center!" />
-          <Link prefetch={false} href={portfolio(workspace.id)}>
+          <Link
+            prefetch={false}
+            href={
+              project
+                ? portfolio(workspace.id) + "&project=" + project.id
+                : portfolio(workspace.id)
+            }
+            aria-label={project ? "Edit project" : "Workspace overview"}
+          >
             {project?.name ?? workspace.name}
           </Link>
           <ChevronRight size={13} />

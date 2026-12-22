@@ -141,7 +141,12 @@ export function Toolbar(props: Props) {
   return (
     <>
       <header className={ui.spread}>
-        <h1>{pages[page]}</h1>
+        <div className={ui.row}>
+          <h1>{pages[page]}</h1>
+          <span className={ui.tag} title="Question cohort">
+            {choices.cohort[f.cohort] ?? f.cohort}
+          </span>
+        </div>
         <div className={ui.row}>
           <Button variant="outline" onClick={() => setPanel("Filters")}>
             <CalendarDays />
@@ -171,6 +176,7 @@ export function Toolbar(props: Props) {
       <div className={ui.row}>
         {fields.map(
           (k) =>
+            k !== "cohort" &&
             f[k] && (
               <span className={ui.tag} key={k}>
                 {choices[k][f[k]] ?? f[k]}

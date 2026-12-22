@@ -26,6 +26,7 @@ type Props = {
   base: string;
   live: string;
   canManage: boolean;
+  beforeFirstCheck: boolean;
   buyers: { id: string; name: string }[];
   topics: { id: string; name: string }[];
 };
@@ -197,6 +198,47 @@ async function loadRows(
   };
 }
 
+function promptListText({
+  firstRun,
+  variants,
+  unmeasured,
+  misses,
+}: {
+  firstRun: boolean;
+  variants: boolean;
+  unmeasured: boolean;
+  misses: boolean;
+}) {
+  if (firstRun)
+    return {
+      hint: "Run your first check to see which answers mention your brand.",
+      title: variants
+        ? "No generated variants yet"
+        : "Add your first buyer question",
+      action: variants
+        ? "Create a variant from a buyer question in the question library."
+        : "Choose a buyer group and topic in the question library, then write a question.",
+    };
+  const adjust = "Try another date range or adjust the report filters.";
+  if (unmeasured)
+    return {
+      hint: "Current questions with no matching checks in this report.",
+      title: "No unchecked prompts",
+      action: adjust,
+    };
+  if (misses)
+    return {
+      hint: "Your brand was absent from all eligible answers on a channel with at least two answers.",
+      title: "No consistent misses",
+      action: adjust,
+    };
+  return {
+    hint: "Each row tracks one prompt on one channel. Only eligible answers count toward mentions.",
+    title: "No checks in this view",
+    action: "Look under Unchecked prompts or change your report filters.",
+  };
+}
+
 export async function Prompts(props: Props) {
   const { report, query, path, base, canManage, buyers, topics } = props;
   for (const cursor of [query.promptCursor, query.repeatCursor])
@@ -206,8 +248,10 @@ export async function Prompts(props: Props) {
     return <Detail {...props} />;
 
   const variants = query.variants === "true";
-  const unmeasured = query.unmeasured === "true";
+  const firstRun = props.beforeFirstCheck && query.misses !== "true";
+  const unmeasured = query.unmeasured === "true" || firstRun;
   const misses = !unmeasured && query.misses === "true";
+  const text = promptListText({ firstRun, variants, unmeasured, misses });
   const params = new URLSearchParams({
     variants: String(variants),
     limit: "25",
@@ -222,19 +266,25 @@ export async function Prompts(props: Props) {
 
   const root = carry(base, query, ["by"]);
   const section = variants ? root + "&variants=true" : root;
-  const views = [
-    { label: "All prompts", href: section, active: !misses && !unmeasured },
-    {
-      label: "Consistent misses",
-      href: section + "&misses=true",
-      active: misses,
-    },
-    {
-      label: "Unchecked prompts",
-      href: section + "&unmeasured=true",
-      active: unmeasured,
-    },
-  ];
+  const views = firstRun
+    ? []
+    : [
+        {
+          label: "Checked prompts",
+          href: section,
+          active: !misses && !unmeasured,
+        },
+        {
+          label: "Consistent misses",
+          href: section + "&misses=true",
+          active: misses,
+        },
+        {
+          label: "Unchecked prompts",
+          href: section + "&unmeasured=true",
+          active: unmeasured,
+        },
+      ];
   const library =
     portfolio(report.workspaceId) +
     "&project=" +
@@ -265,25 +315,21 @@ export async function Prompts(props: Props) {
           </Link>
         </div>
         <div className={css.controls}>
-          <nav className={css.views} aria-label="Prompt list">
-            {views.map(({ label, href, active }) => (
-              <Link
-                prefetch={false}
-                key={href}
-                href={href}
-                aria-current={active ? "page" : undefined}
-              >
-                {label}
-              </Link>
-            ))}
-          </nav>
-          <p className={css.hint}>
-            {unmeasured
-              ? "Current questions with no matching checks in this report."
-              : misses
-                ? "Your brand was absent from all eligible answers on a channel with at least two answers."
-                : "Each row tracks one prompt on one channel. Only eligible answers count toward mentions."}
-          </p>
+          {views.length > 0 && (
+            <nav className={css.views} aria-label="Prompt list">
+              {views.map(({ label, href, active }) => (
+                <Link
+                  prefetch={false}
+                  key={href}
+                  href={href}
+                  aria-current={active ? "page" : undefined}
+                >
+                  {label}
+                </Link>
+              ))}
+            </nav>
+          )}
+          <p className={css.hint}>{text.hint}</p>
         </div>
         {page.rows.length ? (
           <Questions
@@ -302,18 +348,8 @@ export async function Prompts(props: Props) {
           />
         ) : (
           <div className={css.empty}>
-            <strong>
-              {misses
-                ? "No consistent misses"
-                : unmeasured
-                  ? "No unchecked prompts"
-                  : "No checks in this view"}
-            </strong>
-            <p className={ui.muted}>
-              {misses || unmeasured
-                ? "Try another date range or adjust the report filters."
-                : "Look under Unchecked prompts or change your report filters."}
-            </p>
+            <strong>{text.title}</strong>
+            <p className={ui.muted}>{text.action}</p>
           </div>
         )}
       </section>
