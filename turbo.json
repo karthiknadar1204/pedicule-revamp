@@ -8,17 +8,16 @@
       "env": ["API_ORIGIN"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"]
     },
-    "lint": {
-      "dependsOn": ["^lint"]
-    },
-    "check-types": {
-      "dependsOn": ["^check-types"]
-    },
-    "test": {
-      "dependsOn": ["^test"]
-    },
+    "lint": { "dependsOn": ["^lint"] },
+    "check-types": { "dependsOn": ["^check-types"] },
+    "test": { "dependsOn": ["^test"] },
     "test:integration": {
       "dependsOn": ["build"],
+      "cache": false
+    },
+    "test:e2e": {
+      "dependsOn": ["web#build", "api#build", "worker#build"],
+      "passThroughEnv": ["CI", "PLAYWRIGHT_BROWSERS_PATH"],
       "cache": false
     },
     "dev": {
