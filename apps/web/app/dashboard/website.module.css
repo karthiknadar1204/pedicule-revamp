@@ -125,8 +125,40 @@
 }
 .preview {
   gap: 6px;
-  padding-block: 14px;
-  border-block: 1px solid var(--border);
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.fold {
+  min-width: 0;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+.fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  list-style: none;
+}
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+.fold > summary svg {
+  color: var(--muted-foreground);
+}
+.fold > summary svg:last-child {
+  margin-left: auto;
+}
+.fold[open] > summary svg:last-child {
+  transform: rotate(180deg);
+}
+.fold > .stack,
+.fold > .preview {
+  padding-top: 16px;
+}
+.fold > .preview {
+  padding-bottom: 0;
+  border-bottom: none;
 }
 .preview summary,
 .proof a {

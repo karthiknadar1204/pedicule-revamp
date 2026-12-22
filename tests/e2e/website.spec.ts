@@ -76,9 +76,9 @@ test("an unreadable site can be reviewed manually and resumed after a reload", a
     "Studio",
     "HTTPS://WEBSITE-FIXTURE.INVALID/",
   );
-  await expect(
-    site.getByRole("heading", { name: "Verify ownership" }),
-  ).toBeVisible();
+  await expect(site.getByLabel("Company name")).toBeVisible();
+  await expect(button(site, "DNS TXT")).not.toBeVisible();
+  await expect(site.getByLabel("Brand aliases")).not.toBeVisible();
   await expect(site.getByText("Website unreadable")).toBeVisible({
     timeout: 25000,
   });
@@ -90,8 +90,8 @@ test("an unreadable site can be reviewed manually and resumed after a reload", a
     monitoringAllowed: false,
     read: { status: "unreadable" },
   });
-  await button(site, "Review profile").click();
   await site.getByLabel("Company name").fill("North Studio");
+  await site.getByText("Brand and website rules", { exact: true }).click();
   await site.getByLabel("Brand aliases").fill("NorthStudio");
   await site.getByLabel("Ignored phrases").fill("North Studio Gallery");
   await site.getByLabel("Market").fill("India");
@@ -99,7 +99,6 @@ test("an unreadable site can be reviewed manually and resumed after a reload", a
   await site.getByLabel("Time zone").fill("Asia/Kolkata");
   await site.getByLabel("Owned subdomains").fill("docs." + host);
   await site.getByLabel("Exclusions").fill("/internal");
-  await button(site, "Add product").click();
   await site.getByLabel("Product 1", { exact: true }).fill("Analytics");
   await button(site, "Add product").click();
   await site.getByLabel("Product 2", { exact: true }).fill("Reports");
@@ -107,6 +106,7 @@ test("an unreadable site can be reviewed manually and resumed after a reload", a
   await expect(site.getByText("Draft saved.")).toBeVisible();
   await owner.reload();
   await expect(site.getByLabel("Company name")).toHaveValue("North Studio");
+  await site.getByText("Brand and website rules", { exact: true }).click();
   await expect(site.getByLabel("Brand aliases")).toHaveValue("NorthStudio");
   await expect(site.getByLabel("Ignored phrases")).toHaveValue(
     "North Studio Gallery",
@@ -134,6 +134,15 @@ test("an unreadable site can be reviewed manually and resumed after a reload", a
     },
     monitoringAllowed: false,
   });
+  await expect(button(site, "Refresh preview")).not.toBeVisible();
+  await site.getByText("Website preview", { exact: true }).click();
+  await expect(button(site, "Refresh preview")).toBeVisible();
+  await button(site, "Edit profile").click();
+  await site.getByLabel("Company name").fill("Unpublished change");
+  await button(site, "Cancel edits").click();
+  await expect(site.getByText("North Studio", { exact: true })).toBeVisible();
+  await site.getByRole("link", { name: "Buyer questions" }).click();
+  await expect(owner).toHaveURL(/view=library/);
 });
 
 test("a second project requires confirmation and its own proof for the same hostname", async ({
@@ -144,6 +153,8 @@ test("a second project requires confirmation and its own proof for the same host
   await owner.setViewportSize({ width: 390, height: 844 });
   const first = await addWebsite(owner, "Original", "https://" + host);
   const original = owner.url();
+  await first.site.getByLabel("Company name").fill("Draft company");
+  await first.site.getByText("Verify ownership", { exact: true }).click();
   await button(first.site, "DNS TXT").click();
   await expect(first.site.locator("code")).toContainText(["_pedicule." + host]);
   const dns = (await first.state()).domains[0].challenge;
@@ -158,6 +169,9 @@ test("a second project requires confirmation and its own proof for the same host
   await expect(first.site.locator("code")).toContainText([
     "/.well-known/pedicule-verification.txt",
   ]);
+  await expect(first.site.getByLabel("Company name")).toHaveValue(
+    "Draft company",
+  );
   const file = (await first.state()).domains[0].challenge;
   expect(file.method).toBe("file");
   expect(file.value).not.toBe(dns.value);
@@ -179,7 +193,7 @@ test("a second project requires confirmation and its own proof for the same host
   expect(await other.state()).toBeNull();
   await button(other.site, "Use separate project").click();
   await expect(
-    other.site.getByRole("heading", { name: "Verify ownership" }),
+    other.site.getByText("Verify ownership", { exact: true }),
   ).toBeVisible();
   const wrongProject = await owner.request.post(
     `${other.path}/verification-challenges/${file.id}/check`,
@@ -219,7 +233,6 @@ if (env.LIVE_SITE_TEST === "1") {
     await expect(
       site.getByText(first.read.description, { exact: true }),
     ).toBeVisible();
-    await button(site, "Review profile").click();
     const company = site.getByLabel("Company name");
     await expect(company).toHaveValue(first.read.name);
     await company.fill("Edited company name");

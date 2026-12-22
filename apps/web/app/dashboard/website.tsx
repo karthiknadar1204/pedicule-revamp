@@ -16,6 +16,8 @@ import {
   Globe,
   ListChecks,
   Server,
+  ShieldCheck,
+  ChevronDown,
 } from "lucide-react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
@@ -27,32 +29,23 @@ import { Preview, Profile, Review, type Edits } from "./site-profile";
 import ui from "./workspace.module.css";
 import styles from "./website.module.css";
 
-type Step = "verify" | "review" | "profile";
 type Post = (resource: string, data: object) => Promise<void>;
 
 const proofLabels = {
   unverified: "Unverified",
-  pending: "Proof pending",
+  pending: "Pending verification",
   verified: "Verified",
-  invalid: "Proof invalid",
-  expired: "Proof expired",
+  invalid: "Verification failed",
+  expired: "Verification expired",
 };
 
-function Progress({
-  site,
-  step,
-}: {
-  site: SiteState | null | undefined;
-  step: Step;
-}) {
-  if (site === undefined || site?.profile.reviewed) return null;
-  const current = !site ? 1 : step === "verify" ? 2 : 3;
+function Progress({ site }: { site: SiteState | null }) {
+  if (site?.profile.reviewed) return null;
   return (
     <span className={styles.progress}>
-      Step {current} of 3
-      {[1, 2, 3].map((step) => (
-        <span key={step} aria-hidden="true" data-active={step <= current} />
-      ))}
+      Step {site ? 2 : 1} of 2
+      <span aria-hidden="true" data-active="true" />
+      <span aria-hidden="true" data-active={!!site} />
     </span>
   );
 }
@@ -99,20 +92,13 @@ function ProofValue({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Verification({
-  site,
-  post,
-  proceed,
-  returnToProfile,
-}: {
-  site: SiteState;
-  post: Post;
-  proceed: () => void;
-  returnToProfile: boolean;
-}) {
-  const [hostname, setHostname] = useState(site.hostname);
-  const domain = site.domains.find((d) => d.hostname === hostname);
+function Verification({ site, post }: { site: SiteState; post: Post }) {
+  const [selected, setHostname] = useState(site.hostname);
+  const domain =
+    site.domains.find((d) => d.hostname === selected) ??
+    site.domains.find((d) => d.hostname === site.hostname);
   if (!domain) return null;
+  const hostname = domain.hostname;
   const { challenge, status, checking } = domain;
   const expired = status === "expired";
   const verified = status === "verified";
@@ -121,132 +107,128 @@ function Verification({
     ? "_pedicule." + hostname
     : "https://" + hostname + "/.well-known/pedicule-verification.txt";
   return (
-    <div className={styles.stack}>
-      <div className={styles.intro}>
-        <div className={styles.title}>
-          <h3>Verify ownership</h3>
-          {!verified && <Badge variant="secondary">Optional for now</Badge>}
-        </div>
+    <details className={styles.fold}>
+      <summary>
+        <ShieldCheck size={16} />
+        Verify ownership
+        <ChevronDown size={14} />
+      </summary>
+      <div className={styles.stack}>
         <p>
           {verified
-            ? "Each hostname needs its own verification."
-            : "Verify that you control this domain before scheduling recurring checks. You can finish setup and run manual checks without verification."}
+            ? "Verify each domain separately."
+            : "Verify this domain to schedule checks or collect events. Manual checks work without verification."}
         </p>
-      </div>
-      {site.domains.length > 1 && (
-        <label>
-          Hostname
-          <select
-            value={hostname}
-            onChange={(event) => setHostname(event.target.value)}
-          >
-            {site.domains.map((d) => (
-              <option key={d.hostname} value={d.hostname}>
-                {d.hostname} · {d.status}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {!verified && (
-        <div className={ui.buttons}>
-          {(["dns", "file"] as const).map((method) => (
-            <Button
-              key={method}
-              type="button"
-              variant="outline"
-              aria-pressed={!expired && challenge?.method === method}
-              disabled={checking || (!expired && challenge?.method === method)}
-              onClick={() =>
-                post("/verification-challenges", { hostname, method })
-              }
+        {site.domains.length > 1 && (
+          <label>
+            Domain
+            <select
+              value={hostname}
+              onChange={(event) => setHostname(event.target.value)}
             >
-              {method === "dns" ? (
-                <>
-                  <Server /> DNS TXT
-                </>
-              ) : (
-                <>
-                  <FileText /> HTTPS file
-                </>
-              )}
-            </Button>
-          ))}
-        </div>
-      )}
-      {challenge && !expired && (
-        <div className={styles.proof}>
-          <p>
-            {verified
-              ? "Keep the proof in place for future checks."
-              : dns
-                ? "Add a TXT record in your DNS provider’s dashboard. Pedicule only reads public DNS records and never edits your settings."
-                : "Publish a text file at this address with the exact value below."}
-          </p>
-          <ProofValue
-            key={record}
-            label={dns ? "Record name" : "File URL"}
-            value={record}
-          />
-          {dns && !verified && (
-            <p>
-              If the provider appends <strong>.{hostname}</strong>{" "}
-              automatically, enter just <strong>_pedicule</strong> as the name.
-            </p>
-          )}
-          <ProofValue
-            key={challenge.id}
-            label={dns ? "TXT value" : "File contents"}
-            value={challenge.value}
-          />
-          {!dns && (
-            <a
-              download="pedicule-verification.txt"
-              href={
-                "data:text/plain;charset=utf-8," +
-                encodeURIComponent(challenge.value)
-              }
-            >
-              Download verification file
-            </a>
-          )}
-          <p>
-            {verified ? "Verification expires " : "Publish and check by "}
-            <time dateTime={challenge.expiresAt}>
-              {new Date(challenge.expiresAt).toLocaleString()}
-            </time>
-            .
-          </p>
-          {!verified && <p>Changing methods replaces this value.</p>}
-        </div>
-      )}
-      <ProofNotice domain={domain} />
-      <div className={ui.buttons}>
-        {challenge && !expired && (
-          <Button
-            type="button"
-            disabled={checking}
-            onClick={() =>
-              post("/verification-challenges/" + challenge.id + "/check", {})
-            }
-          >
-            {checking
-              ? "Checking…"
-              : verified
-                ? "Recheck verification"
-                : "Check verification"}
-          </Button>
+              {site.domains.map((d) => (
+                <option key={d.hostname} value={d.hostname}>
+                  {d.hostname} · {proofLabels[d.status]}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
-        <Button
-          type="button"
-          variant={challenge && !expired ? "outline" : "default"}
-          onClick={proceed}
-        >
-          {returnToProfile ? "Back to profile" : "Review profile"}{" "}
-          <ArrowRight />
-        </Button>
+        {!verified && (
+          <div className={ui.buttons}>
+            {(["dns", "file"] as const).map((method) => (
+              <Button
+                key={method}
+                type="button"
+                variant="outline"
+                aria-pressed={!expired && challenge?.method === method}
+                disabled={
+                  checking || (!expired && challenge?.method === method)
+                }
+                onClick={() =>
+                  post("/verification-challenges", { hostname, method })
+                }
+              >
+                {method === "dns" ? (
+                  <>
+                    <Server /> DNS TXT
+                  </>
+                ) : (
+                  <>
+                    <FileText /> HTTPS file
+                  </>
+                )}
+              </Button>
+            ))}
+          </div>
+        )}
+        {challenge && !expired && (
+          <div className={styles.proof}>
+            <p>
+              {verified
+                ? "Keep the proof in place for future checks."
+                : dns
+                  ? "Add a TXT record with your DNS provider. Pedicule reads the public record and never changes your DNS."
+                  : "Publish a text file at this address with the exact value below."}
+            </p>
+            <ProofValue
+              key={record}
+              label={dns ? "Record name" : "File URL"}
+              value={record}
+            />
+            {dns && !verified && (
+              <p>
+                If the provider appends <strong>.{hostname}</strong>{" "}
+                automatically, enter just <strong>_pedicule</strong> as the
+                name.
+              </p>
+            )}
+            <ProofValue
+              key={challenge.id}
+              label={dns ? "TXT value" : "File contents"}
+              value={challenge.value}
+            />
+            {!dns && (
+              <a
+                download="pedicule-verification.txt"
+                href={
+                  "data:text/plain;charset=utf-8," +
+                  encodeURIComponent(challenge.value)
+                }
+              >
+                Download verification file
+              </a>
+            )}
+            <p>
+              {verified ? "Verification expires " : "Publish and check by "}
+              <time dateTime={challenge.expiresAt}>
+                {new Date(challenge.expiresAt).toLocaleString()}
+              </time>
+              .
+            </p>
+            {!verified && <p>Changing methods replaces this value.</p>}
+          </div>
+        )}
+        <ProofNotice domain={domain} />
+        {challenge && !expired && (
+          <div>
+            <Button
+              type="button"
+              disabled={checking}
+              onClick={() =>
+                post("/verification-challenges/" + challenge.id + "/check", {})
+              }
+            >
+              {checking
+                ? "Checking…"
+                : verified
+                  ? "Recheck verification"
+                  : "Check verification"}
+            </Button>
+          </div>
+        )}
       </div>
-    </div>
+    </details>
   );
 }
 
@@ -256,8 +238,7 @@ function ProofNotice({ domain }: { domain: SiteDomain }) {
   if (domain.status === "expired")
     return (
       <p role="alert">
-        Verification expired. Monitoring is paused. Choose a method for a new
-        challenge.
+        Verification expired. Choose a method to resume monitoring.
       </p>
     );
   if (domain.status === "verified")
@@ -290,11 +271,6 @@ function ProofNotice({ domain }: { domain: SiteDomain }) {
   );
 }
 
-function resume(site: SiteState | null | undefined): Step {
-  if (site?.profile.reviewed) return "profile";
-  return site?.edited ? "review" : "verify";
-}
-
 export function Website({
   path,
   workspace,
@@ -306,7 +282,7 @@ export function Website({
 }) {
   const manage = can(workspace.role, "sites.manage");
   const [site, setSite] = useState<SiteState | null>();
-  const [step, setStep] = useState<Step>();
+  const [editing, setEditing] = useState(false);
   const [edits, setEdits] = useState<Edits>({});
   const [saving, setSaving] = useState(false);
   const [retry, setRetry] = useState(false);
@@ -316,10 +292,8 @@ export function Website({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const polling = site?.reading || site?.domains.some((d) => d.checking);
-  const current = manage ? (step ?? resume(site)) : "profile";
-  const returnToProfile = Boolean(
-    site?.profile.reviewed && Object.keys(edits).length === 0,
-  );
+  const reviewing = manage && (!site?.profile.reviewed || editing);
+  const needsProduct = manage && !site?.profile.products.length;
   const primary = site?.domains.find(
     (domain) => domain.hostname === site.hostname,
   );
@@ -356,8 +330,9 @@ export function Website({
     };
   }, [site, polling, path, saving, retry, denied]);
 
-  function show(next: Step) {
-    setStep(next);
+  function editProfile(active: boolean) {
+    setEditing(active);
+    setEdits({});
     setNotice("");
     setError("");
   }
@@ -403,9 +378,8 @@ export function Website({
       setSite(saved);
       setRetry(false);
       if (profile) {
-        setEdits({});
-        show(saved.profile.reviewed ? "profile" : "review");
-        if (!saved.profile.reviewed) setNotice("Draft saved.");
+        editProfile(false);
+        setNotice(saved.profile.reviewed ? "Profile saved." : "Draft saved.");
       }
     } catch {
       setError(
@@ -422,20 +396,22 @@ export function Website({
       <div className={styles.title}>
         <Globe size={17} aria-hidden="true" />
         <h2 id="website-title">Website</h2>
-        {manage && !denied && <Progress site={site} step={current} />}
+        {manage && !denied && site !== undefined && <Progress site={site} />}
         {site && !denied && (
           <strong className={styles.host}>{site.hostname}</strong>
         )}
-        {primary && !denied && (
-          <Badge
-            variant="secondary"
-            className={
-              primary.status === "verified" ? styles.verified : undefined
-            }
-          >
-            {primary.checking ? "Checking…" : proofLabels[primary.status]}
-          </Badge>
-        )}
+        {primary &&
+          !denied &&
+          (!reviewing || primary.status !== "unverified") && (
+            <Badge
+              variant="secondary"
+              className={
+                primary.status === "verified" ? styles.verified : undefined
+              }
+            >
+              {primary.checking ? "Checking…" : proofLabels[primary.status]}
+            </Badge>
+          )}
       </div>
       {denied ? (
         <p role="alert">
@@ -467,9 +443,8 @@ export function Website({
                 }}
               >
                 <p>
-                  Enter your website to fill in your company profile from its
-                  public pages. You can review and edit everything before
-                  saving.
+                  Add your website to fill in your brand details. You can edit
+                  them before saving.
                 </p>
                 <div className={styles.address}>
                   <label>
@@ -525,41 +500,31 @@ export function Website({
                 )}
               </form>
             )}
-            {site && manage && (
-              <Preview site={site} refresh={() => post("/site-reads", {})} />
+            {site && reviewing && (
+              <>
+                <Preview site={site} refresh={() => post("/site-reads", {})} />
+                <Review
+                  site={site}
+                  edits={edits}
+                  update={(next) => {
+                    setEdits(next);
+                    setNotice("");
+                    setError("");
+                  }}
+                  save={(data) => post("/site-profile", data)}
+                  cancel={() => editProfile(false)}
+                />
+              </>
             )}
-            {site && current === "verify" && (
-              <Verification
-                site={site}
-                post={post}
-                returnToProfile={returnToProfile}
-                proceed={() => show(returnToProfile ? "profile" : "review")}
-              />
-            )}
-            {site && current === "review" && (
-              <Review
-                site={site}
-                edits={edits}
-                update={(next) => {
-                  setEdits(next);
-                  setNotice("");
-                  setError("");
-                }}
-                save={(data) => post("/site-profile", data)}
-                back={() => show("verify")}
-                cancel={() => {
-                  setEdits({});
-                  show("profile");
-                }}
-              />
-            )}
-            {site && current === "profile" && (
+            {site && !reviewing && (
               <>
                 <Profile site={site} />
                 <div className={ui.buttons}>
                   <Link
                     prefetch={false}
-                    className={buttonVariants()}
+                    className={buttonVariants({
+                      variant: needsProduct ? "outline" : "default",
+                    })}
                     href={
                       portfolio(workspace.id) +
                       "&project=" +
@@ -570,20 +535,29 @@ export function Website({
                     <ListChecks /> Buyer questions
                   </Link>
                   {manage && (
-                    <>
-                      <Button variant="outline" onClick={() => show("review")}>
-                        Edit profile
-                      </Button>
-                      <Button variant="outline" onClick={() => show("verify")}>
-                        Manage verification
-                      </Button>
-                    </>
+                    <Button
+                      variant={needsProduct ? "default" : "outline"}
+                      onClick={() => editProfile(true)}
+                    >
+                      Edit profile
+                    </Button>
                   )}
                 </div>
               </>
             )}
             {error && <p role="alert">{error}</p>}
             {notice && <p aria-live="polite">{notice}</p>}
+            {site && manage && <Verification site={site} post={post} />}
+            {site && manage && !reviewing && (
+              <details className={styles.fold}>
+                <summary>
+                  <Globe size={16} />
+                  Website preview
+                  <ChevronDown size={14} />
+                </summary>
+                <Preview site={site} refresh={() => post("/site-reads", {})} />
+              </details>
+            )}
           </fieldset>
         </>
       )}

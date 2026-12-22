@@ -154,7 +154,7 @@ export function ProjectList({
           <h2>{owner ? "Start your first project" : "No projects assigned"}</h2>
           <p>
             {owner
-              ? "Add a website to see when AI assistants mention your brand and which sources they cite."
+              ? "Start with your brand name. Then add a website to track mentions and citations in AI answers."
               : "Ask the workspace owner to give you access to a project."}
           </p>
           {owner && <Create parent={workspace} />}
@@ -175,13 +175,13 @@ export function ProjectList({
                   </span>
                   <span className="min-w-0">
                     <strong>{item.name}</strong>
-                    <span className={styles.hint}>Website and settings</span>
+                    <span className={styles.hint}>Brand settings</span>
                   </span>
                 </Link>
                 {owner && item.scheduled && (
                   <Badge variant="secondary" className="hidden md:inline-flex">
                     <Check />
-                    Scheduled work enabled
+                    Scheduling enabled
                   </Badge>
                 )}
                 <Link
@@ -214,15 +214,15 @@ export function ProfileSetup({
     return (
       <p>
         Ask the workspace owner or an admin to finish website setup before
-        opening the question library.
+        adding prompts.
       </p>
     );
 
   return (
     <>
       <p>
-        Review your website profile and add a product to start writing buyer
-        questions. Verification is required for recurring checks.
+        Add your website and a product to start tracking buyer questions. You
+        can verify your domain later.
       </p>
       <div>
         <Link
@@ -272,7 +272,7 @@ export function ProjectDetails({
       {(can(workspace.role, "projects.edit") ||
         can(workspace.role, "schedules.manage")) && (
         <section className={styles.settings}>
-          <h2>Project settings</h2>
+          <h2>Project preferences</h2>
           {can(workspace.role, "projects.edit") && (
             <form
               className={styles.rename}
@@ -325,8 +325,8 @@ export function ProjectDetails({
                   Scheduled work
                 </label>
                 <p>
-                  Allow recurring checks for this project. Set the frequency in
-                  Providers and budgets.
+                  Allow recurring checks for this project. Choose a schedule in
+                  AI providers.
                 </p>
               </div>
               <Button
@@ -342,7 +342,9 @@ export function ProjectDetails({
           {message && <p role="status">{message}</p>}
         </section>
       )}
-      <ProjectSummary path={path + "/summaries"} />
+      <div className={styles.summary}>
+        <ProjectSummary path={path + "/summaries"} />
+      </div>
     </>
   );
 }

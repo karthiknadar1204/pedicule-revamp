@@ -3,8 +3,14 @@ import {
   type SiteProfile,
   type SiteState,
 } from "@repo/contracts";
-import { Plus, RefreshCw, Trash2 } from "lucide-react";
-import { Fragment, useState, type ReactNode } from "react";
+import {
+  ChevronDown,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+  Trash2,
+} from "lucide-react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import styles from "./website.module.css";
@@ -75,18 +81,18 @@ export function Preview({
           {reading && <p>You can enter details while the preview loads.</p>}
           {!reading && (!read || read.reason) && (
             <p>
-              {read?.reason && reason(read.reason)} You can complete the profile
+              {read?.reason && reason(read.reason)} You can enter details
               manually.
             </p>
           )}
           {redirected && (
             <p>
-              Redirected to {read.finalUrl}. Verification stays with{" "}
+              The page opened at {read.finalUrl}. Verification uses{" "}
               {site.hostname}.
             </p>
           )}
         </div>
-        <Button variant="outline" disabled={reading} onClick={refresh}>
+        <Button size="sm" variant="ghost" disabled={reading} onClick={refresh}>
           <RefreshCw /> Refresh preview
         </Button>
       </div>
@@ -156,11 +162,11 @@ export function Profile({ site }: { site: SiteState }) {
           Exclusions: p.exclusions.join(", "),
         }}
       />
+      {!p.products.length && (
+        <p>Add a product to the profile to start writing buyer questions.</p>
+      )}
       {!site.monitoringAllowed && (
-        <p>
-          Recurring checks and event collection require verification of the
-          primary hostname.
-        </p>
+        <p>Verify {site.hostname} to schedule recurring checks.</p>
       )}
     </>
   );
@@ -186,17 +192,16 @@ export function Review({
   edits,
   update,
   save,
-  back,
   cancel,
 }: {
   site: SiteState;
   edits: Edits;
   update: (edits: Edits) => void;
   save: (profile: SiteProfile) => void;
-  back: () => void;
   cancel: () => void;
 }) {
   const [invalid, setInvalid] = useState("");
+  const rules = useRef<HTMLDetailsElement>(null);
   const profile = site.profile;
   const fields = {
     ...profile,
@@ -208,7 +213,7 @@ export function Review({
     subdomains: profile.subdomains.join("\n"),
     ...edits,
   };
-  const products = fields.products;
+  const products = fields.products.length ? fields.products : [""];
   function change(next: Edits) {
     setInvalid("");
     update({ ...edits, ...next });
@@ -228,6 +233,7 @@ export function Review({
         (host) => !host.toLowerCase().endsWith("." + site.hostname),
       )
     ) {
+      if (rules.current) rules.current.open = true;
       setInvalid(
         "Add only subdomains of " + site.hostname + ", one hostname per line.",
       );
@@ -236,6 +242,13 @@ export function Review({
     const result = profileInput.safeParse(data);
     if (!result.success) {
       const field = result.error.issues[0]?.path[0];
+      if (
+        rules.current &&
+        (field === "brandNames" ||
+          field === "subdomains" ||
+          field === "exclusions")
+      )
+        rules.current.open = true;
       if (field === "products")
         setInvalid("Use a different name for each product.");
       else if (field === "brandNames")
@@ -265,10 +278,11 @@ export function Review({
       }}
     >
       <div className={styles.intro}>
-        <h3>Review profile</h3>
+        <h3>{profile.reviewed ? "Edit profile" : "Review profile"}</h3>
         <p>
-          Check your company details. Future website previews preserve saved
-          edits.
+          {profile.reviewed
+            ? "Refreshing the preview keeps your saved changes."
+            : "Choose the name and market to track. You can verify your domain later."}
         </p>
       </div>
       <div className={styles.grid}>
@@ -320,7 +334,7 @@ export function Review({
         </datalist>
       </div>
       <label>
-        Description
+        Description (optional)
         <textarea
           rows={3}
           maxLength={1000}
@@ -331,10 +345,11 @@ export function Review({
       <div className={ui.row}>
         <div className={styles.intro}>
           <h3>Products</h3>
-          <p>Add at least one product to start writing buyer questions.</p>
+          <p>Add a product or service to start writing buyer questions.</p>
         </div>
         <Button
           variant="outline"
+          size="sm"
           type="button"
           disabled={products.length >= 20}
           onClick={() => change({ products: [...products, ""] })}
@@ -348,6 +363,7 @@ export function Review({
             Product {i + 1}
             <Input
               value={product}
+              placeholder="Product or service name"
               maxLength={120}
               onChange={(e) =>
                 change({
@@ -362,6 +378,7 @@ export function Review({
             type="button"
             variant="ghost"
             size="icon"
+            disabled={products.length === 1 && !product}
             title="Remove product"
             aria-label={"Remove product " + (i + 1)}
             onClick={() =>
@@ -372,53 +389,62 @@ export function Review({
           </Button>
         </div>
       ))}
-      <h3>Brand and website rules</h3>
-      <div className={styles.grid}>
-        <label>
-          Brand aliases
-          <textarea
-            rows={2}
-            value={fields.aliases}
-            onChange={(e) => change({ aliases: e.target.value })}
-          />
-        </label>
-        <label>
-          Ignored phrases
-          <textarea
-            rows={2}
-            value={fields.ignored}
-            onChange={(e) => change({ ignored: e.target.value })}
-          />
-        </label>
-      </div>
-      <p>
-        Enter one phrase per line. Aliases count as mentions. Ignored phrases
-        exclude false matches. Reanalyze saved answers to apply changes.
-      </p>
-      <div className={styles.grid}>
-        <label>
-          Owned subdomains
-          <textarea
-            rows={2}
-            placeholder={"docs." + site.hostname}
-            value={fields.subdomains}
-            onChange={(e) => change({ subdomains: e.target.value })}
-          />
-        </label>
-        <label>
-          Exclusions
-          <textarea
-            rows={2}
-            placeholder="/internal"
-            value={fields.exclusions}
-            onChange={(e) => change({ exclusions: e.target.value })}
-          />
-        </label>
-      </div>
-      <p>
-        Use one hostname or excluded page per line. Save the profile before
-        verifying subdomains.
-      </p>
+      <details ref={rules} className={styles.fold}>
+        <summary>
+          <SlidersHorizontal size={16} />
+          Brand and website rules
+          <ChevronDown size={14} />
+        </summary>
+        <div className={styles.stack}>
+          <div className={styles.grid}>
+            <label>
+              Brand aliases
+              <textarea
+                rows={2}
+                value={fields.aliases}
+                onChange={(e) => change({ aliases: e.target.value })}
+              />
+            </label>
+            <label>
+              Ignored phrases
+              <textarea
+                rows={2}
+                value={fields.ignored}
+                onChange={(e) => change({ ignored: e.target.value })}
+              />
+            </label>
+          </div>
+          <p>
+            Use one phrase per line. Aliases count as mentions. Ignore phrases
+            that match another brand. Reanalyze past answers to apply these
+            changes.
+          </p>
+          <div className={styles.grid}>
+            <label>
+              Owned subdomains
+              <textarea
+                rows={2}
+                placeholder={"docs." + site.hostname}
+                value={fields.subdomains}
+                onChange={(e) => change({ subdomains: e.target.value })}
+              />
+            </label>
+            <label>
+              Exclusions
+              <textarea
+                rows={2}
+                placeholder="/internal"
+                value={fields.exclusions}
+                onChange={(e) => change({ exclusions: e.target.value })}
+              />
+            </label>
+          </div>
+          <p>
+            Use one hostname or excluded page per line. Save the profile before
+            verifying subdomains.
+          </p>
+        </div>
+      </details>
       {invalid && <p role="alert">{invalid}</p>}
       <div className={ui.buttons}>
         <Button type="submit">
@@ -429,9 +455,6 @@ export function Review({
             Save draft
           </Button>
         )}
-        <Button type="button" variant="outline" onClick={back}>
-          Manage verification
-        </Button>
         {profile.reviewed && (
           <Button type="button" variant="outline" onClick={cancel}>
             Cancel edits
