@@ -65,7 +65,7 @@ async function setup(page: Page) {
 
 const test = base.extend<{ project: Awaited<ReturnType<typeof setup>> }>({
   project: async ({ page }, use) => {
-    const stop = await startApi("e2e-library");
+    const stop = await startApi("e2e-library", undefined, true);
     try {
       await withSession(page.context(), async () => use(await setup(page)));
     } finally {
@@ -168,8 +168,18 @@ test("reviewed products support CSV preview, variants, saved filters and bulk ap
   await dialog.getByRole("checkbox", { name: "Confirmed" }).check();
   await submit(dialog, "Save");
   await button(page, "Questions").click();
+  await button(page, "Generate questions").click();
+  await dialog.getByRole("spinbutton").fill("20");
+  await select(dialog, "Product", "Ledger");
+  await button(dialog, "Preview cost").click();
+  await expect(dialog).toContainText("Maximum cost $0.005479");
+  await expect(button(dialog, "Generate paid suggestions")).toBeDisabled();
+  await button(dialog, "Edit selection").click();
+  await expect(dialog.getByRole("spinbutton")).toHaveValue("20");
+  await button(dialog, "Close").click();
   await button(page, "New question").click();
   await textbox(dialog, "Question").fill(discovery);
+  await select(dialog, "Specificity", "Mid");
   await select(dialog, "Product", "Beacon");
   await select(dialog, "Buyer", buyer.name);
   await select(dialog, "Topic", topic.name);
@@ -209,6 +219,7 @@ test("reviewed products support CSV preview, variants, saved filters and bulk ap
   await expect(page.getByText("4 total · 4 drafts · 0 approved")).toBeVisible();
   await expect(question(page, comparison)).toContainText(/comparison/i);
   await expect(question(page, discovery)).toContainText(/discovery/i);
+  await expect(question(page, discovery)).toContainText("Mid");
   await expect(question(page, branded)).toContainText(/branded/i);
   await page.getByRole("checkbox", { name: "Select all", exact: true }).check();
   await button(page, "Approve").click();

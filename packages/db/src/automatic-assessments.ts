@@ -151,14 +151,16 @@ export function automaticAssessments(
       assessmentOverview.parse({
         options: await options(tx, null),
         approvals: await history(tx, scope),
-        evidence:(await tx.execute(sql`
+        evidence: (
+          await tx.execute(sql`
          select a.check_id as "checkId",j.revision,j.data as judgment
          from judgments j
          join answers a on a.id=j.answer_id
          join analysis_versions v on v.answer_id=j.answer_id and v.revision=j.revision
          join checks c on c.id=v.assessment_id
          where j.workspace_id=${workspaceId} and j.project_id=${projectId}
-         order by c.finished_at desc,j.answer_id,j.position limit 100`)).rows,
+         order by c.finished_at desc,j.answer_id,j.position limit 100`)
+        ).rows,
       }),
     );
   }

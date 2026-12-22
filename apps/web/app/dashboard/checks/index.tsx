@@ -181,12 +181,23 @@ export function Checks({
           Open a request to see its answer, cost and evidence. Question
           generation stays separate from visibility measurements.
         </p>
-        {can(workspace.role,"spend")&&<AutomaticAssessments
+        {can(workspace.role, "spend") && (
+          <AutomaticAssessments
             key={project.id}
-            path={workspacePath(workspace.id)+"/projects/"+project.id+"/assessments"}
+            path={
+              workspacePath(workspace.id) +
+              "/projects/" +
+              project.id +
+              "/assessments"
+            }
             back={back}
-            answered={initial.filter(c=>c.purpose==="measurement"&&c.outcome==="answered").length}
-          />}
+            answered={
+              initial.filter(
+                (c) => c.purpose === "measurement" && c.outcome === "answered",
+              ).length
+            }
+          />
+        )}
         <History
           name="Measurements"
           back={back}

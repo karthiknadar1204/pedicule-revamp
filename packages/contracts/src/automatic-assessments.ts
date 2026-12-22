@@ -33,9 +33,13 @@ export const assessmentOverview = z.object({
       eligible: count,
     }),
   ),
-  evidence: z.array(z.object({
-    checkId:resourceId, revision:count, judgment,
-  })),
+  evidence: z.array(
+    z.object({
+      checkId: resourceId,
+      revision: count,
+      judgment,
+    }),
+  ),
   approvals: z.array(
     z.object({
       id: resourceId,
