@@ -528,7 +528,10 @@ test("a charge above its individual limit stops remaining paid submissions", asy
 });
 
 async function authorizeMonitoring() {
-  const { w, p } = fixture;
+  await verifyMonitoring(fixture.w, fixture.p);
+}
+
+async function verifyMonitoring(w: string, p: string) {
   await agency.updateProject(w, p, { scheduled: true });
   const profile = await siteService(api, owner, w, p).issue({
     hostname: p + ".invalid",
@@ -1240,6 +1243,11 @@ test("verified project keys unlock only the matching customer route, never trial
 test("automatic assessments bind the reviewed batch, original funding and future cap to the owner", async () => {
   const { checks, reader, secondary, spending, plan, w, p } = await setup();
   const auto = checks.analysis.automation;
+  await expect(
+    checkService(api, owner, w, crypto.randomUUID(), vault, [
+      "openai",
+    ]).analysis.automation.overview(),
+  ).rejects.toMatchObject({ status: 404 });
   async function measure(text: string) {
     const quote = await spending.preview(plan);
     const { id } = await checks.start({
@@ -1247,6 +1255,9 @@ test("automatic assessments bind the reviewed batch, original funding and future
       setVersion: quote.setVersion,
       requestKey: crypto.randomUUID(),
     });
+    return retain(id, text);
+  }
+  async function retain(id: string, text: string) {
     const answerId = crypto.randomUUID();
     const data = {
       text,
@@ -1379,6 +1390,9 @@ test("automatic assessments bind the reviewed batch, original funding and future
     pending: 0,
     spentMicros: 157,
   });
+  expect((await auto.overview()).evidence).toMatchObject([
+    { judgment, revision: 2 },
+  ]);
   const future = {
     ...batch,
     mode: "future",
@@ -1392,6 +1406,12 @@ test("automatic assessments bind the reviewed batch, original funding and future
   await measure("Please retain receipts.");
   const one = await measure("I recommend Accounts. Accounts is great.");
   const two = await measure("I recommend Accounts.");
+  expect((await checks.analysis.history(one)).versions[0]?.assessment).toBe(
+    "pending",
+  );
+  expect((await checks.analysis.history(two)).versions[0]?.assessment).toBe(
+    "none",
+  );
   expect((await auto.overview()).approvals[0]).toMatchObject({
     pending: 1,
     mode: "future",
@@ -1411,4 +1431,62 @@ test("automatic assessments bind the reviewed batch, original funding and future
       (await checks.analysis.history(answerId)).versions[0]?.assessment,
     ).toBe("none");
   expect((await trial()).eligible).toBe(2);
+
+  await verifyMonitoring(w, p);
+  const quote = await spending.preview(plan);
+  const schedule = await checks.createSchedule({
+    quoteId: quote.id,
+    requestKey: crypto.randomUUID(),
+    setVersion: quote.setVersion!,
+    timing: { time: "10:30", timeZone: "UTC", weekday: null, cadence: "daily" },
+    missed: "fresh",
+    capMicros: quote.cost.total,
+  });
+  const approval = await auto.approve({
+    ...future,
+    requestKey: crypto.randomUUID(),
+  });
+  await due(schedule.id, 0);
+  expect(await runner.scanSchedules()).toBe(1);
+  const occurrence = (await checks.schedules())[0]!.occurrences[0]!;
+  const scheduled = await retain(occurrence.checkId!, "I recommend Accounts.");
+  expect(await dispatchAssessments(api, vault, ["openai"])).toBe(1);
+  expect(
+    (await checks.analysis.history(scheduled)).versions[0]?.assessment,
+  ).toBe("pending");
+  expect(await dispatchAssessments(api, vault, ["openai"])).toBe(0);
+  expect((await trial()).eligible).toBe(2);
+  const budget = (await spending.budgets()).find((b) => b.funding === "trial")!;
+  await spending.budget({
+    funding: "trial",
+    limitUnits: budget.limitUnits,
+    limitMicros: budget.heldMicros + budget.spentMicros,
+  });
+  await auto.approve({
+    ...batch,
+    requestKey: crypto.randomUUID(),
+    selection: (await trial()).selection,
+    quantity: 2,
+    maximumMicros: assessmentMicros * 2,
+  });
+  await analyzeRetained(2);
+  expect(await dispatchAssessments(api, vault, ["openai"])).toBe(2);
+  expect((await auto.overview()).approvals[0]).toMatchObject({
+    skipped: 2,
+    spentMicros: 0,
+    errors: ["BUDGET_EXCEEDED"],
+  });
+  expect(budget.heldMicros).toBe(assessmentMicros);
+  await auto.stop(approval.id);
+  expect(
+    (await auto.overview()).approvals.find((row) => row.id === approval.id),
+  ).toMatchObject({
+    stopped: true,
+    skipped: 1,
+    pending: 0,
+    spentMicros: 0,
+  });
+  expect(
+    (await spending.budgets()).find((b) => b.funding === "trial")?.heldMicros,
+  ).toBe(0);
 }, 30000);

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   assessmentMicros,
+  assessmentModel,
   assessmentOverview,
   extractMentions,
   MENTION_RULE,
@@ -20,7 +21,8 @@ import {
 } from "./assessment-schema";
 import { entitlements } from "./provider-schema";
 import { matches, type ProviderScope } from "./provider-targets";
-import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
+import { required, WorkspaceError, type Tx } from "./tenant";
+import { spendingAccess } from "./spending";
 import type { Database } from "./index";
 
 type Candidate = {
@@ -30,12 +32,17 @@ type Candidate = {
   entities: MentionEntity[];
   funding: Funding;
   text: string;
+  createdAt: string;
 };
 
-async function candidates(tx: Tx, scope: ProviderScope, funding: Funding[]) {
-  if (!funding.length) return [];
+async function candidates(
+  tx: Tx,
+  scope: ProviderScope,
+  funding: Funding[],
+  cursor: Candidate | undefined,
+) {
   const { rows } = await tx.execute<Candidate>(sql`
-    select a.id as "answerId", v.revision, v.entities, v.reviews,
+    select a.id as "answerId", c.created_at::text as "createdAt", v.revision, v.entities, v.reviews,
       c.input->>'funding' as funding, a.data->>'text' as text
     from answers a join checks c on c.id=a.check_id
     cross join lateral (
@@ -48,7 +55,8 @@ async function candidates(tx: Tx, scope: ProviderScope, funding: Funding[]) {
       and (c.input->>'funding'<>'customer' or c.input#>>'{route,supplier}'='openai')
       and not exists(select from analysis_versions x where x.answer_id=a.id and x.assessment_id is not null)
       and not exists(select from assessment_jobs j where j.answer_id=a.id and j.finished_at is null)
-    order by c.created_at desc,a.id`);
+      ${cursor ? sql`and (c.created_at,a.id)<(${cursor.createdAt}::timestamptz,${cursor.answerId}::uuid)` : sql.empty()}
+    order by c.created_at desc,a.id desc limit 200`);
   return rows;
 }
 
@@ -62,8 +70,8 @@ async function history(tx: Tx, scope: ProviderScope) {
       g.unit_micros*g.quantity as "maximumMicros",
       count(*) filter(where c.status='completed' and scored)::int completed,
       count(*) filter(where j.id is not null and (j.finished_at is null or c.status in ('queued','submitting','waiting','analyzing')))::int pending,
-      count(*) filter(where j.error is not null)::int skipped,
-      count(*) filter(where c.status in ('failed','unresolved','canceled') or (c.status='completed' and not scored))::int as unknown,
+      count(*) filter(where j.error is not null or c.status='canceled')::int skipped,
+      count(*) filter(where c.status in ('failed','unresolved') or (c.status='completed' and not scored))::int as unknown,
       coalesce(sum(c.cost_micros),0)::int as "spentMicros",
       array_remove(array_agg(distinct coalesce(j.error,c.error)),null) errors
     from assessment_approvals g
@@ -96,13 +104,7 @@ export function automaticAssessments(
   ) => Promise<string | null>,
 ) {
   const { workspaceId, projectId } = scope;
-  const { scoped } = tenant(database, actor);
-  function access<T>(mode: "read" | "write", fn: (tx: Tx) => Promise<T>) {
-    return scoped(workspaceId, projectId, mode, async (tx, role) => {
-      authorize(role, "spend");
-      return fn(tx);
-    });
-  }
+  const access = spendingAccess(database, actor, workspaceId, projectId);
 
   async function options(tx: Tx, only: Funding | null) {
     const enabled = await tx
@@ -112,6 +114,10 @@ export function automaticAssessments(
         and(
           eq(entitlements.workspaceId, workspaceId),
           eq(entitlements.enabled, true),
+          sql`(${entitlements.funding}<>'customer' or exists (
+            select from provider_connections k where k.workspace_id=${workspaceId} and k.project_id=${projectId}
+             and k.supplier='openai' and k.status='verified' and k.verified_models ? ${assessmentModel}
+             and pedicule.connection_granted(k.workspace_id,k.project_id,k.owner_id)))`,
         ),
       );
     const payers = enabled
@@ -119,20 +125,34 @@ export function automaticAssessments(
       .filter((f) => (!only || only === f) && available(f))
       .sort()
       .reverse();
-    const rows = await candidates(tx, scope, payers);
-    const entities = rows.length ? await catalog(tx) : [];
-    return payers.map((funding) => {
-      const selected: Candidate[] = [];
+    const batches = new Map(
+      payers.map((funding) => [funding, [] as Candidate[]]),
+    );
+    let remaining = payers;
+    let cursor: Candidate | undefined;
+    let entities: MentionEntity[] = [];
+    while (remaining.length) {
+      const rows = await candidates(tx, scope, remaining, cursor);
+      if (!rows.length) break;
+      if (!cursor) entities = await catalog(tx);
       for (const row of rows) {
-        if (row.funding !== funding) continue;
+        const items = required(batches.get(row.funding));
         if (
+          items.length < 100 &&
           extractMentions(row.text, entities, row.reviews).some(
             (m) => !m.review && m.kind !== "domain",
           )
         )
-          selected.push(row);
-        if (selected.length === 100) break;
+          items.push(row);
       }
+      if (rows.length < 200) break;
+      cursor = rows.at(-1);
+      remaining = remaining.filter(
+        (f) => required(batches.get(f)).length < 100,
+      );
+    }
+    return payers.map((funding) => {
+      const selected = required(batches.get(funding));
       return {
         funding,
         entities,
@@ -147,7 +167,7 @@ export function automaticAssessments(
   }
 
   function overview() {
-    return access("read", async (tx) =>
+    return access("spend.read", async (tx) =>
       assessmentOverview.parse({
         options: await options(tx, null),
         approvals: await history(tx, scope),
@@ -166,7 +186,7 @@ export function automaticAssessments(
   }
 
   function approve(input: AssessmentApprovalInput) {
-    return access("write", async (tx) => {
+    return access("spend.write", async (tx) => {
       const {
         mode,
         funding,
@@ -246,7 +266,7 @@ export function automaticAssessments(
   }
 
   function stop(id: string) {
-    return access("write", async (tx) => {
+    return access("spend.write", async (tx) => {
       const now = new Date();
       const [row] = await tx
         .update(approvals)
@@ -270,14 +290,25 @@ export function automaticAssessments(
             isNull(jobs.finishedAt),
           ),
         );
+      await tx.execute(sql`
+        select pedicule.cancel_check(j.workspace_id,j.project_id,c.id,true)
+        from assessment_jobs j join analysis_versions v
+         on v.answer_id=j.answer_id and v.revision=j.revision and v.assessment_key=j.id
+        join checks c on c.id=v.assessment_id
+        where j.workspace_id=${workspaceId} and j.project_id=${projectId} and j.approval_id=${id}
+         and c.input->>'purpose'='assessment' and c.status='queued'`);
       return { id };
     });
   }
 
   function dispatch(id: string) {
-    return access("write", async (tx) => {
+    return access("spend.write", async (tx) => {
       const [row] = await tx
-        .select({ job: jobs, approval: approvals })
+        .select({
+          job: jobs,
+          approval: approvals,
+          total: sql<number>`(select count(*)::int from assessment_jobs j where j.workspace_id=${workspaceId} and j.project_id=${projectId} and j.approval_id=${approvals.id})`,
+        })
         .from(jobs)
         .innerJoin(
           approvals,
@@ -296,7 +327,10 @@ export function automaticAssessments(
       const { job, approval } = row;
       let error: string | null;
       try {
-        if (approval.unitMicros !== assessmentMicros)
+        if (
+          approval.unitMicros !== assessmentMicros ||
+          row.total > approval.quantity
+        )
           throw new WorkspaceError(409, "QUOTE_CHANGED");
         error = await reserve(
           tx,

@@ -98,6 +98,13 @@ test("workspace and project access follows the current grant in three browser pr
     await page.goto("/dashboard");
     const picker = page.getByRole("combobox", { name: "Workspace" });
     const personal = await picker.inputValue();
+    await expect(link(page, "Operations")).toHaveCount(0);
+    expect((await page.request.get("/api/v1/operations?days=7")).status()).toBe(
+      403,
+    );
+    expect((await page.request.get("/api/v1/operations?days=1")).status()).toBe(
+      400,
+    );
     await button(page, "New workspace").click();
     await page.getByLabel("Workspace name").fill("Harbor Agency");
     await button(page, "Create workspace").click();

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --watch src/index.ts",
+    "dev": "if [ -n \"$CHECK_OPENAI_KEY$CHECK_VAULT_KEY$CHECK_ANTHROPIC_KEY$CHECK_GEMINI_KEY$CHECK_PERPLEXITY_KEY$CHECK_DATAFORSEO_KEY\" ]; then bun src/index.ts; else bun --watch src/index.ts; fi",
     "build": "bun build src/index.ts --target bun --outdir dist",
     "start": "bun dist/index.js",
     "lint": "eslint --max-warnings 0",

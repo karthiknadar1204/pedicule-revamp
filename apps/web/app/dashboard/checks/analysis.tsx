@@ -71,7 +71,8 @@ function Assessment({
           <strong>Assess tone and recommendation</strong>
           <p>
             Send excerpts for the first eight confirmed brands to GPT-5.4 nano
-            in one request. Other brands remain unassessed.
+            in one request. OpenAI stores the request and response for
+            background processing. Other brands remain unassessed.
           </p>
           <label className={styles.check}>
             <input

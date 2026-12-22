@@ -100,8 +100,9 @@ function Confirmation({
           </div>
         </div>
         <p>
-          One request per answer, subject to the existing budget. Stopping
-          prevents new requests. Submitted requests can still incur charges.
+          OpenAI stores the request and response for background processing. Each
+          answer uses one request within your existing budget. Stopping cancels
+          queued requests. Requests already in progress can still incur charges.
         </p>
         <label className="flex items-center gap-2 text-sm">
           <Checkbox
@@ -193,7 +194,11 @@ function Activity({
         <p role="status">
           {row.errors
             .filter((e) => e !== "STOPPED")
-            .map((e) => e.toLowerCase().replaceAll("_", " "))
+            .map((e) =>
+              e === "SUBMISSION_UNCERTAIN"
+                ? "OpenAI did not confirm a submission. The request was not retried. Its maximum cost remains reserved."
+                : e.toLowerCase().replaceAll("_", " "),
+            )
             .join(", ")}
         </p>
       )}
@@ -233,7 +238,7 @@ export function AutomaticAssessments({
         const state = assessmentOverview.parse(await res.json());
         if (controller.signal.aborted) return;
         setData(state);
-        if (state.approvals.some(active))
+        if (state.approvals.some((row) => active(row) || row.pending > 0))
           timer = setTimeout(
             load,
             state.approvals.some((r) => r.pending) ? 4000 : 30000,
@@ -258,10 +263,8 @@ export function AutomaticAssessments({
         method: "POST",
         redirect: "error",
         signal: AbortSignal.timeout(30000),
-        ...(!stop && {
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(action),
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(stop ? {} : action),
       });
       if (!result.ok)
         setError(
@@ -318,7 +321,9 @@ export function AutomaticAssessments({
             <span>
               {data
                 ? "Enable OpenAI access in Providers to assess mentions."
-                : "Loading assessments…"}
+                : error
+                  ? "Assessment status unavailable"
+                  : "Loading assessments…"}
             </span>
           )}
         </div>
@@ -406,7 +411,9 @@ export function AutomaticAssessments({
                         ? "Recommended"
                         : j.recommended === false
                           ? "Advised against"
-                          : "No clear recommendation"}
+                          : j.excerpt
+                            ? "No clear recommendation"
+                            : "Insufficient evidence"}
                     </span>
                     <ArrowUpRight size={14} />
                   </Link>

@@ -417,3 +417,81 @@ test("competitors and dated claims use saved answers without changing the origin
     await stop();
   }
 });
+
+test("assessment previews require explicit consent and owners can stop automatic assessment", async ({
+  page,
+  context,
+}) => {
+  const stop = await startApi("e2e-automatic-assessments", undefined, true);
+  try {
+    await withSession(context, async ({ user }) => {
+      const { workspaceId, projectId } = seed(user.id);
+      const api =
+        "/api/v1/workspaces/" +
+        workspaceId +
+        "/projects/" +
+        projectId +
+        "/assessments";
+      const overview = async () => {
+        const response = await page.request.get(api);
+        await expect(response).toBeOK();
+        return response.json();
+      };
+      const initial = await overview();
+      expect(initial.approvals).toEqual([]);
+      expect(initial.options).toContainEqual(
+        expect.objectContaining({ funding: "trial", eligible: 5 }),
+      );
+      await page.goto(
+        "/dashboard?workspace=" +
+          workspaceId +
+          "&project=" +
+          projectId +
+          "&view=checks",
+      );
+      const card = page.getByRole("region", {
+        name: "Sentiment and recommendations",
+      });
+      const dialog = page.getByRole("dialog");
+      await card.getByRole("button", { name: "Assess saved answers" }).click();
+      await expect(
+        dialog.getByText("$0.014595", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        dialog.getByRole("button", { name: "Start assessment" }),
+      ).toBeDisabled();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      expect((await overview()).approvals).toEqual([]);
+      await card.getByRole("button", { name: "Set up automation" }).click();
+      const cap = dialog.getByRole("spinbutton");
+      await cap.fill("1001");
+      await expect(dialog.getByRole("checkbox")).toBeDisabled();
+      await cap.fill("2");
+      await dialog.getByRole("checkbox").check();
+      await cap.fill("3");
+      await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+      await dialog.getByRole("checkbox").check();
+      await dialog
+        .getByRole("button", { name: "Enable automatic assessment" })
+        .click();
+      const cancel = card.getByRole("button", { name: "Stop", exact: true });
+      await expect(cancel).toBeVisible();
+      expect((await overview()).approvals).toMatchObject([
+        {
+          mode: "future",
+          quantity: 3,
+          maximumMicros: 8757,
+          stopped: false,
+          spentMicros: 0,
+        },
+      ]);
+      await cancel.click();
+      await expect(card.getByText("Stopped", { exact: true })).toBeVisible();
+      expect((await overview()).approvals).toMatchObject([
+        { stopped: true, pending: 0 },
+      ]);
+    });
+  } finally {
+    await stop();
+  }
+});

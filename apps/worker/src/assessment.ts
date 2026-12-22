@@ -29,14 +29,18 @@ export function assessmentEvidence(question: string) {
   const evidence: Evidence[] = [];
   for (const item of items(question)) {
     if (!object(item)) return [];
-    const { name, matched, excerpt, recommended } = item;
+    const { name, matched, excerpt } = item;
+    const recommended =
+      item.infer === true && item.recommended === undefined
+        ? null
+        : item.recommended;
     if (
       !nonblank(name) ||
       !nonblank(matched) ||
       !nonblank(excerpt) ||
       !excerpt.includes(matched) ||
       (typeof recommended !== "boolean" && recommended !== null) ||
-      evidence.some((row) => row.name === name)
+      evidence.some((row) => row.name.toLowerCase() === name.toLowerCase())
     )
       return [];
     evidence.push({
@@ -65,7 +69,11 @@ export function parseAssessment(
       excerpt: null,
       model,
     };
-    const matches = returned.filter((row) => row.name === name);
+    const matches = returned.filter(
+      (row) =>
+        typeof row.name === "string" &&
+        row.name.toLowerCase() === name.toLowerCase(),
+    );
     if (matches.length !== 1) return unknown;
     const result = judgment.safeParse({ ...matches[0], model });
     if (!result.success) return unknown;
@@ -74,7 +82,8 @@ export function parseAssessment(
       !nonblank(excerpt) ||
       /\p{Surrogate}/u.test(excerpt) ||
       !source.excerpt.includes(excerpt) ||
-      !excerpt.includes(matched)
+      !excerpt.includes(matched) ||
+      (recommended !== null && excerpt.trim() === matched.trim())
     )
       return unknown;
     if (
@@ -83,6 +92,6 @@ export function parseAssessment(
       !(source.infer && source.recommended === null)
     )
       return unknown;
-    return result.data;
+    return { ...result.data, name };
   });
 }

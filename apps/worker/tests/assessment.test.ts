@@ -67,3 +67,74 @@ test("malformed output, duplicate names and oversized evidence fail closed", () 
     expect(assessmentEvidence(JSON.stringify({ items: invalid }))).toEqual([]);
   }
 });
+
+test("semantic recommendations need the exact supporting passage and a confirmed name", () => {
+  const excerpt = "Nimbus is a good choice for static websites.";
+  const source = JSON.stringify({
+    items: [
+      {
+        name: "Nimbus",
+        matched: "Nimbus",
+        excerpt,
+        recommended: null,
+        infer: true,
+      },
+    ],
+  });
+  const data = {
+    name: "Nimbus",
+    excerpt,
+    tone: "positive",
+    recommended: true,
+  } as const;
+  const classify = (evidence: string) =>
+    parseAssessment(
+      JSON.stringify({ items: [{ ...data, excerpt: evidence }] }),
+      source,
+      assessmentModel,
+    )[0];
+  expect(classify(excerpt)).toEqual({ ...data, model: assessmentModel });
+  for (const unsupported of [
+    "Nimbus",
+    "a good choice for static websites.",
+    "Nimbus is the best.",
+  ])
+    expect(classify(unsupported)).toMatchObject({
+      tone: "unknown",
+      recommended: null,
+      excerpt: null,
+    });
+});
+
+test("the response can use the casing of the exact printed name while retaining the canonical brand", () => {
+  const excerpt = "Try PhotoRoom for a batch of photos.";
+  const evidence = {
+    name: "Photoroom",
+    matched: "PhotoRoom",
+    excerpt,
+    infer: true,
+  };
+  const question = JSON.stringify({ items: [evidence] });
+  const result = {
+    name: "PhotoRoom",
+    tone: "positive",
+    recommended: true,
+    excerpt,
+  } as const;
+  expect(
+    parseAssessment(
+      JSON.stringify({ items: [result] }),
+      question,
+      assessmentModel,
+    ),
+  ).toEqual([{ ...result, name: "Photoroom", model: assessmentModel }]);
+  expect(
+    parseAssessment(
+      JSON.stringify({
+        items: [{ ...result, excerpt: "Try Photoroom for a batch of photos." }],
+      }),
+      question,
+      assessmentModel,
+    )[0]?.tone,
+  ).toBe("unknown");
+});
