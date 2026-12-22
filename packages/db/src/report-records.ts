@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import {
   canonicalPage,
+  sourceDomain,
+  ownsSourcePage,
   metricVersion,
   reportRecord,
   type Metrics,
@@ -74,22 +76,6 @@ type Result = {
   raw: Raw[] | null;
 };
 
-function host(name: string) {
-  return name.toLowerCase().replace(/^www\./, "");
-}
-
-function owns(page: string, domains: Set<string>, exclusions: string[]) {
-  const url = URL.parse(page);
-  if (!url || !domains.has(host(url.hostname))) return false;
-  return !exclusions.some((entry) => {
-    const excluded = URL.parse(entry, url.origin);
-    if (!excluded || host(excluded.hostname) !== host(url.hostname))
-      return false;
-    const path = excluded.pathname.replace(/\/$/, "");
-    return url.pathname === path || url.pathname.startsWith(path + "/");
-  });
-}
-
 function exclusion(row: Raw) {
   if (row.outcome !== "answered") return row.outcome;
   if (row.status !== "completed" || !row.answerId) return "missing_answer";
@@ -119,7 +105,7 @@ function record(day: string, raw: Raw): ReportRecord {
   } = raw;
   const [entity, ...others] = entities;
   const company = entity?.name ?? original;
-  const domains = new Set((entity?.domains ?? [hostname]).map(host));
+  const domains = new Set((entity?.domains ?? [hostname]).map(sourceDomain));
   const excludedPages = [...(entity?.excludedPages ?? [])].sort();
   const rivals = (
     entity?.domains
@@ -142,7 +128,7 @@ function record(day: string, raw: Raw): ReportRecord {
     (!route.search || capture.searchRan === true);
   const target = fields.targetUrl && canonicalPage(fields.targetUrl);
   const owned = citations
-    ? pages.filter((page) => owns(page, domains, excludedPages))
+    ? pages.filter((page) => ownsSourcePage(page, domains, excludedPages))
     : [];
   return reportRecord.parse({
     ...fields,

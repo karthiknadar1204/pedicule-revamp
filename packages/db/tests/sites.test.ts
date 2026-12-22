@@ -9,6 +9,8 @@ import {
   authSchema,
   openDatabase,
   monitoringAllowed,
+  reportService,
+  investigationService,
   siteService,
   taskRunner,
   workspaceService,
@@ -144,6 +146,62 @@ test("only managers can read drafts and only a current proof enables its exact h
       }),
     ).rejects.toMatchObject({ cause: { code: "42501" } });
     await manager.save({ ...profile, reviewed: true });
+    const { snapshotId } = await reportService(api, editor, w, p).report({
+      from: "2026-02-01",
+      to: "2026-02-01",
+      timeZone: "UTC",
+    });
+    const audits = investigationService(api, admin, w, p);
+    const editorAudits = investigationService(api, editor, w, p);
+    const inspect = {
+      url,
+      market: profile.market,
+      requestKey: crypto.randomUUID(),
+    };
+    expect((await editorAudits.get(snapshotId)).inventory).toMatchObject([
+      { url, owned: true, status: "unread" },
+    ]);
+    await expect(
+      editorAudits.inspect(snapshotId, inspect),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      investigationService(api, owner, w, other.id).get(snapshotId),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      audits.inspect(snapshotId, { ...inspect, url: url + "unobserved" }),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      audits.inspect(snapshotId, { ...inspect, market: "Canada" }),
+    ).rejects.toMatchObject({ status: 400 });
+    const job = await audits.inspect(snapshotId, inspect);
+    expect(await audits.inspect(snapshotId, inspect)).toEqual(job);
+    await expect(
+      audits.inspect(snapshotId, {
+        ...inspect,
+        requestKey: crypto.randomUUID(),
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await claim()).toBe(job.id);
+    expect(await runner.siteInput(job.id, 1)).toMatchObject({
+      kind: "page_audit",
+      page: {
+        url,
+        owned: true,
+        company: profile.company,
+        products: profile.products,
+      },
+    });
+    expect((await editorAudits.get(snapshotId)).inventory[0]?.status).toBe(
+      "running",
+    );
+    await manager.save({ ...profile, reviewed: false });
+    expect(await runner.siteInput(job.id, 1)).toBeNull();
+    expect(await runner.completeSite(job.id, 1, null)).toBe(false);
+    await manager.save({ ...profile, reviewed: true });
+    expect((await editorAudits.get(snapshotId)).inventory[0]?.status).toBe(
+      "cancelled",
+    );
+
     const check = async (result: "valid" | "missing") => {
       await manager.request(proof.id);
       const id = await claim();

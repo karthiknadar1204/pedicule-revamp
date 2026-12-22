@@ -58,3 +58,5 @@ export * from "./competitors";
 export * from "./claim-rules";
 export * from "./automatic-assessments";
 export * from "./activity-search";
+export * from "./source-report";
+export * from "./source-investigation";

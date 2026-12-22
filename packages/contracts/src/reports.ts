@@ -1,3 +1,4 @@
+import { sourceFilters } from "./source-view";
 import { z } from "zod/mini";
 import { outcome } from "./checks";
 import { judgment } from "./analysis";
@@ -319,11 +320,12 @@ export const competitorView = z.object({
 export type CompetitorView = z.infer<typeof competitorView>;
 export const dashboardViewInput = z.strictObject({
   ...competitorView.shape,
+  ...sourceFilters.shape,
   name: item(80),
   filters: reportFilters.check(
     z.refine((v) => reportQuery.safeParse(v).success),
   ),
-  page: z.enum(["home", "visibility", "prompts", "competitors"]),
+  page: z.enum(["home", "visibility", "prompts", "competitors", "sources"]),
   by: z.optional(groupBy),
   variants: z.optional(z.boolean()),
   misses: z.optional(z.boolean()),

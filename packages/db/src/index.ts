@@ -95,5 +95,6 @@ export { spendingService } from "./spending";
 export { checkRunner, recordCallback } from "./check-runner";
 export { checkService } from "./checks";
 export { reportService, reportWorkspace } from "./reports";
+export { investigationService } from "./investigations";
 export { competitorService } from "./competitors";
 export { dispatchAssessments } from "./assessment-dispatch";

@@ -12,10 +12,13 @@ import {
   rebuildInput,
   reportQuery,
   resourceId,
+  inspectSource,
+  reviewSource,
   type CurrentUser,
 } from "@repo/contracts";
 import {
   competitorService,
+  investigationService,
   reportService,
   reportWorkspace,
   type Database,
@@ -27,6 +30,7 @@ export function reportRoutes(database: Database) {
   type Variables = {
     actor: CurrentUser;
     competitors: ReturnType<typeof competitorService>;
+    sources: ReturnType<typeof investigationService>;
     reports: ReturnType<typeof reportService>;
   };
   const api = new Hono<{ Variables: Variables }>();
@@ -43,6 +47,10 @@ export function reportRoutes(database: Database) {
     c.set(
       "competitors",
       competitorService(database, c.var.actor, workspaceId, projectId),
+    );
+    c.set(
+      "sources",
+      investigationService(database, c.var.actor, workspaceId, projectId),
     );
     c.header("Cache-Control", "private, no-store");
     await next();
@@ -64,6 +72,27 @@ export function reportRoutes(database: Database) {
     await c.var.reports.deleteView(id(c.req.param("id"), resourceId));
     return c.body(null, 204);
   });
+  api.get("/:id/sources", async (c) =>
+    c.json(await c.var.sources.get(id(c.req.param("id"), resourceId))),
+  );
+  api.post("/:id/sources/inspect", json(inspectSource), async (c) =>
+    c.json(
+      await c.var.sources.inspect(
+        id(c.req.param("id"), resourceId),
+        c.req.valid("json"),
+      ),
+      202,
+    ),
+  );
+  api.post("/:id/sources/review", json(reviewSource), async (c) =>
+    c.json(
+      await c.var.sources.review(
+        id(c.req.param("id"), resourceId),
+        c.req.valid("json"),
+      ),
+      201,
+    ),
+  );
   api.get("/:id/competitors", async (c) => {
     const mode = competitorMode.safeParse(c.req.query("mode") ?? "original");
     if (!mode.success) return c.json({ code: "INVALID_INPUT" }, 400);
