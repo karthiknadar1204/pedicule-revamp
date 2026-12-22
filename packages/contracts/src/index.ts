@@ -49,6 +49,7 @@ export * from "./collection";
 export * from "./schedules";
 export * from "./mentions";
 export * from "./sources";
+export * from "./page-audit";
 export * from "./analysis";
 export * from "./reports";
 export * from "./metrics";

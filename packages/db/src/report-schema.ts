@@ -31,6 +31,7 @@ export const reportSnapshots = pgTable(
       .notNull(),
   },
   (t) => [
+    unique("report_snapshot_scope").on(t.workspaceId, t.projectId, t.id),
     unique("report_content").on(t.workspaceId, t.projectId, t.fingerprint),
     foreignKey({
       columns: [t.workspaceId, t.projectId],

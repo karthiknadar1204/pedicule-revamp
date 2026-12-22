@@ -30,7 +30,7 @@ export const tasks = pgTable(
       .references(() => user.id, { onDelete: "cascade" }),
     requestKey: uuid("request_key").notNull(),
     kind: text("kind")
-      .$type<"summary" | "site_read" | "verification">()
+      .$type<"summary" | "site_read" | "verification" | "page_audit">()
       .notNull()
       .default("summary"),
     challengeId: uuid("challenge_id"),
@@ -47,7 +47,7 @@ export const tasks = pgTable(
   (t) => [
     check(
       "task_kind",
-      sql`${t.kind} in ('summary','site_read','verification') and (${t.kind} = 'verification') = (${t.challengeId} is not null)`,
+      sql`${t.kind} in ('summary','site_read','verification','page_audit') and (${t.kind} = 'verification') = (${t.challengeId} is not null)`,
     ),
     unique("task_project_id").on(t.workspaceId, t.projectId, t.id),
     unique("task_request").on(t.requesterId, t.requestKey),

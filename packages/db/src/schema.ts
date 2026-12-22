@@ -20,3 +20,4 @@ export * from "./analysis-schema";
 export * from "./report-schema";
 export * from "./competitor-schema";
 export * from "./assessment-schema";
+export * from "./page-schema";
