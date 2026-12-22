@@ -236,7 +236,21 @@ export function ProjectDetails({
       >
         ← All projects
       </Link>
-      <h1>{saved.name}</h1>
+      <div className={styles.row}>
+        <h1>{saved.name}</h1>
+        <Link
+          className={styles.secondary}
+          prefetch={false}
+          href={
+            portfolio(workspace.id) +
+            "&project=" +
+            selected.id +
+            "&view=providers"
+          }
+        >
+          Providers and budgets
+        </Link>
+      </div>
       <Website path={path} workspace={workspace} projectId={selected.id} />
       <ProjectSummary path={path + "/summaries"} />
       {can(workspace.role, "projects.edit") && (

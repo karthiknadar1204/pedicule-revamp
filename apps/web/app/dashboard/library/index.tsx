@@ -151,7 +151,16 @@ export function Library({
         ← {project.name}
       </Link>
       <div className={styles.head}>
-        <h1>Buyer questions</h1>
+        <div className={ui.row}>
+          <h1>Buyer questions</h1>
+          <Link
+            className={ui.secondary}
+            prefetch={false}
+            href={back + "&view=providers"}
+          >
+            Providers and budgets
+          </Link>
+        </div>
         <p>
           {state.company} · {state.hostname}
           {!manage && " · Read only"}

@@ -19,7 +19,10 @@ export const apiEnv = {
   GOOGLE_CLIENT_SECRET: "e2e",
 };
 
-export async function startApi(revision: string) {
+export async function startApi(
+  revision: string,
+  capture?: (output: string) => void,
+) {
   const port = 4000;
   const probe = createServer().listen(port, "127.0.0.1");
   await once(probe, "listening");
@@ -27,9 +30,18 @@ export async function startApi(revision: string) {
 
   const api = spawn("bun", ["--no-env-file", "dist/index.js"], {
     cwd: apiDirectory,
-    env: { ...apiEnv, API_PORT: String(port), BUILD_REVISION: revision },
-    stdio: "inherit",
+    env: {
+      ...apiEnv,
+      API_PORT: String(port),
+      BUILD_REVISION: revision,
+      PROVIDER_VAULT_KEY: randomBytes(32).toString("base64"),
+    },
+    stdio: capture ? "pipe" : "inherit",
   });
+  if (capture) {
+    api.stdout?.setEncoding("utf8").on("data", capture);
+    api.stderr?.setEncoding("utf8").on("data", capture);
+  }
   async function stop() {
     if (api.kill("SIGKILL")) await once(api, "exit");
   }

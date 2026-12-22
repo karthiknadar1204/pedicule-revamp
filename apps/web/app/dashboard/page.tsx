@@ -3,6 +3,7 @@ import {
   activities,
   invitations,
   libraryState,
+  providerState,
   members,
   project,
   projects,
@@ -16,6 +17,7 @@ import { Brand } from "../brand";
 import { SignOut } from "../google-sign-in";
 import { account, read } from "./api";
 import { Library } from "./library";
+import { Providers } from "./providers";
 import { Members } from "./members";
 import { portfolio, workspacesPath, workspacePath } from "./paths";
 import { ProjectDetails, ProjectList, WorkspacePicker } from "./projects";
@@ -114,29 +116,32 @@ export default async function Dashboard({
   if (query.project !== undefined) {
     if (
       !query.workspace ||
-      (view !== "projects" && view !== "library") ||
+      !["projects", "library", "providers"].includes(view) ||
       !resourceId.safeParse(query.project).success
     )
       notFound();
     const selected = await read(`${api}/projects/${query.project}`, project);
-    content =
-      view === "library" ? (
-        <Library
+    const path = `${api}/projects/${selected.id}`;
+    const details = { workspace, project: selected };
+    if (view === "providers") {
+      content = (
+        <Providers
           key={selected.id}
-          project={selected}
-          workspace={workspace}
-          state={await read(
-            `${api}/projects/${selected.id}/library`,
-            libraryState,
-          )}
-        />
-      ) : (
-        <ProjectDetails
-          key={selected.id}
-          workspace={workspace}
-          project={selected}
+          {...details}
+          state={await read(path + "/providers", providerState)}
         />
       );
+    } else if (view === "library") {
+      content = (
+        <Library
+          key={selected.id}
+          {...details}
+          state={await read(path + "/library", libraryState)}
+        />
+      );
+    } else {
+      content = <ProjectDetails key={selected.id} {...details} />;
+    }
   } else if (view === "projects") {
     content = (
       <ProjectList
@@ -188,7 +193,9 @@ export default async function Dashboard({
               prefetch={false}
               href={base}
               aria-current={
-                view === "projects" || view === "library" ? "page" : undefined
+                query.project !== undefined || view === "projects"
+                  ? "page"
+                  : undefined
               }
             >
               <svg viewBox="0 0 20 20" aria-hidden="true">
