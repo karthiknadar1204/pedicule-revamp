@@ -22,6 +22,7 @@ export const apiEnv = {
 export async function startApi(
   revision: string,
   capture?: (output: string) => void,
+  platformEnabled?: boolean,
 ) {
   const port = 4000;
   const probe = createServer().listen(port, "127.0.0.1");
@@ -35,6 +36,7 @@ export async function startApi(
       API_PORT: String(port),
       BUILD_REVISION: revision,
       PROVIDER_VAULT_KEY: randomBytes(32).toString("base64"),
+      ...(platformEnabled && { CHECK_PLATFORM_ENABLED: "1" }),
     },
     stdio: capture ? "pipe" : "inherit",
   });
@@ -61,7 +63,9 @@ export async function startApi(
   }
 }
 
-export async function startWorker(revision: string) {
+export async function startWorker(revision: string, liveQueue?: string) {
+  if (liveQueue && (env.PEDICULE_LIVE_TEST !== "1" || !env.OPENAI_API_KEY))
+    throw new Error("Live checks require explicit opt-in and a provider key");
   for (const url of [env.REDIS_URL, env.WORKER_DATABASE_URL]) {
     if (!url || !["127.0.0.1", "localhost"].includes(new URL(url).hostname))
       throw new Error("Worker tests require local Redis and PostgreSQL");
@@ -74,15 +78,18 @@ export async function startWorker(revision: string) {
       DATABASE_POOL_MAX: env.DATABASE_POOL_MAX,
       BUILD_REVISION: revision,
       REDIS_URL: env.REDIS_URL,
-      QUEUE_PREFIX: "e2e-" + randomUUID(),
+      QUEUE_PREFIX: liveQueue ?? "e2e-" + randomUUID(),
+      ...(liveQueue && { CHECK_OPENAI_KEY: env.OPENAI_API_KEY }),
       DISPATCH_INTERVAL_MS: "150",
     },
-    stdio: ["ignore", "pipe", "inherit"],
+    stdio: ["ignore", "pipe", liveQueue ? "ignore" : "inherit"],
   });
   const done = once(worker, "exit");
-  async function stop() {
-    worker.kill("SIGTERM");
-    expect((await done)[0]).toBe(0);
+  async function stop(signal?: "SIGKILL") {
+    worker.kill(signal ?? "SIGTERM");
+    const [code, killedBy] = await done;
+    if (signal) expect(killedBy).toBe(signal);
+    else expect(code).toBe(0);
   }
   let observed: string | undefined;
   createInterface({ input: worker.stdout }).on("line", (line) => {
@@ -112,23 +119,31 @@ export type Sessions = {
 export async function withSession(
   context: BrowserContext,
   use: (session: Sessions) => Promise<void>,
+  preserveOnFailure?: boolean,
 ) {
   const child = spawn("bun", ["--no-env-file", "tests/session-fixture.ts"], {
     cwd: apiDirectory,
-    env: apiEnv,
+    env: {
+      ...apiEnv,
+      ...(preserveOnFailure &&
+        env.PEDICULE_LIVE_TEST === "1" && { PEDICULE_LIVE_TEST: "1" }),
+    },
     stdio: ["pipe", "pipe", "inherit"],
   });
   const done = once(child, "exit");
+  let preserve = false;
   try {
     for await (const line of createInterface({ input: child.stdout })) {
       const sessions: Sessions = JSON.parse(line);
       await context.addCookies(sessions.cookies);
+      preserve = !!preserveOnFailure;
       await use(sessions);
+      preserve = false;
       return;
     }
     throw new Error("Better Auth did not create a session");
   } finally {
-    child.stdin.end();
+    child.stdin.end(preserve ? "preserve" : "");
     expect((await done)[0]).toBe(0);
   }
 }
