@@ -14,6 +14,20 @@ const require = createRequire(import.meta.url);
  * */
 export const config = [
   js.configs.recommended,
+  {
+    files: ["**/*.{ts,tsx}"],
+    rules: { "no-undef": "off", "no-unused-vars": "off" },
+  },
+  {
+    files: ["**/*.tsx"],
+    languageOptions: {
+      parserOptions: {
+        babelOptions: {
+          plugins: [require.resolve("@babel/plugin-syntax-jsx")],
+        },
+      },
+    },
+  },
   eslintConfigPrettier,
   {
     languageOptions: {
