@@ -1218,5 +1218,13 @@
     "skills": {
       "dashboard-design": "skills/dashboard-design/SKILL.md"
     }
+  },
+  "honojs/skills": {
+    "commit": "e54ce51f6effaeb574ebd2629e89e086e14a2db3",
+    "skills": {
+      "hono": "skills/hono/SKILL.md",
+      "hono-jsx": "skills/hono-jsx/SKILL.md",
+      "hono-void": "skills/hono-void/SKILL.md"
+    }
   }
 }
