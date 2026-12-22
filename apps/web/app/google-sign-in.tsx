@@ -31,7 +31,13 @@ function GoogleIcon() {
   );
 }
 
-export function GoogleSignIn({ variant }: { variant?: "compact" }) {
+export function GoogleSignIn({
+  variant,
+  callbackURL = "/dashboard",
+}: {
+  variant?: "compact";
+  callbackURL?: "/dashboard" | "/invite";
+}) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   async function signIn() {
@@ -39,7 +45,7 @@ export function GoogleSignIn({ variant }: { variant?: "compact" }) {
     const result = await auth.signIn
       .social({
         provider: "google",
-        callbackURL: "/dashboard",
+        callbackURL,
       })
       .catch(() => null);
     if (!result?.data?.url) router.push("/sign-in/error");

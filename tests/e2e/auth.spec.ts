@@ -1,38 +1,9 @@
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { URL } from "node:url";
-import { createInterface } from "node:readline";
-import { expect, test as base, type BrowserContext } from "@playwright/test";
-import { apiDirectory, apiEnv, baseURL, startApi } from "./api.js";
-
-type Cookies = Parameters<BrowserContext["addCookies"]>[0];
-type Sessions = {
-  user: { id: string; name: string; email: string };
-  cookies: Cookies;
-  expired: Cookies;
-};
+import { expect, test as base } from "@playwright/test";
+import { baseURL, startApi, type Sessions, withSession } from "./api.js";
 
 const test = base.extend<{ sessions: Sessions }>({
-  sessions: async ({ context }, use) => {
-    const child = spawn("bun", ["--no-env-file", "tests/session-fixture.ts"], {
-      cwd: apiDirectory,
-      env: apiEnv,
-      stdio: ["pipe", "pipe", "inherit"],
-    });
-    const done = once(child, "exit");
-    try {
-      for await (const line of createInterface({ input: child.stdout })) {
-        const sessions: Sessions = JSON.parse(line);
-        await context.addCookies(sessions.cookies);
-        await use(sessions);
-        return;
-      }
-      throw new Error("Better Auth did not create a session");
-    } finally {
-      child.stdin.end();
-      expect((await done)[0]).toBe(0);
-    }
-  },
+  sessions: async ({ context }, use) => withSession(context, use),
 });
 
 test("the dashboard requires a current session and sign-out revokes it", async ({

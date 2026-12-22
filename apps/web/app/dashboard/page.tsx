@@ -1,47 +1,215 @@
-import { readWebConfig } from "@repo/config";
-import { currentUser, mePath } from "@repo/contracts";
-import { headers } from "next/headers";
-import { redirect } from "next/navigation";
+import {
+  can,
+  activities,
+  invitations,
+  members,
+  project,
+  projects,
+  resourceId,
+  workspaces,
+  type Activity,
+} from "@repo/contracts";
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
 import { Brand } from "../brand";
 import { SignOut } from "../google-sign-in";
-import { VisibilityDemo } from "../landing-demo";
-import landing from "../landing.module.css";
-import styles from "../auth.module.css";
+import { account, read } from "./api";
+import { Members } from "./members";
+import { portfolio, workspacesPath, workspacePath } from "./paths";
+import { ProjectDetails, ProjectList, WorkspacePicker } from "./projects";
+import styles from "./workspace.module.css";
 
 export const metadata = {
   title: "Dashboard | Pedicule",
   robots: { index: false },
 };
 
-async function requireUser() {
-  const cookie = (await headers()).get("cookie");
-  if (!cookie) redirect("/");
-  const { API_ORIGIN } = readWebConfig(process.env);
-  const response = await fetch(new URL(mePath, API_ORIGIN), {
-    headers: { cookie },
-    cache: "no-store",
-    redirect: "error",
-  });
-  if (response.status === 401) redirect("/");
-  if (!response.ok) throw new Error("Could not load your account.");
-  return currentUser.parse(await response.json());
+const actions = {
+  "workspace.created": "Created workspace",
+  "project.created": "Created project",
+  "project.renamed": "Renamed project",
+  "schedule.enabled": "Enabled scheduled work for",
+  "schedule.disabled": "Disabled scheduled work for",
+  "invitation.created": "Invited",
+  "invitation.revoked": "Revoked invitation for",
+  "invitation.accepted": "Accepted invitation for",
+  "member.updated": "Changed access for",
+  "member.removed": "Removed",
+  "ownership.transferred": "Transferred ownership to",
+} satisfies Record<Activity["action"], string>;
+
+const timestamp = new Intl.DateTimeFormat("en", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZone: "UTC",
+  timeZoneName: "short",
+});
+
+function History({ records }: { records: Activity[] }) {
+  return (
+    <>
+      <h1>Activity</h1>
+      <ol className={styles.list}>
+        {records.map((entry) => (
+          <li key={entry.id} className={styles.row}>
+            <div>
+              <strong>
+                {actions[entry.action]} {entry.subject}
+              </strong>
+              <p>{entry.actorName}</p>
+            </div>
+            <time dateTime={entry.createdAt}>
+              {timestamp.format(new Date(entry.createdAt))}
+            </time>
+          </li>
+        ))}
+      </ol>
+    </>
+  );
 }
 
-export default async function Dashboard() {
-  const user = await requireUser();
+function distinguishNames<T extends { id: string; name: string }>(items: T[]) {
+  const counts = new Map<string, number>();
+  for (const { name } of items) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return items.map((item) =>
+    counts.get(item.name) === 1
+      ? item
+      : {
+          ...item,
+          name: `${item.name} (${item.id.slice(0, 8)})`,
+        },
+  );
+}
+
+type Query = { workspace?: string; project?: string; view?: string };
+
+export default async function Dashboard({
+  searchParams,
+}: {
+  searchParams: Promise<Query>;
+}) {
+  const query = await searchParams;
+  const [user, available] = await Promise.all([
+    account(),
+    read(workspacesPath, workspaces),
+  ]);
+  if (!user) redirect("/");
+  const workspace =
+    query.workspace === undefined
+      ? available.find((item) => item.personal && item.role === "owner")
+      : available.find((item) => item.id === query.workspace);
+  if (!workspace) notFound();
+
+  const manageMembers = can(workspace.role, "members.manage");
+  const viewHistory = can(workspace.role, "activity.read");
+  const base = portfolio(workspace.id);
+  const api = workspacePath(workspace.id);
+  const view = query.view ?? "projects";
+  let content;
+  if (query.project !== undefined) {
+    if (
+      !query.workspace ||
+      view !== "projects" ||
+      !resourceId.safeParse(query.project).success
+    )
+      notFound();
+    const selected = await read(`${api}/projects/${query.project}`, project);
+    content = (
+      <ProjectDetails
+        key={selected.id}
+        workspace={workspace}
+        project={selected}
+      />
+    );
+  } else if (view === "projects") {
+    content = (
+      <ProjectList
+        key={workspace.id}
+        workspace={workspace}
+        projects={distinguishNames(await read(api + "/projects", projects))}
+      />
+    );
+  } else if (manageMembers && view === "members") {
+    const [people, pending, assigned] = await Promise.all([
+      read(api + "/members", members),
+      read(api + "/invitations", invitations),
+      read(api + "/projects", projects),
+    ]);
+    content = (
+      <Members
+        key={workspace.id}
+        workspace={workspace}
+        people={people}
+        invitations={pending}
+        projects={distinguishNames(assigned)}
+      />
+    );
+  } else if (viewHistory && view === "activity") {
+    content = <History records={await read(api + "/activity", activities)} />;
+  } else {
+    notFound();
+  }
+
   return (
-    <div className={landing.page}>
-      <header className={landing.header}>
+    <div className={styles.shell}>
+      <header className={styles.header}>
         <Brand />
-        <SignOut />
-      </header>
-      <main className={styles.dashboard}>
-        <div className={styles.intro}>
-          <h1>Welcome, {user.name}</h1>
+        <div className={styles.account}>
+          <strong>{user.name}</strong>
           <p>{user.email}</p>
         </div>
-        <VisibilityDemo />
-      </main>
+        <SignOut />
+      </header>
+      <div className={styles.layout}>
+        <aside>
+          <WorkspacePicker
+            key={workspace.id}
+            active={workspace}
+            workspaces={distinguishNames(available)}
+          />
+          <nav aria-label="Workspace">
+            <Link
+              prefetch={false}
+              href={base}
+              aria-current={view === "projects" ? "page" : undefined}
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M2 6V4a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 8h16" />
+              </svg>
+              Projects
+            </Link>
+            {manageMembers && (
+              <Link
+                prefetch={false}
+                href={base + "&view=members"}
+                aria-current={view === "members" ? "page" : undefined}
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <circle cx="7" cy="6" r="3" />
+                  <path d="M1.5 17v-1c0-5.3 11-5.3 11 0v1M13 3a3 3 0 0 1 0 6m2 3q3.5.8 3.5 4v1" />
+                </svg>
+                Members
+              </Link>
+            )}
+            {viewHistory && (
+              <Link
+                prefetch={false}
+                href={base + "&view=activity"}
+                aria-current={view === "activity" ? "page" : undefined}
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M2 7a8 8 0 1 1 .5 7M2 3v4h4M10 6v4l3 2" />
+                </svg>
+                Activity
+              </Link>
+            )}
+          </nav>
+        </aside>
+        <main>{content}</main>
+      </div>
     </div>
   );
 }

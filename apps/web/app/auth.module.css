@@ -50,17 +50,6 @@
   font-size: 13px;
 }
 
-.dashboard {
-  padding-bottom: 80px;
-}
-
-.intro {
-  width: min(87%, 1032px);
-  margin: clamp(40px, 7vh, 90px) auto 44px;
-  overflow-wrap: anywhere;
-}
-
-.intro h1,
 .error h1 {
   font-size: clamp(34px, 4vw, 60px);
   font-weight: 550;
@@ -68,7 +57,6 @@
   letter-spacing: -0.055em;
 }
 
-.intro p,
 .error p {
   margin-top: 12px;
   color: var(--muted);

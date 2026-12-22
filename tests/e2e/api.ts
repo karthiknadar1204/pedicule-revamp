@@ -1,10 +1,11 @@
-import { expect } from "@playwright/test";
+import { expect, type BrowserContext } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { env } from "node:process";
 import { URL } from "node:url";
+import { createInterface } from "node:readline";
 
 export const baseURL = "http://127.0.0.1:3200";
 export const apiDirectory = new URL("../../apps/api/", import.meta.url);
@@ -43,5 +44,36 @@ export async function startApi(revision: string) {
   } catch (error) {
     await stop();
     throw error;
+  }
+}
+
+type Cookies = Parameters<BrowserContext["addCookies"]>[0];
+export type Sessions = {
+  user: { id: string; name: string; email: string };
+  cookies: Cookies;
+  expired: Cookies;
+};
+
+export async function withSession(
+  context: BrowserContext,
+  use: (session: Sessions) => Promise<void>,
+) {
+  const child = spawn("bun", ["--no-env-file", "tests/session-fixture.ts"], {
+    cwd: apiDirectory,
+    env: apiEnv,
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const done = once(child, "exit");
+  try {
+    for await (const line of createInterface({ input: child.stdout })) {
+      const sessions: Sessions = JSON.parse(line);
+      await context.addCookies(sessions.cookies);
+      await use(sessions);
+      return;
+    }
+    throw new Error("Better Auth did not create a session");
+  } finally {
+    child.stdin.end();
+    expect((await done)[0]).toBe(0);
   }
 }
