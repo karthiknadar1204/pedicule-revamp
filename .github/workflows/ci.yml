@@ -33,6 +33,13 @@ jobs:
       - run: bunx turbo run lint check-types build test db:check
       - working-directory: tests/e2e
         run: bunx playwright install --with-deps --only-shell chromium
+      - name: Start Redis and use its server binary for isolated recovery tests
+        run: |
+          docker compose up -d --wait redis
+          mkdir -p "$RUNNER_TEMP/redis-bin"
+          docker compose cp redis:/usr/local/bin/redis-server "$RUNNER_TEMP/redis-bin/redis-server"
+          "$RUNNER_TEMP/redis-bin/redis-server" --version
+          echo "$RUNNER_TEMP/redis-bin" >> "$GITHUB_PATH"
       - name: Start isolated PostgreSQL
         id: local
         run: bash .github/scripts/postgres.sh
@@ -44,18 +51,30 @@ jobs:
           WORKER_DATABASE_URL: ${{ steps.local.outputs.worker }}
           UPGRADE_DATABASE_URL: ${{ steps.local.outputs.upgrade_runtime }}
         run: bun run test:migrations
+      - name: Test queue recovery with disposable Redis instances
+        working-directory: apps/worker
+        env:
+          DATABASE_URL_UNPOOLED: ${{ steps.local.outputs.fresh }}
+          DATABASE_URL: ${{ steps.local.outputs.runtime }}
+          WORKER_DATABASE_URL: ${{ steps.local.outputs.worker }}
+        run: bun --no-env-file test tests/recovery.test.ts
       - name: Run integration and browser tests
         env:
           DATABASE_URL: ${{ steps.local.outputs.runtime }}
           WORKER_DATABASE_URL: ${{ steps.local.outputs.worker }}
+          REDIS_URL: redis://127.0.0.1:6385
         run: bunx turbo run test:integration test:e2e
       - name: Repeat live tests with cached builds
         env:
           DATABASE_URL: ${{ steps.local.outputs.runtime }}
           WORKER_DATABASE_URL: ${{ steps.local.outputs.worker }}
+          REDIS_URL: redis://127.0.0.1:6385
         run: bunx turbo run test:integration test:e2e
       - name: Stop local PostgreSQL
         if: always() && steps.local.outputs.cluster != ''
         env:
           CLUSTER: ${{ steps.local.outputs.cluster }}
         run: '"$(pg_config --bindir)/pg_ctl" -D "$CLUSTER" -m fast -w stop'
+      - name: Stop isolated Redis
+        if: always()
+        run: docker compose down --volumes

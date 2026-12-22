@@ -1,6 +1,6 @@
 import { expect, type BrowserContext } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { env } from "node:process";
@@ -42,6 +42,47 @@ export async function startApi(revision: string) {
         return response?.ok;
       })
       .toBe(true);
+    return stop;
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
+export async function startWorker(revision: string) {
+  for (const url of [env.REDIS_URL, env.WORKER_DATABASE_URL]) {
+    if (!url || !["127.0.0.1", "localhost"].includes(new URL(url).hostname))
+      throw new Error("Worker tests require local Redis and PostgreSQL");
+  }
+  const worker = spawn("bun", ["--no-env-file", "dist/index.js"], {
+    cwd: new URL("../../apps/worker/", import.meta.url),
+    env: {
+      PATH: env.PATH,
+      WORKER_DATABASE_URL: env.WORKER_DATABASE_URL,
+      DATABASE_POOL_MAX: env.DATABASE_POOL_MAX,
+      BUILD_REVISION: revision,
+      REDIS_URL: env.REDIS_URL,
+      QUEUE_PREFIX: "e2e-" + randomUUID(),
+      DISPATCH_INTERVAL_MS: "150",
+    },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const done = once(worker, "exit");
+  async function stop() {
+    worker.kill("SIGTERM");
+    expect((await done)[0]).toBe(0);
+  }
+  let observed: string | undefined;
+  createInterface({ input: worker.stdout }).on("line", (line) => {
+    if (line.includes('"event":"build_observed"')) observed = line;
+  });
+  try {
+    await expect.poll(() => observed).toBeDefined();
+    expect(JSON.parse(observed!)).toMatchObject({
+      revision,
+      registeredAt: expect.any(String),
+      observedAt: expect.any(String),
+    });
     return stop;
   } catch (error) {
     await stop();

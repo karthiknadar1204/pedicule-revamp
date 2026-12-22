@@ -4,7 +4,34 @@ import { z } from "zod";
 type Environment = Record<string, string | undefined>;
 
 const revision = z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/);
-const worker = workerDatabase.and(z.object({ BUILD_REVISION: revision }));
+const redisUrl = z.string().refine((value) => {
+  const url = URL.parse(value);
+  if (
+    !url?.hostname ||
+    url.search ||
+    url.hash ||
+    !/^\/?[0-9]*$/.test(url.pathname)
+  )
+    return false;
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  return url.protocol === "rediss:" || (loopback && url.protocol === "redis:");
+});
+const worker = workerDatabase.and(
+  z.object({
+    BUILD_REVISION: revision,
+    REDIS_URL: redisUrl,
+    QUEUE_PREFIX: z
+      .string()
+      .regex(/^[a-zA-Z0-9_-]{1,80}$/)
+      .default("pedicule"),
+    DISPATCH_INTERVAL_MS: z.coerce
+      .number()
+      .int()
+      .min(100)
+      .max(60000)
+      .default(3000),
+  }),
+);
 
 const api = database.extend({
   BUILD_REVISION: revision,

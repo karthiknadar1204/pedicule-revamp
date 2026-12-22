@@ -1,39 +1,7 @@
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { env } from "node:process";
 import { URL } from "node:url";
 import { expect, test } from "@playwright/test";
-import { startApi } from "./api.js";
-
-async function verifyWorker(revision: string) {
-  const worker = spawn("bun", ["--no-env-file", "dist/index.js"], {
-    cwd: new URL("../../apps/worker/", import.meta.url),
-    env: {
-      PATH: env.PATH,
-      WORKER_DATABASE_URL: env.WORKER_DATABASE_URL,
-      DATABASE_POOL_MAX: env.DATABASE_POOL_MAX,
-      BUILD_REVISION: revision,
-    },
-  });
-  let output = "";
-  worker.stdout.on("data", (chunk) => {
-    output += chunk.toString();
-  });
-  try {
-    await expect.poll(() => output).toContain('"event":"build_observed"');
-    const line = output
-      .split("\n")
-      .find((line) => line.includes('"event":"build_observed"'));
-    expect(JSON.parse(line!)).toMatchObject({
-      revision,
-      registeredAt: expect.any(String),
-      observedAt: expect.any(String),
-    });
-  } finally {
-    if (worker.kill("SIGTERM")) await once(worker, "exit");
-  }
-}
+import { startApi, startWorker } from "./api.js";
 
 test("the status page recovers when the API restarts", async ({ page }) => {
   test.setTimeout(45_000);
@@ -69,7 +37,8 @@ test("the status page recovers when the API restarts", async ({ page }) => {
     expect(ready.headers()["cache-control"]).toBe("no-store");
     expect(ready.headers()["x-request-id"]).toBeTruthy();
     expect(await ready.json()).toEqual({ service: "api", status: "ready" });
-    await verifyWorker(build);
+    const stopWorker = await startWorker(build);
+    await stopWorker();
     const [refreshed] = await Promise.all([
       page.waitForResponse("**/api/health/ready"),
       page.getByRole("button", { name: "Refresh" }).click(),

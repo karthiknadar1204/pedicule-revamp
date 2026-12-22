@@ -1,9 +1,13 @@
 import { readWorkerConfig } from "@repo/config";
-import { openDatabase } from "@repo/db";
+import { openDatabase, taskRunner } from "@repo/db";
+import { startConsumer, startDispatcher, summaryProcessor } from "./queue";
 
 const config = readWorkerConfig(process.env);
 const revision = config.BUILD_REVISION;
 const database = openDatabase(config);
+const runner = taskRunner(database);
+const dispatcher = startDispatcher(runner, config);
+const consumer = startConsumer(summaryProcessor(runner), config);
 let stopping = false;
 let retry: ReturnType<typeof setTimeout> | undefined;
 
@@ -30,12 +34,23 @@ async function observeBuild(attempt: number) {
 const heartbeat = setInterval(() => report("heartbeat"), 60_000);
 
 async function stop() {
+  if (stopping) return;
   stopping = true;
   clearInterval(heartbeat);
   clearTimeout(retry);
-  await database.close();
-  report("stopped");
-  process.exit(0);
+  setTimeout(() => {
+    console.error(JSON.stringify({ event: "worker_shutdown_timeout" }));
+    process.exit(1);
+  }, 15_000);
+  try {
+    await Promise.all([dispatcher.close(), consumer.close()]);
+    await database.close();
+    report("stopped");
+    process.exit(0);
+  } catch {
+    console.error(JSON.stringify({ event: "worker_shutdown_failed" }));
+    process.exit(1);
+  }
 }
 
 process.once("SIGINT", stop);

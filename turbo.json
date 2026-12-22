@@ -41,6 +41,7 @@
       "passThroughEnv": [
         "CI",
         "PLAYWRIGHT_BROWSERS_PATH",
+        "REDIS_URL",
         "DATABASE_URL",
         "WORKER_DATABASE_URL",
         "DATABASE_POOL_MAX"
@@ -61,7 +62,13 @@
       "persistent": true
     },
     "worker#dev": {
-      "passThroughEnv": ["WORKER_DATABASE_URL", "DATABASE_POOL_MAX"],
+      "passThroughEnv": [
+        "WORKER_DATABASE_URL",
+        "DATABASE_POOL_MAX",
+        "REDIS_URL",
+        "QUEUE_PREFIX",
+        "DISPATCH_INTERVAL_MS"
+      ],
       "env": ["BUILD_REVISION"],
       "cache": false,
       "persistent": true

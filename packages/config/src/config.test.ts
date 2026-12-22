@@ -12,6 +12,7 @@ const db = {
 };
 
 const worker = {
+  REDIS_URL: "redis://127.0.0.1:6385",
   WORKER_DATABASE_URL:
     "postgresql://pedicule_worker:example@ep-test-pooler.region.neon.tech/db?sslmode=verify-full",
 };
@@ -27,6 +28,9 @@ test("each process receives only its own settings", () => {
   };
   expect(readWorkerConfig(env)).toEqual({
     DATABASE_URL: worker.WORKER_DATABASE_URL,
+    REDIS_URL: worker.REDIS_URL,
+    QUEUE_PREFIX: "pedicule",
+    DISPATCH_INTERVAL_MS: 3000,
     DATABASE_POOL_MAX: 4,
     BUILD_REVISION: "a13b",
   });
@@ -41,9 +45,13 @@ test("each process receives only its own settings", () => {
 });
 
 test("invalid settings report only the field names", () => {
-  expect(() => readWorkerConfig({ ...db, BUILD_REVISION: "ok" })).toThrow(
-    /^Invalid configuration: WORKER_DATABASE_URL$/,
-  );
+  expect(() =>
+    readWorkerConfig({
+      ...db,
+      REDIS_URL: worker.REDIS_URL,
+      BUILD_REVISION: "ok",
+    }),
+  ).toThrow(/^Invalid configuration: WORKER_DATABASE_URL$/);
   expect(() => readWorkerConfig(worker)).toThrow(
     /^Invalid configuration: BUILD_REVISION$/,
   );
@@ -95,4 +103,29 @@ test("auth requires a secure public origin and private credentials", () => {
   ).toThrow(
     /^Invalid configuration: BETTER_AUTH_SECRET, GOOGLE_CLIENT_SECRET$/,
   );
+});
+
+test("only loopback Redis accepts plaintext and Redis settings stay in the worker", () => {
+  const config = {
+    ...worker,
+    BUILD_REVISION: "test",
+    REDIS_URL: "rediss://default:private@queue.example.org:6380/1",
+  };
+  expect(readWorkerConfig(config).REDIS_URL).toBe(config.REDIS_URL);
+  for (const REDIS_URL of [
+    "redis://default:secret@queue.example.org:6379",
+    "http://localhost:6379",
+    "redis://localhost?tls=false",
+    "redis://",
+  ]) {
+    expect(() => readWorkerConfig({ ...config, REDIS_URL })).toThrow(
+      /^Invalid configuration: REDIS_URL$/,
+    );
+  }
+  expect(() =>
+    readWorkerConfig({ ...config, QUEUE_PREFIX: "bad:name" }),
+  ).toThrow("QUEUE_PREFIX");
+  expect(() =>
+    readWorkerConfig({ ...config, DISPATCH_INTERVAL_MS: "0" }),
+  ).toThrow("DISPATCH_INTERVAL_MS");
 });
