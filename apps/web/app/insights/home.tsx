@@ -263,7 +263,7 @@ export async function Home({
             </div>
             {m.judgmentCoverage.denominator > 0 && (
               <div className={ui.spread}>
-                <span>Recommendations assessed</span>
+                <span>Mentions with clear advice</span>
                 <strong>
                   {m.judgmentCoverage.numerator} /{" "}
                   {m.judgmentCoverage.denominator}

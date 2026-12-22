@@ -23,7 +23,7 @@ export function AnswerFacts({ row }: { row: ReportRecord }) {
   if (!row.answered) return null;
   const recommendation =
     row.recommended === null
-      ? "Recommendation unknown"
+      ? "No clear recommendation"
       : row.recommended
         ? "Recommended"
         : "Not recommended";
@@ -106,7 +106,10 @@ function tileReading(
     key === "recommendationAmongAnswers" &&
     coverage.numerator < coverage.denominator;
   if (partial && !coverage.numerator)
-    return { value: "—", note: "Not assessed" };
+    return {
+      value: "—",
+      note: metrics.judgedTone ? "No clear advice" : "Not assessed",
+    };
   return {
     value: percent(value),
     note: numerator + " / " + denominator + (partial ? " · Partial" : ""),
@@ -239,8 +242,9 @@ export function Summary({
                 </div>
                 <p className={ui.muted}>
                   Complete citation data for {m.citationCoverage.numerator} of{" "}
-                  {m.eligible} {m.eligible === 1 ? "answer" : "answers"} ·
-                  Recommendation assessed for {m.judgmentCoverage.numerator} of{" "}
+                  {m.eligible} {m.eligible === 1 ? "answer" : "answers"} · Clear
+                  advice for or against the brand in{" "}
+                  {m.judgmentCoverage.numerator} of{" "}
                   {m.judgmentCoverage.denominator}{" "}
                   {m.judgmentCoverage.denominator === 1
                     ? "mention"

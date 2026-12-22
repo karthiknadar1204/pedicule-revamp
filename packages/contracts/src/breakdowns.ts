@@ -41,6 +41,7 @@ function entity(name: string, brand: boolean) {
     positions: 0,
     prominence: 0,
     assessed: 0,
+    reviewed: 0,
     recommended: 0,
     tone: { positive: 0, neutral: 0, negative: 0, mixed: 0 },
   };
@@ -74,6 +75,8 @@ export function shareOfVoice(answers: Sample[], company: string) {
       }
       const assessment = answer.assessments?.find((a) => a.name === hit.name);
       if (!assessment) continue;
+      if (assessment.tone !== "unknown" || assessment.recommended !== null)
+        row.reviewed++;
       if (assessment.tone !== "unknown") row.tone[assessment.tone]++;
       if (assessment.recommended !== null) {
         row.assessed++;

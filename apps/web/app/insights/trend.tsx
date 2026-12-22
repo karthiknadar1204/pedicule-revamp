@@ -54,7 +54,10 @@ function reading(row: Daily, measure: Measure) {
   const { value, numerator, denominator } = row[measure];
   const recommendation = measure === "recommendationAmongAnswers";
   if (recommendation && row.judgmentCoverage.value === 0)
-    return { value: null, detail: "Not assessed" };
+    return {
+      value: null,
+      detail: row.positive.denominator ? "No clear advice" : "Not assessed",
+    };
   if (value === null) return { value, detail: missing[measure] };
   if (measure === "averageRank")
     return { value, detail: denominator + " ranked" };
@@ -177,7 +180,7 @@ function Plot({ rows, from, to, measure }: Props & { measure: Measure }) {
         <ChartLine size={20} />
         {measure === "recommendationAmongAnswers" &&
         rows.some((row) => row.judgmentCoverage.value === 0)
-          ? "No brand mentions have been assessed in this period."
+          ? "No confirmed advice for or against the brand in this period."
           : "No eligible data for " +
             labels[measure].toLowerCase() +
             " in this period."}

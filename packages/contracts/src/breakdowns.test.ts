@@ -53,6 +53,24 @@ test("share counts every name, prominence and judgments count once per mentioned
         2,
   );
 });
+test("an assessment can establish tone without confirming a recommendation", () => {
+  const response = answer("Photoroom is useful.");
+  const view = shareOfVoice(
+    [
+      {
+        ...response,
+        assessments: [{ name, tone: "positive", recommended: null }],
+      },
+    ],
+    brand,
+  );
+  expect(view.rows[1]).toMatchObject({
+    reviewed: 1,
+    assessed: 0,
+    rate: null,
+    tone: { positive: 1 },
+  });
+});
 test("no evidence and no mentions stay distinct", () => {
   const absent = shareOfVoice([answer("Use Photoroom.")], brand);
   expect(absent.signal).toBe("Competitors only");

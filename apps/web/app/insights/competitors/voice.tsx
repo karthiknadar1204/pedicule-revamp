@@ -89,7 +89,9 @@ export function Voice({ data }: { data: CompetitorReport }) {
                       <small>
                         {r.assessed
                           ? r.recommended + " / " + r.assessed
-                          : "Not assessed"}
+                          : r.reviewed
+                            ? "No clear advice"
+                            : "Not assessed"}
                         {r.assessed > 0 &&
                           r.assessed < r.answered &&
                           " · Partial"}
@@ -102,6 +104,11 @@ export function Voice({ data }: { data: CompetitorReport }) {
                       : r.answered
                         ? "Not assessed"
                         : "—"}
+                    {r.reviewed > 0 && r.reviewed < r.answered && (
+                      <small>
+                        {r.reviewed} of {r.answered} assessed
+                      </small>
+                    )}
                   </td>
                 </tr>
               );
@@ -111,7 +118,8 @@ export function Voice({ data }: { data: CompetitorReport }) {
         <p className={ui.detail}>
           Share counts all confirmed name mentions. Prominence measures how
           early the first mention appears, from 100% at the start to 0% at the
-          end. Recommendations and sentiment use assessed mentions only.
+          end. Recommendation rates use explicit advice for or against a
+          company. Unclear advice is excluded.
         </p>
       </section>
     );

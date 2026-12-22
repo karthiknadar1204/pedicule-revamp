@@ -250,7 +250,9 @@ export async function Visibility({ report, query, base, live, path }: Props) {
                           href={rateLink("recommendationAmongAnswers")}
                         >
                           {m.judgmentCoverage.value === 0
-                            ? "Not assessed"
+                            ? m.judgedTone
+                              ? "No clear advice"
+                              : "Not assessed"
                             : percent(m.recommendationAmongAnswers.value)}
                         </Link>
                         {m.judgmentCoverage.value !== 0 && m.eligible > 0 && (
