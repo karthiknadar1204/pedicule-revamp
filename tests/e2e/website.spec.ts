@@ -1,0 +1,228 @@
+import { env } from "node:process";
+import { URL } from "node:url";
+import {
+  expect,
+  test as base,
+  type Locator,
+  type Page,
+} from "@playwright/test";
+import { baseURL, startApi, startWorker, withSession } from "./api.js";
+
+const test = base.extend<{ owner: Page }>({
+  owner: async ({ page, request }, use) => {
+    const revision = "e2e-website";
+    const stopApi = await startApi(revision);
+    try {
+      await expect(await request.get("/api/health/ready")).toBeOK();
+      const stopWorker = await startWorker(revision);
+      try {
+        await withSession(page.context(), () => use(page));
+      } finally {
+        await stopWorker();
+      }
+    } finally {
+      await stopApi();
+    }
+  },
+});
+
+const button = (root: Page | Locator, name: string) =>
+  root.getByRole("button", { name, exact: true });
+
+async function addWebsite(page: Page, project: string, url: string) {
+  await page.goto("/dashboard");
+  await button(page, "New project").click();
+  await page.getByLabel("Project name").fill(project);
+  await button(page, "Create project").click();
+  await page.getByRole("link", { name: project, exact: true }).click();
+  const site = page.getByRole("region", { name: "Website", exact: true });
+  await site.getByLabel("Website URL").fill(url);
+  const params = new URL(page.url()).searchParams;
+  const path = `/api/v1/workspaces/${params.get("workspace")}/projects/${params.get("project")}`;
+  await button(site, "Add website").click();
+  async function state() {
+    const response = await page.request.get(path + "/site-profile");
+    await expect(response).toBeOK();
+    return response.json();
+  }
+  async function refresh() {
+    const before = await state();
+    await button(site, "Refresh preview").click();
+    await expect
+      .poll(
+        async () => {
+          const current = await state();
+          return (
+            !current.reading &&
+            current.readAt !== before.readAt &&
+            current.read?.status
+          );
+        },
+        { timeout: 40000 },
+      )
+      .toBe(before.read.status);
+    await page.reload();
+  }
+  return { path, site, state, refresh };
+}
+
+test("an unreadable site can be reviewed manually and resumed after a reload", async ({
+  owner,
+}) => {
+  test.setTimeout(60_000);
+  const host = "website-fixture.invalid";
+  const { site, state, refresh } = await addWebsite(
+    owner,
+    "Studio",
+    "HTTPS://WEBSITE-FIXTURE.INVALID/",
+  );
+  await expect(
+    site.getByRole("heading", { name: "Verify ownership" }),
+  ).toBeVisible();
+  await expect(site.getByText("Website unreadable")).toBeVisible({
+    timeout: 25000,
+  });
+  await expect(
+    site.getByText("We could not reach this website."),
+  ).toBeVisible();
+  expect(await state()).toMatchObject({
+    hostname: host,
+    monitoringAllowed: false,
+    read: { status: "unreadable" },
+  });
+  await button(site, "Review profile").click();
+  await site.getByLabel("Company name").fill("North Studio");
+  await site.getByLabel("Market").fill("India");
+  await site.getByLabel("Language").fill("en");
+  await site.getByLabel("Time zone").fill("Asia/Kolkata");
+  await site.getByLabel("Owned subdomains").fill("docs." + host);
+  await site.getByLabel("Exclusions").fill("/internal");
+  await button(site, "Add product").click();
+  await site.getByLabel("Product 1", { exact: true }).fill("Analytics");
+  await button(site, "Add product").click();
+  await site.getByLabel("Product 2", { exact: true }).fill("Reports");
+  await button(site, "Save draft").click();
+  await expect(site.getByText("Draft saved.")).toBeVisible();
+  await owner.reload();
+  await expect(site.getByLabel("Company name")).toHaveValue("North Studio");
+  await expect(site.getByLabel("Product 2", { exact: true })).toHaveValue(
+    "Reports",
+  );
+  expect((await state()).profile.reviewed).toBe(false);
+  await refresh();
+  await expect(site.getByLabel("Company name")).toHaveValue("North Studio");
+  await button(site, "Finish setup").click();
+  await expect(
+    site.getByRole("heading", { name: "Site profile" }),
+  ).toBeVisible();
+  expect(await state()).toMatchObject({
+    profile: {
+      company: "North Studio",
+      language: "en",
+      timeZone: "Asia/Kolkata",
+      market: "India",
+      products: ["Analytics", "Reports"],
+      exclusions: ["/internal"],
+      subdomains: ["docs." + host],
+      reviewed: true,
+    },
+    monitoringAllowed: false,
+  });
+});
+
+test("a second project requires confirmation and its own proof for the same hostname", async ({
+  owner,
+}) => {
+  const host = "website-fixture.invalid";
+  test.setTimeout(60_000);
+  await owner.setViewportSize({ width: 390, height: 844 });
+  const first = await addWebsite(owner, "Original", "https://" + host);
+  const original = owner.url();
+  await button(first.site, "DNS TXT").click();
+  await expect(first.site.locator("code")).toContainText(["_pedicule." + host]);
+  const dns = (await first.state()).domains[0].challenge;
+  expect(dns.method).toBe("dns");
+  await button(first.site, "Check verification").click();
+  await expect(first.site.getByRole("alert")).toContainText(
+    /Monitoring is paused\. We could not (find the correct proof|reach the verification service)/,
+    { timeout: 20000 },
+  );
+  expect((await first.state()).monitoringAllowed).toBe(false);
+  await button(first.site, "HTTPS file").click();
+  await expect(first.site.locator("code")).toContainText([
+    "/.well-known/pedicule-verification.txt",
+  ]);
+  const file = (await first.state()).domains[0].challenge;
+  expect(file.method).toBe("file");
+  expect(file.value).not.toBe(dns.value);
+  const bounds = await first.site.boundingBox();
+  expect(bounds).not.toBeNull();
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+  const other = await addWebsite(
+    owner,
+    "Separate",
+    "https://" + host + "/pricing",
+  );
+  const existing = other.site.getByRole("link", {
+    name: "Open existing project",
+  });
+  await expect(existing).toBeVisible();
+  expect(new URL((await existing.getAttribute("href"))!, baseURL).href).toBe(
+    original,
+  );
+  expect(await other.state()).toBeNull();
+  await button(other.site, "Use separate project").click();
+  await expect(
+    other.site.getByRole("heading", { name: "Verify ownership" }),
+  ).toBeVisible();
+  const wrongProject = await owner.request.post(
+    `${other.path}/verification-challenges/${file.id}/check`,
+    { headers: { Origin: baseURL }, data: {} },
+  );
+  expect(wrongProject.status()).toBe(404);
+  expect(await other.state()).toMatchObject({
+    domains: [{ hostname: host, status: "unverified", challenge: null }],
+    monitoringAllowed: false,
+  });
+});
+
+if (env.LIVE_SITE_TEST === "1") {
+  test("an edited company name survives a second read of the live site", async ({
+    owner,
+  }) => {
+    test.setTimeout(120_000);
+    const { site, state, refresh } = await addWebsite(
+      owner,
+      "Live preview",
+      "https://justanothershittyidea.in/",
+    );
+    await expect.poll(state, { timeout: 40000 }).toMatchObject({
+      reading: false,
+      read: {
+        status: "redirected",
+        name: expect.stringMatching(/\S/),
+        fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+      },
+    });
+    const first = await state();
+    expect(new URL(first.read.finalUrl).hostname).toBe(
+      "www.justanothershittyidea.in",
+    );
+    await expect(site.getByText("Website redirected")).toBeVisible();
+    await site.getByText("Page details", { exact: true }).click();
+    await expect(
+      site.getByText(first.read.description, { exact: true }),
+    ).toBeVisible();
+    await button(site, "Review profile").click();
+    const company = site.getByLabel("Company name");
+    await expect(company).toHaveValue(first.read.name);
+    await company.fill("Edited company name");
+    await button(site, "Save draft").click();
+    await expect(site.getByText("Draft saved.")).toBeVisible();
+    await owner.reload();
+    await expect(company).toHaveValue("Edited company name");
+    await refresh();
+    await expect(company).toHaveValue("Edited company name");
+    expect((await state()).monitoringAllowed).toBe(false);
+  });
+}

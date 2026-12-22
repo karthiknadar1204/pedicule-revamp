@@ -13,6 +13,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Modal } from "./modal";
 import { ProjectSummary } from "./summary";
+import { Website } from "./website";
 import { useMutation } from "./mutation";
 import { portfolio, workspacePath, workspacesPath } from "./paths";
 import styles from "./workspace.module.css";
@@ -236,6 +237,7 @@ export function ProjectDetails({
         ← All projects
       </Link>
       <h1>{saved.name}</h1>
+      <Website path={path} workspace={workspace} />
       <ProjectSummary path={path + "/summaries"} />
       {can(workspace.role, "projects.edit") && (
         <form

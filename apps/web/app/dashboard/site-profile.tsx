@@ -1,0 +1,402 @@
+import {
+  profileInput,
+  type SiteProfile,
+  type SiteState,
+} from "@repo/contracts";
+import { Fragment, useState, type ReactNode } from "react";
+import styles from "./website.module.css";
+import ui from "./workspace.module.css";
+
+const titles = {
+  ready: "Preview ready",
+  redirected: "Website redirected",
+  incomplete: "Incomplete preview",
+  blocked: "Preview blocked",
+  unreadable: "Website unreadable",
+};
+const reasons: Record<string, string> = {
+  private_destination: "The destination is outside the public network.",
+  invalid_url: "The address is invalid or uses an unsupported port.",
+  robots_denied: "The site’s robots.txt rules prevent reading this page.",
+  access_denied: "The site denied access to this page.",
+  redirect_limit: "The website redirected too many times.",
+  unsupported_type: "The server returned an unsupported file type.",
+  too_large: "This page is too large to preview.",
+  timeout: "The website took too long to respond.",
+  network_error: "We could not reach this website.",
+  missing_metadata: "The website is missing some details.",
+};
+
+function reason(code: string) {
+  if (/^http_\d{3}$/.test(code))
+    return "The site returned HTTP " + code.slice(5) + ".";
+  return reasons[code] ?? "We could not read all the website details.";
+}
+
+function Facts({ rows }: { rows: Record<string, ReactNode> }) {
+  return (
+    <dl className={styles.facts}>
+      {Object.entries(rows).map(
+        ([label, value]) =>
+          value && (
+            <Fragment key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </Fragment>
+          ),
+      )}
+    </dl>
+  );
+}
+
+export function Preview({
+  site,
+  refresh,
+}: {
+  site: SiteState;
+  refresh: () => void;
+}) {
+  const { read, reading, readAt } = site;
+  const redirected = read?.finalUrl && read.finalUrl !== site.url;
+  return (
+    <div className={styles.preview}>
+      <div className={ui.row}>
+        <div aria-live="polite">
+          <strong>
+            {reading
+              ? "Reading website…"
+              : read
+                ? titles[read.status]
+                : "Preview unavailable"}
+          </strong>
+          {reading && <p>You can enter details while the preview loads.</p>}
+          {!reading && (!read || read.reason) && (
+            <p>
+              {read?.reason && reason(read.reason)} You can complete the profile
+              manually.
+            </p>
+          )}
+          {redirected && (
+            <p>
+              Redirected to {read.finalUrl}. Verification stays with{" "}
+              {site.hostname}.
+            </p>
+          )}
+        </div>
+        <button className={ui.secondary} disabled={reading} onClick={refresh}>
+          Refresh preview
+        </button>
+      </div>
+      {read && (
+        <details>
+          <summary>Page details</summary>
+          <Facts
+            rows={{
+              "Requested URL": site.url,
+              "Last read": readAt && (
+                <time dateTime={readAt}>
+                  {new Date(readAt).toLocaleString()}
+                </time>
+              ),
+              "Canonical URL": read.canonicalUrl,
+              Name: read.name,
+              Language: read.language,
+              Description: read.description,
+              Headings: read.headings.join(" · "),
+              Excerpt: read.excerpt,
+            }}
+          />
+        </details>
+      )}
+      {read && read.candidates.length > 0 && (
+        <details>
+          <summary>Sitemap pages ({read.candidates.length})</summary>
+          <ul>
+            {read.candidates.map((url) => (
+              <li key={url}>{url}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+export function Profile({ site }: { site: SiteState }) {
+  const p = site.profile;
+  return (
+    <>
+      <h3>Site profile</h3>
+      <Facts
+        rows={{
+          "Website URL": site.url,
+          "Company name": p.company,
+          Description: p.description,
+          Market: p.market,
+          Language: p.language,
+          "Time zone": p.timeZone,
+          Products: p.products.join(" · "),
+          "Owned subdomains":
+            p.subdomains.length > 0 &&
+            p.subdomains.map((host) => {
+              const status = site.domains.find(
+                (d) => d.hostname === host,
+              )?.status;
+              return (
+                <div key={host}>
+                  {host} · {status ?? "unverified"}
+                </div>
+              );
+            }),
+          Exclusions: p.exclusions.join(", "),
+        }}
+      />
+      {!site.monitoringAllowed && (
+        <p>
+          Recurring checks and event collection require verification of the
+          primary hostname.
+        </p>
+      )}
+    </>
+  );
+}
+
+export type Edits = Partial<
+  Omit<SiteProfile, "reviewed" | "subdomains" | "exclusions"> & {
+    subdomains: string;
+    exclusions: string;
+  }
+>;
+const timeZones = Intl.supportedValuesOf("timeZone");
+const lines = (value: string) =>
+  value
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+export function Review({
+  site,
+  edits,
+  update,
+  save,
+  back,
+  cancel,
+}: {
+  site: SiteState;
+  edits: Edits;
+  update: (edits: Edits) => void;
+  save: (profile: SiteProfile) => void;
+  back: () => void;
+  cancel: () => void;
+}) {
+  const [invalid, setInvalid] = useState("");
+  const profile = site.profile;
+  const fields = {
+    ...profile,
+    timeZone:
+      profile.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+    exclusions: profile.exclusions.join("\n"),
+    subdomains: profile.subdomains.join("\n"),
+    ...edits,
+  };
+  const products = fields.products;
+  function change(next: Edits) {
+    setInvalid("");
+    update({ ...edits, ...next });
+  }
+  function submit(reviewed: boolean) {
+    const data = {
+      ...fields,
+      reviewed,
+      products: products.map((item) => item.trim()).filter(Boolean),
+      subdomains: lines(fields.subdomains),
+      exclusions: lines(fields.exclusions),
+    };
+    if (
+      data.subdomains.some(
+        (host) => !host.toLowerCase().endsWith("." + site.hostname),
+      )
+    ) {
+      setInvalid(
+        "Add only subdomains of " + site.hostname + ", one hostname per line.",
+      );
+      return;
+    }
+    const result = profileInput.safeParse(data);
+    if (!result.success) {
+      const field = result.error.issues[0]?.path[0];
+      if (field === "products")
+        setInvalid("Use a different name for each product.");
+      else if (field === "subdomains")
+        setInvalid(
+          "Use up to 20 different subdomains without paths or prefixes.",
+        );
+      else if (field === "exclusions")
+        setInvalid("Use up to 50 different URLs or paths, one per line.");
+      else
+        setInvalid(
+          "Enter a company and market, a language code such as en, and a time zone such as Asia/Kolkata.",
+        );
+      return;
+    }
+    save(result.data);
+  }
+  return (
+    <form
+      className={styles.stack}
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit(true);
+      }}
+    >
+      <h3>Review profile</h3>
+      <p>
+        Check the details and fill any gaps. Once saved, your edits take
+        priority over future previews.
+      </p>
+      <div className={styles.grid}>
+        <label>
+          Company name
+          <input
+            required
+            maxLength={160}
+            value={fields.company}
+            onChange={(e) => change({ company: e.target.value })}
+          />
+        </label>
+        <label>
+          Market
+          <input
+            required
+            maxLength={120}
+            placeholder="India"
+            value={fields.market}
+            onChange={(e) => change({ market: e.target.value })}
+          />
+        </label>
+        <label>
+          Language
+          <input
+            required
+            maxLength={35}
+            placeholder="en or en-IN"
+            value={fields.language}
+            onChange={(e) => change({ language: e.target.value })}
+          />
+        </label>
+        <label>
+          Time zone
+          <input
+            required
+            maxLength={80}
+            placeholder="Asia/Kolkata"
+            value={fields.timeZone}
+            onChange={(e) => change({ timeZone: e.target.value })}
+            list="time-zones"
+          />
+        </label>
+        <datalist id="time-zones">
+          <option value="UTC" />
+          {timeZones.map((zone) => (
+            <option key={zone} value={zone} />
+          ))}
+        </datalist>
+      </div>
+      <label>
+        Description
+        <textarea
+          rows={3}
+          maxLength={1000}
+          value={fields.description}
+          onChange={(e) => change({ description: e.target.value })}
+        />
+      </label>
+      <div className={styles.grid}>
+        <label>
+          Owned subdomains
+          <textarea
+            rows={2}
+            placeholder={"docs." + site.hostname}
+            value={fields.subdomains}
+            onChange={(e) => change({ subdomains: e.target.value })}
+          />
+        </label>
+        <label>
+          Exclusions
+          <textarea
+            rows={2}
+            placeholder="/internal"
+            value={fields.exclusions}
+            onChange={(e) => change({ exclusions: e.target.value })}
+          />
+        </label>
+      </div>
+      <p>
+        Use one hostname or excluded page per line. Save the profile before
+        verifying subdomains.
+      </p>
+      <div className={ui.row}>
+        <strong>Products</strong>
+        <button
+          className={ui.secondary}
+          type="button"
+          disabled={products.length >= 20}
+          onClick={() => change({ products: [...products, ""] })}
+        >
+          Add product
+        </button>
+      </div>
+      {products.map((product, i) => (
+        <div key={i} className={styles.address}>
+          <label>
+            Product {i + 1}
+            <input
+              value={product}
+              maxLength={120}
+              onChange={(e) =>
+                change({
+                  products: products.map((value, j) =>
+                    j === i ? e.target.value : value,
+                  ),
+                })
+              }
+            />
+          </label>
+          <button
+            type="button"
+            className={ui.remove}
+            aria-label={"Remove product " + (i + 1)}
+            onClick={() =>
+              change({ products: products.filter((_, j) => i !== j) })
+            }
+          >
+            Remove
+          </button>
+        </div>
+      ))}
+      {invalid && <p role="alert">{invalid}</p>}
+      <div className={ui.buttons}>
+        <button className={ui.primary}>
+          {profile.reviewed ? "Save profile" : "Finish setup"}
+        </button>
+        {!profile.reviewed && (
+          <button
+            type="button"
+            className={ui.secondary}
+            onClick={() => submit(false)}
+          >
+            Save draft
+          </button>
+        )}
+        <button type="button" className={ui.secondary} onClick={back}>
+          Manage verification
+        </button>
+        {profile.reviewed && (
+          <button type="button" className={ui.secondary} onClick={cancel}>
+            Cancel edits
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
