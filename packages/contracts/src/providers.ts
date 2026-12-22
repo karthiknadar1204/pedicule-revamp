@@ -116,7 +116,7 @@ export const quoteInput = z
       .array(market)
       .check(z.minLength(1), z.maxLength(8), z.refine(distinct)),
     language,
-    repeats: range(1, 10),
+    repeats: range(1, 13),
     inputTokens: range(1024, 16_384),
     outputTokens: range(128, 4096),
     retries: range(0, 2),
@@ -227,9 +227,10 @@ export function canRunQuote({
   return (
     planned === eligible &&
     planned > 0 &&
-    planned === plan.targetIds.length * plan.repeats &&
-    plan.markets.length === 1 &&
-    plan.repeats <= 3 &&
+    planned <= 1000 &&
+    planned % (plan.targetIds.length * plan.repeats * plan.markets.length) ===
+      0 &&
+    plan.repeats <= 13 &&
     !plan.retries &&
     !plan.judgment &&
     !plan.rendering &&

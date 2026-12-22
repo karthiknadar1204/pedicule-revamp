@@ -72,7 +72,7 @@ test("suggestions must be distinct and customer decisions must be explicit", () 
     ).toBe(false);
 });
 
-test("only fully covered single-question comparisons can be purchased", () => {
+test("multi-question runs require complete coverage and bounded volume", () => {
   const plan = quoteInput.parse({
     setId: crypto.randomUUID(),
     targetIds: ["nano", "mini"],
@@ -88,9 +88,11 @@ test("only fully covered single-question comparisons can be purchased", () => {
   });
   expect(canRunQuote({ plan, planned: 6, eligible: 6 })).toBe(true);
   expect(canRunQuote({ plan, planned: 6, eligible: 5 })).toBe(false);
-  expect(canRunQuote({ plan, planned: 12, eligible: 12 })).toBe(false);
+  expect(canRunQuote({ plan, planned: 12, eligible: 12 })).toBe(true);
+  expect(canRunQuote({ plan, planned: 7, eligible: 7 })).toBe(false);
+  expect(canRunQuote({ plan, planned: 1002, eligible: 1002 })).toBe(false);
   expect(
-    canRunQuote({ plan: { ...plan, repeats: 4 }, planned: 8, eligible: 8 }),
+    canRunQuote({ plan: { ...plan, repeats: 14 }, planned: 28, eligible: 28 }),
   ).toBe(false);
   expect(
     canRunQuote({ plan: { ...plan, retries: 1 }, planned: 6, eligible: 6 }),

@@ -78,7 +78,7 @@ test("quotes cap attempts and tokens and bind customer funding to one connection
     { markets: [] },
     { markets: Array.from({ length: 9 }, (_, index) => String(index)) },
     { repeats: 0 },
-    { repeats: 11 },
+    { repeats: 14 },
     { retries: -1 },
     { retries: 3 },
     { inputTokens: 1023 },

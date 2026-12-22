@@ -12,6 +12,8 @@ export const outcome = z.enum([
   "answered",
   "no_overview",
   "unsupported",
+  "skipped",
+  "canceled",
   "refused",
   "failed",
   "pending",
@@ -35,6 +37,7 @@ export const checkStatus = z.enum([
   "completed",
   "failed",
   "unresolved",
+  "canceled",
 ]);
 export const checkInput = z.strictObject({
   quoteId: resourceId,
@@ -46,6 +49,8 @@ export const checkSettings = z.object({
   platformTargets: z.array(z.string()),
   customerReady: z.boolean(),
   onboardingReady: z.boolean(),
+  scheduleReady: z.boolean(),
+  timeZone: z.nullable(z.string()),
 });
 export const checkSummary = z.object({
   id: resourceId,
