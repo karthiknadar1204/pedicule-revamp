@@ -4,6 +4,7 @@ import {
   MENTION_RULE,
   observationRoute,
   assessmentModel,
+  fitsDirectInput,
   assessmentMicros,
   can,
   type LibraryContext,
@@ -65,7 +66,7 @@ function confirmed(mentions: Mention[]) {
   return [...names.values()];
 }
 
-function assessmentQuestion(text: string, mentions: Mention[]) {
+function assessmentQuestion(text: string, mentions: Mention[], market: string) {
   const items = confirmed(mentions)
     .slice(0, 8)
     .map(({ name, quote, start, end, recommended }) => ({
@@ -78,7 +79,22 @@ function assessmentQuestion(text: string, mentions: Mention[]) {
     }));
   if (!items.length) throw new WorkspaceError(409, "NO_CONFIRMED_MENTIONS");
   const question = JSON.stringify({ items });
-  if (Buffer.byteLength(question) > 5400)
+  if (
+    Buffer.byteLength(question) > 5400 ||
+    !fitsDirectInput(
+      "openai",
+      {
+        purpose: "assessment",
+        model: assessmentModel,
+        outputTokens: 1024,
+        instructions,
+        question,
+        search: false,
+        market,
+      },
+      8192,
+    )
+  )
     throw new WorkspaceError(409, "INPUT_LIMIT");
   return question;
 }
@@ -290,7 +306,11 @@ export function analysisService(
       if (v.assessmentKey === requestKey || v.deniedKeys.includes(requestKey))
         return;
       if (v.assessmentId) throw new WorkspaceError(409, "ALREADY_ASSESSED");
-      const question = assessmentQuestion(data.text, await mentions(tx, v));
+      const question = assessmentQuestion(
+        data.text,
+        await mentions(tx, v),
+        measurement.input.market,
+      );
       const [source] = await tx
         .select({ data: quotes.data })
         .from(quotes)

@@ -219,13 +219,10 @@ export type ReserveInput = z.infer<typeof reserveInput>;
 export type SpendHold = z.infer<typeof spendHold>;
 export type ProviderState = z.infer<typeof providerState>;
 
-export function canRunQuote({
-  plan,
-  planned,
-  eligible,
-}: Pick<SpendQuote, "plan" | "planned" | "eligible">) {
+type Volume = Pick<SpendQuote, "plan" | "planned" | "eligible">;
+
+function canRunPlan({ plan, planned }: Volume) {
   return (
-    planned === eligible &&
     planned > 0 &&
     planned <= 1000 &&
     planned % (plan.targetIds.length * plan.repeats * plan.markets.length) ===
@@ -236,4 +233,29 @@ export function canRunQuote({
     !plan.rendering &&
     plan.language === "en"
   );
+}
+
+export function canRunQuote(quote: Volume) {
+  return quote.planned === quote.eligible && canRunPlan(quote);
+}
+
+export function canRunManualQuote(
+  quote: Volume & Pick<SpendQuote, "coverage" | "targets">,
+) {
+  if (quote.planned === quote.eligible) return canRunQuote(quote);
+  const { eligible, planned, coverage, targets } = quote;
+  if (!canRunPlan(quote) || eligible <= 0 || eligible >= planned) return false;
+  return targets.every((target) => {
+    if (target.unavailable || !target.price) return false;
+    const pairs = coverage.filter((c) => c.targetId === target.id);
+    return (
+      pairs.some((c) => c.reason === null) &&
+      pairs.every(
+        ({ reason, market }) =>
+          reason === null ||
+          target.disabledMarkets.includes(market) ||
+          !target.markets.includes(market),
+      )
+    );
+  });
 }

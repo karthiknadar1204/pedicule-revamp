@@ -1,5 +1,12 @@
-import { assessmentModel, proposals, type Capture } from "@repo/contracts";
+import {
+  assessmentModel,
+  proposals,
+  directRequestBody,
+  fitsInputLimit,
+  type Capture,
+} from "@repo/contracts";
 import { assessmentEvidence, parseAssessment } from "./assessment";
+import { directTimeoutMs } from "./timeouts";
 import {
   bodyLinks,
   matched,
@@ -8,12 +15,7 @@ import {
   object,
   type ObjectFields,
 } from "./answer-evidence";
-import {
-  openAIOptions,
-  type Completion,
-  type RequestSpec,
-  type Submission,
-} from "./openai";
+import { type Completion, type RequestSpec, type Submission } from "./openai";
 import {
   claude,
   gemini,
@@ -35,15 +37,7 @@ type Request = {
 };
 
 function create(input: RequestSpec, key: string): Request | null {
-  const {
-    route,
-    model,
-    search,
-    purpose,
-    question,
-    instructions,
-    outputTokens,
-  } = input;
+  const { route, model, search, purpose, question, outputTokens } = input;
   if (
     route.channel !== "api" ||
     route.login !== "api-key" ||
@@ -70,38 +64,23 @@ function create(input: RequestSpec, key: string): Request | null {
     return null;
   if (search && (route.supplier !== "openai" || route.id !== "nano-search"))
     return null;
+  const body = directRequestBody(route.supplier, input);
+  if (!body) return null;
   switch (route.supplier) {
-    case "openai": {
-      const options = openAIOptions(input);
-      if (!options) return null;
+    case "openai":
       return {
         url: endpoint,
         headers: {
           Authorization: "Bearer " + key,
           "X-Client-Request-Id": input.attemptId,
         },
-        body: {
-          model,
-          background: true,
-          store: true,
-          service_tier: "default",
-          instructions,
-          input: question,
-          max_output_tokens: outputTokens,
-          ...options,
-        },
+        body,
       };
-    }
     case "anthropic":
       return {
         url: "https://api.anthropic.com/v1/messages",
         headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
-        body: {
-          model,
-          system: instructions,
-          messages: [{ role: "user", content: question }],
-          max_tokens: outputTokens,
-        },
+        body,
       };
     case "google":
       return {
@@ -110,28 +89,13 @@ function create(input: RequestSpec, key: string): Request | null {
           encodeURIComponent(model) +
           ":generateContent",
         headers: { "x-goog-api-key": key },
-        body: {
-          systemInstruction: { parts: [{ text: instructions }] },
-          contents: [{ role: "user", parts: [{ text: question }] }],
-          generationConfig: {
-            maxOutputTokens: outputTokens,
-            candidateCount: 1,
-          },
-        },
+        body,
       };
     case "perplexity":
       return {
         url: "https://api.perplexity.ai/v1/agent",
         headers: { Authorization: "Bearer " + key },
-        body: {
-          model,
-          instructions,
-          input: question,
-          max_output_tokens: outputTokens,
-          max_steps: 1,
-          tool_choice: "none",
-          store: false,
-        },
+        body,
       };
     default:
       return null;
@@ -202,7 +166,7 @@ async function request(
   )
     return unknown;
   const body = read ? undefined : JSON.stringify(call.body);
-  if (body && Buffer.byteLength(body) + 64 > input.inputTokens)
+  if (body && !fitsInputLimit(body, input.inputTokens))
     return { state: "rejected", error: "INPUT_LIMIT" };
   try {
     const response = await fetch(
@@ -216,7 +180,7 @@ async function request(
           : { "Content-Type": "application/json", ...call.headers },
         body,
         redirect: "error",
-        signal: AbortSignal.timeout(40_000),
+        signal: AbortSignal.timeout(directTimeoutMs),
         cache: "no-store",
       },
     );

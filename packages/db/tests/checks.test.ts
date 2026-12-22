@@ -388,6 +388,11 @@ test("an unavailable app cannot be replaced by a model API or bought as partial 
   await expect(checks.start(input)).rejects.toMatchObject({
     code: "UNSUPPORTED_PLAN",
   });
+  await expect(
+    checks.start({ ...input, approvedEligible: 1 }),
+  ).rejects.toMatchObject({
+    code: "UNSUPPORTED_PLAN",
+  });
   expect((await spending.get()).holds.some((h) => h.quoteId === quote.id)).toBe(
     false,
   );

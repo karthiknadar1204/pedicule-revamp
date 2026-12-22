@@ -66,26 +66,32 @@ test("one request survives competing submissions, expired claims and late delive
     expect((await api.db.execute(sql`select id from tasks`)).rows).toHaveLength(
       0,
     );
-    await expect(taskRunner(api).claim(a.id)).rejects.toMatchObject({
-      cause: { code: "42501" },
-    });
+    await expect(taskRunner(api).claim(a.id, "analysis")).rejects.toMatchObject(
+      {
+        cause: { code: "42501" },
+      },
+    );
     await expect(
       Promise.resolve(worker.db.execute(sql`select result from tasks`)),
     ).rejects.toMatchObject({ cause: { code: "42501" } });
     expect(await runner.leaseDeliveries()).toEqual([
-      { taskId: a.id, version: 1 },
+      { taskId: a.id, version: 1, queue: "analysis" },
     ]);
     expect(await runner.leaseDeliveries()).toEqual([]);
     await owner`update outbox set lease_until=now() where task_id=${a.id}`;
     expect(await runner.leaseDeliveries()).toEqual([
-      { taskId: a.id, version: 2 },
+      { taskId: a.id, version: 2, queue: "analysis" },
     ]);
     await runner.trackDelivery(a.id, 1, true);
     expect(
       await owner`select task_id from outbox where task_id=${a.id} and sent_at is null`,
     ).toHaveLength(1);
     await runner.trackDelivery(a.id, 2, true);
-    const claims = await Promise.all([runner.claim(a.id), runner.claim(a.id)]);
+    expect(await runner.claim(a.id, "website")).toBeNull();
+    const claims = await Promise.all([
+      runner.claim(a.id, "analysis"),
+      runner.claim(a.id, "analysis"),
+    ]);
     expect(claims).toContain(1);
     expect(claims).toContain(null);
     await owner`update tasks set lease_until=now() where id=${a.id}`;
@@ -95,9 +101,9 @@ test("one request survives competing submissions, expired claims and late delive
       status: "queued",
       lastError: "lease_expired",
     });
-    expect(await runner.claim(a.id)).toBeNull();
+    expect(await runner.claim(a.id, "analysis")).toBeNull();
     await makeDue(a.id);
-    expect(await runner.claim(a.id)).toBe(2);
+    expect(await runner.claim(a.id, "analysis")).toBe(2);
     expect(await runner.completeSummary(a.id, 1)).toBe(false);
     await runner.failAttempt(a.id, 1);
     await agency.updateProject(w, p, { name: "After request" });
@@ -113,7 +119,7 @@ test("one request survives competing submissions, expired claims and late delive
       requestKey: crypto.randomUUID(),
       period: "all",
     });
-    expect(await runner.claim(cancelled.id)).toBe(1);
+    expect(await runner.claim(cancelled.id, "analysis")).toBe(1);
     expect((await summaries.cancel(cancelled.id)).status).toBe("cancelled");
     expect(await runner.completeSummary(cancelled.id, 1)).toBe(false);
     const failed = await summaries.submit(w, p, {
@@ -122,9 +128,9 @@ test("one request survives competing submissions, expired claims and late delive
     });
     for (const version of [1, 2, 3]) {
       await makeDue(failed.id);
-      expect(await runner.claim(failed.id)).toBe(version);
+      expect(await runner.claim(failed.id, "analysis")).toBe(version);
       await runner.failAttempt(failed.id, version);
-      expect(await runner.claim(failed.id)).toBeNull();
+      expect(await runner.claim(failed.id, "analysis")).toBeNull();
     }
     expect(await summaries.get(failed.id)).toMatchObject({
       status: "review",

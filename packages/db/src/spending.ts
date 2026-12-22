@@ -89,6 +89,39 @@ export async function clearOutbox(tx: Tx, scope: ProviderScope, ids: string[]) {
     );
 }
 
+export function spendingAccess(
+  database: Database,
+  actor: CurrentUser,
+  workspaceId: string,
+  projectId: string,
+) {
+  const { scoped } = tenant(database, actor);
+  return function access<T>(
+    mode: "reports.read" | "spend.read" | "spend.write",
+    action: (tx: Tx, role: WorkspaceRole) => Promise<T>,
+  ) {
+    return scoped(
+      workspaceId,
+      projectId,
+      mode === "spend.write" ? "write" : "read",
+      async (tx, role) => {
+        const [project] = await tx
+          .select({ id: projects.id })
+          .from(projects)
+          .where(
+            and(
+              eq(projects.workspaceId, workspaceId),
+              eq(projects.id, projectId),
+            ),
+          );
+        required(project);
+        authorize(role, mode === "reports.read" ? "reports.read" : "spend");
+        return action(tx, role);
+      },
+    );
+  };
+}
+
 export function spendingService(
   database: Database,
   actor: CurrentUser,
@@ -97,7 +130,7 @@ export function spendingService(
   vaultKey: string | undefined,
 ) {
   const scope = { workspaceId, projectId };
-  const { scoped } = tenant(database, actor);
+  const access = spendingAccess(database, actor, workspaceId, projectId);
   const credentials = credentialService(
     database,
     actor,
@@ -105,80 +138,55 @@ export function spendingService(
     projectId,
     vaultKey,
   );
-  function access<T>(
-    mode: "read" | "write",
-    action: (tx: Tx, role: WorkspaceRole) => Promise<T>,
-    catalog = false,
-  ) {
-    return scoped(workspaceId, projectId, mode, async (tx, role) => {
-      const [project] = await tx
-        .select({ id: projects.id })
-        .from(projects)
-        .where(
-          and(
-            eq(projects.workspaceId, workspaceId),
-            eq(projects.id, projectId),
-          ),
-        );
-      required(project);
-      if (!catalog) authorize(role, "spend");
-      return action(tx, role);
-    });
-  }
-
   async function get(): Promise<ProviderState> {
-    const state = await access(
-      "read",
-      async (tx, role) => {
-        const owner = can(role, "spend");
-        const recent = owner
-          ? await tx
-              .select()
-              .from(holds)
-              .where(matches(scope, holds))
-              .orderBy(desc(holds.createdAt))
-              .limit(100)
-          : [];
-        const sets = owner
-          ? await tx
-              .select({
-                id: promptSets.id,
-                version: promptSets.version,
-                actorName: promptSets.actorName,
-                createdAt: promptSets.createdAt,
-                count: count(),
-              })
-              .from(promptSets)
-              .innerJoin(
-                setMembers,
-                and(
-                  matches(scope, setMembers),
-                  eq(setMembers.setId, promptSets.id),
-                ),
-              )
-              .where(matches(scope, promptSets))
-              .groupBy(
-                promptSets.workspaceId,
-                promptSets.projectId,
-                promptSets.id,
-              )
-              .orderBy(desc(promptSets.version))
-          : [];
-        return {
-          manager: can(role, "connections.manage"),
-          targets: await targets(tx, scope),
-          sets: sets.map((s) => ({
-            ...s,
-            createdAt: s.createdAt.toISOString(),
-          })),
-          budgets: owner
-            ? await balances(tx, scope, actor.id, periodOf(new Date()))
-            : [],
-          holds: recent.map(publicHold),
-        };
-      },
-      true,
-    );
+    const state = await access("reports.read", async (tx, role) => {
+      const owner = can(role, "spend");
+      const recent = owner
+        ? await tx
+            .select()
+            .from(holds)
+            .where(matches(scope, holds))
+            .orderBy(desc(holds.createdAt))
+            .limit(100)
+        : [];
+      const sets = owner
+        ? await tx
+            .select({
+              id: promptSets.id,
+              version: promptSets.version,
+              actorName: promptSets.actorName,
+              createdAt: promptSets.createdAt,
+              count: count(),
+            })
+            .from(promptSets)
+            .innerJoin(
+              setMembers,
+              and(
+                matches(scope, setMembers),
+                eq(setMembers.setId, promptSets.id),
+              ),
+            )
+            .where(matches(scope, promptSets))
+            .groupBy(
+              promptSets.workspaceId,
+              promptSets.projectId,
+              promptSets.id,
+            )
+            .orderBy(desc(promptSets.version))
+        : [];
+      return {
+        manager: can(role, "connections.manage"),
+        targets: await targets(tx, scope),
+        sets: sets.map((s) => ({
+          ...s,
+          createdAt: s.createdAt.toISOString(),
+        })),
+        budgets: owner
+          ? await balances(tx, scope, actor.id, periodOf(new Date()))
+          : [],
+        holds: recent.map(publicHold),
+      };
+    });
     const { manager, ...data } = state;
     return {
       ...data,
@@ -188,7 +196,7 @@ export function spendingService(
   }
 
   function market(id: string, { market, enabled }: MarketInput) {
-    return access("write", async (tx) => {
+    return access("spend.write", async (tx) => {
       const target = required(
         (await targets(tx, scope)).find((t) => t.id === id),
       );
@@ -257,7 +265,7 @@ export function spendingService(
   }
 
   function preview(plan: QuoteInput) {
-    return access("write", async (tx) => {
+    return access("spend.write", async (tx) => {
       const data = await calculate(tx, plan, undefined);
       const [quote] = await tx
         .insert(quotes)
@@ -394,11 +402,11 @@ export function spendingService(
   }
 
   function reserve(quoteId: string, input: ReserveInput) {
-    return access("write", (tx) => reserveIn(tx, quoteId, input, false));
+    return access("spend.write", (tx) => reserveIn(tx, quoteId, input, false));
   }
 
   function release(id: string) {
-    return access("write", async (tx) => {
+    return access("spend.write", async (tx) => {
       const [row] = await tx
         .select()
         .from(holds)
@@ -432,19 +440,19 @@ export function spendingService(
       eligible: number,
     ) => reserveIn(tx, quoteId, { requestKey, eligible }, true),
     release,
-    targets: () => access("read", (tx) => targets(tx, scope), true),
+    targets: () => access("reports.read", (tx) => targets(tx, scope)),
     budgets: () =>
-      access("read", (tx) =>
+      access("spend.read", (tx) =>
         balances(tx, scope, actor.id, periodOf(new Date())),
       ),
     budget: (input: BudgetInput) =>
-      access("write", (tx) => updateBudget(tx, scope, actor.id, input)),
+      access("spend.write", (tx) => updateBudget(tx, scope, actor.id, input)),
     quote: (id: string) =>
-      access("read", async (tx) => publicQuote(await getQuote(tx, id))),
+      access("spend.read", async (tx) => publicQuote(await getQuote(tx, id))),
     usage: ledger(
       scope,
       actor.id,
-      (action) => access("write", action),
+      (action) => access("spend.write", action),
       async (tx, hold) => {
         const quote = await getQuote(tx, hold.quoteId);
         await recheck(tx, quote);

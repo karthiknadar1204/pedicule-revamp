@@ -128,6 +128,101 @@ const test = base.extend<{
   },
 });
 
+base(
+  "a manual run requires approval for the exact eligible subset",
+  async ({ page }) => {
+    base.setTimeout(60_000);
+    const stop = await startApi("e2e-partial", undefined, true);
+    try {
+      await withSession(page.context(), async () => {
+        const { api, dashboard } = await projectFor(page);
+        await approvedSet(page, api);
+        await expect(
+          await page.request.patch(api + "/targets/mini", {
+            headers,
+            data: { market: "Canada", enabled: false },
+          }),
+        ).toBeOK();
+        await page.goto(dashboard + "&view=providers");
+        for (const name of ["GPT-5.4 nano", "GPT-5.4 mini", "India", "Canada"])
+          await checkbox(page, name).check();
+        await page.getByRole("spinbutton", { name: "Repeats" }).fill("3");
+        const preview = page.waitForResponse(baseURL + api + "/quotes");
+        await button(page, "Preview quote").click();
+        const quote = await (await preview).json();
+        expect(quote).toMatchObject({ planned: 24, eligible: 18 });
+        const dialog = page.getByRole("dialog", { name: "Review quote" });
+        await expect(dialog).toContainText("Approve 18 paid requests");
+        await expect(dialog).toContainText("for 18 of 24 requests");
+        await expect(button(dialog, "Schedule")).toHaveCount(0);
+        const run = button(dialog, "Run paid check");
+        await expect(run).toBeDisabled();
+        const input = {
+          quoteId: quote.id,
+          setVersion: quote.setVersion,
+          requestKey: randomUUID(),
+        };
+        const checks = api + "/checks";
+        for (const data of [input, { ...input, approvedEligible: 24 }]) {
+          const denied = await page.request.post(checks, { headers, data });
+          expect(denied.status()).toBe(409);
+        }
+        expect((await read(page, api + "/providers")).holds).toEqual([]);
+        await checkbox(page, "Approve paid request").check();
+        const sent = page.waitForResponse(
+          (r) =>
+            r.url() === baseURL + checks && r.request().method() === "POST",
+        );
+        await run.click();
+        const response = await sent;
+        expect(response.status()).toBe(202);
+        const approved = response.request().postDataJSON();
+        expect(approved.approvedEligible).toBe(18);
+        const { id } = await response.json();
+        await page.waitForURL((url) => url.searchParams.get("check") === id);
+        expect((await post(page, checks, approved)).id).toBe(id);
+        const denied = await page.request.post(checks, {
+          headers,
+          data: { ...approved, approvedEligible: 24 },
+        });
+        expect(denied.status()).toBe(409);
+        const check = checks + "/" + id;
+        const rows = await read(page, check + "/comparison");
+        expect(rows).toHaveLength(18);
+        const counts: Record<string, number> = {};
+        for (const row of rows) {
+          expect(row).toMatchObject({ status: "queued", receiptId: null });
+          const pair = row.route.id + "-" + row.market;
+          counts[pair] = (counts[pair] ?? 0) + 1;
+        }
+        expect(counts).toEqual({
+          "nano-India": 6,
+          "nano-Canada": 6,
+          "mini-India": 6,
+        });
+        expect((await read(page, api + "/providers")).holds).toMatchObject([
+          { units: 18, amountMicros: quote.cost.total },
+        ]);
+        expect((await post(page, check + "/cancel", {})).canceled).toBe(18);
+        expect((await read(page, api + "/providers")).holds).toMatchObject([
+          { status: "released", quoteId: quote.id },
+        ]);
+        expect(await read(page, api + "/budgets")).toContainEqual(
+          expect.objectContaining({
+            funding: "trial",
+            heldUnits: 0,
+            heldMicros: 0,
+            spentUnits: 0,
+            spentMicros: 0,
+          }),
+        );
+      });
+    } finally {
+      await stop();
+    }
+  },
+);
+
 test("a disabled target-market pair removes six observations without substituting another route", async ({
   page,
   project: { api, dashboard },

@@ -2,6 +2,12 @@ import type { SiteRead } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import type { Database } from "./index";
 
+const taskQueues = {
+  summary: "analysis",
+  site_read: "website",
+  verification: "website",
+} as const;
+
 type SiteInput =
   | { kind: "site_read"; url: string }
   | {
@@ -17,15 +23,15 @@ export function taskRunner({ db }: Database) {
     const { rows } = await db.execute<{
       taskId: string;
       version: number;
-      kind: "summary" | "site_read" | "verification";
+      kind: keyof typeof taskQueues;
     }>(
       sql`select task_id as "taskId", version, kind from pedicule.lease_jobs()`,
     );
-    return rows.map(({ taskId, version, kind }) =>
-      kind === "summary"
-        ? { taskId, version }
-        : { taskId, version, queue: "website" as const },
-    );
+    return rows.map(({ taskId, version, kind }) => ({
+      taskId,
+      version,
+      queue: taskQueues[kind],
+    }));
   }
 
   async function trackDelivery(id: string, version: number, sent: boolean) {
@@ -34,7 +40,10 @@ export function taskRunner({ db }: Database) {
     );
   }
 
-  async function claim(id: string, queue: "analysis" | "website" = "analysis") {
+  async function claim(
+    id: string,
+    queue: (typeof taskQueues)[keyof typeof taskQueues],
+  ) {
     const { rows } = await db.execute<{ version: number | null }>(
       sql`select pedicule.claim_job(${id},${queue}) as version`,
     );

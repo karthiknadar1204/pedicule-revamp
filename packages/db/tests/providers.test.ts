@@ -38,7 +38,7 @@ const viewer = actor("Viewer");
 const agency = workspaceService(api, owner);
 const request = () => ({ requestKey: crypto.randomUUID(), eligible: 1 });
 
-async function project(w: string, name: string) {
+async function project(w: string, name: string, text: string) {
   const { id: p } = await agency.createProject(w, name);
   const site = siteService(api, owner, w, p);
   const targetUrl = "https://" + p + ".invalid/";
@@ -65,7 +65,7 @@ async function project(w: string, name: string) {
     evidence: "",
   });
   const { id, revision } = await library.create({
-    text: "How do I track expenses?",
+    text,
     productId,
     buyerId: buyer.id,
     topicId: topic.id,
@@ -103,8 +103,8 @@ let secondary: typeof primary;
 beforeAll(async () => {
   await api.db.insert(authSchema.user).values([owner, viewer]);
   w = (await agency.createWorkspace("Providers")).id;
-  primary = await project(w, "Reports");
-  secondary = await project(w, "Accounts");
+  primary = await project(w, "Reports", "How do I track expenses?");
+  secondary = await project(w, "Accounts", "How do I track expenses?");
   const invitation = await agency.invite(w, {
     email: viewer.email,
     role: "viewer",
@@ -121,6 +121,25 @@ async function outbox(holdId: string) {
   return db`select o.*,w.quantity,w.market,w.target_id from provider_outbox o
     join provider_work w on w.id=o.work_id where w.hold_id=${holdId}`;
 }
+
+test("preview prices only questions that fit the full provider request", async () => {
+  const { plan, service } = await project(
+    w,
+    "Long questions",
+    "How do I track " + "expenses ".repeat(98) + "?",
+  );
+  const request = { ...plan, targetIds: ["nano", "nano-search"], retries: 0 };
+  const tooLarge = await service.preview(request);
+  expect(tooLarge.eligible).toBe(0);
+  expect(tooLarge.cost.total).toBe(0);
+  expect(tooLarge.coverage.map((pair) => pair.reason)).toEqual([
+    "Question exceeds the conservative input limit",
+    "Question exceeds the conservative input limit",
+  ]);
+  expect(
+    (await service.preview({ ...request, inputTokens: 4096 })).eligible,
+  ).toBe(2);
+}, 30000);
 
 test("previews bind current coverage, ownership, exact counts and expiry", async () => {
   const { service, plan, p } = primary;

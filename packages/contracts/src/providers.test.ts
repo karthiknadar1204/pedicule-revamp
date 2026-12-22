@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import {
   budgetInput,
+  directRequestBody,
+  fitsDirectInput,
+  fitsInputLimit,
   connectionInput,
   providerConnection,
   quoteCost,
@@ -204,4 +207,42 @@ test("credentials allow only printable non-space ASCII and cannot cross into pub
   };
   expect(providerConnection.parse(record)).toEqual(record);
   expect(providerConnection.safeParse({ ...record, key }).success).toBe(false);
+});
+
+test("direct request sizing includes UTF-8, JSON escaping, search tools and output schemas", () => {
+  const prompt = {
+    purpose: "measurement",
+    question: 'Is "é" supported?\nWhat about नमस्ते?',
+    instructions: "Answer for India.",
+    market: "India",
+    model: "gpt-5.4-nano-2026-03-17",
+    outputTokens: 1024,
+    search: false,
+  } as const;
+  const cases = [
+    ["openai", prompt],
+    ["openai", { ...prompt, search: true }],
+    ["openai", { ...prompt, purpose: "onboarding" }],
+    ["openai", { ...prompt, purpose: "assessment" }],
+    ["google", prompt],
+    ["anthropic", prompt],
+    ["perplexity", prompt],
+  ] as const;
+  for (const [supplier, input] of cases) {
+    const body = directRequestBody(supplier, input);
+    expect(body).not.toBeNull();
+    const encoded = JSON.stringify(body);
+    const limit = new TextEncoder().encode(encoded).length + 64;
+    expect(fitsInputLimit(encoded, limit)).toBe(true);
+    expect(fitsDirectInput(supplier, input, limit)).toBe(true);
+    expect(fitsInputLimit(encoded, limit - 1)).toBe(false);
+    expect(fitsDirectInput(supplier, input, limit - 1)).toBe(false);
+  }
+  expect(
+    fitsDirectInput(
+      "openai",
+      { ...prompt, search: true, market: "Unknown" },
+      8192,
+    ),
+  ).toBe(false);
 });

@@ -24,8 +24,8 @@ const jobNames = {
   schedules: "scan-schedules-v1",
 } as const;
 type QueueName = keyof typeof jobNames;
-type TaskQueue = Exclude<QueueName, "checks" | "schedules">;
 type Delivery = Awaited<ReturnType<Runner["leaseDeliveries"]>>[number];
+type TaskQueue = Delivery["queue"];
 
 function warn(event: string) {
   console.warn(JSON.stringify({ event }));
@@ -131,13 +131,12 @@ export function startDispatcher(
   const health = setInterval(monitor, 60_000);
 
   async function deliver({ taskId, version, queue }: Delivery) {
-    const target = queue ?? "analysis";
     let sent = false;
     try {
-      await queues[target].add(
-        jobNames[target],
+      await queues[queue].add(
+        jobNames[queue],
         { version: 1, taskId },
-        { jobId: `${jobNames[target]}-${taskId}-${version}` },
+        { jobId: `${jobNames[queue]}-${taskId}-${version}` },
       );
       sent = true;
     } catch {

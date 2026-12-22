@@ -1,5 +1,5 @@
 import {
-  canRunQuote,
+  canRunManualQuote,
   quoteInput,
   type BudgetBalance,
   type CheckSettings,
@@ -435,7 +435,8 @@ export function Review({
       : !settings?.platformTargets.includes(target.id),
   );
   const ready = !missing.length;
-  const live = run && (setup || questions.length > 0) && canRunQuote(quote);
+  const live =
+    run && (setup || questions.length > 0) && canRunManualQuote(quote);
   const recipients = new Set(
     quote.targets.map((target) => routeSuppliers[target.supplier]),
   );
@@ -582,10 +583,17 @@ export function Review({
                       (planned === 1
                         ? " paid request per run"
                         : " paid requests per run")
-                    : planned === 1
+                    : eligible === 1
                       ? "Run one paid check"
-                      : "Approve " + planned + " paid requests"}
+                      : "Approve " + eligible + " paid requests"}
               </strong>
+              {eligible !== planned && (
+                <p>
+                  Only the {eligible} eligible requests will run. The{" "}
+                  {planned - eligible} excluded requests will be skipped.
+                  Scheduling requires complete coverage.
+                </p>
+              )}
               {questions.length === 1 && (
                 <div className={css.prompt}>{questions[0]}</div>
               )}
@@ -647,8 +655,14 @@ export function Review({
                       disabled={!ready || !affordable || expired}
                     />
                     <span id="payment-terms">
-                      I approve spending up to {usd(cost.total)} ·{" "}
-                      {payers[plan.funding]}
+                      I approve spending up to {usd(cost.total)}
+                      {eligible !== planned &&
+                        " for " +
+                          eligible +
+                          " of " +
+                          planned +
+                          " requests"}{" "}
+                      · {payers[plan.funding]}
                     </span>
                   </label>
                   <button

@@ -40,6 +40,7 @@ export const checkStatus = z.enum([
   "canceled",
 ]);
 export const checkInput = z.strictObject({
+  approvedEligible: z.optional(positive),
   quoteId: resourceId,
   setVersion: z.nullable(positive),
   requestKey: resourceId,

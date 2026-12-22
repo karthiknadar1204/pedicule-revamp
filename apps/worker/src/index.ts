@@ -1,5 +1,6 @@
 import { readWorkerConfig } from "@repo/config";
 import { checkRunner, openDatabase, taskRunner } from "@repo/db";
+import { shutdownTimeoutMs } from "./timeouts";
 import {
   startCheckConsumer,
   startConsumer,
@@ -50,15 +51,17 @@ async function stop() {
   setTimeout(() => {
     console.error(JSON.stringify({ event: "worker_shutdown_timeout" }));
     process.exit(1);
-  }, 30_000);
+  }, shutdownTimeoutMs);
   try {
-    await Promise.all([
+    const drained = await Promise.allSettled([
       dispatcher.close(),
       consumer.close(),
       websites.close(),
       checkConsumer.close(),
     ]);
     await database.close();
+    const failure = drained.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
     report("stopped");
     process.exit(0);
   } catch {

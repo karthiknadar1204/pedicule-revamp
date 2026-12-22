@@ -3,6 +3,7 @@
 import {
   can,
   canRunQuote,
+  canRunManualQuote,
   spendQuote,
   questionSet,
   resourceId,
@@ -161,7 +162,7 @@ export function Providers({
         if (resource === "/quotes") {
           const quote = spendQuote.parse(data);
           let questions: string[] = [];
-          if (quote.plan.setId && canRunQuote(quote)) {
+          if (quote.plan.setId && canRunManualQuote(quote)) {
             const result = await fetch(
               path + "/prompt-sets/" + quote.plan.setId,
               {
@@ -306,7 +307,8 @@ export function Providers({
                 questions={panel.type === "Review quote" ? panel.questions : []}
                 schedule={
                   panel.type === "Review quote" &&
-                  panel.quote.setVersion !== null
+                  panel.quote.setVersion !== null &&
+                  canRunQuote(panel.quote)
                     ? (recurrence) =>
                         request(
                           "/schedules",
@@ -332,6 +334,10 @@ export function Providers({
                             quoteId: panel.quote.id,
                             requestKey: panel.requestKey,
                             setVersion: panel.quote.setVersion,
+                            ...(panel.quote.planned !==
+                              panel.quote.eligible && {
+                              approvedEligible: panel.quote.eligible,
+                            }),
                           },
                           "",
                         )

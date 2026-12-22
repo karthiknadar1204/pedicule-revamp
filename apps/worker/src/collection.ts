@@ -6,6 +6,7 @@ import {
   records,
   type ObjectFields,
 } from "./answer-evidence";
+import { collectionTimeoutMs } from "./timeouts";
 import { markets, observation } from "./collection-evidence";
 import type { Completion, RequestSpec, Submission } from "./openai";
 
@@ -114,7 +115,7 @@ export async function submitCollection(
         body: JSON.stringify([plan.body]),
         redirect: "error",
         cache: "no-store",
-        signal: AbortSignal.timeout(130_000),
+        signal: AbortSignal.timeout(collectionTimeoutMs),
       },
     );
     const raw = await response.text();
