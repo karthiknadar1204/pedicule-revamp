@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { checkInput, decision, quoteInput, proposals } from "./index";
+import {
+  canRunQuote,
+  capture,
+  checkInput,
+  decision,
+  quoteInput,
+  proposals,
+} from "./index";
 
 test("onboarding has one bounded generation independent of monitoring sets", () => {
   const setup = {
@@ -63,4 +70,43 @@ test("suggestions must be distinct and customer decisions must be explicit", () 
     expect(
       decision.safeParse({ company: true, accepted: indices }).success,
     ).toBe(false);
+});
+
+test("only fully covered single-question comparisons can be purchased", () => {
+  const plan = quoteInput.parse({
+    setId: crypto.randomUUID(),
+    targetIds: ["nano", "mini"],
+    markets: ["India"],
+    language: "en",
+    funding: "trial",
+    repeats: 3,
+    retries: 0,
+    judgment: false,
+    rendering: false,
+    inputTokens: 2048,
+    outputTokens: 256,
+  });
+  expect(canRunQuote({ plan, planned: 6, eligible: 6 })).toBe(true);
+  expect(canRunQuote({ plan, planned: 6, eligible: 5 })).toBe(false);
+  expect(canRunQuote({ plan, planned: 12, eligible: 12 })).toBe(false);
+  expect(
+    canRunQuote({ plan: { ...plan, repeats: 4 }, planned: 8, eligible: 8 }),
+  ).toBe(false);
+  expect(
+    canRunQuote({ plan: { ...plan, retries: 1 }, planned: 6, eligible: 6 }),
+  ).toBe(false);
+});
+test("evidence preserves the difference between negative and unknown", () => {
+  const report = {
+    searchRan: true,
+    queriesCaptured: null,
+    citationsComplete: false,
+    observedMarket: null,
+    observedLogin: null,
+    domains: ["example.org"],
+  };
+  expect(capture.parse(report)).toEqual(report);
+  expect(
+    capture.safeParse({ ...report, observedLogin: "anonymous" }).success,
+  ).toBe(false);
 });

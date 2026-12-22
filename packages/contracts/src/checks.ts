@@ -1,13 +1,32 @@
 import { z } from "zod/mini";
 import { resourceId } from "./workspaces";
 import { bounded, item } from "./text";
-import { funding } from "./providers";
+import { funding, observationRoute } from "./providers";
 import { questionKey } from "./questions";
 
 const positive = z.int().check(z.positive());
 const count = z.int().check(z.nonnegative());
 const date = z.iso.datetime({ offset: true });
 const purpose = z.enum(["measurement", "onboarding"]);
+export const outcome = z.enum([
+  "answered",
+  "no_overview",
+  "unsupported",
+  "refused",
+  "failed",
+  "pending",
+  "unknown_submission",
+]);
+export type Outcome = z.infer<typeof outcome>;
+export const capture = z.object({
+  searchRan: z.nullable(z.boolean()),
+  queriesCaptured: z.nullable(z.boolean()),
+  citationsComplete: z.nullable(z.boolean()),
+  observedMarket: z.nullable(z.string()),
+  observedLogin: z.nullable(z.enum(["api-key", "signed-in", "signed-out"])),
+  domains: z.array(z.string()),
+});
+export type Capture = z.infer<typeof capture>;
 export const checkStatus = z.enum([
   "queued",
   "submitting",
@@ -24,12 +43,18 @@ export const checkInput = z.strictObject({
 });
 export const checkSettings = z.object({
   platformReady: z.boolean(),
+  platformTargets: z.array(z.string()),
   customerReady: z.boolean(),
   onboardingReady: z.boolean(),
 });
 export const checkSummary = z.object({
   id: resourceId,
   purpose,
+  route: observationRoute,
+  outcome,
+  comparisonId: resourceId,
+  repeat: positive,
+  promptId: z.nullable(resourceId),
   status: checkStatus,
   model: z.string(),
   market: z.string(),
@@ -54,12 +79,12 @@ export const citation = z.object({
 export const answer = z.object({
   id: resourceId,
   text: z.string(),
-  observedModel: z.string(),
+  observedModel: z.nullable(z.string()),
   region: z.nullable(z.string()),
   observedAt: date,
-  inputTokens: count,
-  cachedTokens: count,
-  outputTokens: count,
+  inputTokens: z.nullable(count),
+  cachedTokens: z.nullable(count),
+  outputTokens: z.nullable(count),
   searchCalls: count,
   searches: z.array(searchAction),
   citations: z.array(citation),
@@ -106,9 +131,11 @@ export const checkDetail = z.object({
   receiptId: z.nullable(z.string()),
   error: z.nullable(z.string()),
   answer: z.nullable(answer),
+  capture: z.nullable(capture),
   proposals: z.nullable(proposals),
   decision: z.nullable(decision),
 });
+export const checkComparison = z.array(checkDetail);
 export const checkList = z.array(checkSummary);
 export type CheckInput = z.infer<typeof checkInput>;
 export type CheckSettings = z.infer<typeof checkSettings>;

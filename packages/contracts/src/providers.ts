@@ -18,6 +18,16 @@ const key = z.string().check(z.regex(/^[!-~]{16,512}$/));
 export const funding = z.enum(["trial", "managed", "customer"]);
 export const supplier = z.enum(["openai", "openrouter"]);
 
+export const routeSupplier = z.enum([
+  "openai",
+  "openrouter",
+  "anthropic",
+  "google",
+  "perplexity",
+  "dataforseo",
+]);
+export type RouteSupplier = z.infer<typeof routeSupplier>;
+
 const fees = {
   input: count,
   output: count,
@@ -28,15 +38,19 @@ const fees = {
 };
 
 export const priceVersion = z.object({ id: item(120), currency, ...fees });
-export const providerTarget = z.object({
+export const observationRoute = z.object({
   id: targetId,
   assistant: item(160),
   channel: z.enum(["api", "router", "app"]),
-  supplier,
+  supplier: routeSupplier,
   model,
   login: z.enum(["api-key", "signed-out"]),
   search: z.boolean(),
   capabilityVersion: positive,
+});
+export type ObservationRoute = z.infer<typeof observationRoute>;
+export const providerTarget = z.object({
+  ...observationRoute.shape,
   markets: z.array(market),
   languages: z.array(language),
   disabledMarkets: z.array(market),
@@ -204,3 +218,21 @@ export type SpendQuote = z.infer<typeof spendQuote>;
 export type ReserveInput = z.infer<typeof reserveInput>;
 export type SpendHold = z.infer<typeof spendHold>;
 export type ProviderState = z.infer<typeof providerState>;
+
+export function canRunQuote({
+  plan,
+  planned,
+  eligible,
+}: Pick<SpendQuote, "plan" | "planned" | "eligible">) {
+  return (
+    planned === eligible &&
+    planned > 0 &&
+    planned === plan.targetIds.length * plan.repeats &&
+    plan.markets.length === 1 &&
+    plan.repeats <= 3 &&
+    !plan.retries &&
+    !plan.judgment &&
+    !plan.rendering &&
+    plan.language === "en"
+  );
+}
