@@ -89,3 +89,4 @@ export {
 export { taskService } from "./tasks";
 export { taskRunner } from "./task-runner";
 export { siteService, DuplicateDomain } from "./sites";
+export { libraryService } from "./library";

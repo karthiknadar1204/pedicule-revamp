@@ -24,7 +24,8 @@ import {
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
-import { validator } from "hono/validator";
+import { id, json } from "./validation";
+import { libraryRoutes } from "./library-routes";
 
 type Variables = {
   actor: CurrentUser;
@@ -32,23 +33,6 @@ type Variables = {
   service: ReturnType<typeof workspaceService>;
   workspaceId: string;
 };
-
-function json<T>(schema: {
-  safeParse(value: unknown): { success: true; data: T } | { success: false };
-}) {
-  return validator("json", (value, c) => {
-    const result = schema.safeParse(value);
-    return result.success
-      ? result.data
-      : c.json({ code: "INVALID_INPUT" }, 400);
-  });
-}
-
-function id(value: string, schema: typeof resourceId | typeof memberId) {
-  const result = schema.safeParse(value);
-  if (!result.success) throw new HTTPException(404);
-  return result.data;
-}
 
 export function workspaceRoutes(database: Database) {
   const api = new Hono<{ Variables: Variables }>();
@@ -64,11 +48,15 @@ export function workspaceRoutes(database: Database) {
       return c.json({ code: "INVALID_INPUT" }, 400);
     throw error;
   });
-  api.use(
+  const limit = (maxSize: number) =>
     bodyLimit({
-      maxSize: 32 * 1024,
+      maxSize,
       onError: (c) => c.json({ code: "BODY_TOO_LARGE" }, 413),
-    }),
+    });
+  const ordinary = limit(32 * 1024);
+  const csv = limit(3 * 1024 * 1024);
+  api.use((c, next) =>
+    c.req.path.endsWith("/prompts/import") ? csv(c, next) : ordinary(c, next),
   );
   api.use(async (c, next) => {
     c.set("summaries", taskService(database, c.var.actor));
@@ -249,5 +237,6 @@ export function workspaceRoutes(database: Database) {
     c.json(await c.var.service.activity(c.var.workspaceId)),
   );
 
+  workspace.route("/projects/:projectId", libraryRoutes(database));
   return api;
 }

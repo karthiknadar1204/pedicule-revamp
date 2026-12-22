@@ -19,6 +19,7 @@ import {
   setScope,
   type Tx,
 } from "./tenant";
+import { prompts } from "./library-schema";
 import { projects } from "./workspace-schema";
 import {
   siteProfiles,
@@ -48,6 +49,7 @@ export function siteService(
       | typeof projectDomains
       | typeof siteReads
       | typeof products
+      | typeof prompts
       | typeof challenges,
   ) => and(eq(table.workspaceId, workspaceId), eq(table.projectId, projectId));
 
@@ -250,14 +252,18 @@ export function siteService(
           .insert(projectDomains)
           .values(hosts.map((hostname) => ({ ...scope, hostname })))
           .onConflictDoNothing();
-      await tx
-        .delete(products)
-        .where(
-          and(
-            matches(products),
-            names.length ? notInArray(products.name, names) : undefined,
-          ),
-        );
+      const removed = and(
+        matches(products),
+        names.length ? notInArray(products.name, names) : undefined,
+      );
+      const [used] = await tx
+        .select({ id: prompts.id })
+        .from(prompts)
+        .innerJoin(products, eq(products.id, prompts.productId))
+        .where(and(matches(prompts), removed))
+        .limit(1);
+      if (used) throw new WorkspaceError(409, "PRODUCT_IN_USE");
+      await tx.delete(products).where(removed);
       if (names.length)
         await tx
           .insert(products)
