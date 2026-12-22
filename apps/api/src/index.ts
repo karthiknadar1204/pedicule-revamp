@@ -9,5 +9,5 @@ export const database = openDatabase(config);
 export const auth = createAuth(readAuthConfig(process.env), database);
 export default createApp(config.BUILD_REVISION, database).route(
   "/",
-  authRoutes(auth, database),
+  authRoutes(auth, database, config.PROVIDER_VAULT_KEY),
 );

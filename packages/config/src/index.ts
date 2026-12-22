@@ -34,6 +34,10 @@ const worker = workerDatabase.and(
 );
 
 const api = database.extend({
+  PROVIDER_VAULT_KEY: z
+    .string()
+    .regex(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/)
+    .optional(),
   BUILD_REVISION: revision,
   API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
 });

@@ -129,3 +129,18 @@ test("only loopback Redis accepts plaintext and Redis settings stay in the worke
     readWorkerConfig({ ...config, DISPATCH_INTERVAL_MS: "0" }),
   ).toThrow("DISPATCH_INTERVAL_MS");
 });
+
+test("provider encryption is configured only for the API and rejects malformed keys", () => {
+  const env = {
+    ...db,
+    ...worker,
+    BUILD_REVISION: "a13b",
+    PROVIDER_VAULT_KEY: Buffer.alloc(32, 75).toString("base64"),
+  };
+  expect(readApiConfig(env).PROVIDER_VAULT_KEY).toBe(env.PROVIDER_VAULT_KEY);
+  expect(readWebConfig(env)).not.toHaveProperty("PROVIDER_VAULT_KEY");
+  expect(readWorkerConfig(env)).not.toHaveProperty("PROVIDER_VAULT_KEY");
+  expect(() => readApiConfig({ ...env, PROVIDER_VAULT_KEY: "secret" })).toThrow(
+    /^Invalid configuration: PROVIDER_VAULT_KEY$/,
+  );
+});
