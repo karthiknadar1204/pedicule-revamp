@@ -150,6 +150,7 @@ export function siteService(
       monitoringAllowed: domains[0]?.status === "verified",
       profile: {
         company: editedAt ? company : (read?.name ?? ""),
+        brandNames: site.brandNames,
         market,
         language: editedAt ? language : (read?.language ?? ""),
         description: editedAt ? description : (read?.description ?? ""),

@@ -41,6 +41,32 @@ function parseUrl(value: string) {
   return url;
 }
 
+function trimBodyLink(raw: string) {
+  let depth = 0;
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "(") depth++;
+    if (raw[i] !== ")") continue;
+    if (depth === 0) return raw.slice(0, i);
+    depth--;
+  }
+  return raw;
+}
+
+function* bodyLinkSpans(text: string) {
+  for (const match of text.matchAll(/\bhttps?:\/\/[^\s<>"'\x60\]]+/gi)) {
+    const url = trimBodyLink(match[0].replace(/[.,!?;:]+$/, ""));
+    yield { url, start: match.index, end: match.index + url.length };
+  }
+}
+
+export function bodyLinks(text: string) {
+  const urls = new Set<string>();
+  for (const { url } of bodyLinkSpans(text)) {
+    if (parseUrl(url)) urls.add(url);
+  }
+  return [...urls];
+}
+
 function resolve(url: URL, depth: number): URL | null {
   if (url.hostname === "vertexaisearch.cloud.google.com") return null;
   if (!google.test(url.hostname)) return url;
@@ -140,15 +166,12 @@ export function extractSources(
       placed ? end : null,
     );
   }
-  const links = new Set(answer.bodyLinks);
+  const links = new Set(answer.bodyLinks.map(trimBodyLink));
   const unplaced = new Set(links);
-  for (const match of answer.text.matchAll(/\bhttps?:\/\/[^\s<>"'\x60\]]+/gi)) {
-    const token = match[0].replace(/[.,!?;:]+$/, "");
-    const link =
-      token.endsWith(")") && !token.includes("(") ? token.slice(0, -1) : token;
-    if (!links.has(link)) continue;
-    unplaced.delete(link);
-    add("linked", link, null, match.index, match.index + link.length);
+  for (const { url, start, end } of bodyLinkSpans(answer.text)) {
+    if (!links.has(url)) continue;
+    unplaced.delete(url);
+    add("linked", url, null, start, end);
   }
   for (const link of unplaced) add("linked", link, null, null, null);
   for (const domain of new Set(capture?.domains.map((d) => d.toLowerCase()))) {

@@ -12,7 +12,14 @@ import { read } from "../dashboard/api";
 import { metricNames } from "../dashboard/reports/metrics";
 import { Icon } from "./glyph";
 import { carry, channels, percent, type Query } from "./links";
-import { Change, Rate, Summary } from "./summary";
+import {
+  AnswerFacts,
+  Change,
+  defaultResult,
+  evidenceLink,
+  Rate,
+  Summary,
+} from "./summary";
 import ui from "./insights.module.css";
 
 type Props = {
@@ -149,7 +156,10 @@ export async function Visibility({ report, query, base, path }: Props) {
                       <td data-label="Recommended">
                         <Link
                           prefetch={false}
-                          href={group + "&metric=recommendationAmongAnswers"}
+                          href={evidenceLink(
+                            group,
+                            "recommendationAmongAnswers",
+                          )}
                         >
                           {percent(m.recommendationAmongAnswers.value)}
                         </Link>
@@ -157,7 +167,7 @@ export async function Visibility({ report, query, base, path }: Props) {
                       <td data-label="Owned citations">
                         <Link
                           prefetch={false}
-                          href={group + "&metric=ownedPage"}
+                          href={evidenceLink(group, "ownedPage")}
                         >
                           {percent(m.ownedPage.value)}
                         </Link>
@@ -200,7 +210,7 @@ export async function Evidence({
   const mentions = metric.data === "mentionRate";
   const args = dashboardRecordsQuery.safeParse({
     metric: metric.data,
-    result: mentions ? (query.result ?? "mentioned") : "all",
+    result: query.result ?? defaultResult(metric.data),
     ...(query.group ? { [by.data]: query.group } : {}),
     channel: query.groupChannel,
     cursor: query.recordCursor,
@@ -221,11 +231,20 @@ export async function Evidence({
     "result",
     "recordCursor",
   ]);
-  const tabs = {
-    mentioned: "Mentioned (" + data.mentioned + ")",
-    eligible: "Eligible (" + data.eligible + ")",
-    missed: "Missed (" + (data.eligible - data.mentioned) + ")",
-  };
+  const tabs = mentions
+    ? {
+        mentioned: "Mentioned (" + data.mentioned + ")",
+        eligible: "Eligible (" + data.eligible + ")",
+        missed: "Missed (" + (data.eligible - data.mentioned) + ")",
+      }
+    : data.sample && {
+        matched: "Matching (" + data.sample.matched + ")",
+        all:
+          (metric.data === "collection" ? "All checks" : "Eligible") +
+          " (" +
+          data.sample.total +
+          ")",
+      };
   return (
     <div className={ui.stack}>
       <div>
@@ -241,7 +260,7 @@ export async function Evidence({
             {data.total} records
           </span>
         </header>
-        {mentions && (
+        {tabs && (
           <nav className={ui.tabs} aria-label="Answers">
             {Object.entries(tabs).map(([key, label]) => (
               <Link
@@ -279,6 +298,7 @@ export async function Evidence({
                 {row.day} · {row.assistant} · {channels[row.channel]} ·{" "}
                 {row.market} · Repeat {row.repeat}
               </p>
+              <AnswerFacts row={row} />
             </div>
             <span className={row.mentions ? ui.tag : ui.muted}>
               {!row.answered

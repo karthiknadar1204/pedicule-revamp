@@ -92,8 +92,21 @@ export const siteRead = z.object({
   candidates: z.array(item(2048)).check(z.maxLength(50)),
 });
 
+export const brandNames = z
+  .strictObject({
+    aliases: list(20, 120),
+    exclusions: list(20, 120),
+  })
+  .check(
+    z.refine(({ aliases, exclusions }) => {
+      const names = new Set(aliases.map((name) => name.toLowerCase()));
+      return exclusions.every((name) => !names.has(name.toLowerCase()));
+    }),
+  );
+
 const profile = z.strictObject({
   company: bounded(160),
+  brandNames: z.optional(brandNames),
   market: bounded(120),
   language: bounded(35),
   timeZone: bounded(80),

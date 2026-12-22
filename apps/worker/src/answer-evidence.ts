@@ -1,5 +1,6 @@
 import { extractMentions } from "@repo/contracts";
 import type { RequestSpec } from "./openai";
+export { bodyLinks } from "@repo/contracts";
 
 export type ObjectFields = Record<string, unknown>;
 
@@ -26,16 +27,6 @@ export function safeUrl(text: unknown): text is string {
     return false;
   const url = URL.parse(text);
   return !!url && !url.username && !url.password;
-}
-
-export function bodyLinks(text: string) {
-  const urls = new Set<string>();
-  for (const [match] of text.matchAll(/\bhttps?:\/\/[^\s<>"'\x60\]]+/gi)) {
-    let url = match.replace(/[.,!?;:]+$/, "");
-    if (url.endsWith(")") && !url.includes("(")) url = url.slice(0, -1);
-    if (safeUrl(url)) urls.add(url);
-  }
-  return [...urls];
 }
 
 export function nonblank(text: unknown): text is string {

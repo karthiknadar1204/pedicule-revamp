@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Capture } from "./checks";
-import { extractSources, sourceEvidence } from "./sources";
+import { bodyLinks, extractSources, sourceEvidence } from "./sources";
 
 const empty = {
   text: "",
@@ -188,6 +188,46 @@ test("repeated body links retain occurrence offsets and never imply a citation",
   expect(
     sources.every((row) => row.role === "linked" && !row.firstCitation),
   ).toBe(true);
+});
+
+test("Markdown wrappers are excluded from links, preserving balanced parentheses and exact spans on replay", () => {
+  const docs =
+    "https://docs.github.com/en/pages/what-is-github-pages?ref=insys.fr&utm_source=openai";
+  const zinc = "https://en.wikipedia.org/wiki/Zinc_(disambiguation)";
+  const nested = "https://example.org/api/outer(inner(value))?mode=1";
+  const text =
+    "📚 ([docs.github.com](" +
+    docs +
+    ")). [Zinc](" +
+    zinc +
+    ") (" +
+    nested +
+    "). [Zinc](" +
+    zinc +
+    ")";
+  const links = bodyLinks(text);
+  expect(links).toEqual([docs, zinc, nested]);
+  for (const saved of [links, [docs + ")", zinc + ")", nested + ")"]]) {
+    const { sources } = extractSources(
+      { ...empty, text, bodyLinks: saved },
+      null,
+    );
+    expect(sources.map((s) => s.originalUrl)).toEqual([
+      docs,
+      zinc,
+      nested,
+      zinc,
+    ]);
+    expect(sources.map((s) => text.slice(s.start!, s.end!))).toEqual([
+      docs,
+      zinc,
+      nested,
+      zinc,
+    ]);
+    expect(sources.every((s) => s.role === "linked" && !s.firstCitation)).toBe(
+      true,
+    );
+  }
 });
 
 test("unknown redirect parameters are content and invalid links are discarded", () => {

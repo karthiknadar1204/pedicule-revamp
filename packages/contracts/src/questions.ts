@@ -37,20 +37,40 @@ function mention(text: string, names: string[], exclusions: string[]) {
 const comparison =
   / (?:vs|versus|compar(?:e|ed|es|ing|ison|isons)|alternatives?|better than|difference between|instead of|similar to) /;
 
+export function brandCatalog(context: LibraryContext) {
+  const aliases = new Set(context.brandNames?.aliases);
+  const exclusions = new Set(context.brandNames?.exclusions);
+  const company = context.company.normalize("NFKC").toLowerCase();
+  const products = context.products.filter((product) => {
+    if (product.name.normalize("NFKC").toLowerCase() !== company) return true;
+    for (const alias of product.aliases) aliases.add(alias);
+    for (const excluded of product.exclusions) exclusions.add(excluded);
+    return false;
+  });
+  return { aliases: [...aliases], exclusions: [...exclusions], products };
+}
+
 export function classifyQuestion(
   text: string,
   context: LibraryContext,
 ): QuestionKind {
   const words = phrase(text);
   const names = new Set<string>();
-  for (const product of context.products) {
+  const { products, aliases, exclusions } = brandCatalog(context);
+  for (const product of products) {
     names.add(
       mention(words, [product.name, ...product.aliases], product.exclusions),
     );
   }
   names.delete("");
   if (!names.size)
-    names.add(mention(words, [context.company, context.hostname], []));
+    names.add(
+      mention(
+        words,
+        [context.company, context.hostname, ...aliases],
+        exclusions,
+      ),
+    );
   for (const rival of context.competitors) {
     if (rival.confirmed)
       names.add(

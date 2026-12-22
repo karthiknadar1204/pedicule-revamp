@@ -1,4 +1,11 @@
-import type { Metric, Trend, VisibilityReport } from "@repo/contracts";
+import {
+  rateMetric,
+  type Metric,
+  type MetricName,
+  type ReportRecord,
+  type Trend,
+  type VisibilityReport,
+} from "@repo/contracts";
 import Link from "next/link";
 import { Icon } from "./glyph";
 import { channels, percent, periodName } from "./links";
@@ -11,6 +18,45 @@ const measures = {
   averageRank: "Average rank",
 };
 const tones = ["positive", "neutral", "mixed", "negative"] as const;
+
+export function AnswerFacts({ row }: { row: ReportRecord }) {
+  if (!row.answered) return null;
+  const recommendation =
+    row.recommended === null
+      ? "Recommendation unknown"
+      : row.recommended
+        ? "Recommended"
+        : "Not recommended";
+  const citation = !row.citations
+    ? "Citation data unavailable"
+    : row.owned
+      ? "Owned page cited"
+      : "No owned citation";
+  return (
+    <div className={ui.row}>
+      {row.rank !== null && <span>Rank {row.rank}</span>}
+      {row.mentions > 0 && (
+        <>
+          <span>{recommendation}</span>
+          <span>Tone · {row.tone}</span>
+        </>
+      )}
+      <span>{citation}</span>
+      {row.exact && <span>Exact target cited</span>}
+    </div>
+  );
+}
+
+export function defaultResult(metric: MetricName) {
+  if (metric === "mentionRate") return "mentioned";
+  if (metric === "collection" || !rateMetric.safeParse(metric).success)
+    return "all";
+  return "matched";
+}
+
+export function evidenceLink(scope: string, metric: MetricName) {
+  return scope + "&metric=" + metric + "&result=" + defaultResult(metric);
+}
 
 export function Change({ trend }: { trend: Trend }) {
   if (trend.insufficient || trend.changePoints === null)
@@ -57,11 +103,7 @@ export function Summary({
       )}
       {report.channels.map(({ channel, metrics: m, trend }) => {
         const scope = base + "&groupChannel=" + channel;
-        const href = (metric: string) =>
-          scope +
-          "&metric=" +
-          metric +
-          (metric === "mentionRate" ? "&result=mentioned" : "");
+        const href = (metric: MetricName) => evidenceLink(scope, metric);
         return (
           <section
             aria-label={channels[channel]}

@@ -131,6 +131,8 @@ export function Profile({ site }: { site: SiteState }) {
         rows={{
           "Website URL": site.url,
           "Company name": p.company,
+          "Brand aliases": p.brandNames?.aliases.join(", ") ?? "",
+          "Ignored phrases": p.brandNames?.exclusions.join(", ") ?? "",
           Description: p.description,
           Market: p.market,
           Language: p.language,
@@ -162,7 +164,9 @@ export function Profile({ site }: { site: SiteState }) {
 }
 
 export type Edits = Partial<
-  Omit<SiteProfile, "reviewed" | "subdomains" | "exclusions"> & {
+  Omit<SiteProfile, "reviewed" | "subdomains" | "exclusions" | "brandNames"> & {
+    aliases: string;
+    ignored: string;
     subdomains: string;
     exclusions: string;
   }
@@ -195,6 +199,8 @@ export function Review({
     ...profile,
     timeZone:
       profile.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+    aliases: profile.brandNames?.aliases.join("\n") ?? "",
+    ignored: profile.brandNames?.exclusions.join("\n") ?? "",
     exclusions: profile.exclusions.join("\n"),
     subdomains: profile.subdomains.join("\n"),
     ...edits,
@@ -205,8 +211,10 @@ export function Review({
     update({ ...edits, ...next });
   }
   function submit(reviewed: boolean) {
+    const { aliases, ignored, ...details } = fields;
     const data = {
-      ...fields,
+      ...details,
+      brandNames: { aliases: lines(aliases), exclusions: lines(ignored) },
       reviewed,
       products: products.map((item) => item.trim()).filter(Boolean),
       subdomains: lines(fields.subdomains),
@@ -227,6 +235,10 @@ export function Review({
       const field = result.error.issues[0]?.path[0];
       if (field === "products")
         setInvalid("Use a different name for each product.");
+      else if (field === "brandNames")
+        setInvalid(
+          "Enter up to 20 distinct phrases per list. A phrase cannot be both an alias and ignored.",
+        );
       else if (field === "subdomains")
         setInvalid(
           "Use up to 20 different subdomains without paths or prefixes.",
@@ -311,6 +323,29 @@ export function Review({
           onChange={(e) => change({ description: e.target.value })}
         />
       </label>
+      <div className={styles.grid}>
+        <label>
+          Brand aliases
+          <textarea
+            rows={2}
+            value={fields.aliases}
+            onChange={(e) => change({ aliases: e.target.value })}
+          />
+        </label>
+        <label>
+          Ignored phrases
+          <textarea
+            rows={2}
+            value={fields.ignored}
+            onChange={(e) => change({ ignored: e.target.value })}
+          />
+        </label>
+      </div>
+      <p>
+        Use one phrase per line. Aliases count as company mentions. Ignore
+        phrases that refer to something else. Reanalyze saved answers to apply
+        changes.
+      </p>
       <div className={styles.grid}>
         <label>
           Owned subdomains

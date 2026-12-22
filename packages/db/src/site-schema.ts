@@ -30,6 +30,10 @@ export const siteProfiles = pgTable(
     hostname: text("hostname").notNull(),
     url: text("url").notNull(),
     company: text("company").notNull().default(""),
+    brandNames: jsonb("brand_names")
+      .$type<{ aliases: string[]; exclusions: string[] }>()
+      .notNull()
+      .default({ aliases: [], exclusions: [] }),
     market: text("market").notNull().default(""),
     language: text("language").notNull().default(""),
     timeZone: text("time_zone").notNull().default(""),

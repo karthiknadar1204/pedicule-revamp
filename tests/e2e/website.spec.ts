@@ -92,6 +92,8 @@ test("an unreadable site can be reviewed manually and resumed after a reload", a
   });
   await button(site, "Review profile").click();
   await site.getByLabel("Company name").fill("North Studio");
+  await site.getByLabel("Brand aliases").fill("NorthStudio");
+  await site.getByLabel("Ignored phrases").fill("North Studio Gallery");
   await site.getByLabel("Market").fill("India");
   await site.getByLabel("Language").fill("en");
   await site.getByLabel("Time zone").fill("Asia/Kolkata");
@@ -105,6 +107,10 @@ test("an unreadable site can be reviewed manually and resumed after a reload", a
   await expect(site.getByText("Draft saved.")).toBeVisible();
   await owner.reload();
   await expect(site.getByLabel("Company name")).toHaveValue("North Studio");
+  await expect(site.getByLabel("Brand aliases")).toHaveValue("NorthStudio");
+  await expect(site.getByLabel("Ignored phrases")).toHaveValue(
+    "North Studio Gallery",
+  );
   await expect(site.getByLabel("Product 2", { exact: true })).toHaveValue(
     "Reports",
   );

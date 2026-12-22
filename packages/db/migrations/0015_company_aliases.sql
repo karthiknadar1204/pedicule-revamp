@@ -1,0 +1,1 @@
+ALTER TABLE "site_profiles" ADD COLUMN "brand_names" jsonb DEFAULT '{"aliases":[],"exclusions":[]}'::jsonb NOT NULL;

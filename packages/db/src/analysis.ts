@@ -1,5 +1,6 @@
 import {
   analysisHistory,
+  brandCatalog,
   MENTION_RULE,
   observationRoute,
   assessmentModel,
@@ -28,15 +29,16 @@ import { tenant, authorize, required, WorkspaceError, type Tx } from "./tenant";
 import type { PlannedQuestion } from "./schedule-schema";
 
 export function catalogEntities(context: LibraryContext): MentionEntity[] {
+  const { aliases, exclusions, products } = brandCatalog(context);
   return [
     {
       name: context.company,
-      aliases: [],
-      exclusions: [],
+      aliases,
+      exclusions,
       domains: [context.hostname, ...(context.subdomains ?? [])],
       excludedPages: context.exclusions ?? [],
     },
-    ...context.products.map(({ name, aliases, exclusions }) => ({
+    ...products.map(({ name, aliases, exclusions }) => ({
       name,
       aliases,
       exclusions,

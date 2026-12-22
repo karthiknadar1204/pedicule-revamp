@@ -223,6 +223,102 @@ test("14A · A rate opens its matching and eligible answers and a saved view res
   }
 });
 
+test("Recommendation, citation and sentiment evidence preserve the matching and eligible answers", async ({
+  page,
+}) => {
+  await withSession(page.context(), async ({ user }) => {
+    const { url, api } = setup(user.id);
+    await page.goto(url("visibility", first));
+    await link(page, "Recommended").click();
+    const rows = page.getByRole("article");
+    await expect(link(page, "Matching (2)")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(rows).toHaveCount(2);
+    await expect(rows.getByText("Recommended", { exact: true })).toHaveCount(2);
+    await expect(rows.getByText("Rank 2", { exact: true })).toBeVisible();
+    await expect(rows.getByText("Rank 4", { exact: true })).toBeVisible();
+    const snapshot = new URL(page.url()).searchParams.get("snapshotId");
+    const endpoint =
+      api +
+      "/reports/" +
+      snapshot +
+      "/records?metric=recommendationAmongAnswers&channel=app&result=matched&limit=1";
+    const one = await get(page, endpoint);
+    expect(one).toMatchObject({
+      sample: { matched: 2, total: 10 },
+      total: 2,
+      next: expect.any(String),
+    });
+    const two = await get(page, endpoint + "&cursor=" + one.next);
+    expect(two).toMatchObject({
+      sample: { matched: 2, total: 10 },
+      total: 2,
+      next: null,
+    });
+    expect(two.rows[0].observationId).not.toBe(one.rows[0].observationId);
+    await link(page, "Eligible (10)").click();
+    await expect(rows).toHaveCount(10);
+    await link(rows.filter({ hasText: "Rank 2" }), question).click();
+    await expect(
+      page.getByRole("heading", { name: "Original answer" }),
+    ).toBeVisible();
+    await expect(rows.getByText("Rank 2", { exact: true })).toBeVisible();
+    await expect(
+      rows.getByText("Tone · positive", { exact: true }),
+    ).toBeVisible();
+    await expect(rows.getByText("Recommended", { exact: true })).toBeVisible();
+    await link(page, "Back to visibility").click();
+    await expect(link(page, "Eligible (10)")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(new URL(page.url()).searchParams.get("snapshotId")).toBe(snapshot);
+    await link(page, "Back to visibility").click();
+    const breakdown = page.getByRole("table", {
+      name: "Visibility by Assistant",
+    });
+    await link(breakdown, "25%").click();
+    await expect(link(page, "Matching (2)")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(
+      rows.getByText("Owned page cited", { exact: true }),
+    ).toHaveCount(2);
+    await link(page, "Eligible (8)").click();
+    await expect(rows).toHaveCount(8);
+    await expect(
+      rows.getByText("No owned citation", { exact: true }),
+    ).toHaveCount(6);
+    await link(page, "Back to visibility").click();
+    await page.getByRole("link", { name: /^negative · 1$/i }).click();
+    await expect(link(page, "Matching (1)")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(rows).toHaveCount(1);
+    await expect(
+      rows.getByText("Tone · negative", { exact: true }),
+    ).toBeVisible();
+    await link(page, "Back to visibility").click();
+    await page.getByRole("link", { name: /^neutral · 0$/i }).click();
+    await expect(link(page, "Matching (0)")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(rows).toHaveCount(0);
+    await link(page, "Eligible (3)").click();
+    await expect(rows).toHaveCount(3);
+    await link(page, "Back to visibility").click();
+    await link(page, "Average rank").click();
+    await expect(rows).toHaveCount(2);
+    await expect(rows.getByText("Rank 4", { exact: true })).toBeVisible();
+    await expect(link(page, "Matching (2)")).toHaveCount(0);
+  });
+});
+
 test("14B · Buyer and country filters preserve channel denominators and a late answer leaves existing snapshots intact", async ({
   page,
 }) => {
@@ -420,6 +516,7 @@ test("Home distinguishes setup from partial data, and excluded checks explain mi
       page.getByText("Partial coverage", { exact: true }),
     ).toBeVisible();
     await expect(page.getByText(/Stale · Over 7 days/)).toBeVisible();
+    await expect(page.getByText("No upcoming checks.")).toBeVisible();
     await link(page, "10 eligible · 13 checks").click();
     await expect(link(page, question)).toHaveCount(13);
     await page

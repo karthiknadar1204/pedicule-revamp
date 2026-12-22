@@ -3,6 +3,8 @@ import {
   calculateMetrics,
   comparePeriods,
   metricIncludes,
+  rateMatches,
+  rateMetric,
   type DashboardRecordsQuery,
   type Question,
   type ReportFilters,
@@ -13,7 +15,6 @@ import {
 } from "@repo/contracts";
 import { and, inArray } from "drizzle-orm";
 import { buyers, topics } from "./library-schema";
-import { reportQuestions } from "./library";
 import { matches, type ProviderScope } from "./provider-targets";
 import { products } from "./site-schema";
 import { WorkspaceError, type Tx } from "./tenant";
@@ -62,6 +63,8 @@ export function recordsPage(
   const keys = Object.keys(filters) as (keyof typeof filters)[];
   let eligible = 0;
   let mentioned = 0;
+  const rate = rateMetric.safeParse(metric);
+  const sample = rate.success ? { matched: 0, total: 0 } : null;
   const selected = records.filter((row) => {
     if (
       !variant(row.source, variants) ||
@@ -73,6 +76,12 @@ export function recordsPage(
       if (row.mentions) mentioned++;
     }
     if (metric && !metricIncludes(metric, row)) return false;
+    if (rate.success && sample) {
+      const matched = rateMatches[rate.data](row);
+      sample.total++;
+      if (matched) sample.matched++;
+      if (result === "matched") return matched;
+    }
     if (result === "mentioned") return row.answered && row.mentions > 0;
     if (result === "missed") return row.answered && row.mentions === 0;
     if (result === "eligible") return row.answered;
@@ -88,6 +97,7 @@ export function recordsPage(
     ),
     eligible,
     mentioned,
+    sample,
     total: selected.length,
   };
 }
@@ -190,11 +200,6 @@ export async function groupsPage(
     }),
   );
   const ids = rows.map((row) => row.value);
-  if (ids.length && by === "promptId") {
-    const questions = await reportQuestions(tx, scope, ids);
-    for (const row of rows)
-      row.question = questions.find((q) => q.id === row.value);
-  }
   if (
     ids.length &&
     (by === "buyerId" || by === "topicId" || by === "productId")

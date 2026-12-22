@@ -11,6 +11,7 @@ import { AnswerText, Sources } from "../../dashboard/checks/evidence";
 import { time } from "../../dashboard/providers/format";
 import { Icon } from "../glyph";
 import { channels } from "../links";
+import { AnswerFacts } from "../summary";
 import ui from "../insights.module.css";
 import css from "./prompts.module.css";
 
@@ -84,6 +85,7 @@ export function Repeats({
           <li key={row.observationId} className={css.repeat}>
             <div id={row.observationId} className={css.info}>
               <Repeat row={row} />
+              <AnswerFacts row={row} />
               {row.question !== first.question && <p>{row.question}</p>}
               {row.targetUrl !== first.targetUrl && (
                 <p className={ui.muted}>
@@ -178,6 +180,7 @@ export async function OriginalAnswer({
               <strong>Rivals mentioned</strong> ·{" "}
               {rivals.length ? rivals.join(", ") : "None"}
             </span>
+            <AnswerFacts row={row} />
           </div>
         )}
         <AnswerText answer={original} mentions={mentions} />

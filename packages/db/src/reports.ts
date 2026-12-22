@@ -22,7 +22,7 @@ import { and, between, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { checks } from "./check-schema";
 import { groupsPage, recordsPage, unmeasuredPage } from "./dashboard";
-import { reportQuestions } from "./library";
+import { libraryService } from "./library";
 import { buyers, prompts, savedViews, topics } from "./library-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { dailyReports, reportSnapshots } from "./report-schema";
@@ -138,6 +138,7 @@ export function reportService(
   workspaceId: string,
   projectId: string,
 ) {
+  const library = libraryService(database, actor, workspaceId, projectId);
   const scope: ProviderScope = { workspaceId, projectId };
   const { scoped } = tenant(database, actor);
   const inProject = matches(scope, reportSnapshots);
@@ -349,13 +350,13 @@ export function reportService(
     });
   }
   function groups(id: string, query: ReportGroupsQuery) {
-    return access("reports.read", async (tx) => {
+    return access("reports.read", async (tx, profile) => {
       const [snapshot] = await tx
         .select()
         .from(reportSnapshots)
         .where(and(inProject, eq(reportSnapshots.id, id)));
       const { current, previous, report } = required(snapshot);
-      return groupsPage(
+      const page = await groupsPage(
         tx,
         scope,
         id,
@@ -364,6 +365,15 @@ export function reportService(
         report.filters,
         query,
       );
+      if (profile.reviewed && query.by === "promptId" && page.rows.length) {
+        const questions = await library.reportQuestions(
+          tx,
+          page.rows.map((r) => r.value),
+        );
+        const lookup = new Map(questions.map((q) => [q.id, q]));
+        for (const row of page.rows) row.question = lookup.get(row.value);
+      }
+      return page;
     });
   }
   function records(id: string, query: DashboardRecordsQuery) {
@@ -380,7 +390,7 @@ export function reportService(
     });
   }
   function unmeasured(id: string, query: UnmeasuredPromptsQuery) {
-    return access("reports.read", async (tx) => {
+    return access("reports.read", async (tx, profile) => {
       const [snapshot] = await tx
         .select({
           current: reportSnapshots.current,
@@ -391,7 +401,7 @@ export function reportService(
       const { current, report } = required(snapshot);
       return unmeasuredPage(
         id,
-        await reportQuestions(tx, scope, undefined),
+        profile.reviewed ? await library.reportQuestions(tx, undefined) : [],
         current,
         report.filters,
         query,

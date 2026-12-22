@@ -1,4 +1,4 @@
-import type { MetricName, Metrics, ReportRecord } from "./reports";
+import type { MetricName, Metrics, RateMetric, ReportRecord } from "./reports";
 
 export { comparePeriods } from "./comparison";
 
@@ -70,11 +70,32 @@ function topicScore(records: readonly ReportRecord[]) {
   return ratio(sum, questions.size, false);
 }
 
+export const rateMatches = {
+  collection: (r) => r.observed,
+  overview: (r) => r.outcome === "answered",
+  mentionRate: (r) => r.mentions > 0,
+  judgmentCoverage: (r) => r.recommended !== null,
+  recommendationAmongMentions: (r) => r.recommended === true,
+  recommendationAmongAnswers: (r) => r.mentions > 0 && r.recommended === true,
+  citationCoverage: (r) => r.citations,
+  ownedPage: (r) => r.owned,
+  exactPage: (r) => r.exact,
+  topThree: (r) => r.rank !== null && r.rank <= 3,
+  positive: (r) => r.tone === "positive",
+  neutral: (r) => r.tone === "neutral",
+  negative: (r) => r.tone === "negative",
+  mixed: (r) => r.tone === "mixed",
+} satisfies Record<RateMetric, (row: ReportRecord) => boolean>;
+
+const scores = {
+  ...rateMatches,
+  averageRank: (r: ReportRecord) => r.rank!,
+  shareOfVoice: (r: ReportRecord) => r.mentions,
+};
+
 export function calculateMetrics(records: readonly ReportRecord[]): Metrics {
-  function rate(
-    metric: MetricName,
-    score: (row: ReportRecord) => number | boolean,
-  ) {
+  function rate(metric: keyof typeof scores) {
+    const score = scores[metric];
     let numerator = 0;
     let denominator = 0;
     let question: string | undefined;
@@ -89,36 +110,30 @@ export function calculateMetrics(records: readonly ReportRecord[]): Metrics {
     return ratio(numerator, denominator, binomial);
   }
 
-  const mentionRate = rate("mentionRate", (r) => r.mentions > 0);
-  const averageRank = rate("averageRank", (r) => r.rank!);
-  const positive = rate("positive", (r) => r.tone === "positive");
+  const mentionRate = rate("mentionRate");
+  const averageRank = rate("averageRank");
+  const positive = rate("positive");
   return {
     scheduled: records.length,
     eligible: mentionRate.denominator,
     prose: mentionRate.numerator - averageRank.denominator,
     judgedTone: positive.denominator,
-    collection: rate("collection", (r) => r.observed),
-    overview: rate("overview", (r) => r.outcome === "answered"),
+    collection: rate("collection"),
+    overview: rate("overview"),
     mentionRate,
-    shareOfVoice: rate("shareOfVoice", (r) => r.mentions),
-    judgmentCoverage: rate("judgmentCoverage", (r) => r.recommended !== null),
-    recommendationAmongMentions: rate(
-      "recommendationAmongMentions",
-      (r) => r.recommended === true,
-    ),
-    recommendationAmongAnswers: rate(
-      "recommendationAmongAnswers",
-      (r) => r.mentions > 0 && r.recommended === true,
-    ),
-    citationCoverage: rate("citationCoverage", (r) => r.citations),
-    ownedPage: rate("ownedPage", (r) => r.owned),
-    exactPage: rate("exactPage", (r) => r.exact),
+    shareOfVoice: rate("shareOfVoice"),
+    judgmentCoverage: rate("judgmentCoverage"),
+    recommendationAmongMentions: rate("recommendationAmongMentions"),
+    recommendationAmongAnswers: rate("recommendationAmongAnswers"),
+    citationCoverage: rate("citationCoverage"),
+    ownedPage: rate("ownedPage"),
+    exactPage: rate("exactPage"),
     averageRank,
-    topThree: rate("topThree", (r) => r.rank! <= 3),
+    topThree: rate("topThree"),
     topicScore: topicScore(records),
     positive,
-    neutral: rate("neutral", (r) => r.tone === "neutral"),
-    negative: rate("negative", (r) => r.tone === "negative"),
-    mixed: rate("mixed", (r) => r.tone === "mixed"),
+    neutral: rate("neutral"),
+    negative: rate("negative"),
+    mixed: rate("mixed"),
   };
 }

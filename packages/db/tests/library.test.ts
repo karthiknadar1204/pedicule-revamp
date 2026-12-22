@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import {
+  classifyQuestion,
+  extractMentions,
   dashboardRecords,
   dashboardViewInput,
   libraryState,
@@ -19,6 +21,7 @@ import {
   siteService,
   workspaceService,
 } from "../src";
+import { catalogEntities } from "../src/analysis";
 import { connect } from "../src/connection";
 import { required, setScope } from "../src/tenant";
 
@@ -69,6 +72,10 @@ test("only assigned writers can revise and approve project questions, with immut
     }
     const profile = {
       company: "Northstar",
+      brandNames: {
+        aliases: ["NorthstarHQ"],
+        exclusions: ["NorthstarHQ Theater"],
+      },
       language: "en",
       market: "India",
       timeZone: "Asia/Kolkata",
@@ -188,6 +195,25 @@ test("only assigned writers can revise and approve project questions, with immut
     ).rejects.toMatchObject({ status: 403 });
     await writer.review({ items, status: "approved" });
     const first = questionSet.parse(await writer.freeze());
+    expect(first.context.brandNames).toEqual(profile.brandNames);
+    expect(classifyQuestion("How much is NorthstarHQ?", first.context)).toBe(
+      "branded",
+    );
+    expect(
+      classifyQuestion("Where is NorthstarHQ Theater?", first.context),
+    ).toBe("discovery");
+    const hits = extractMentions(
+      "NorthstarHQ Theater. NorthstarHQ and Desk.",
+      catalogEntities(first.context),
+    );
+    expect(hits.map((h) => [h.quote, h.name])).toEqual([
+      ["NorthstarHQ", "Northstar"],
+      ["Desk", "Desk"],
+    ]);
+    await sites.save({
+      ...profile,
+      brandNames: { aliases: ["Northstar Tools"], exclusions: [] },
+    });
     expect(first.questions).toHaveLength(2);
     expect(first.questions.every((q) => q.kind === "branded")).toBe(true);
     expect(first.context.competitors).toEqual([
@@ -248,6 +274,7 @@ test("only assigned writers can revise and approve project questions, with immut
     await writer.review({ items: [{ id, revision: 2 }], status: "approved" });
     const second = await writer.freeze();
     expect(second.version).toBe(2);
+    expect(second.context.brandNames?.aliases).toEqual(["Northstar Tools"]);
     expect(second.questions).toMatchObject([
       { id, revision: 2, text: next.text, targetUrl: next.targetUrl },
     ]);
@@ -442,6 +469,21 @@ test("dashboard filters, cursors and shared views stay within the selected proje
       (await reader.groups(id, { by: "promptId", variants: "true" })).rows,
     ).toEqual([]);
 
+    const sites = siteService(api, owner, workspaceId, projectId);
+    const original = required(await sites.get()).profile;
+    await sites.save({
+      ...original,
+      brandNames: { aliases: ["accounting tools"], exclusions: [] },
+    });
+    expect(
+      (await reader.unmeasured(all.snapshotId, { variants: "true" })).rows,
+    ).toEqual([]);
+    const branded = await reader.report({ ...day, cohort: "branded" });
+    expect(
+      (await reader.unmeasured(branded.snapshotId, { variants: "true" })).rows,
+    ).toMatchObject([{ kind: "branded" }]);
+    expect((await reader.get(all.snapshotId)).metrics).toEqual(all.metrics);
+    await sites.save(original);
     const input = dashboardViewInput.parse({
       name: "Variants",
       filters: snapshot.filters,

@@ -1,5 +1,5 @@
 import { z } from "zod/mini";
-import { hostname, normalizeWebsite } from "./sites";
+import { brandNames, hostname, normalizeWebsite } from "./sites";
 import { bounded, item } from "./text";
 import { resourceId } from "./workspaces";
 
@@ -55,6 +55,7 @@ const language = item(35).check(
 );
 export const libraryContext = z.object({
   company: item(160),
+  brandNames: z.optional(brandNames),
   hostname,
   subdomains: z.optional(z.array(hostname)),
   exclusions: z.optional(z.array(z.string())),

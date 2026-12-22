@@ -33,7 +33,7 @@ import {
   type SQLWrapper,
 } from "drizzle-orm";
 import type { Database } from "./index";
-import { matches as inProject, type ProviderScope } from "./provider-targets";
+import { matches as inProject } from "./provider-targets";
 import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
 import { projects } from "./workspace-schema";
 import { products, siteProfiles, projectDomains } from "./site-schema";
@@ -53,7 +53,13 @@ import {
 
 type Site = Pick<
   LibraryContext,
-  "company" | "hostname" | "url" | "language" | "market" | "exclusions"
+  | "company"
+  | "brandNames"
+  | "hostname"
+  | "url"
+  | "language"
+  | "market"
+  | "exclusions"
 >;
 
 function fingerprint(input: QuestionInput) {
@@ -98,30 +104,6 @@ function expandData<T extends { data: object }>(row: T) {
   return { ...fields, ...data } as Omit<T, "data"> & T["data"];
 }
 
-export async function reportQuestions(
-  tx: Tx,
-  scope: ProviderScope,
-  ids: string[] | undefined,
-) {
-  const rows = await tx
-    .selectDistinctOn([prompts.id], {
-      ...revisionFields,
-      status: prompts.status,
-      kind: reviews.kind,
-    })
-    .from(prompts)
-    .innerJoin(revisions, joinRevision(prompts))
-    .innerJoin(reviews, joinRevision(reviews))
-    .where(
-      and(
-        inProject(scope, prompts),
-        ids ? inArray(prompts.id, ids) : undefined,
-      ),
-    )
-    .orderBy(prompts.id, desc(reviews.createdAt), desc(reviews.id));
-  return rows.map(expandData);
-}
-
 export function libraryService(
   database: Database,
   actor: CurrentUser,
@@ -156,15 +138,7 @@ export function libraryService(
       const { site } = required(row);
       if (mode === "write") authorize(role, "prompts.manage");
       if (!site?.reviewed) throw new WorkspaceError(409, "PROFILE_REQUIRED");
-      const { company, hostname, url, language, market, exclusions } = site;
-      return action(tx, {
-        company,
-        hostname,
-        url,
-        language,
-        market,
-        exclusions,
-      });
+      return action(tx, site);
     });
   }
 
@@ -206,6 +180,7 @@ export function libraryService(
       .orderBy(projectDomains.hostname);
     return {
       company: site.company,
+      brandNames: site.brandNames,
       hostname: site.hostname,
       url: site.url,
       language: site.language,
@@ -726,6 +701,8 @@ export function libraryService(
   return {
     get,
     currentCatalog,
+    reportQuestions: async (tx: Tx, ids: string[] | undefined) =>
+      current(tx, await currentCatalog(tx), ids),
     products: () => access("read", offerings),
     buyers: () => access("read", (tx) => entries(tx, buyers)),
     topics: () => access("read", (tx) => entries(tx, topics)),

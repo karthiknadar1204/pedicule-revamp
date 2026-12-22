@@ -148,6 +148,10 @@ const measures = z.object({
 });
 export const metricName = z.keyof(measures);
 export type MetricName = z.infer<typeof metricName>;
+export const rateMetric = z.keyof(
+  z.omit(measures, { averageRank: true, shareOfVoice: true, topicScore: true }),
+);
+export type RateMetric = z.infer<typeof rateMetric>;
 const metrics = z.object({
   ...measures.shape,
   prose: count,
@@ -244,30 +248,39 @@ export const reportGroup = z.object({
 export type ReportGroup = z.infer<typeof reportGroup>;
 export const reportGroups = z.object({ rows: z.array(reportGroup), next });
 export type ReportGroups = z.infer<typeof reportGroups>;
-export const dashboardRecordsQuery = z.strictObject({
-  ...page,
-  result: z.optional(z.enum(["eligible", "mentioned", "missed", "all"])),
-  channel: dimensions.channel,
-  assistant: dimensions.assistant,
-  journey: dimensions.journey,
-  market: dimensions.market,
-  language: dimensions.language,
-  buyerId: dimensions.buyerId,
-  topicId: dimensions.topicId,
-  productId: dimensions.productId,
-  promptId: dimensions.promptId,
-  day: z.optional(date),
-  observationId: z.optional(resourceId),
-  answerId: z.optional(resourceId),
-  metric: evidenceQuery.shape.metric,
-  period: evidenceQuery.shape.period,
-});
+export const dashboardRecordsQuery = z
+  .strictObject({
+    ...page,
+    result: z.optional(
+      z.enum(["eligible", "mentioned", "missed", "matched", "all"]),
+    ),
+    channel: dimensions.channel,
+    assistant: dimensions.assistant,
+    journey: dimensions.journey,
+    market: dimensions.market,
+    language: dimensions.language,
+    buyerId: dimensions.buyerId,
+    topicId: dimensions.topicId,
+    productId: dimensions.productId,
+    promptId: dimensions.promptId,
+    day: z.optional(date),
+    observationId: z.optional(resourceId),
+    answerId: z.optional(resourceId),
+    metric: evidenceQuery.shape.metric,
+    period: evidenceQuery.shape.period,
+  })
+  .check(
+    z.refine(
+      (q) => q.result !== "matched" || rateMetric.safeParse(q.metric).success,
+    ),
+  );
 export type DashboardRecordsQuery = z.infer<typeof dashboardRecordsQuery>;
 export const dashboardRecords = z.object({
   rows: z.array(reportRecord),
   total: count,
   eligible: count,
   mentioned: count,
+  sample: z.nullable(z.object({ matched: count, total: count })),
   next,
 });
 export type DashboardRecords = z.infer<typeof dashboardRecords>;

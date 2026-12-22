@@ -168,6 +168,12 @@ export function Snapshot({ set }: { set: QuestionSet }) {
         <strong>
           Version {set.version} · {context.company} · {context.hostname}
         </strong>
+        {Boolean(context.brandNames?.aliases.length) && (
+          <p>Brand aliases · {context.brandNames?.aliases.join(", ")}</p>
+        )}
+        {Boolean(context.brandNames?.exclusions.length) && (
+          <p>Ignored phrases · {context.brandNames?.exclusions.join(", ")}</p>
+        )}
         <Attribution record={set} />
       </div>
       <ol className={styles.questions}>
