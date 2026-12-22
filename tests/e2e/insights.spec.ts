@@ -1,0 +1,402 @@
+import { execFileSync } from "node:child_process";
+import { env } from "node:process";
+import { URL, URLSearchParams } from "node:url";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { baseURL, startApi, withSession } from "./api.js";
+
+const first = "2026-01-01";
+const mixed = "2026-02-01";
+const question = "Which accounting tools suit freelancers?";
+const missed = "What software can reconcile transactions?";
+const variant = "Which accounting tools cost less than $25?";
+const viewName = "Freelancer research";
+const headers = { Origin: baseURL };
+const link = (root: Page | Locator, name: string) =>
+  root.getByRole("link", { name, exact: true });
+const button = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true });
+
+function seed(...args: string[]) {
+  return execFileSync(
+    "bun",
+    ["--no-env-file", "tests/report-data.ts", ...args],
+    {
+      cwd: new URL("../../packages/db/", import.meta.url),
+      encoding: "utf8",
+      env: {
+        PATH: env.PATH,
+        DATABASE_URL: env.DATABASE_URL,
+        DATABASE_URL_UNPOOLED: env.DATABASE_URL_UNPOOLED,
+      },
+    },
+  );
+}
+
+function setup(userId: string) {
+  const {
+    workspaceId,
+    projectId,
+    otherId,
+    buyerId,
+  }: {
+    workspaceId: string;
+    projectId: string;
+    otherId: string;
+    buyerId: string;
+  } = JSON.parse(seed(userId, "insights"));
+  const path = "/api/v1/workspaces/" + workspaceId;
+  const api = path + "/projects/" + projectId;
+  return {
+    path,
+    api,
+    projectId,
+    otherId,
+    buyerId,
+    late: () => seed(userId, workspaceId, projectId, "late"),
+    url: (view: string, date: string) =>
+      "/" +
+      view +
+      "?" +
+      new URLSearchParams({
+        workspace: workspaceId,
+        project: projectId,
+        from: date,
+        to: date,
+        timeZone: "UTC",
+      }),
+  };
+}
+
+async function get(page: Page, path: string) {
+  const response = await page.request.get(path);
+  await expect(response).toBeOK();
+  return response.json();
+}
+
+async function post(page: Page, path: string, data: object) {
+  const response = await page.request.post(path, { headers, data });
+  await expect(response).toBeOK();
+  return response.json();
+}
+
+async function unavailable(page: Page, url: string) {
+  const response = await page.goto(url);
+  await expect(
+    page.getByRole("heading", { name: "Page unavailable" }),
+  ).toBeVisible();
+  expect(response?.headers()["cache-control"]).toContain("no-store");
+  expect(await response?.text()).not.toMatch(
+    /Accounting|Acme|Retained answers|GitHub Pages|Freelancer research|Orbit|mentionRate":\s*\{/,
+  );
+  await expect(
+    page.getByText(/Accounting|Acme|Orbit|GitHub Pages|3 \/ 10/),
+  ).toHaveCount(0);
+}
+
+let stop: () => Promise<void>;
+test.beforeAll(async () => {
+  stop = await startApi("e2e-insights");
+});
+test.afterAll(async () => {
+  await stop();
+});
+
+test("14A · A rate opens its matching and eligible answers and a saved view respects project access", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(60_000);
+  const viewer = await browser.newPage({ baseURL });
+  try {
+    await withSession(viewer.context(), async ({ user: teammate }) => {
+      let evidenceUrl = "";
+      await withSession(page.context(), async ({ user }) => {
+        const { path, api, projectId, otherId, url } = setup(user.id);
+        await page.goto(url("visibility", first));
+        const rate = link(page, "Brand mention rate");
+        await expect(rate).toContainText("3 / 10");
+        await rate.click();
+        await expect(
+          page.getByRole("heading", { name: "Mention evidence" }),
+        ).toBeVisible();
+        evidenceUrl = page.url();
+        const snapshotId = new URL(evidenceUrl).searchParams.get("snapshotId");
+        expect(snapshotId).toBeTruthy();
+        const report = api + "/reports/" + snapshotId;
+        const rows = link(page, question);
+        await expect(rows).toHaveCount(3);
+        const hits = await get(page, report + "/records?result=mentioned");
+        expect(hits).toMatchObject({ eligible: 10, mentioned: 3, total: 3 });
+        const ids = (data: { rows: { observationId: string }[] }) =>
+          data.rows.map((row) => row.observationId);
+        expect(
+          await rows.evaluateAll((links) =>
+            links.map((a) =>
+              new window.URL(
+                a.getAttribute("href")!,
+                location.href,
+              ).searchParams.get("observationId"),
+            ),
+          ),
+        ).toEqual(ids(hits));
+        await link(page, "Eligible (10)").click();
+        await expect(rows).toHaveCount(10);
+        const eligible = await get(page, report + "/records?result=eligible");
+        expect(eligible.rows).toHaveLength(10);
+        expect(ids(eligible)).toEqual(expect.arrayContaining(ids(hits)));
+        await link(page, "Missed (7)").click();
+        await expect(rows).toHaveCount(7);
+        await link(page, "Mentioned (3)").click();
+        await expect(rows).toHaveCount(3);
+        await link(page, "Back to visibility").click();
+        await expect(rate).toContainText("3 / 10");
+        expect(
+          Object.fromEntries(new URL(page.url()).searchParams),
+        ).toMatchObject({
+          from: first,
+          to: first,
+          timeZone: "UTC",
+          project: projectId,
+        });
+        await button(page, "Save view").click();
+        await page.getByLabel("View name").fill(viewName);
+        await button(page, "Save").click();
+        await expect
+          .poll(() => get(page, api + "/reports/views"))
+          .toMatchObject([
+            {
+              name: viewName,
+              page: "visibility",
+              filters: { from: first, to: first, timeZone: "UTC" },
+            },
+          ]);
+
+        await unavailable(viewer, evidenceUrl);
+        const invite = await post(page, path + "/invitations", {
+          email: teammate.email,
+          role: "viewer",
+          projectIds: [projectId],
+        });
+        await post(viewer, "/api/v1/invitations/accept", invite);
+        await viewer.goto(url("visibility", mixed));
+        await button(viewer, "Saved views").click();
+        await link(viewer, viewName).click();
+        await expect(viewer).toHaveURL(/from=2026-01-01/);
+        await expect(link(viewer, "Brand mention rate")).toContainText(
+          "3 / 10",
+        );
+        await expect(button(viewer, "Save view")).toHaveCount(0);
+        await viewer.goto(evidenceUrl);
+        await expect(link(viewer, question)).toHaveCount(3);
+        await link(viewer, question).first().click();
+        await expect(
+          viewer.getByRole("heading", { name: "Original answer" }),
+        ).toBeVisible();
+        const answerUrl = viewer.url();
+        await unavailable(viewer, answerUrl.replace(projectId, otherId));
+        await expect(
+          await page.request.patch(path + "/members/" + teammate.id, {
+            headers,
+            data: { role: "viewer", projectIds: [otherId] },
+          }),
+        ).toBeOK();
+        for (const deepLink of [evidenceUrl, answerUrl, url("home", first)])
+          await unavailable(viewer, deepLink);
+        for (const endpoint of [
+          api + "/reports/views",
+          report + "/records",
+          report + "/groups?by=assistant",
+          api + "/checks/" + hits.rows[0].checkId,
+          api + "/answers/" + hits.rows[0].answerId,
+        ]) {
+          const denied = await viewer.request.get(endpoint);
+          expect(denied.status()).toBe(404);
+          expect(await denied.text()).not.toMatch(
+            /Acme|Accounting|Orbit|Freelancer research/,
+          );
+        }
+      });
+      await unavailable(viewer, evidenceUrl);
+    });
+  } finally {
+    await viewer.close();
+  }
+});
+
+test("14B · Buyer and country filters preserve channel denominators and a late answer leaves existing snapshots intact", async ({
+  page,
+}) => {
+  await withSession(page.context(), async ({ user }) => {
+    const { url, api, late, buyerId } = setup(user.id);
+    await page.goto(url("visibility", mixed));
+    const rate = (channel: string) =>
+      link(
+        page.getByRole("region", { name: channel, exact: true }),
+        "Brand mention rate",
+      );
+    const app = rate("App");
+    const direct = rate("Direct API");
+    await expect(app).toContainText("2 / 4");
+    await expect(direct).toContainText("3 / 5");
+    await button(page, "Filters").click();
+    await page
+      .getByLabel("Country", { exact: true })
+      .selectOption({ label: "India" });
+    await page
+      .getByLabel("Buyer", { exact: true })
+      .selectOption({ label: "Founders" });
+    await button(page, "Apply filters").click();
+    await expect(app).toContainText("1 / 3");
+    await expect(direct).toContainText("2 / 4");
+    const current = new URL(page.url());
+    expect(Object.fromEntries(current.searchParams)).toMatchObject({
+      market: "India",
+      buyerId,
+      from: mixed,
+      to: mixed,
+    });
+    const frozen = new URL(
+      (await direct.getAttribute("href"))!,
+      baseURL,
+    ).searchParams.get("snapshotId");
+    expect(frozen).toBeTruthy();
+    const report = api + "/reports/" + frozen;
+    const groups = await get(page, report + "/groups?by=assistant");
+    expect(groups.rows).toHaveLength(2);
+    for (const [channel, numerator, denominator] of [
+      ["app", 1, 3],
+      ["api", 2, 4],
+    ] as const) {
+      expect(groups.rows).toContainEqual(
+        expect.objectContaining({
+          channel,
+          metrics: expect.objectContaining({
+            mentionRate: expect.objectContaining({ numerator, denominator }),
+          }),
+        }),
+      );
+    }
+    const records = report + "/records?result=eligible&limit=3";
+    const before = await get(page, records);
+    expect(before).toMatchObject({
+      eligible: 7,
+      mentioned: 3,
+      total: 7,
+      next: expect.any(String),
+    });
+    late();
+    await page.reload();
+    await expect(app).toContainText("1 / 3");
+    await expect(direct).toContainText("3 / 5");
+    expect(await get(page, report + "/groups?by=assistant")).toEqual(groups);
+    expect(await get(page, records)).toEqual(before);
+    const after = await get(page, records + "&cursor=" + before.next);
+    const last = await get(page, records + "&cursor=" + after.next);
+    expect(last.next).toBeNull();
+    const all = [...before.rows, ...after.rows, ...last.rows];
+    expect(all).toHaveLength(7);
+    expect(new Set(all.map((row) => row.observationId)).size).toBe(7);
+    current.searchParams.set("snapshotId", frozen!);
+    await page.goto(current.href);
+    await expect(app).toContainText("1 / 3");
+    await expect(direct).toContainText("2 / 4");
+  });
+});
+
+async function activate(page: Page, target: Locator) {
+  await expect(target).toBeVisible();
+  for (let i = 0; i < 45; i++) {
+    if (await target.evaluate((node) => node === document.activeElement)) break;
+    await page.keyboard.press("Tab");
+  }
+  await expect(target).toBeFocused();
+  await page.keyboard.press("Enter");
+}
+
+async function fitsPhone(page: Page) {
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+}
+
+test("14C · Keyboard navigation reaches the exact missed answer, search and citations on mobile", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await withSession(page.context(), async ({ user }) => {
+    const { url } = setup(user.id);
+    await page.goto(url("home", mixed));
+    await expect(page.getByText(missed, { exact: true })).toBeVisible();
+    await fitsPhone(page);
+    await activate(page, link(page, "Open missed answer"));
+    await expect(
+      page.getByRole("heading", { name: "Original answer" }),
+    ).toBeVisible();
+    await expect(page.locator('mark[data-name="Orbit"]')).toHaveText("Orbit");
+    await expect(
+      page.getByText(/automatically reconciles monthly transactions/),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Search queries", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("listitem").filter({ hasText: missed }),
+    ).toBeVisible();
+    await expect(
+      page.locator('strong > a[href="https://orbit.invalid/reconcile"]'),
+    ).toBeVisible();
+    await activate(
+      page,
+      page.locator("summary").filter({ hasText: "Other sources" }),
+    );
+    await expect(
+      page.locator('strong > a[href="https://orbit.invalid/guide"]'),
+    ).toBeVisible();
+    await fitsPhone(page);
+    await activate(page, link(page, "Back to question"));
+    await expect(
+      page.getByRole("heading", { name: missed, exact: true }),
+    ).toBeVisible();
+    await fitsPhone(page);
+    await activate(page, link(page, "Back to home"));
+    await expect(link(page, "Open missed answer")).toBeVisible();
+
+    await page.goto(url("prompts", mixed));
+    await fitsPhone(page);
+    await activate(page, link(page, "Consistent misses"));
+    await expect(link(page, question)).toHaveCount(0);
+    await expect(link(page, missed)).toHaveCount(2);
+    await activate(page, link(page, missed).first());
+    await expect(link(page, "Open answer")).toHaveCount(2);
+    await activate(page, link(page, "Open answer").first());
+    await expect(
+      page.getByText(/automatically reconciles monthly transactions/),
+    ).toBeVisible();
+  });
+});
+
+test("Prompts separates generated variants and manages repeated questions once per selection", async ({
+  page,
+}) => {
+  await withSession(page.context(), async ({ user }) => {
+    const { url } = setup(user.id);
+    await page.goto(url("prompts", mixed));
+    await expect(page.getByText(variant)).toHaveCount(0);
+    const prompts = page.getByRole("list", { name: "Prompts" });
+    await expect(prompts.getByRole("listitem")).toHaveCount(6);
+    await page.getByRole("checkbox", { name: "Select this page" }).check();
+    await button(page, "Pause").click();
+    await expect(prompts.getByText(/· paused ·/)).toHaveCount(6);
+    await page.getByRole("checkbox", { name: "Select this page" }).check();
+    await button(page, "Approve").click();
+    await expect(prompts.getByText(/· approved ·/)).toHaveCount(6);
+    await link(page, "Generated variants").click();
+    await expect(link(page, "Generated variants")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await link(page, "Unchecked prompts").click();
+    await expect(prompts.getByText(variant, { exact: true })).toBeVisible();
+    await expect(link(page, question)).toHaveCount(0);
+  });
+});

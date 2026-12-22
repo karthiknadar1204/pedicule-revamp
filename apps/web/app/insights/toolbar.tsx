@@ -1,0 +1,373 @@
+"use client";
+import {
+  groupBy,
+  reportQuery,
+  type DashboardViews,
+  type ReportFilters,
+} from "@repo/contracts";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { Modal } from "../dashboard/modal";
+import { useMutation } from "../dashboard/mutation";
+import { Icon } from "./glyph";
+import { channels, pages, periodName, route, type Page } from "./links";
+import ui from "./insights.module.css";
+
+type Labels = { id: string; name: string }[];
+type Props = {
+  workspace: string;
+  project: string;
+  path: string;
+  filters: ReportFilters;
+  views: DashboardViews;
+  canManage: boolean;
+  page: Page;
+  reset: string;
+  by: string | undefined;
+  variants: boolean;
+  misses: boolean;
+  unmeasured: boolean;
+  options: {
+    buyers: Labels;
+    topics: Labels;
+    products: Labels;
+    markets: string[];
+    languages: string[];
+    assistants: string[];
+  };
+};
+const titles = {
+  cohort: "Cohort",
+  channel: "Channel",
+  assistant: "Assistant",
+  buyerId: "Buyer",
+  journey: "Buyer journey",
+  market: "Country",
+  language: "Language",
+  topicId: "Topic",
+  productId: "Product",
+  track: "Track",
+};
+const named = (items: Labels) =>
+  Object.fromEntries(items.map((v) => [v.id, v.name]));
+const values = (items: string[]) =>
+  Object.fromEntries(items.map((v) => [v, v]));
+const extra = {
+  supplier: "Supplier",
+  target: "Target",
+  targetUrl: "Target page",
+  login: "Access",
+  promptId: "Question",
+};
+type Panel = "Filters" | "Save view" | "Saved views";
+
+function tabParams({
+  by,
+  variants,
+  misses,
+  unmeasured,
+  page,
+}: Pick<Props, "page"> &
+  Partial<Pick<Props, "by" | "variants" | "misses" | "unmeasured">>) {
+  const grouping = groupBy.safeParse(by);
+  if (page === "visibility" && grouping.success) return { by: grouping.data };
+  if (page === "prompts")
+    return {
+      ...(variants && { variants }),
+      ...(misses && { misses }),
+      ...(unmeasured && { unmeasured }),
+    };
+  return {};
+}
+function tabSuffix(input: Parameters<typeof tabParams>[0]) {
+  return Object.entries(tabParams(input))
+    .map(([name, value]) => "&" + name + "=" + value)
+    .join("");
+}
+
+export function Toolbar(props: Props) {
+  const {
+    filters: f,
+    page,
+    path,
+    views,
+    canManage,
+    options: o,
+    reset,
+    workspace,
+    project,
+  } = props;
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [validation, setValidation] = useState("");
+  const router = useRouter();
+  const { run, error, pending } = useMutation();
+  const choices: Record<keyof typeof titles, Record<string, string>> = {
+    cohort: {
+      discovery: "Discovery",
+      comparison: "Comparison",
+      branded: "Branded",
+      all: "All questions",
+    },
+    channel: channels,
+    assistant: values(o.assistants),
+    buyerId: named(o.buyers),
+    journey: {
+      awareness: "Awareness",
+      consideration: "Consideration",
+      decision: "Decision",
+      retention: "Retention",
+    },
+    market: values(o.markets),
+    language: values(o.languages),
+    topicId: named(o.topics),
+    productId: named(o.products),
+    track: { monitoring: "Monitoring", experiment: "Experiment" },
+  };
+  const fields = Object.keys(titles) as (keyof typeof titles)[];
+  const more = (Object.keys(extra) as (keyof typeof extra)[]).filter(
+    (k) => f[k],
+  );
+  const viewsPath = path + "/reports/views";
+  function close() {
+    setPanel(null);
+    setValidation("");
+  }
+  function refresh() {
+    close();
+    router.refresh();
+  }
+  return (
+    <>
+      <header className={ui.spread}>
+        <h1>{pages[page]}</h1>
+        <div className={ui.row}>
+          <button className={ui.button} onClick={() => setPanel("Saved views")}>
+            <Icon name="save" />
+            Saved views
+          </button>
+          {canManage && (
+            <button
+              className={ui.primary}
+              onClick={() => setPanel("Save view")}
+            >
+              Save view
+            </button>
+          )}
+        </div>
+      </header>
+      <div className={ui.row}>
+        <button className={ui.button} onClick={() => setPanel("Filters")}>
+          <Icon name="calendar" />
+          {periodName(f.from, f.to)}
+        </button>
+        <button className={ui.button} onClick={() => setPanel("Filters")}>
+          <Icon name="filters" />
+          Filters
+        </button>
+        {fields.map(
+          (k) =>
+            f[k] && (
+              <span className={ui.tag} key={k}>
+                {choices[k][f[k]] ?? f[k]}
+              </span>
+            ),
+        )}
+        {more.map((k) => (
+          <span className={ui.tag} key={k}>
+            {extra[k]} · {f[k]}
+          </span>
+        ))}
+      </div>
+      {panel && (
+        <Modal
+          title={panel}
+          wide={panel === "Filters"}
+          pending={pending}
+          close={close}
+        >
+          <div className={ui.dialog}>
+            {panel === "Filters" && (
+              <form
+                className={ui.stack}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const requested = Object.fromEntries(
+                    Array.from(new FormData(event.currentTarget)).filter(
+                      ([, v]) => v,
+                    ),
+                  );
+                  const parsed = reportQuery.safeParse(requested);
+                  if (!parsed.success)
+                    return setValidation(
+                      "Check your time zone and dates. Both date ranges need two dates in order. The comparison must end before the current period.",
+                    );
+                  const params = new URLSearchParams({ workspace, project });
+                  for (const [key, value] of Object.entries(parsed.data))
+                    params.set(key, value);
+                  close();
+                  router.push("/" + page + "?" + params + tabSuffix(props));
+                }}
+              >
+                <div className={ui.fields}>
+                  <label>
+                    From
+                    <input
+                      type="date"
+                      name="from"
+                      required
+                      defaultValue={f.from}
+                    />
+                  </label>
+                  <label>
+                    To
+                    <input type="date" name="to" required defaultValue={f.to} />
+                  </label>
+                  <label>
+                    Previous from
+                    <input
+                      type="date"
+                      name="previousFrom"
+                      defaultValue={f.previousFrom}
+                    />
+                  </label>
+                  <label>
+                    Previous to
+                    <input
+                      type="date"
+                      name="previousTo"
+                      defaultValue={f.previousTo}
+                    />
+                  </label>
+                  {fields.map((k) => (
+                    <label key={k}>
+                      {titles[k]}
+                      <select
+                        aria-label={titles[k]}
+                        name={k}
+                        defaultValue={f[k] ?? ""}
+                      >
+                        {k !== "cohort" && <option value="">All</option>}
+                        {f[k] && !Object.hasOwn(choices[k], f[k]) && (
+                          <option value={f[k]}>{f[k]}</option>
+                        )}
+                        {Object.entries(choices[k]).map(([key, label]) => (
+                          <option value={key} key={key}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                  <label>
+                    Time zone
+                    <input name="timeZone" required defaultValue={f.timeZone} />
+                  </label>
+                  {more.map((k) => (
+                    <label key={k}>
+                      {extra[k]}
+                      <input name={k} defaultValue={f[k]} />
+                    </label>
+                  ))}
+                </div>
+                {validation && <p role="alert">{validation}</p>}
+                <div className={ui.spread}>
+                  <Link prefetch={false} href={reset} onClick={close}>
+                    Reset filters
+                  </Link>
+                  <button className={ui.primary}>Apply filters</button>
+                </div>
+              </form>
+            )}
+            {panel === "Save view" && (
+              <form
+                className={ui.stack}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const name = String(
+                    new FormData(event.currentTarget).get("name") ?? "",
+                  ).trim();
+                  if (!name) return setValidation("Enter a view name.");
+                  run(async (send) => {
+                    await send(viewsPath, "POST", {
+                      name,
+                      page,
+                      filters: f,
+                      ...tabParams(props),
+                    });
+                    refresh();
+                  });
+                }}
+              >
+                <label>
+                  View name
+                  <input name="name" required maxLength={80} />
+                </label>
+                <p className={ui.muted}>
+                  Project members can open this view with these dates and
+                  filters. New answers in this period will appear automatically.
+                </p>
+                {validation && <p role="alert">{validation}</p>}
+                <button className={ui.primary} disabled={pending}>
+                  Save
+                </button>
+              </form>
+            )}
+            {panel === "Saved views" && (
+              <div className={ui.stack}>
+                {!views.length && <p>No saved views for this project yet.</p>}
+                {views.map((v) => (
+                  <div key={v.id} className={ui.spread}>
+                    <div>
+                      <Link
+                        href={
+                          route(v.page, workspace, project, v.filters) +
+                          tabSuffix(v)
+                        }
+                        prefetch={false}
+                        onClick={close}
+                      >
+                        {v.name}
+                      </Link>
+                      <p className={ui.muted}>
+                        {pages[v.page]} ·{" "}
+                        {periodName(v.filters.from, v.filters.to)}
+                      </p>
+                    </div>
+                    {canManage && (
+                      <button
+                        className={ui.button}
+                        aria-label={"Delete " + v.name}
+                        disabled={pending}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              "Delete this view for all project members?",
+                            )
+                          )
+                            run(async (send) => {
+                              await send(viewsPath + "/" + v.id, "DELETE");
+                              refresh();
+                            });
+                        }}
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {panel !== "Filters" && error && (
+              <p role="alert">
+                {error.includes("conflicts")
+                  ? "Choose a different view name."
+                  : error}
+              </p>
+            )}
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}

@@ -13,7 +13,7 @@ async function request(path: string) {
     redirect: "error",
   });
   if (response.status === 401) return null;
-  if ([403, 404, 409].includes(response.status)) notFound();
+  if ([400, 403, 404, 409].includes(response.status)) notFound();
   if (!response.ok) throw new Error("Could not load workspace data.");
   return response.json();
 }

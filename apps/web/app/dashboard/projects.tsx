@@ -240,6 +240,13 @@ export function ProjectDetails({
         <h1>{saved.name}</h1>
         <div className={styles.buttons}>
           <Link
+            className={styles.primary}
+            prefetch={false}
+            href={"/home?workspace=" + workspace.id + "&project=" + selected.id}
+          >
+            Home
+          </Link>
+          <Link
             className={styles.secondary}
             prefetch={false}
             href={
