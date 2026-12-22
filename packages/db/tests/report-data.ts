@@ -1,10 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import {
   assessmentModel,
   extractMentions,
   extractSources,
   MENTION_RULE,
+  pageAudit,
   observationRoute,
   type Answer,
   type Capture,
@@ -420,12 +421,14 @@ async function catalog(
   product: string,
   page: string,
   texts: string[],
+  aliases?: string[],
 ) {
   const { workspaceId, projectId } = scope;
   const site = siteService(api, actor, workspaceId, projectId);
   await site.add({ url: new URL(page).origin });
   await site.save({
     company,
+    ...(aliases && { brandNames: { aliases, exclusions: [] } }),
     language,
     market,
     timeZone: "UTC",
@@ -465,6 +468,124 @@ async function catalog(
   );
   await library.review({ items: await library.prompts(), status: "approved" });
   return library.freeze();
+}
+
+async function initializeSources(actor: CurrentUser) {
+  const agency = workspaceService(api, actor);
+  const workspaceId = (await agency.createWorkspace("Source test")).id;
+  const projectId = (await agency.createProject(workspaceId, "Accounting")).id;
+  const otherId = (await agency.createProject(workspaceId, "Separate project"))
+    .id;
+  const scope = { workspaceId, projectId };
+  const set = await catalog(
+    actor,
+    scope,
+    "Acme",
+    "Books",
+    targetUrl,
+    questions.slice(0, 3),
+    ["OldLedger"],
+  );
+  const article = "https://magazine.invalid/guide";
+  await store(actor, scope, set, "nano-search", market, [
+    {
+      date: "2026-01-01T12:00:00Z",
+      prompt: 0,
+      text: "Accounting software for small teams.",
+      returned: ["https://reports.invalid/archive"],
+    },
+    {
+      date: "2026-01-02T12:00:00Z",
+      prompt: 0,
+      text: "Orbit offers bookkeeping for freelancers.",
+      citations: [
+        article + "?utm_source=chatgpt#top",
+        "https://magazine.invalid/tools",
+        article,
+      ],
+      returned: ["https://uncited.invalid/promotion", article],
+    },
+    {
+      date: "2026-01-03T12:00:00Z",
+      prompt: 1,
+      text: "Acme and Orbit support bank reconciliation.",
+      citations: [targetUrl, "https://orbit.invalid/pricing"],
+    },
+    {
+      date: "2026-01-04T12:00:00Z",
+      prompt: 2,
+      text: "Choose an expense tracker.",
+      citations: ["https://uncited.invalid/incomplete"],
+      capture: { citationsComplete: false },
+    },
+  ]);
+  return { ...scope, otherId };
+}
+
+async function finishSource(
+  actor: CurrentUser,
+  taskId: string,
+  example: string,
+) {
+  const { rows } = await owner.db.execute<{ url: string }>(sql`
+    select i.input->>'url' as url from page_inspections i join tasks t on t.id=i.task_id
+    where i.task_id=${taskId} and t.requester_id=${actor.id}
+  `);
+  const { url } = required(rows[0]);
+  const observedAt = new Date().toISOString();
+  const moved = example === "moved";
+  const finalUrl = moved ? "https://reports.invalid/new-guide" : url;
+  const excerpt = required(
+    new Map([
+      ["alias", "OldLedger offers tools for freelancers."],
+      ["omission", "Compare bookkeeping software for growing companies."],
+      ["owned", "Acme supports automatic bank reconciliation."],
+      ["moved", "Acme now reconciles transactions in multiple currencies."],
+      ["rival", "Orbit imports transactions from bank statements."],
+    ]).get(example),
+  );
+  const data = pageAudit.parse({
+    originalUrl: url,
+    observedAt,
+    paidEvidence: null,
+    finalUrl,
+    status: "ready",
+    reason: null,
+    httpStatus: 200,
+    title: "Accounting tools",
+    excerpt,
+    fingerprint: createHash("sha256").update(excerpt).digest("hex"),
+    canonicalUrl: finalUrl,
+    language: "en",
+    headings: ["Accounting tools"],
+    redirects: moved
+      ? [{ from: url, to: finalUrl, status: 301, observedAt }]
+      : [],
+    checks: [
+      {
+        key: "canonical",
+        label: "Canonical URL",
+        state: "pass",
+        evidence: finalUrl,
+      },
+    ],
+    score: 100,
+    internalLinks: moved ? ["https://reports.invalid/support"] : [],
+    sitemap: moved ? ["https://reports.invalid/help"] : [],
+    boundary: "One article and its sitemap.",
+    articleStatus:
+      example === "alias"
+        ? "correction"
+        : excerpt.includes("Acme")
+          ? "included"
+          : "verified_omission",
+    articleEvidence: excerpt,
+    renderingRequired: false,
+  });
+  const result = await owner.db.execute<{ saved: boolean }>(sql`
+    select pedicule.finish_page(${taskId},pedicule.claim_job(${taskId},'website'),${JSON.stringify(data)}::jsonb) as saved
+  `);
+  if (!result.rows[0]?.saved) throw new Error("Inspection failed");
 }
 
 async function initializeCompetitors(actor: CurrentUser) {
@@ -687,7 +808,10 @@ try {
     .from(authSchema.user)
     .where(eq(authSchema.user.id, required(actorId)));
   const actor = required(user);
-  if (workspaceId && projectId) {
+  if (workspaceId === "sources") {
+    if (projectId && action) await finishSource(actor, projectId, action);
+    else console.log(JSON.stringify(await initializeSources(actor)));
+  } else if (workspaceId && projectId) {
     const scope = { workspaceId, projectId };
     if (action === "late") await lateAnswer(actor, scope);
     else await extend(actor, scope);
