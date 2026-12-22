@@ -259,7 +259,7 @@ export async function Evidence({
           <p className={ui.detail}>No matching records in this selection.</p>
         )}
         {data.rows.map((row) => (
-          <div key={row.observationId} className={ui.bar}>
+          <article key={row.observationId} className={ui.bar}>
             <div>
               <Link
                 prefetch={false}
@@ -287,7 +287,7 @@ export async function Evidence({
                   ? "Mentioned"
                   : "Missed"}
             </span>
-          </div>
+          </article>
         ))}
         <Pages
           first={first}

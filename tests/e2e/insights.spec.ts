@@ -400,3 +400,68 @@ test("Prompts separates generated variants and manages repeated questions once p
     await expect(link(page, question)).toHaveCount(0);
   });
 });
+
+test("Home distinguishes setup from partial data, and excluded checks explain missing answers", async ({
+  page,
+}) => {
+  await withSession(page.context(), async ({ user }) => {
+    const { path, url } = setup(user.id);
+    const empty = await post(page, path + "/projects", { name: "New project" });
+    const setupUrl = new URL(url("home", first), baseURL);
+    setupUrl.searchParams.set("project", empty.id);
+    await page.goto(setupUrl.href);
+    await expect(
+      page.getByRole("heading", { name: "Start tracking visibility" }),
+    ).toBeVisible();
+    await expect(link(page, "Set up website")).toBeVisible();
+    await expect(button(page, "Save view")).toHaveCount(0);
+    await page.goto(url("home", first));
+    await expect(
+      page.getByText("Partial coverage", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/Stale · Over 7 days/)).toBeVisible();
+    await link(page, "10 eligible · 13 checks").click();
+    await expect(link(page, question)).toHaveCount(13);
+    await page
+      .getByRole("article")
+      .filter({ has: page.getByText("failed", { exact: true }) })
+      .getByRole("link", { name: question, exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "No answer recorded" }),
+    ).toBeVisible();
+    await link(page, "Back to home").click();
+    await expect(link(page, question)).toHaveCount(13);
+  });
+});
+
+test("Visibility compares periods and keeps the selected breakdown when returning from an answer", async ({
+  page,
+}) => {
+  await withSession(page.context(), async ({ user }) => {
+    const { url } = setup(user.id);
+    await page.goto(
+      url("visibility", "2026-01-02") +
+        "&previousFrom=" +
+        first +
+        "&previousTo=" +
+        first,
+    );
+    await expect(page.getByText("Too few matches").first()).toBeVisible();
+    await link(page, "Country").click();
+    const table = page.getByRole("table", { name: "Visibility by Country" });
+    await expect(table).toContainText("10 / 12");
+    await link(table, "India").click();
+    await expect(link(page, "Mentioned (10)")).toBeVisible();
+    await expect(link(page, "Eligible (12)")).toBeVisible();
+    await link(page, question).first().click();
+    await expect(
+      page.getByRole("heading", { name: "Original answer" }),
+    ).toBeVisible();
+    await link(page, "Back to visibility").click();
+    await expect(link(page, "Eligible (12)")).toBeVisible();
+    await link(page, "Back to visibility").click();
+    await expect(link(page, "Country")).toHaveAttribute("aria-current", "page");
+    await expect(table).toContainText("10 / 12");
+  });
+});

@@ -75,7 +75,7 @@ export async function Dashboard({
   page,
   searchParams,
 }: PageProps & { page: Page }) {
-  const query: Query = {};
+  const query: Query = Object.create(null);
   for (const [key, value] of Object.entries(await searchParams)) {
     if (Array.isArray(value)) notFound();
     query[key] = value;

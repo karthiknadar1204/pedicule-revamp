@@ -116,7 +116,20 @@ export async function OriginalAnswer({
   row: ReportRecord;
   path: string;
 }) {
-  if (!row.answerId) notFound();
+  if (!row.answerId)
+    return (
+      <section className={ui.card}>
+        <Header row={row} />
+        <div className={css.repeat}>
+          <Repeat row={row} />
+          <Outcome row={row} />
+        </div>
+        <div className={css.intro}>
+          <h2>No answer recorded</h2>
+          <p>This check is excluded from the mention rate.</p>
+        </div>
+      </section>
+    );
   const resource = path + "/answers/" + row.answerId;
   const [original, history] = await Promise.all([
     read(resource, answer),

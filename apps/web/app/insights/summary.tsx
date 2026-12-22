@@ -84,10 +84,12 @@ export function Summary({
                 (key) => {
                   const { numerator, denominator, value } = m[key];
                   const rank = key === "averageRank";
+                  const description = channel + "-" + key;
                   return (
                     <Link
                       key={key}
                       aria-label={measures[key]}
+                      aria-describedby={description}
                       className={ui.tile}
                       prefetch={false}
                       href={href(key)}
@@ -98,12 +100,16 @@ export function Summary({
                       <strong>
                         {rank ? (value?.toFixed(1) ?? "—") : percent(value)}
                       </strong>
-                      <small>
+                      <small id={description}>
                         {!denominator
                           ? "No eligible data"
                           : rank
                             ? denominator + " ranked"
                             : numerator + " / " + denominator}
+                        {key === "recommendationAmongAnswers" &&
+                          m.judgmentCoverage.denominator >
+                            m.judgmentCoverage.numerator &&
+                          " · Partial"}
                       </small>
                     </Link>
                   );
