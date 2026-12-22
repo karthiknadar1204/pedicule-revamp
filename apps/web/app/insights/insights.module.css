@@ -48,6 +48,37 @@
 .main {
   gap: 22px;
 }
+.title {
+  flex: 1 1 290px;
+  text-wrap: balance;
+  line-height: 1.22;
+  font-weight: 525;
+}
+.cohort {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+}
+.cohort select {
+  font-size: 13px;
+  appearance: none;
+  line-height: 1.4;
+  height: 32px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  padding: 0 27px 0 10px;
+  color: var(--foreground);
+  background: var(--muted);
+}
+.cohort select:hover {
+  background: var(--accent);
+}
+.cohort svg {
+  pointer-events: none;
+  position: absolute;
+  right: 8px;
+  color: var(--muted-foreground);
+}
 .main > header + .row {
   margin-top: -10px;
 }

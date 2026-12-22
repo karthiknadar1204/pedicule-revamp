@@ -4,6 +4,7 @@ import {
   groupBy,
   metricName,
   reportGroups,
+  type ReportGroup,
   type VisibilityReport,
 } from "@repo/contracts";
 import Link from "next/link";
@@ -22,6 +23,7 @@ import {
 } from "./summary";
 import { VisibilityTrend, type Daily } from "./trend";
 import ui from "./insights.module.css";
+import css from "./visibility.module.css";
 
 type Props = {
   report: VisibilityReport;
@@ -75,22 +77,31 @@ function Pages({
   );
 }
 
+function sample(day: string, { channel, metrics }: ReportGroup): Daily {
+  const {
+    mentionRate,
+    recommendationAmongAnswers,
+    averageRank,
+    ownedPage,
+    positive,
+  } = metrics;
+  return {
+    day,
+    channel,
+    mentionRate,
+    recommendationAmongAnswers,
+    averageRank,
+    ownedPage,
+    positive,
+  };
+}
+
 async function dailyMetrics(endpoint: string) {
   const params = new URLSearchParams({ by: "day", limit: "100" });
   const rows: Daily[] = [];
   while (true) {
     const page = await read(endpoint + params, reportGroups);
-    for (const { value: day, channel, metrics } of page.rows) {
-      const { mentionRate, averageRank, ownedPage, positive } = metrics;
-      rows.push({
-        day,
-        channel,
-        mentionRate,
-        averageRank,
-        ownedPage,
-        positive,
-      });
-    }
+    for (const row of page.rows) rows.push(sample(row.value, row));
     if (!page.next) return rows.reverse();
     params.set("cursor", page.next);
   }
@@ -108,25 +119,36 @@ export async function Visibility({ report, query, base, path }: Props) {
     read(endpoint + params, reportGroups),
     report.channels.length ? dailyMetrics(endpoint) : [],
   ]);
+  const day = daily[0]?.day;
+  const samples =
+    day &&
+    daily.at(-1)?.day === day &&
+    by === "assistant" &&
+    !query.groupCursor &&
+    !groups.next
+      ? groups.rows.map((row) => ({
+          ...sample(day, row),
+          assistant: row.label,
+        }))
+      : daily;
   return (
     <>
-      {daily.length > 0 && (
+      {samples.length > 0 && (
         <VisibilityTrend
           key={report.snapshotId}
-          rows={daily}
+          rows={samples}
           from={report.filters.from}
           to={report.filters.to}
         />
       )}
-      <Summary report={report} base={carry(base, query, position)} full />
-      <section className={ui.card} aria-label="Breakdown">
-        <div className={ui.bar}>
+      <section className={css.breakdown} aria-label="Breakdown">
+        <div className={ui.spread}>
           <h2>Breakdown</h2>
           <span className={ui.muted}>
             {by === "day" ? "Newest first" : "Lowest mention rate first"}
           </span>
         </div>
-        <nav className={ui.tabs} aria-label="Group by">
+        <nav className={css.groups} aria-label="Group by">
           {Object.entries(dimensions).map(([key, label]) => (
             <Link
               prefetch={false}
@@ -162,15 +184,24 @@ export async function Visibility({ report, query, base, path }: Props) {
                       group: value,
                       groupChannel: channel,
                     });
-                  const mentions =
-                    group +
-                    "&metric=mentionRate&result=" +
-                    (m.mentionRate.numerator ? "mentioned" : "eligible");
+                  const mentions = m.mentionRate.numerator
+                    ? evidenceLink(group, "mentionRate")
+                    : group + "&metric=mentionRate&result=eligible";
+                  const rateLink = (
+                    metric: "ownedPage" | "recommendationAmongAnswers",
+                  ) =>
+                    m[metric].numerator
+                      ? evidenceLink(group, metric)
+                      : group + "&metric=" + metric + "&result=all";
                   return (
                     <tr key={channel + ":" + value}>
                       <th scope="row">
-                        <Link prefetch={false} href={mentions}>
-                          {label} <Icon name="arrow" />
+                        <Link
+                          prefetch={false}
+                          href={mentions}
+                          className={css.label}
+                        >
+                          {label} <Icon name="up" />
                         </Link>
                         <small>
                           {channels[channel]} · {m.eligible} eligible
@@ -187,21 +218,31 @@ export async function Visibility({ report, query, base, path }: Props) {
                       <td data-label="Recommended">
                         <Link
                           prefetch={false}
-                          href={evidenceLink(
-                            group,
-                            "recommendationAmongAnswers",
-                          )}
+                          href={rateLink("recommendationAmongAnswers")}
                         >
                           {percent(m.recommendationAmongAnswers.value)}
                         </Link>
+                        <small>
+                          {m.recommendationAmongAnswers.numerator} /{" "}
+                          {m.recommendationAmongAnswers.denominator}
+                          {m.judgmentCoverage.numerator <
+                            m.judgmentCoverage.denominator && " · Partial"}
+                        </small>
                       </td>
                       <td data-label="Owned citations">
-                        <Link
-                          prefetch={false}
-                          href={evidenceLink(group, "ownedPage")}
-                        >
-                          {percent(m.ownedPage.value)}
-                        </Link>
+                        {m.ownedPage.denominator ? (
+                          <>
+                            <Link prefetch={false} href={rateLink("ownedPage")}>
+                              {percent(m.ownedPage.value)}
+                            </Link>
+                            <small>
+                              {m.ownedPage.numerator} /{" "}
+                              {m.ownedPage.denominator}
+                            </small>
+                          </>
+                        ) : (
+                          <span className={ui.muted}>No citation data</span>
+                        )}
                       </td>
                       {trend && (
                         <td data-label="Change">
@@ -224,6 +265,7 @@ export async function Visibility({ report, query, base, path }: Props) {
           query={query}
         />
       </section>
+      <Summary report={report} base={carry(base, query, position)} full />
     </>
   );
 }

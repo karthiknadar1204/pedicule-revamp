@@ -20,7 +20,7 @@ import { account, read } from "../dashboard/api";
 import { ProfileSetup } from "../dashboard/projects";
 import { portfolio, workspacePath, workspacesPath } from "../dashboard/paths";
 import { Icon } from "./glyph";
-import { carry, pages, route, type Page, type Query } from "./links";
+import { carry, pages, route, percent, type Page, type Query } from "./links";
 import { Toolbar } from "./toolbar";
 import { Prompts } from "./prompts";
 import { Home } from "./home";
@@ -127,6 +127,20 @@ export async function Dashboard({
   const base = live + "&snapshotId=" + report.snapshotId;
   const canManage = status.reviewed && can(workspace.role, "prompts.manage");
   const detail = page === "prompts" ? !!query.promptIdDetail : !!query.metric;
+  const liveView = !query.snapshotId;
+  const waiting = status.running > 0 || !!report.excluded.analysis_pending;
+  const rate = report.metrics.mentionRate;
+  const brand = status.company ?? selected.name;
+  const title =
+    page === "home" && !detail && rate.denominator
+      ? brand +
+        " appeared in " +
+        percent(rate.value) +
+        " of " +
+        (report.filters.cohort === "all"
+          ? "answers"
+          : report.filters.cohort + " answers")
+      : pages[page];
   const beforeFirstCheck = !status.latest && !report.metrics.scheduled;
   const props = { path, report, query, base, live, canManage };
   const context =
@@ -141,11 +155,17 @@ export async function Dashboard({
       project={selected}
       view={page}
       picker={null}
-      dashboard={{ page, base, reviewed: status.reviewed }}
+      dashboard={{
+        page,
+        base: liveView ? live : base,
+        reviewed: status.reviewed,
+      }}
     >
       <div className={ui.main}>
         <Toolbar
           {...{ page, path, views, canManage, reset }}
+          title={title}
+          refreshing={liveView && waiting}
           filters={report.filters}
           workspace={workspace.id}
           project={selected.id}
@@ -182,7 +202,7 @@ export async function Dashboard({
         ) : page === "visibility" && beforeFirstCheck ? (
           <section className={ui.start}>
             <ChartLine size={27} aria-hidden />
-            <h2>See how often AI mentions {selected.name}</h2>
+            <h2>See how often AI mentions {brand}</h2>
             {status.reviewed ? (
               <>
                 <p>

@@ -1,0 +1,66 @@
+.breakdown {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 13px;
+}
+.groups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+}
+.breakdown .groups a {
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted-foreground);
+}
+.breakdown .groups a:hover {
+  color: var(--foreground);
+  background: var(--muted);
+  text-decoration: none;
+}
+.breakdown .groups a[aria-current] {
+  background: var(--secondary);
+  border-color: var(--input);
+  color: var(--foreground);
+}
+.breakdown table {
+  border-bottom: 1px solid var(--border);
+}
+.breakdown table th,
+.breakdown table td {
+  padding: 12px 15px;
+  font-size: 13px;
+}
+.breakdown table thead th {
+  padding-block: 9px;
+}
+.label {
+  color: var(--foreground);
+}
+.label svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+}
+.label:hover,
+.label:hover svg,
+.breakdown table td a:hover {
+  color: var(--highlight);
+}
+@media (max-width: 720px) {
+  .breakdown .groups a {
+    padding-inline: 7px;
+  }
+  .breakdown table td {
+    padding-block: 4px;
+  }
+  .breakdown table td small {
+    margin-left: auto;
+    padding-top: 0;
+  }
+}

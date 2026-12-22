@@ -103,7 +103,17 @@ export function Summary({
       )}
       {report.channels.map(({ channel, metrics: m, trend }) => {
         const scope = base + "&groupChannel=" + channel;
-        const href = (metric: MetricName) => evidenceLink(scope, metric);
+        const href = (metric: MetricName) => {
+          if (metric === "mentionRate" && !m.mentionRate.numerator)
+            return scope + "&metric=mentionRate&result=eligible";
+          if (
+            (metric === "ownedPage" ||
+              metric === "recommendationAmongAnswers") &&
+            !m[metric].numerator
+          )
+            return scope + "&metric=" + metric + "&result=all";
+          return evidenceLink(scope, metric);
+        };
         return (
           <section
             aria-label={channels[channel]}
@@ -144,7 +154,11 @@ export function Summary({
                       </strong>
                       <small id={description}>
                         {!denominator
-                          ? "No eligible data"
+                          ? rank
+                            ? "No ranked mentions"
+                            : key === "ownedPage"
+                              ? "No citation data"
+                              : "No eligible data"
                           : rank
                             ? denominator + " ranked"
                             : numerator + " / " + denominator}
@@ -158,26 +172,30 @@ export function Summary({
                 },
               )}
             </div>
-            {trend && previousFrom && previousTo && (
-              <div className={ui.detail}>
-                <div className={ui.row}>
-                  <Change trend={trend} />
-                  <strong>
-                    Mentions vs. {periodName(previousFrom, previousTo)}
-                  </strong>
+            {trend &&
+              previousFrom &&
+              previousTo &&
+              (full || !trend.insufficient) && (
+                <div className={ui.detail}>
+                  <div className={ui.row}>
+                    <Change trend={trend} />
+                    <strong>
+                      Mentions vs. {periodName(previousFrom, previousTo)}
+                    </strong>
+                  </div>
+                  <p className={ui.muted}>
+                    {trend.insufficient
+                      ? "At least 5 matched questions needed"
+                      : "Matched rate " +
+                        percent(trend.previous) +
+                        " → " +
+                        percent(trend.current)}{" "}
+                    · {trend.matchedQuestions} matched · {trend.excludedCurrent}{" "}
+                    current and {trend.excludedPrevious} previous checks
+                    excluded
+                  </p>
                 </div>
-                <p className={ui.muted}>
-                  {trend.insufficient
-                    ? "At least 5 matched questions needed"
-                    : "Matched rate " +
-                      percent(trend.previous) +
-                      " → " +
-                      percent(trend.current)}{" "}
-                  · {trend.matchedQuestions} matched · {trend.excludedCurrent}{" "}
-                  current and {trend.excludedPrevious} previous checks excluded
-                </p>
-              </div>
-            )}
+              )}
             {full && (
               <div className={ui.detail}>
                 <div className={ui.row}>

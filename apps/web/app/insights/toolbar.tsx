@@ -9,14 +9,23 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Modal } from "../dashboard/modal";
+import { useRefresh } from "../dashboard/refresh";
 import { useMutation } from "../dashboard/mutation";
-import { Bookmark, CalendarDays, ListFilter, BookmarkPlus } from "lucide-react";
+import {
+  Bookmark,
+  CalendarDays,
+  ListFilter,
+  BookmarkPlus,
+  ChevronDown,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { channels, pages, periodName, route, type Page } from "./links";
 import ui from "./insights.module.css";
 
 type Labels = { id: string; name: string }[];
 type Props = {
+  title: string;
+  refreshing: boolean;
   workspace: string;
   project: string;
   path: string;
@@ -100,6 +109,7 @@ export function Toolbar(props: Props) {
     project,
   } = props;
   const [panel, setPanel] = useState<Panel | null>(null);
+  useRefresh(props.refreshing && !panel, 6000);
   const [validation, setValidation] = useState("");
   const router = useRouter();
   const { run, error, pending } = useMutation();
@@ -141,14 +151,34 @@ export function Toolbar(props: Props) {
   return (
     <>
       <header className={ui.spread}>
+        <h1 className={ui.title}>{props.title}</h1>
         <div className={ui.row}>
-          <h1>{pages[page]}</h1>
-          <span className={ui.tag} title="Question cohort">
-            {choices.cohort[f.cohort] ?? f.cohort}
-          </span>
-        </div>
-        <div className={ui.row}>
-          <Button variant="outline" onClick={() => setPanel("Filters")}>
+          <label className={ui.cohort}>
+            <select
+              aria-label="Question type"
+              value={f.cohort}
+              onChange={(event) => {
+                const params = new URLSearchParams({ workspace, project });
+                for (const [key, value] of Object.entries(f))
+                  if (value) params.set(key, value);
+                params.set("cohort", event.currentTarget.value);
+                params.delete("promptId");
+                router.push("/" + page + "?" + params + tabSuffix(props));
+              }}
+            >
+              {Object.entries(choices.cohort).map(([key, name]) => (
+                <option key={key} value={key}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown aria-hidden size={13} />
+          </label>
+          <Button
+            variant="outline"
+            title={periodName(f.from, f.to)}
+            onClick={() => setPanel("Filters")}
+          >
             <CalendarDays />
             {periodName(f.from, f.to)}
           </Button>
@@ -166,9 +196,14 @@ export function Toolbar(props: Props) {
             <Bookmark />
           </Button>
           {canManage && (
-            <Button variant="outline" onClick={() => setPanel("Save view")}>
+            <Button
+              variant="outline"
+              size="icon"
+              title="Save view"
+              aria-label="Save view"
+              onClick={() => setPanel("Save view")}
+            >
               <BookmarkPlus />
-              Save view
             </Button>
           )}
         </div>
@@ -285,7 +320,7 @@ export function Toolbar(props: Props) {
                   <Link prefetch={false} href={reset} onClick={close}>
                     Reset filters
                   </Link>
-                  <button className={ui.primary}>Apply filters</button>
+                  <Button type="submit">Apply filters</Button>
                 </div>
               </form>
             )}
@@ -318,9 +353,9 @@ export function Toolbar(props: Props) {
                   filters. New answers in this period will appear automatically.
                 </p>
                 {validation && <p role="alert">{validation}</p>}
-                <button className={ui.primary} disabled={pending}>
+                <Button type="submit" disabled={pending}>
                   Save
-                </button>
+                </Button>
               </form>
             )}
             {panel === "Saved views" && (

@@ -1,7 +1,7 @@
 "use client";
 
 import type { Metric, ReportGroup } from "@repo/contracts";
-import { ChartLine } from "lucide-react";
+import { CalendarDays, ChartLine } from "lucide-react";
 import { useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { channels, percent, periodName } from "./links";
@@ -9,16 +9,26 @@ import css from "./trend.module.css";
 
 const labels = {
   mentionRate: "Mention rate",
+  recommendationAmongAnswers: "Recommendation rate",
   averageRank: "Average rank",
   ownedPage: "Citation rate",
   positive: "Sentiment",
 };
 const descriptions = {
   mentionRate: "Share of eligible answers that mention your brand.",
-  averageRank: "Average position in ranked answers. First place is at the top.",
+  recommendationAmongAnswers:
+    "Share of eligible answers with a confirmed recommendation.",
+  averageRank: "Average position when your brand appears in a ranked list.",
   ownedPage: "Share of answers with citation data that cite your website.",
   positive:
     "Share of answers that describe your brand positively, excluding unknown sentiment.",
+};
+const missing = {
+  mentionRate: "No eligible answers",
+  recommendationAmongAnswers: "No eligible answers",
+  averageRank: "No ranked mentions",
+  ownedPage: "No citation data",
+  positive: "No classified mentions",
 };
 const colors = {
   app: "var(--chart-2)",
@@ -28,6 +38,7 @@ const colors = {
 type Measure = keyof typeof labels;
 export type Daily = Record<Measure, Metric> & {
   day: string;
+  assistant?: string;
   channel: ReportGroup["channel"];
 };
 type Props = { rows: Daily[]; from: string; to: string };
@@ -40,6 +51,9 @@ const shortDate = new Intl.DateTimeFormat("en-GB", {
 
 export function VisibilityTrend({ rows, from, to }: Props) {
   const [measure, select] = useState<Measure>("mentionRate");
+  const measured = rows.filter((row) => row[measure].value !== null);
+  const days = measured.length ? measured : rows;
+  const firstDay = days[0]?.day === days.at(-1)?.day ? days[0]?.day : undefined;
   return (
     <section className={css.trend} aria-label="Visibility trend">
       <div role="group" aria-label="Trend metric" className={css.controls}>
@@ -56,15 +70,82 @@ export function VisibilityTrend({ rows, from, to }: Props) {
           </Button>
         ))}
       </div>
-      <h2>
-        {measure === "positive" ? "Positive sentiment" : labels[measure]} over
-        time
-      </h2>
-      <p className="mt-1 text-[13px] text-muted-foreground">
-        {descriptions[measure]}
-      </p>
-      <Plot key={measure} measure={measure} rows={rows} from={from} to={to} />
+      <div className={css.header}>
+        <div>
+          <h2>
+            {measure === "positive" ? "Positive sentiment" : labels[measure]}
+            {!firstDay && " over time"}
+          </h2>
+          <p>{descriptions[measure]}</p>
+        </div>
+        {firstDay && (
+          <span>
+            <CalendarDays size={15} />
+            {periodName(firstDay, firstDay)} · 1 day
+          </span>
+        )}
+      </div>
+      {firstDay ? (
+        <DaySummary
+          measure={measure}
+          rows={rows.filter((row) => row.day === firstDay)}
+        />
+      ) : (
+        <Plot key={measure} measure={measure} rows={rows} from={from} to={to} />
+      )}
     </section>
+  );
+}
+
+function DaySummary({ measure, rows }: { measure: Measure; rows: Daily[] }) {
+  const rank = measure === "averageRank";
+  return (
+    <dl className={css.samples}>
+      {rows.map(
+        ({
+          channel,
+          assistant,
+          [measure]: { value, numerator, denominator },
+        }) => (
+          <div key={channel + ":" + assistant} className={css.sample}>
+            <dt>
+              <span
+                className={css.marker}
+                style={{ background: colors[channel] }}
+              />
+              {assistant ?? channels[channel]}
+              {assistant && (
+                <span className={css.channel}>{channels[channel]}</span>
+              )}
+            </dt>
+            <dd>
+              <strong>
+                {rank && value !== null
+                  ? "#" + Number(value.toFixed(2))
+                  : percent(value)}
+              </strong>
+              <span>
+                {value === null
+                  ? missing[measure]
+                  : rank
+                    ? denominator + " ranked"
+                    : numerator + " of " + denominator}
+              </span>
+            </dd>
+            {!rank && value !== null && (
+              <dd aria-hidden className={css.track}>
+                <div
+                  style={{
+                    width: value * 100 + "%",
+                    background: colors[channel],
+                  }}
+                />
+              </dd>
+            )}
+          </div>
+        ),
+      )}
+    </dl>
   );
 }
 
@@ -152,7 +233,6 @@ function Plot({ rows, from, to, measure }: Props & { measure: Measure }) {
   return (
     <>
       <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-neutral-300">
-        {last === 0 && <span className="text-muted-foreground">{heading}</span>}
         {series.map((channel) => (
           <span key={channel} className="flex items-center gap-2">
             <span
@@ -160,11 +240,6 @@ function Plot({ rows, from, to, measure }: Props & { measure: Measure }) {
               style={{ background: colors[channel] }}
             />
             {channels[channel]}
-            {last === 0 && (
-              <strong>
-                {selected.find((p) => p.channel === channel)!.detail}
-              </strong>
-            )}
           </span>
         ))}
       </div>
