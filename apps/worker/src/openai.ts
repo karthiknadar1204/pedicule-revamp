@@ -1,4 +1,8 @@
-import { type ObservationRoute, type PriceVersion } from "@repo/contracts";
+import {
+  type ObservationRoute,
+  type PriceVersion,
+  type TopicVariation,
+} from "@repo/contracts";
 import type { checkRunner } from "@repo/db";
 
 type Runner = ReturnType<typeof checkRunner>;
@@ -11,6 +15,7 @@ export type RequestSpec = {
   language: string;
   attemptId: string;
   purpose: "measurement" | "onboarding" | "assessment";
+  variation?: TopicVariation;
   question: string;
   instructions: string;
   model: string;

@@ -18,6 +18,7 @@ import { Progress, Cancel } from "./progress";
 import { portfolio, workspacePath } from "../paths";
 import { payers, route, routeSuppliers, time, usd } from "../providers/format";
 import { CaptureDetails } from "./evidence";
+import { AutomaticAssessments } from "./automatic-assessments";
 import { Analysis } from "./analysis";
 import { Suggestions } from "./suggestions";
 import ui from "../workspace.module.css";
@@ -128,7 +129,9 @@ function History({
                     >
                       {check.purpose === "measurement"
                         ? check.question
-                        : "Onboarding suggestions"}
+                        : check.variation
+                          ? "Topic variations"
+                          : "Onboarding suggestions"}
                     </Link>
                   </strong>
                   <span>
@@ -175,18 +178,33 @@ export function Checks({
           </Link>
         </div>
         <p>
-          Open a request to see its answer, cost and evidence. Onboarding
-          requests stay separate from visibility measurements.
+          Open a request to see its answer, cost and evidence. Question
+          generation stays separate from visibility measurements.
         </p>
+        {can(workspace.role,"spend")&&<AutomaticAssessments
+            key={project.id}
+            path={workspacePath(workspace.id)+"/projects/"+project.id+"/assessments"}
+            back={back}
+            answered={initial.filter(c=>c.purpose==="measurement"&&c.outcome==="answered").length}
+          />}
         <History
           name="Measurements"
           back={back}
           checks={initial.filter((check) => check.purpose === "measurement")}
         />
+        {initial.some((check) => check.variation) && (
+          <History
+            name="Topic variations"
+            back={back}
+            checks={initial.filter((check) => check.variation)}
+          />
+        )}
         <History
           name="Onboarding"
           back={back}
-          checks={initial.filter((check) => check.purpose === "onboarding")}
+          checks={initial.filter(
+            (check) => check.purpose === "onboarding" && !check.variation,
+          )}
         />
       </div>
     </>
@@ -387,7 +405,13 @@ export function Details({
       </Link>
       <div className={styles.stack}>
         <div className={ui.row}>
-          <h1>{setup ? "Onboarding suggestions" : "Check details"}</h1>
+          <h1>
+            {check.variation
+              ? "Topic variations"
+              : setup
+                ? "Onboarding suggestions"
+                : "Check details"}
+          </h1>
           <CopyLink />
         </div>
         {!setup && (
@@ -427,7 +451,12 @@ export function Details({
               </p>
             </div>
             <strong>
-              {setup ? "Onboarding cost" : "Cost"} · {cost(check)}
+              {check.variation
+                ? "Generation cost"
+                : setup
+                  ? "Onboarding cost"
+                  : "Cost"}{" "}
+              · {cost(check)}
             </strong>
           </div>
           <p>

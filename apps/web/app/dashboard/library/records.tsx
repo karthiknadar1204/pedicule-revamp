@@ -56,6 +56,9 @@ export function QuestionInfo({
         >
           {title(q.kind)}
         </span>
+        {q.specificity && (
+          <span className={styles.badge}>{title(q.specificity)}</span>
+        )}
         <span>
           {title(q.track)} · {title(q.source)} · Revision {q.revision}
         </span>

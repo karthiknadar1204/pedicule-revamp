@@ -227,6 +227,7 @@ test("direct request sizing includes UTF-8, JSON escaping, search tools and outp
     ["google", prompt],
     ["anthropic", prompt],
     ["perplexity", prompt],
+    ["openrouter", { ...prompt, model: "openai/gpt-5.4-mini" }],
   ] as const;
   for (const [supplier, input] of cases) {
     const body = directRequestBody(supplier, input);
@@ -245,4 +246,42 @@ test("direct request sizing includes UTF-8, JSON escaping, search tools and outp
       8192,
     ),
   ).toBe(false);
+});
+
+test("customer measurements keep search off and OpenRouter pinned to a single priced model", () => {
+  const input = {
+    purpose: "measurement",
+    model: "openai/gpt-5.4-mini",
+    instructions: "Answer for India.",
+    market: "India",
+    question: "Which tools track expenses?",
+    outputTokens: 512,
+    search: false,
+  } as const;
+  for (const supplier of [
+    "google",
+    "anthropic",
+    "perplexity",
+    "openrouter",
+  ] as const) {
+    expect(directRequestBody(supplier, { ...input, search: true })).toBeNull();
+    expect(
+      directRequestBody(supplier, { ...input, purpose: "assessment" }),
+    ).toBeNull();
+    expect(
+      directRequestBody(supplier, { ...input, purpose: "onboarding" }),
+    ).toBeNull();
+  }
+  expect(
+    directRequestBody("openrouter", { ...input, model: "openrouter/auto" }),
+  ).toBeNull();
+  expect(directRequestBody("openrouter", input)).toMatchObject({
+    max_tokens: 512,
+    provider: {
+      only: ["openai"],
+      allow_fallbacks: false,
+      require_parameters: true,
+      max_price: { prompt: "0.75", completion: "4.5", request: "0" },
+    },
+  });
 });

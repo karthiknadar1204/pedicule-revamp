@@ -232,7 +232,15 @@ test("a disabled target-market pair removes six observations without substitutin
   const suppliers: string[] = [];
   page.on("request", (request) => {
     const { hostname } = new URL(request.url());
-    if (hostname === "api.openai.com" || hostname === "openrouter.ai")
+    if (
+      [
+        "api.openai.com",
+        "api.anthropic.com",
+        "api.perplexity.ai",
+        "generativelanguage.googleapis.com",
+        "openrouter.ai",
+      ].includes(hostname)
+    )
       suppliers.push(hostname);
   });
   await page.goto(dashboard);
@@ -240,7 +248,13 @@ test("a disabled target-market pair removes six observations without substitutin
   await expect(
     page.getByRole("heading", { name: "Providers and budgets" }),
   ).toBeVisible();
-  for (const name of ["OpenRouter", "ChatGPT"])
+  for (const name of [
+    "OpenRouter",
+    "ChatGPT",
+    "Claude Haiku 4.5",
+    "Gemini 3.1 Flash-Lite",
+    "Perplexity Sonar",
+  ])
     await expect(checkbox(page, name)).toBeDisabled();
   for (const name of ["GPT-5.4 nano", "GPT-5.4 mini", "India", "Canada"])
     await checkbox(page, name).check();
@@ -483,6 +497,13 @@ test("rotation and revocation hide credentials and cannot silently change the pa
   await page.goto(dashboard + "&view=providers");
   await button(page, "Connections").click();
   await button(page, "Add connection").click();
+  await expect(dialog.getByLabel("Supplier").locator("option")).toHaveText([
+    "OpenAI",
+    "Anthropic",
+    "Google",
+    "Perplexity",
+    "OpenRouter",
+  ]);
   const secret = dialog.getByLabel("API key", { exact: true });
   await expect(secret).toHaveAttribute("type", "password");
   await secret.fill(firstKey);

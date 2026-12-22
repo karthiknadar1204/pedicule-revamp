@@ -428,6 +428,29 @@ export function libraryService(
     for (const index of decision.accepted) {
       const item = required(proposals.items[index]);
       const { product, buyer, topic, competitor, evidence } = item;
+      const draft = {
+        text: item.question,
+        language: "en",
+        market,
+        track: "monitoring",
+        journey: "consideration",
+        intent: "Evaluate options",
+        evidence,
+        constraints: "",
+        targetUrl: site.url,
+      } as const;
+      if (proposals.variation) {
+        const { productId, buyerId, topicId } = proposals.variation;
+        inputs.push({
+          ...draft,
+          productId,
+          buyerId,
+          topicId,
+          source: "variant",
+          specificity: item.specificity,
+        });
+        continue;
+      }
       let offering = find(catalog.products, product);
       if (!offering) {
         if (catalog.products.length >= 20)
@@ -465,19 +488,11 @@ export function libraryService(
         );
       }
       inputs.push({
-        text: item.question,
+        ...draft,
         productId: offering.id,
         buyerId: await ensureLabel("buyers", buyer, evidence),
         topicId: await ensureLabel("topics", topic, evidence),
-        language: "en",
-        market,
         source: "onboarding",
-        track: "monitoring",
-        journey: "consideration",
-        intent: "Evaluate options",
-        evidence,
-        constraints: "",
-        targetUrl: site.url,
       });
     }
     return { imported: (await insert(tx, catalog, inputs)).length };

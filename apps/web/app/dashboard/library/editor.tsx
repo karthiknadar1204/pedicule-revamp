@@ -31,6 +31,7 @@ function initial(state: LibraryState, draft: Draft): QuestionInput {
       productId: q.productId,
       buyerId: q.buyerId,
       topicId: q.topicId,
+      specificity: q.specificity,
       journey: q.journey,
       intent: q.intent,
       constraints: variant ? "" : q.constraints,
@@ -95,7 +96,8 @@ function Import({
       <p>
         Include a text column and up to 100 rows. Use existing names for
         product, buyer and topic. Optional columns include market, language,
-        journey, intent, track, constraints, targetUrl and evidence.
+        journey, intent, specificity, track, constraints, targetUrl and
+        evidence.
       </p>
       <details>
         <summary>Column defaults</summary>

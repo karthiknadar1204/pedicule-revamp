@@ -2,6 +2,7 @@ import {
   budgetInput,
   checkInput,
   assessmentInput,
+  assessmentApprovalInput,
   reanalysisInput,
   scheduleInput,
   scheduleAction,
@@ -178,6 +179,22 @@ export function providerRoutes(
         c.req.valid("json"),
       ),
       202,
+    ),
+  );
+  api.get("/assessments", async (c) =>
+    c.json(await c.var.checks.analysis.automation.overview()),
+  );
+  api.post("/assessments", json(assessmentApprovalInput), async (c) =>
+    c.json(
+      await c.var.checks.analysis.automation.approve(c.req.valid("json")),
+      202,
+    ),
+  );
+  api.post("/assessments/:id/stop", async (c) =>
+    c.json(
+      await c.var.checks.analysis.automation.stop(
+        id(c.req.param("id"), resourceId),
+      ),
     ),
   );
   api.post("/answers/:id/assess", json(assessmentInput), async (c) =>

@@ -8,6 +8,10 @@ import { createAuth } from "./auth";
 export const config = readApiConfig(process.env);
 export const database = openDatabase(config);
 export const auth = createAuth(readAuthConfig(process.env), database);
+export const checkSuppliers =
+  config.CHECK_PLATFORM_ENABLED === "1"
+    ? (config.CHECK_PLATFORM_SUPPLIERS ?? ["openai"])
+    : [];
 export default createApp(config.BUILD_REVISION, database)
   .route(
     "/api/webhooks",
@@ -15,12 +19,5 @@ export default createApp(config.BUILD_REVISION, database)
   )
   .route(
     "/",
-    authRoutes(
-      auth,
-      database,
-      config.PROVIDER_VAULT_KEY,
-      config.CHECK_PLATFORM_ENABLED === "1"
-        ? (config.CHECK_PLATFORM_SUPPLIERS ?? ["openai"])
-        : [],
-    ),
+    authRoutes(auth, database, config.PROVIDER_VAULT_KEY, checkSuppliers),
   );

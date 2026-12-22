@@ -8,6 +8,7 @@ import type {
   CheckStatus,
   Decision,
   PriceVersion,
+  TopicVariation,
   Proposals,
 } from "@repo/contracts";
 import { sql } from "drizzle-orm";
@@ -45,6 +46,7 @@ export type FrozenInput = {
   language: string;
   attemptId: string;
   purpose: "measurement" | "onboarding" | "assessment";
+  variation?: TopicVariation;
   question: string;
   instructions: string;
   model: string;

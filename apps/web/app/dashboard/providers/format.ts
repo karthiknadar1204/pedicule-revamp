@@ -13,14 +13,14 @@ export const payers = {
 
 export const suppliers = {
   openai: "OpenAI",
+  anthropic: "Anthropic",
+  google: "Google",
+  perplexity: "Perplexity",
   openrouter: "OpenRouter",
 } satisfies Record<Supplier, string>;
 
 export const routeSuppliers = {
   ...suppliers,
-  anthropic: "Anthropic",
-  google: "Google",
-  perplexity: "Perplexity",
   dataforseo: "DataForSEO",
 } satisfies Record<RouteSupplier, string>;
 

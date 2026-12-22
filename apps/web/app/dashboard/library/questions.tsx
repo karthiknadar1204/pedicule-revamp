@@ -185,7 +185,9 @@ export function Questions({
   state,
   actions,
   setup,
+  generate,
 }: {
+  generate: boolean;
   state: LibraryState;
   actions: Actions;
   setup: () => void;
@@ -230,6 +232,14 @@ export function Questions({
         </p>
         {manage && (
           <div className={ui.buttons}>
+            {generate && (
+              <button
+                className={ui.secondary}
+                onClick={() => open({ type: "Generate questions" })}
+              >
+                Generate questions
+              </button>
+            )}
             <button
               className={ui.secondary}
               onClick={() => open({ type: "Import CSV" })}

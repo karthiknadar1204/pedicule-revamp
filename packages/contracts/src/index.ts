@@ -52,3 +52,4 @@ export * from "./reports";
 export * from "./metrics";
 export * from "./competitors";
 export * from "./claim-rules";
+export * from "./automatic-assessments";

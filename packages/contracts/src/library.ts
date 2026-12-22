@@ -76,6 +76,7 @@ export const questionStatus = z.enum([
   "paused",
   "archived",
 ]);
+export const specificity = z.enum(["general", "mid", "niche"]);
 export const questionInput = z.strictObject({
   text: item(1000),
   language,
@@ -83,6 +84,7 @@ export const questionInput = z.strictObject({
   productId: resourceId,
   buyerId: resourceId,
   topicId: resourceId,
+  specificity: z.optional(specificity),
   journey: z.enum(["awareness", "consideration", "decision", "retention"]),
   intent: item(120),
   constraints: bounded(500),

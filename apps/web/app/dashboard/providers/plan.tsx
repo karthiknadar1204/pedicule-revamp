@@ -71,12 +71,32 @@ function Estimate({
   setup,
 }: PlanProps & { setup: boolean }) {
   const [funding, setFunding] = useState<Funding>("trial");
+  const [connectionId, setConnectionId] = useState("");
   const [error, setError] = useState("");
   const budget = state.budgets.find((item) => item.funding === funding);
-  const keys = state.connections.filter(
-    (item) => item.status === "verified" && item.supplier === "openai",
-  );
   const nano = state.targets.find((target) => target.id === "nano");
+  const keys = state.connections.filter(
+    (item) =>
+      item.status === "verified" &&
+      item.verifiedModels.length > 0 &&
+      (!setup ||
+        (nano &&
+          item.supplier === nano.supplier &&
+          item.verifiedModels.includes(nano.model))),
+  );
+  const key = keys.find((item) => item.id === connectionId);
+  function unavailable(target: ProviderState["targets"][number]) {
+    if (target.unavailable) return target.unavailable;
+    if (!target.price) return "Price unavailable";
+    if (funding !== "customer")
+      return target.customerOnly ? "Choose Your API key under Funding." : null;
+    return key?.supplier === target.supplier &&
+      key.verifiedModels.includes(target.model)
+      ? null
+      : "Select a verified " +
+          routeSuppliers[target.supplier] +
+          " key for this model.";
+  }
   const setupMarkets = nano?.markets.filter(
     (market) => !nano.disabledMarkets.includes(market),
   );
@@ -229,7 +249,7 @@ function Estimate({
           !settings.platformReady &&
           settings.customerReady && (
             <p>
-              Live requests need your own OpenAI API key. Verify it in
+              Live requests need your own provider key. Verify it in
               Connections, set a limit in Budgets, then choose Your API key
               under Funding.
             </p>
@@ -238,7 +258,12 @@ function Estimate({
           (keys.length ? (
             <label>
               Verified connection
-              <select name="connectionId" required defaultValue="">
+              <select
+                name="connectionId"
+                required
+                value={connectionId}
+                onChange={(event) => setConnectionId(event.target.value)}
+              >
                 <option value="">Choose a key</option>
                 {keys.map((key) => (
                   <option key={key.id} value={key.id}>
@@ -249,7 +274,11 @@ function Estimate({
               </select>
             </label>
           ) : (
-            <p>Add and verify a key in Connections to use your own account.</p>
+            <p>
+              {setup
+                ? "Verify an OpenAI key with GPT-5.4 nano access in Connections."
+                : "Add and verify a key in Connections to use your own account."}
+            </p>
           ))}
         {budget && (
           <p>
@@ -262,24 +291,30 @@ function Estimate({
           <p>GPT-5.4 nano · English · Search off · One request</p>
         ) : (
           <>
-            <fieldset className={css.choices + " " + css.assistants}>
+            <fieldset
+              key={funding + connectionId}
+              className={css.choices + " " + css.assistants}
+            >
               <legend>Assistants</legend>
-              {state.targets.map((target) => (
-                <label key={target.id} className={styles.check}>
-                  <input
-                    type="checkbox"
-                    name="target"
-                    value={target.id}
-                    aria-label={target.assistant}
-                    disabled={!!target.unavailable || !target.price}
-                  />
-                  <span>
-                    {target.assistant}
-                    <small>{route(target)}</small>
-                    <small>{target.unavailable ?? target.model}</small>
-                  </span>
-                </label>
-              ))}
+              {state.targets.map((target) => {
+                const reason = unavailable(target);
+                return (
+                  <label key={target.id} className={styles.check}>
+                    <input
+                      type="checkbox"
+                      name="target"
+                      value={target.id}
+                      aria-label={target.assistant}
+                      disabled={!!reason}
+                    />
+                    <span>
+                      {target.assistant}
+                      <small>{route(target)}</small>
+                      <small>{reason ?? target.model}</small>
+                    </span>
+                  </label>
+                );
+              })}
             </fieldset>
             <fieldset className={css.choices}>
               <legend>Markets</legend>
@@ -431,7 +466,7 @@ export function Review({
   const setup = plan.purpose === "onboarding";
   const missing = quote.targets.filter((target) =>
     plan.funding === "customer"
-      ? target.supplier !== "openai" || !settings?.customerReady
+      ? !settings?.customerReady
       : !settings?.platformTargets.includes(target.id),
   );
   const ready = !missing.length;
@@ -465,8 +500,12 @@ export function Review({
       <div>
         <strong>{quote.products.join(", ")}</strong>
         <p>
-          {setup ? "Onboarding" : "Set version " + quote.setVersion} ·{" "}
-          {plan.language} · {plan.repeats}{" "}
+          {plan.variation
+            ? "Topic variations"
+            : setup
+              ? "Onboarding"
+              : "Set version " + quote.setVersion}{" "}
+          · {plan.language} · {plan.repeats}{" "}
           {plan.repeats === 1 ? "repeat" : "repeats"}
         </p>
         <p>
@@ -484,7 +523,11 @@ export function Review({
       </div>
       {setup && quote.website && (
         <details className={styles.stack}>
-          <summary>Website excerpt for OpenAI</summary>
+          <summary>
+            {plan.variation
+              ? "Topic details for OpenAI"
+              : "Website excerpt for OpenAI"}
+          </summary>
           <div className={css.prompt}>{quote.website}</div>
         </details>
       )}
@@ -620,6 +663,8 @@ export function Review({
                       questions.length +
                       " approved questions"}{" "}
                 to {Array.from(recipients).join(", ")}.
+                {recipients.has("OpenRouter") &&
+                  " OpenRouter forwards these requests to OpenAI only."}
                 {recipients.has("OpenAI") &&
                   " OpenAI stores the request and response for background processing and retrieval."}
                 {plan.repeats > 1 &&

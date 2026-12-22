@@ -120,6 +120,7 @@ async function planQuestions(
       revision,
       input: {
         purpose,
+        ...(plan.variation && { variation: plan.variation }),
         question,
         entities,
         market,
@@ -128,7 +129,7 @@ async function planQuestions(
         instructions:
           route.channel === "app"
             ? ""
-            : instructions(purpose, market, target.search),
+            : instructions(purpose, market, target.search, plan.variation),
         model: target.model,
         search: target.search,
         funding: plan.funding,
@@ -177,7 +178,10 @@ export function checkService(
   function settings() {
     return access("spend.read", async (tx) => {
       const platformTargets = (await catalog(tx, scope))
-        .filter((t) => !t.unavailable && suppliers.includes(t.supplier))
+        .filter(
+          (t) =>
+            !t.customerOnly && !t.unavailable && suppliers.includes(t.supplier),
+        )
         .map((t) => t.id);
       const site = await scheduleAccess(tx, scope);
       return {
@@ -260,7 +264,10 @@ export function checkService(
     if (
       plan.funding === "customer"
         ? !vaultKey
-        : targets.some((target) => !suppliers.includes(target.supplier))
+        : targets.some(
+            (target) =>
+              target.customerOnly || !suppliers.includes(target.supplier),
+          )
     )
       throw new WorkspaceError(409, "PROVIDER_UNAVAILABLE");
     return quote;
@@ -401,7 +408,10 @@ export function checkService(
         !proposals
       )
         throw new WorkspaceError(409, "CHECK_NOT_READY");
-      if (decision.accepted.some((index) => !proposals.items[index]))
+      if (
+        (check.input.variation && decision.company) ||
+        decision.accepted.some((index) => !proposals.items[index])
+      )
         throw new WorkspaceError(400, "INVALID_SELECTION");
       const result = await library.applyProposals(
         tx,

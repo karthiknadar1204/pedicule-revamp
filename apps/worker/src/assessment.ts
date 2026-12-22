@@ -6,6 +6,7 @@ type Evidence = {
   matched: string;
   excerpt: string;
   recommended: boolean | null;
+  infer: boolean;
 };
 
 function items(json: string): unknown[] {
@@ -38,7 +39,13 @@ export function assessmentEvidence(question: string) {
       evidence.some((row) => row.name === name)
     )
       return [];
-    evidence.push({ name, matched, excerpt, recommended });
+    evidence.push({
+      name,
+      matched,
+      excerpt,
+      recommended,
+      infer: item.infer === true,
+    });
   }
   return evidence;
 }
@@ -70,7 +77,11 @@ export function parseAssessment(
       !excerpt.includes(matched)
     )
       return unknown;
-    if (recommended !== null && recommended !== source.recommended)
+    if (
+      recommended !== null &&
+      recommended !== source.recommended &&
+      !(source.infer && source.recommended === null)
+    )
       return unknown;
     return result.data;
   });

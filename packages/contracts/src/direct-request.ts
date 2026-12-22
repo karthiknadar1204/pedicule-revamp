@@ -1,8 +1,10 @@
-import type { RouteSupplier } from "./providers";
+import { specificity } from "./library";
+import type { RouteSupplier, TopicVariation } from "./providers";
 import { judgment } from "./analysis";
 
 type RequestInput = {
   purpose: "measurement" | "onboarding" | "assessment";
+  variation?: TopicVariation;
   question: string;
   instructions: string;
   model: string;
@@ -31,6 +33,25 @@ function object(properties: Record<string, object>) {
     properties,
     required: Object.keys(properties),
     additionalProperties: false,
+  };
+}
+
+function variationFormat(count: number) {
+  return {
+    type: "json_schema",
+    name: "topic_variations",
+    strict: true,
+    schema: object({
+      items: {
+        type: "array",
+        minItems: count,
+        maxItems: count,
+        items: object({
+          question: field(1, 400),
+          specificity: { type: "string", enum: specificity.options },
+        }),
+      },
+    }),
   };
 }
 
@@ -99,7 +120,13 @@ function openAIOptions(input: RequestInput) {
         include: [sources],
       }
     : onboarding
-      ? { text: { format: proposalFormat } }
+      ? {
+          text: {
+            format: input.variation
+              ? variationFormat(input.variation.count)
+              : proposalFormat,
+          },
+        }
       : {};
 }
 
@@ -118,6 +145,9 @@ function openAIRequestBody(input: RequestInput) {
   };
 }
 
+export const routerModel = "openai/gpt-5.4-mini";
+export const routerMaxPrice = { prompt: 0.75, completion: 4.5, request: 0 };
+
 export function directRequestBody(
   supplier: RouteSupplier,
   input: RequestInput,
@@ -126,6 +156,27 @@ export function directRequestBody(
   if (input.search || input.purpose !== "measurement") return null;
   const { model, instructions, question, outputTokens } = input;
   switch (supplier) {
+    case "openrouter":
+      if (model !== routerModel) return null;
+      return {
+        model,
+        messages: [
+          { role: "system", content: instructions },
+          { role: "user", content: question },
+        ],
+        max_tokens: outputTokens,
+        provider: {
+          only: ["openai"],
+          allow_fallbacks: false,
+          require_parameters: true,
+          max_price: {
+            prompt: String(routerMaxPrice.prompt),
+            completion: String(routerMaxPrice.completion),
+            request: String(routerMaxPrice.request),
+          },
+        },
+        plugins: [],
+      };
     case "anthropic":
       return {
         model,

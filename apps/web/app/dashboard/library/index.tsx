@@ -3,6 +3,9 @@
 import {
   can,
   questionSet,
+  resourceId,
+  spendQuote,
+  type SpendQuote,
   review,
   type LibraryFilters,
   type LibraryState,
@@ -16,6 +19,7 @@ import { useState, useTransition } from "react";
 import { Modal } from "../modal";
 import { portfolio, workspacePath } from "../paths";
 import { Editor, type Draft } from "./editor";
+import { Generate } from "./generate";
 import { Questions } from "./questions";
 import { History, Sets, Snapshot } from "./records";
 import { EntityForm, Setup, type Entity } from "./setup";
@@ -25,6 +29,10 @@ import styles from "./library.module.css";
 type Panel =
   | Draft
   | Entity
+  | {
+      type: "Generate questions";
+      preview?: { quote: SpendQuote; requestKey: string };
+    }
   | { type: "Save view"; filters: LibraryFilters }
   | { type: "History"; entries: Review[] }
   | { type: "Approved set"; set: QuestionSet };
@@ -43,6 +51,12 @@ export type Actions = {
 };
 
 const errors: Record<string, string> = {
+  QUOTE_EXPIRED: "This quote expired. Preview a new quote.",
+  QUOTE_CHANGED: "The selection changed. Preview a new quote.",
+  BUDGET_EXCEEDED:
+    "The remaining budget is too low. Review the funding source.",
+  PROVIDER_UNAVAILABLE: "OpenAI is unavailable for this funding source.",
+  CONNECTION_UNAVAILABLE: "Select a verified key with access to this model.",
   DUPLICATE_NAME: "Choose a different name. This one is already in use.",
   DUPLICATE_QUESTION:
     "This question already exists in the same market and language.",
@@ -111,6 +125,20 @@ export function Library({
             errors[result.code] ??
               "Could not complete the request. Please try again.",
           );
+        if (resource === "/quotes")
+          return open({
+            type: "Generate questions",
+            preview: {
+              quote: spendQuote.parse(result),
+              requestKey: crypto.randomUUID(),
+            },
+          });
+        if (resource === "/checks") {
+          router.push(
+            back + "&view=checks&check=" + resourceId.parse(result.id),
+          );
+          return;
+        }
         if (method === "GET") {
           if (resource.endsWith("/history"))
             return open({
@@ -174,6 +202,7 @@ export function Library({
             state={state}
             actions={actions}
             setup={() => show("Setup")}
+            generate={can(workspace.role, "spend")}
           />
         )}
         {section === "Setup" && (
@@ -191,7 +220,15 @@ export function Library({
           wide={panel.type !== "Save view"}
         >
           <fieldset disabled={pending} className={styles.dialog}>
-            {panel.type === "Save view" ? (
+            {panel.type === "Generate questions" ? (
+              <Generate
+                state={state}
+                path={path}
+                back={back}
+                actions={actions}
+                preview={panel.preview}
+              />
+            ) : panel.type === "Save view" ? (
               <form
                 className={styles.stack}
                 onSubmit={(event) => {

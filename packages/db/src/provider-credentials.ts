@@ -4,6 +4,7 @@ import {
   randomBytes,
   randomUUID,
 } from "node:crypto";
+import { routerMaxPrice, routerModel } from "@repo/contracts";
 import type {
   ConnectionInput,
   CurrentUser,
@@ -15,7 +16,7 @@ import type {
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { connections } from "./provider-schema";
-import { directModels, matches, type ProviderScope } from "./provider-targets";
+import { matches, type ProviderScope } from "./provider-targets";
 import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
 import { projects } from "./workspace-schema";
 
@@ -143,11 +144,15 @@ export async function usableConnection(
   return display(connection);
 }
 
-async function metadata(url: string, key: string): Promise<unknown> {
+function object(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+async function metadata(url: string, headers: Record<string, string>) {
   try {
     const response = await fetch(url, {
       method: "GET",
-      headers: { Authorization: "Bearer " + key },
+      headers,
       redirect: "error",
       signal: AbortSignal.timeout(8000),
       cache: "no-store",
@@ -156,50 +161,102 @@ async function metadata(url: string, key: string): Promise<unknown> {
       await response.body?.cancel();
       return null;
     }
-    return await response.json();
+    const result: unknown = await response.json();
+    return object(result) ? result : null;
   } catch {
     return null;
   }
 }
 
+function listed(data: unknown, id: string) {
+  if (!Array.isArray(data)) return null;
+  const match: unknown = data.find((item) => object(item) && item.id === id);
+  return object(match) ? match : null;
+}
+
+function withinRate(rate: unknown, maximum: number) {
+  if (typeof rate !== "string" || !rate.trim()) return false;
+  const perToken = Number(rate);
+  return perToken >= 0 && perToken <= maximum / 1_000_000;
+}
+
+async function validateRouter(headers: Record<string, string>) {
+  const base = "https://openrouter.ai/api/v1";
+  const data = (await metadata(base + "/key", headers))?.data;
+  if (
+    !object(data) ||
+    typeof data.label !== "string" ||
+    (data.expires_at != null &&
+      !(Date.parse(String(data.expires_at)) > Date.now()))
+  )
+    return null;
+  const models = await metadata(base + "/models/user", headers);
+  const price = listed(models?.data, routerModel)?.pricing;
+  if (
+    !object(price) ||
+    !withinRate(price.prompt, routerMaxPrice.prompt) ||
+    !withinRate(price.completion, routerMaxPrice.completion) ||
+    (price.request !== undefined &&
+      !withinRate(price.request, routerMaxPrice.request))
+  )
+    return null;
+  return [routerModel];
+}
+
 async function validate(supplier: Supplier, key: string) {
-  if (supplier === "openrouter") {
-    const result = await metadata("https://openrouter.ai/api/v1/key", key);
-    if (!result || typeof result !== "object" || !("data" in result))
-      return null;
-    const data = result.data;
-    if (
-      !data ||
-      typeof data !== "object" ||
-      !("label" in data) ||
-      typeof data.label !== "string"
-    )
-      return null;
-    if (
-      "expires_at" in data &&
-      data.expires_at !== null &&
-      !(Date.parse(String(data.expires_at)) > Date.now())
-    )
-      return null;
-    return [];
-  }
-  if (supplier !== "openai") return null;
-  const results = await Promise.all(
-    directModels.map(async (model: string) => {
+  const bearer = { Authorization: "Bearer " + key };
+  switch (supplier) {
+    case "anthropic": {
+      const model = "claude-haiku-4-5-20251001";
       const result = await metadata(
-        "https://api.openai.com/v1/models/" + encodeURIComponent(model),
-        key,
+        "https://api.anthropic.com/v1/models/" + model,
+        {
+          "x-api-key": key,
+          "anthropic-version": "2023-06-01",
+        },
       );
-      return result &&
-        typeof result === "object" &&
-        "id" in result &&
-        result.id === model
-        ? model
+      return result?.id === model ? [model] : null;
+    }
+    case "google": {
+      const model = "gemini-3.1-flash-lite";
+      const result = await metadata(
+        "https://generativelanguage.googleapis.com/v1beta/models/" + model,
+        {
+          "x-goog-api-key": key,
+        },
+      );
+      const methods = result?.supportedGenerationMethods;
+      return result?.name === "models/" + model &&
+        Array.isArray(methods) &&
+        methods.includes("generateContent")
+        ? [model]
         : null;
-    }),
-  );
-  const models = results.filter((model) => model !== null);
-  return models.length ? models : null;
+    }
+    case "perplexity": {
+      const model = "perplexity/sonar";
+      const result = await metadata(
+        "https://api.perplexity.ai/v1/models",
+        bearer,
+      );
+      return listed(result?.data, model) ? [model] : null;
+    }
+    case "openrouter":
+      return validateRouter(bearer);
+    case "openai": {
+      const models = ["gpt-5.4-nano-2026-03-17", "gpt-5.4-mini-2026-03-17"];
+      const results = await Promise.all(
+        models.map(async (model) => {
+          const result = await metadata(
+            "https://api.openai.com/v1/models/" + model,
+            bearer,
+          );
+          return result?.id === model ? model : null;
+        }),
+      );
+      const verified = results.filter((model) => model !== null);
+      return verified.length ? verified : null;
+    }
+  }
 }
 
 export function credentialService(

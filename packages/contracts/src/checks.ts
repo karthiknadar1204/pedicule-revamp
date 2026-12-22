@@ -1,7 +1,13 @@
 import { z } from "zod/mini";
 import { resourceId } from "./workspaces";
 import { bounded, item } from "./text";
-import { funding, observationRoute } from "./providers";
+import { specificity } from "./library";
+import {
+  funding,
+  observationRoute,
+  topicVariation,
+  type TopicVariation,
+} from "./providers";
 import { questionKey } from "./questions";
 
 const positive = z.int().check(z.positive());
@@ -56,6 +62,7 @@ export const checkSettings = z.object({
 export const checkSummary = z.object({
   id: resourceId,
   purpose,
+  variation: z.optional(topicVariation),
   route: observationRoute,
   outcome,
   comparisonId: resourceId,
@@ -102,29 +109,87 @@ export const suggestion = z.strictObject({
   buyer: item(120),
   topic: item(120),
   question: item(1000),
+  specificity: z.optional(specificity),
   competitor: bounded(120),
   evidence: item(1000),
 });
-export const proposals = z.strictObject({
-  company: item(160),
-  description: item(1000),
-  items: z.array(suggestion).check(
-    z.minLength(2),
-    z.maxLength(4),
-    z.refine(
-      (items) =>
-        new Set(items.map((i) => questionKey(i.question))).size ===
-        items.length,
+export const proposals = z
+  .strictObject({
+    variation: z.optional(topicVariation),
+    company: item(160),
+    description: item(1000),
+    items: z.array(suggestion).check(
+      z.minLength(1),
+      z.maxLength(20),
+      z.refine(
+        (items) =>
+          new Set(items.map((i) => questionKey(i.question))).size ===
+          items.length,
+      ),
     ),
-  ),
+  })
+  .check(
+    z.refine(({ variation, items }) =>
+      variation
+        ? items.length <= variation.count && items.every((i) => i.specificity)
+        : items.length >= 2 && items.length <= 4,
+    ),
+  );
+
+const topicBrief = z.strictObject({
+  company: item(160),
+  product: item(120),
+  topic: item(120),
+  buyer: item(120),
 });
-export const decision = z.strictObject({
-  company: z.boolean(),
-  accepted: z.array(z.int().check(z.gte(0), z.lte(3))).check(
-    z.maxLength(4),
-    z.refine((items) => new Set(items).size === items.length),
-  ),
-});
+
+export function parseSuggestions(
+  variation: TopicVariation | undefined,
+  question: string,
+  text: string,
+) {
+  const data: unknown = JSON.parse(text);
+  if (!variation) {
+    const result = proposals.parse(data);
+    if (result.variation) throw new Error("Unexpected topic variation");
+    return result;
+  }
+  const brief = topicBrief.parse(JSON.parse(question));
+  const { items } = z
+    .strictObject({
+      items: z
+        .array(z.strictObject({ question: item(400), specificity }))
+        .check(z.length(variation.count)),
+    })
+    .parse(data);
+  const unique = new Map(items.map((i) => [questionKey(i.question), i]));
+  const { company, ...labels } = brief;
+  return proposals.parse({
+    company,
+    variation,
+    description: brief.topic,
+    items: Array.from(unique.values(), (draft) => ({
+      ...labels,
+      ...draft,
+      competitor: "",
+      evidence: "AI-generated topic variation",
+    })),
+  });
+}
+
+export const decision = z
+  .strictObject({
+    company: z.boolean(),
+    accepted: z.array(z.int().check(z.gte(0), z.lte(19))).check(
+      z.maxLength(20),
+      z.refine((items) => new Set(items).size === items.length),
+    ),
+  })
+  .check(
+    z.refine(
+      ({ company, accepted }) => !company || accepted.every((i) => i < 4),
+    ),
+  );
 export const checkDetail = z.object({
   ...checkSummary.shape,
   quoteId: resourceId,

@@ -1,6 +1,6 @@
 import {
   assessmentModel,
-  proposals,
+  parseSuggestions,
   directRequestBody,
   fitsInputLimit,
   type Capture,
@@ -20,6 +20,7 @@ import {
   claude,
   gemini,
   perplexity,
+  openrouter,
   openai,
   type Usage,
   type ModelOutput,
@@ -39,7 +40,7 @@ type Request = {
 function create(input: RequestSpec, key: string): Request | null {
   const { route, model, search, purpose, question, outputTokens } = input;
   if (
-    route.channel !== "api" ||
+    route.channel !== (route.supplier === "openrouter" ? "router" : "api") ||
     route.login !== "api-key" ||
     route.model !== model ||
     route.search !== search ||
@@ -76,6 +77,12 @@ function create(input: RequestSpec, key: string): Request | null {
         },
         body,
       };
+    case "openrouter":
+      return {
+        url: "https://openrouter.ai/api/v1/chat/completions",
+        headers: { Authorization: "Bearer " + key },
+        body,
+      };
     case "anthropic":
       return {
         url: "https://api.anthropic.com/v1/messages",
@@ -106,6 +113,8 @@ function receipt(input: RequestSpec, data: ObjectFields) {
   switch (input.route.supplier) {
     case "google":
       return data.responseId;
+    case "openrouter":
+      return data.object === "chat.completion" ? data.id : null;
     case "anthropic":
       return data.type === "message" && data.role === "assistant"
         ? data.id
@@ -140,6 +149,7 @@ function rejection(input: RequestSpec, response: Response, code: unknown) {
   const transient = code === "rate_limit_exceeded" || code === "slow_down";
   if (
     input.purpose !== "assessment" &&
+    !input.variation &&
     transient &&
     response.headers.get("x-should-retry") !== "false" &&
     retryDelay(response.headers) <= 30_000
@@ -246,12 +256,17 @@ export function completeDirect(
     const data: unknown = JSON.parse(raw);
     if (!object(data) || !nonblank(receipt(input, data)))
       return rejectedAnswer("INVALID_RECEIPT", null);
-    const adapters = { openai, anthropic: claude, google: gemini, perplexity };
+    const adapters = {
+      openai,
+      anthropic: claude,
+      google: gemini,
+      perplexity,
+      openrouter,
+    };
     const { supplier, channel } = input.route;
     if (
-      channel !== "api" ||
-      supplier === "dataforseo" ||
-      supplier === "openrouter"
+      channel !== (supplier === "openrouter" ? "router" : "api") ||
+      supplier === "dataforseo"
     )
       return rejectedAnswer("UNSUPPORTED_PLAN", null);
     const adapter = adapters[supplier];
@@ -337,6 +352,8 @@ function finish(
         judgments: parseAssessment(text, input.question, model),
       }),
     },
-    proposals: onboarding ? proposals.parse(JSON.parse(text)) : null,
+    proposals: onboarding
+      ? parseSuggestions(input.variation, input.question, text)
+      : null,
   };
 }

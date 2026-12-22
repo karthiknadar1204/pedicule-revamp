@@ -1,4 +1,9 @@
-import type { Label, LibraryContext, QuestionInput } from "@repo/contracts";
+import {
+  specificity,
+  type Label,
+  type LibraryContext,
+  type QuestionInput,
+} from "@repo/contracts";
 import styles from "./library.module.css";
 
 export const tracks = ["monitoring", "experiment"] as const;
@@ -97,6 +102,22 @@ export function Fields({
           Track
           <select {...field("track")}>
             <Options items={tracks} />
+          </select>
+        </label>
+        <label>
+          Specificity
+          <select
+            value={values.specificity ?? ""}
+            onChange={(event) =>
+              update({
+                specificity: event.target.value
+                  ? specificity.parse(event.target.value)
+                  : undefined,
+              })
+            }
+          >
+            <option value="">Estimate from wording</option>
+            <Options items={specificity.options} />
           </select>
         </label>
       </div>

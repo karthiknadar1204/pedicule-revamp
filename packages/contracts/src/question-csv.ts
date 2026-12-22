@@ -15,6 +15,7 @@ const columns = [
   "market",
   "language",
   "journey",
+  "specificity",
   "intent",
   "constraints",
   "targetUrl",

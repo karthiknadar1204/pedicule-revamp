@@ -122,8 +122,9 @@ export function ConnectionForm({
       <>
         <p>
           Check {connection.masked} with {suppliers[connection.supplier]} for
-          access. Verification requests account or model metadata. The supplier
-          may charge for validation.
+          access. Verification reads account and model information. The supplier
+          may charge for validation. A live check needs separate approval and
+          available credit.
         </p>
         <button
           className={ui.primary}

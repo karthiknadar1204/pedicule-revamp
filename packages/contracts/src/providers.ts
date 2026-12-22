@@ -16,16 +16,14 @@ const model = item(160);
 const key = z.string().check(z.regex(/^[!-~]{16,512}$/));
 
 export const funding = z.enum(["trial", "managed", "customer"]);
-export const supplier = z.enum(["openai", "openrouter"]);
-
-export const routeSupplier = z.enum([
+export const supplier = z.enum([
   "openai",
-  "openrouter",
   "anthropic",
   "google",
   "perplexity",
-  "dataforseo",
+  "openrouter",
 ]);
+export const routeSupplier = z.enum([...supplier.options, "dataforseo"]);
 export type RouteSupplier = z.infer<typeof routeSupplier>;
 
 const fees = {
@@ -51,6 +49,7 @@ export const observationRoute = z.object({
 export type ObservationRoute = z.infer<typeof observationRoute>;
 export const providerTarget = z.object({
   ...observationRoute.shape,
+  customerOnly: z.optional(z.boolean()),
   markets: z.array(market),
   languages: z.array(language),
   disabledMarkets: z.array(market),
@@ -105,10 +104,18 @@ function distinct(values: string[]) {
 }
 
 export const marketInput = z.strictObject({ market, enabled: z.boolean() });
+export const topicVariation = z.strictObject({
+  topicId: resourceId,
+  buyerId: resourceId,
+  productId: resourceId,
+  count: range(1, 20),
+});
+export type TopicVariation = z.infer<typeof topicVariation>;
 export const quoteInput = z
   .strictObject({
     setId: z.optional(resourceId),
     purpose: z.optional(z.literal("onboarding")),
+    variation: z.optional(topicVariation),
     targetIds: z
       .array(targetId)
       .check(z.minLength(1), z.maxLength(4), z.refine(distinct)),
@@ -138,8 +145,8 @@ export const quoteInput = z
           !plan.rendering &&
           plan.language === "en" &&
           plan.inputTokens === 8192 &&
-          plan.outputTokens === 1800
-        : !!plan.setId,
+          plan.outputTokens === (plan.variation ? 3072 : 1800)
+        : !!plan.setId && !plan.variation,
     ),
     z.refine(
       (plan) =>

@@ -45,9 +45,7 @@ export async function processCheck(
   }
   const { supplier } = input.route;
   const customer = input.funding === "customer";
-  const authorized = customer
-    ? supplier === "openai" && credential?.supplier === supplier
-    : !credential;
+  const authorized = customer ? credential?.supplier === supplier : !credential;
   const key = authorized
     ? runner.key(
         credential,
