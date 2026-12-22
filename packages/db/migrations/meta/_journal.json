@@ -15,6 +15,13 @@
       "when": 1797932520771,
       "tag": "0001_track_worker_observation",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797934320405,
+      "tag": "0002_google_auth",
+      "breakpoints": true
     }
   ]
 }

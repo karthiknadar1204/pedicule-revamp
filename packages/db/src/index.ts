@@ -3,6 +3,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sql";
 import { connect, type Endpoint } from "./connection";
 import { apiBuilds } from "./schema";
+export * as authSchema from "./auth-schema";
 
 async function measure<T>(operation: string, query: PromiseLike<T>) {
   const start = performance.now();
@@ -69,6 +70,7 @@ export function openDatabase(config: DatabaseConfig, endpoint?: Endpoint) {
   }
 
   return {
+    db,
     registerBuild,
     observeBuild,
     close: () => client.close({ timeout: 2 }),

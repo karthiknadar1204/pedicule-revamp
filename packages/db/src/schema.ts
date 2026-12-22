@@ -7,3 +7,5 @@ export const apiBuilds = pgTable("api_builds", {
     .notNull(),
   observedAt: timestamp("observed_at", { withTimezone: true }),
 });
+
+export * from "./auth-schema";
