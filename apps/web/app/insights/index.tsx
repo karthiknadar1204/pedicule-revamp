@@ -65,6 +65,42 @@ function reportParams(query: Query, status: DashboardStatus) {
   return params;
 }
 
+async function dashboardContext(query: Query) {
+  if ((query.workspace === undefined) !== (query.project === undefined))
+    notFound();
+  if (
+    query.workspace !== undefined &&
+    (!resourceId.safeParse(query.workspace).success ||
+      !resourceId.safeParse(query.project).success)
+  )
+    notFound();
+
+  const target =
+    query.workspace && query.project
+      ? workspacePath(query.workspace) + "/projects/" + query.project
+      : null;
+  const [user, available, requested, overview] = await Promise.all([
+    account(),
+    read(workspacesPath, workspaces),
+    target ? read(target, project) : null,
+    target ? read(target + "/reports/status", dashboardStatus) : null,
+  ]);
+  if (!user) redirect("/");
+  const workspace = available.find((w) =>
+    query.workspace === undefined
+      ? w.personal && w.role === "owner"
+      : w.id === query.workspace,
+  );
+  if (!workspace) notFound();
+  const projectPath = workspacePath(workspace.id) + "/projects";
+  const selected = requested ?? (await read(projectPath, projects))[0];
+  if (!selected) redirect(portfolio(workspace.id));
+  const path = projectPath + "/" + selected.id;
+  const status =
+    overview ?? (await read(path + "/reports/status", dashboardStatus));
+  return { user, workspace, selected, path, status };
+}
+
 export async function Dashboard({
   page,
   searchParams,
@@ -74,33 +110,9 @@ export async function Dashboard({
     if (Array.isArray(value)) notFound();
     query[key] = value;
   }
-  const [user, available] = await Promise.all([
-    account(),
-    read(workspacesPath, workspaces),
-  ]);
-  if (!user) redirect("/");
-  if ((query.workspace === undefined) !== (query.project === undefined))
-    notFound();
-  const workspace = available.find((w) =>
-    query.workspace === undefined
-      ? w.personal && w.role === "owner"
-      : w.id === query.workspace,
-  );
-  if (!workspace) notFound();
-  const projectPath = workspacePath(workspace.id) + "/projects";
-  if (
-    query.project !== undefined &&
-    !resourceId.safeParse(query.project).success
-  )
-    notFound();
-  const selected =
-    query.project === undefined
-      ? (await read(projectPath, projects))[0]
-      : await read(projectPath + "/" + query.project, project);
-  if (!selected) redirect(portfolio(workspace.id));
-  const path = projectPath + "/" + selected.id;
+  const { user, workspace, selected, path, status } =
+    await dashboardContext(query);
   const settings = portfolio(workspace.id) + "&project=" + selected.id;
-  const status = await read(path + "/reports/status", dashboardStatus);
   const params = reportParams(query, status);
   const reset =
     "/" + page + "?workspace=" + workspace.id + "&project=" + selected.id;

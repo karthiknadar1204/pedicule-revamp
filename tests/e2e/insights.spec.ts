@@ -223,6 +223,40 @@ test("14A · A rate opens its matching and eligible answers and a saved view res
   }
 });
 
+test("A zero mention rate opens the missed answers and preserves the selected question", async ({
+  page,
+}) => {
+  await withSession(page.context(), async ({ user }) => {
+    const { url } = setup(user.id);
+    await page.goto(url("prompts", mixed));
+    await link(page, "Consistent misses").click();
+    const prompts = link(page, missed);
+    await expect(prompts).toHaveCount(2);
+    expect(new URL(page.url()).searchParams.has("snapshotId")).toBe(false);
+
+    const promptId = new URL(
+      (await prompts.first().getAttribute("href"))!,
+      baseURL,
+    ).searchParams.get("promptIdDetail");
+    expect(promptId).toBeTruthy();
+    const home = new URL(url("home", mixed), baseURL);
+    home.searchParams.set("promptId", promptId!);
+    home.searchParams.set("channel", "api");
+    await page.goto(home.href);
+    const mentions = link(page, "Brand mention rate");
+    await expect(mentions).toContainText("0 / 2");
+    await mentions.click();
+    await expect(link(page, "Eligible (2)")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(link(page, "Mentioned (0)")).toBeVisible();
+    await expect(link(page, "Missed (2)")).toBeVisible();
+    await expect(link(page, missed)).toHaveCount(2);
+    expect(new URL(page.url()).searchParams.get("snapshotId")).toBeTruthy();
+  });
+});
+
 test("Recommendation, citation and sentiment evidence preserve the matching and eligible answers", async ({
   page,
 }) => {

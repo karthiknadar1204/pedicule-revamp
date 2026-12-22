@@ -7,7 +7,7 @@ import {
 } from "@repo/contracts";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useOptimistic, useState, useTransition } from "react";
 import { Modal } from "../dashboard/modal";
 import { useRefresh } from "../dashboard/refresh";
 import { useMutation } from "../dashboard/mutation";
@@ -17,6 +17,7 @@ import {
   ListFilter,
   BookmarkPlus,
   ChevronDown,
+  LoaderCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { channels, pages, periodName, route, type Page } from "./links";
@@ -109,7 +110,9 @@ export function Toolbar(props: Props) {
     project,
   } = props;
   const [panel, setPanel] = useState<Panel | null>(null);
-  useRefresh(props.refreshing && !panel, 6000);
+  const [filtering, startFilter] = useTransition();
+  const [cohort, setCohort] = useOptimistic<string>(f.cohort);
+  useRefresh(props.refreshing && !panel && !filtering, 6000);
   const [validation, setValidation] = useState("");
   const router = useRouter();
   const { run, error, pending } = useMutation();
@@ -140,6 +143,12 @@ export function Toolbar(props: Props) {
     (k) => f[k],
   );
   const viewsPath = path + "/reports/views";
+  function apply(params: URLSearchParams) {
+    startFilter(() => {
+      setCohort(params.get("cohort") ?? "discovery");
+      router.push("/" + page + "?" + params + tabSuffix(props));
+    });
+  }
   function close() {
     setPanel(null);
     setValidation("");
@@ -150,20 +159,26 @@ export function Toolbar(props: Props) {
   }
   return (
     <>
-      <header className={ui.spread}>
+      <header className={ui.spread} aria-busy={filtering}>
+        {filtering && (
+          <span role="status" className="sr-only">
+            Updating report
+          </span>
+        )}
         <h1 className={ui.title}>{props.title}</h1>
         <div className={ui.row}>
           <label className={ui.cohort}>
             <select
               aria-label="Question type"
-              value={f.cohort}
+              value={cohort}
+              disabled={filtering}
               onChange={(event) => {
                 const params = new URLSearchParams({ workspace, project });
                 for (const [key, value] of Object.entries(f))
                   if (value) params.set(key, value);
                 params.set("cohort", event.currentTarget.value);
                 params.delete("promptId");
-                router.push("/" + page + "?" + params + tabSuffix(props));
+                apply(params);
               }}
             >
               {Object.entries(choices.cohort).map(([key, name]) => (
@@ -172,7 +187,15 @@ export function Toolbar(props: Props) {
                 </option>
               ))}
             </select>
-            <ChevronDown aria-hidden size={13} />
+            {filtering ? (
+              <LoaderCircle
+                aria-hidden
+                size={13}
+                className="motion-safe:animate-spin"
+              />
+            ) : (
+              <ChevronDown aria-hidden size={13} />
+            )}
           </label>
           <Button
             variant="outline"
@@ -200,6 +223,7 @@ export function Toolbar(props: Props) {
               variant="outline"
               size="icon"
               title="Save view"
+              disabled={filtering}
               aria-label="Save view"
               onClick={() => setPanel("Save view")}
             >
@@ -251,7 +275,7 @@ export function Toolbar(props: Props) {
                   for (const [key, value] of Object.entries(parsed.data))
                     params.set(key, value);
                   close();
-                  router.push("/" + page + "?" + params + tabSuffix(props));
+                  apply(params);
                 }}
               >
                 <div className={ui.fields}>
