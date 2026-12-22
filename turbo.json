@@ -3,7 +3,7 @@
   "ui": "stream",
   "tasks": {
     "build": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^build", "check-types"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "env": ["API_ORIGIN"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"]
