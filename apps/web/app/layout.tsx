@@ -12,8 +12,9 @@ const geistMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "Pedicule | System status",
-  description: "Live API health and deployment details for Pedicule.",
+  title: "Pedicule | AI visibility",
+  description:
+    "See how often ChatGPT, Perplexity and Gemini mention your brand and cite your website.",
 };
 
 export default function RootLayout({

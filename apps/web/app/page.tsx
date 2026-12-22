@@ -1,54 +1,114 @@
-import { healthPath } from "@repo/contracts";
-import styles from "./page.module.css";
-import { ServiceStatus } from "./service-status";
+import { Brand } from "./brand";
+import { GoogleSignIn } from "./google-sign-in";
+import { VisibilityDemo } from "./landing-demo";
+import styles from "./landing.module.css";
 
-function Signal() {
+function Contours() {
   return (
     <svg
-      className={styles.signal}
-      viewBox="0 0 500 220"
+      className={styles.contours}
+      viewBox="0 0 1440 720"
+      preserveAspectRatio="none"
       fill="none"
       aria-hidden="true"
     >
-      {Array.from({ length: 31 }, (_, i) => (
-        <path
-          key={i}
-          d={`M-30 ${200 - i * 4} C125 ${200 - i * 9}, 158 ${-100 + i * 13}, 292 ${93 + i * 3} S450 ${240 - i * 11}, 550 ${80 - i * 4}`}
-          stroke="currentColor"
-          strokeWidth="1.1"
-        />
-      ))}
+      <defs>
+        <linearGradient
+          id="ridge"
+          x2="0"
+          y2="720"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop stopColor="#7fd9a5" stopOpacity=".36" />
+          <stop offset=".52" stopColor="#14a06e" stopOpacity=".75" />
+          <stop offset=".86" stopColor="#36b582" stopOpacity=".42" />
+          <stop offset="1" stopColor="#76d7af" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <g stroke="url(#ridge)" strokeWidth="1.15">
+        {Array.from({ length: 68 }, (_, i) => {
+          const bend = Math.round(48 * Math.sin(i / 13));
+          return (
+            <path
+              key={i}
+              d={`M-40 ${68 + 9 * i}
+                C${180 + bend} ${95 + 9 * i} ${112 - bend} ${311 + 2 * i} ${291 + 2 * i} ${347 + 3 * i}
+                S${459 - bend} ${465 + 4 * i} 661 ${518 + 5 * i}
+                M1480 ${102 + 8 * i}
+                C${1270 + bend} ${81 + 9 * i} ${1274 - bend} ${226 + 3 * i} ${1170 - 2 * i} ${306 + 4 * i}
+                S${1074 + bend} ${471 + 4 * i} 816 ${506 + 5 * i}`}
+            />
+          );
+        })}
+      </g>
     </svg>
   );
 }
 
 export default function Home() {
   return (
-    <>
+    <div className={styles.page} id="top">
       <header className={styles.header}>
-        <div className={styles.wrap}>
-          <span className={styles.brand}>Pedicule</span>
-          <a href={healthPath} className={styles.link}>
-            View raw response
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              aria-hidden="true"
-            >
-              <path d="M5 19 19 5M5 5h14v14" />
-            </svg>
-          </a>
-        </div>
+        <Brand />
+        <nav aria-label="Main">
+          <a href="#demo">Product demo</a>
+          <a href="#how-it-works">How it works</a>
+        </nav>
+        <GoogleSignIn variant="compact" />
       </header>
-      <main className={styles.wrap}>
-        <ServiceStatus>
-          <Signal />
-        </ServiceStatus>
+      <main>
+        <div className={styles.showcase}>
+          <Contours />
+          <section className={styles.hero}>
+            <h1>
+              See how AI sees <br />
+              your brand.
+            </h1>
+            <p>
+              Track how often ChatGPT, Perplexity, and Gemini mention your brand
+              and cite your website.
+            </p>
+            <GoogleSignIn />
+          </section>
+          <VisibilityDemo />
+        </div>
+        <section className={styles.guide} id="how-it-works">
+          <h2>How it works</h2>
+          <div>
+            <details>
+              <summary>What counts as a brand mention?</summary>
+              <p>
+                A mention means an AI answer names your brand. If ChatGPT names
+                your brand in 60 out of 100 answers, your mention rate on
+                ChatGPT is 60%. Repeated mentions in one answer count once.
+              </p>
+            </details>
+            <details>
+              <summary>How is a citation different?</summary>
+              <p>
+                A citation means the answer links to a page on your website as a
+                source. An answer can recommend your brand while linking to a
+                third-party review. That counts as a mention, but your site gets
+                no citation.
+              </p>
+            </details>
+            <details>
+              <summary>Where do the demo numbers come from?</summary>
+              <p>
+                The demo uses sample data representing 100 answers per platform
+                each day. The chart shows the daily rate across all three
+                platforms. Select a date on the chart to compare the individual
+                results.
+              </p>
+            </details>
+          </div>
+        </section>
       </main>
-    </>
+      <footer className={styles.footer}>
+        <Brand />
+        <a href="/status">System status</a>
+        <a href="#top">Back to top ↑</a>
+      </footer>
+    </div>
   );
 }

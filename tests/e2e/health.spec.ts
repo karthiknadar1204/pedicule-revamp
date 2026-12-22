@@ -30,7 +30,7 @@ async function verifyWorker(revision: string) {
   }
 }
 
-test("the home page recovers when the API restarts", async ({ page }) => {
+test("the status page recovers when the API restarts", async ({ page }) => {
   test.setTimeout(45_000);
   const status = page.getByTestId("api-status");
   const revision = page.getByTestId("api-revision");
@@ -45,7 +45,7 @@ test("the home page recovers when the API restarts", async ({ page }) => {
           response.ok(),
       ),
       page.waitForResponse("**/api/health/ready"),
-      page.goto("/"),
+      page.goto("/status"),
     ]);
     expect(new URL(response.url()).origin).toBe(new URL(page.url()).origin);
     expect(response.headers()["x-request-id"]).toBeTruthy();
