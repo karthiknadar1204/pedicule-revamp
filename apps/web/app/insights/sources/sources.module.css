@@ -178,6 +178,10 @@
   color: var(--muted-foreground);
   font-size: 13px;
 }
+.outside svg {
+  display: inline-block;
+  vertical-align: text-bottom;
+}
 .outside:hover {
   color: var(--foreground);
   text-decoration: underline;

@@ -60,7 +60,7 @@ function accessChecks(
       "Redirects",
       redirected ? false : httpStatus === null ? null : true,
       redirected
-        ? `${redirects.length} redirects · ${finalUrl}`
+        ? `${redirects.length} redirect${redirects.length === 1 ? "" : "s"} · ${finalUrl}`
         : httpStatus === null
           ? "No page response"
           : "Direct response",

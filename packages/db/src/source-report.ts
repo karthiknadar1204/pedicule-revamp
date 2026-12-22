@@ -12,7 +12,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import { matches, type ProviderScope } from "./provider-targets";
 import { reportSnapshots } from "./report-schema";
-import { projectDomains, siteProfiles } from "./site-schema";
+import { siteProfiles } from "./site-schema";
 import { required, type Tx } from "./tenant";
 
 type RetainedSources = {
@@ -92,18 +92,10 @@ export async function sourceData(
 export async function ownedSourcePages(
   tx: Tx,
   scope: ProviderScope,
+  hosts: ReadonlySet<string>,
+  exclusions: readonly string[],
 ): Promise<SourceReport["ownedPages"]> {
-  const site = await tx
-    .select({
-      hostname: projectDomains.hostname,
-      exclusions: siteProfiles.exclusions,
-    })
-    .from(siteProfiles)
-    .innerJoin(projectDomains, matches(scope, projectDomains))
-    .where(matches(scope, siteProfiles));
-  if (!site.length) return [];
-  const hosts = new Set(site.map(({ hostname }) => sourceDomain(hostname)));
-  const exclusions = site[0]!.exclusions;
+  if (!hosts.size) return [];
   const aliases = [...hosts].flatMap((host) => [host, "www." + host]);
   const { rows } = await tx.execute<{
     page: string;

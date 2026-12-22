@@ -135,23 +135,33 @@ export async function pageInventory(
     add(data.canonicalUrl, "Canonical", date, market, true);
     for (const url of data.candidates) add(url, "Sitemap", date, market, true);
   }
-  const ownedPages = await ownedSourcePages(tx, scope);
+  const ownedPages = await ownedSourcePages(
+    tx,
+    scope,
+    domains,
+    site?.exclusions ?? [],
+  );
   for (const row of ownedPages)
     add(row.page, "Answer", row.createdAt, row.market, true);
   for (const row of report.citations)
     add(row.page, "Citation", row.createdAt, row.market, false);
   const saved = await tx.select().from(pages).where(matches(scope, pages));
+  const history = await inspectionHistory(tx, scope);
+  const observedMarkets = new Map(
+    history.map(({ url, market }) => [url, market]),
+  );
   for (const page of saved) {
     for (const origin of page.origins)
       add(
         page.url,
         origin,
         page.firstSeen.toISOString(),
-        inventory.get(page.url)?.market ?? market,
+        inventory.get(page.url)?.market ??
+          observedMarkets.get(page.url) ??
+          market,
         false,
       );
   }
-  const history = await inspectionHistory(tx, scope);
   const versions = new Map<string, SourcePage>();
   for (const {
     url,
@@ -192,15 +202,13 @@ export async function pageInventory(
     decision,
     evidence,
   } of reviews) {
-    versions
-      .get(versionId)
-      ?.reviews.push({
-        versionId,
-        actorName,
-        createdAt: createdAt.toISOString(),
-        decision,
-        evidence,
-      });
+    versions.get(versionId)?.reviews.push({
+      versionId,
+      actorName,
+      createdAt: createdAt.toISOString(),
+      decision,
+      evidence,
+    });
   }
   const boundary =
     "Partial inventory from the website, saved answers and inspected HTML. Each inspection can discover up to 50 sitemap entries and 50 internal links. Unlisted pages may still exist.";

@@ -107,7 +107,7 @@ export function Article({
                 }
                 prefetch={false}
               >
-                {c.question} <ArrowRight size={13} />
+                {c.question} <ArrowRight className="inline-block" size={13} />
               </Link>
               <div className={ui.spread}>
                 <span className={ui.muted}>
@@ -205,7 +205,8 @@ function PageOverview({
             <h2>Page inspection</h2>
             <details className={css.history}>
               <summary>
-                <History size={14} /> Version history ({versions.length})
+                <History className="inline-block" size={14} /> Version history (
+                {versions.length})
               </summary>
               {versions.map((v, i) => (
                 <Link
