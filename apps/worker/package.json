@@ -8,7 +8,7 @@
     "start": "bun dist/index.js",
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
-    "test:integration": "bun test tests/lifecycle.test.ts"
+    "test:integration": "bun test tests/lifecycle.test.ts tests/reader.test.ts"
   },
   "dependencies": {
     "@repo/config": "workspace:*",

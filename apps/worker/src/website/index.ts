@@ -1,0 +1,21 @@
+import { Resolver } from "node:dns/promises";
+import { verify, type Challenge } from "./proof";
+import { read } from "./reader";
+import { SiteError, type Network } from "./network";
+
+const network: Network = {
+  dns: new Resolver({ timeout: 1500, tries: 2 }),
+  send(destination, options) {
+    const proxies = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"];
+    if (
+      proxies.some(
+        (name) => process.env[name] || process.env[name.toLowerCase()],
+      )
+    )
+      throw new SiteError("unreadable", "network_error");
+    return fetch(destination, options);
+  },
+};
+
+export const readWebsite = (url: string) => read(network, url);
+export const checkProof = (challenge: Challenge) => verify(network, challenge);
