@@ -36,6 +36,13 @@
       "when": 1797935941732,
       "tag": "0004_worker_access",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797936881363,
+      "tag": "0005_project_summaries",
+      "breakpoints": true
     }
   ]
 }

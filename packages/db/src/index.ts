@@ -85,3 +85,5 @@ export {
   WorkspaceError,
   type ScheduledGrant,
 } from "./tenant";
+export { taskService } from "./tasks";
+export { taskRunner } from "./task-runner";

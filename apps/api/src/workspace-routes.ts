@@ -6,10 +6,16 @@ import {
   namedResource,
   projectUpdate,
   resourceId,
+  summaryInput,
   transferInput,
   type CurrentUser,
 } from "@repo/contracts";
-import { WorkspaceError, workspaceService, type Database } from "@repo/db";
+import {
+  WorkspaceError,
+  taskService,
+  workspaceService,
+  type Database,
+} from "@repo/db";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
@@ -17,6 +23,7 @@ import { validator } from "hono/validator";
 
 type Variables = {
   actor: CurrentUser;
+  summaries: ReturnType<typeof taskService>;
   service: ReturnType<typeof workspaceService>;
   workspaceId: string;
 };
@@ -57,6 +64,7 @@ export function workspaceRoutes(database: Database) {
     }),
   );
   api.use(async (c, next) => {
+    c.set("summaries", taskService(database, c.var.actor));
     c.set("service", workspaceService(database, c.var.actor));
     return next();
   });
@@ -69,6 +77,13 @@ export function workspaceRoutes(database: Database) {
   );
   api.post("/invitations/accept", json(acceptInput), async (c) =>
     c.json(await c.var.service.accept(c.req.valid("json").token)),
+  );
+
+  api.get("/tasks/:id", async (c) =>
+    c.json(await c.var.summaries.get(id(c.req.param("id"), resourceId))),
+  );
+  api.delete("/tasks/:id", async (c) =>
+    c.json(await c.var.summaries.cancel(id(c.req.param("id"), resourceId))),
   );
 
   const workspace = api.basePath("/workspaces/:workspaceId");
@@ -103,6 +118,26 @@ export function workspaceRoutes(database: Database) {
         id(c.req.param("projectId"), resourceId),
         c.req.valid("json"),
       ),
+    ),
+  );
+
+  const summaries = "/projects/:projectId/summaries";
+  workspace.get(summaries, async (c) =>
+    c.json(
+      await c.var.summaries.latest(
+        c.var.workspaceId,
+        id(c.req.param("projectId"), resourceId),
+      ),
+    ),
+  );
+  workspace.post(summaries, json(summaryInput), async (c) =>
+    c.json(
+      await c.var.summaries.submit(
+        c.var.workspaceId,
+        id(c.req.param("projectId"), resourceId),
+        c.req.valid("json"),
+      ),
+      202,
     ),
   );
 
