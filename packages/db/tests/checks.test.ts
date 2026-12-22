@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import {
   readDatabaseConfig,
@@ -142,6 +142,11 @@ beforeAll(async () => {
   await api.db.insert(authSchema.user).values([owner, viewer]);
   fixture = await setup();
 }, 30000);
+
+beforeEach(async () => {
+  await db`update check_attempts set submitted_at=submitted_at-interval '1 second'
+    where workspace_id=${fixture.w} and submitted_at>now()-interval '1 second'`;
+});
 
 afterAll(async () => {
   await db`delete from "user" where id in (${owner.id},${viewer.id})`;
