@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { verifyScheduleControls } from "./schedule-controls.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, realpath, writeFile } from "node:fs/promises";
@@ -36,7 +37,11 @@ async function post(client: APIRequestContext, path: string, data: object) {
   return response.json();
 }
 
-async function setup(client: APIRequestContext, live: boolean, text: string) {
+async function setup(
+  client: APIRequestContext,
+  live: boolean,
+  questions: string | string[],
+) {
   const targetUrl = live
     ? "https://justanothershittyidea.in/"
     : "https://checks.invalid/";
@@ -81,27 +86,30 @@ async function setup(client: APIRequestContext, live: boolean, text: string) {
     confirmed: true,
     evidence: "Official documentation",
   });
-  const prompt = await post(client, api + "/prompts", {
-    text,
-    productId: product.id,
-    buyerId: buyer.id,
-    topicId: topic.id,
-    targetUrl,
-    market: "India",
-    language: "en",
-    journey: "awareness",
-    intent: "Research",
-    constraints: "",
-    source: "manual",
-    track: "monitoring",
-    evidence: "",
-  });
-  await post(client, api + "/prompts/review", {
-    items: [{ id: prompt.id, revision: prompt.revision }],
-    status: "approved",
-  });
+  const texts = typeof questions === "string" ? [questions] : questions;
+  for (const text of texts) {
+    const prompt = await post(client, api + "/prompts", {
+      text,
+      productId: product.id,
+      buyerId: buyer.id,
+      topicId: topic.id,
+      targetUrl,
+      market: "India",
+      language: "en",
+      journey: "awareness",
+      intent: "Research",
+      constraints: "",
+      source: "manual",
+      track: "monitoring",
+      evidence: "",
+    });
+    await post(client, api + "/prompts/review", {
+      items: [{ id: prompt.id, revision: prompt.revision }],
+      status: "approved",
+    });
+  }
   const set = await post(client, api + "/prompt-sets", {});
-  expect(set.count).toBe(1);
+  expect(set.count).toBe(texts.length);
   return { workspace, projectId: project.id, api, dashboard, setId: set.id };
 }
 
@@ -382,7 +390,7 @@ type Check = Awaited<ReturnType<typeof submit>>;
 async function limitTrial(
   client: APIRequestContext,
   api: string,
-  limitUnits: 1 | 2 | 4,
+  limitUnits: 1 | 2 | 4 | 14,
   limitMicros: number,
 ) {
   await expect(
@@ -795,6 +803,290 @@ if (env.PEDICULE_LIVE_TEST === "1") {
   test.use({ trace: "off" });
   test.describe("paid provider", () => {
     test.describe.configure({ retries: 0 });
+    if (env.PEDICULE_SCHEDULE_TEST === "1") {
+      test("live schedule delivers eight receipts with the browser closed and settles a canceled batch", async ({
+        page,
+        context,
+      }, info) => {
+        test.setTimeout(360_000);
+        if (
+          !env.PEDICULE_EVIDENCE_DIR ||
+          !env.OPENAI_API_KEY ||
+          !env.DATABASE_URL_UNPOOLED ||
+          info.retry ||
+          info.repeatEachIndex
+        )
+          throw new Error(
+            "Run once with an isolated database, provider key and fresh evidence directory",
+          );
+        const directory = env.PEDICULE_EVIDENCE_DIR;
+        const save = await evidence(directory);
+        const stop = await startApi(revision, undefined, true);
+        const client = context.request;
+        try {
+          await read(client, "/api/health/ready");
+          await withSession(
+            context,
+            async ({ user }) => {
+              await save("account", user);
+              const question2 =
+                "What is a static website? Answer in one short sentence.";
+              const project = await setup(client, false, [
+                comparisonQuestion,
+                question2,
+              ]);
+              const { api, dashboard, projectId } = project;
+              await save("project", project);
+              execFileSync(
+                "bun",
+                ["--no-env-file", "tests/schedule-site.ts", projectId],
+                {
+                  cwd: new URL("../../packages/db/", import.meta.url),
+                  env: {
+                    PATH: env.PATH,
+                    DATABASE_URL_UNPOOLED: env.DATABASE_URL_UNPOOLED,
+                  },
+                  stdio: "ignore",
+                },
+              );
+              await expect(
+                await client.patch(api, { headers, data: { scheduled: true } }),
+              ).toBeOK();
+              await limitTrial(client, api, 14, 20000);
+              await page.goto(dashboard + "&view=providers");
+              for (const label of ["GPT-5.4 nano", "GPT-5.4 mini", "India"])
+                await checkBox(page, label).check();
+              for (const [name, value] of [
+                ["Repeats", "2"],
+                ["Input tokens", "2048"],
+                ["Output tokens", "128"],
+              ] as const)
+                await page
+                  .getByRole("spinbutton", { name, exact: true })
+                  .fill(value);
+              const [previewed] = await Promise.all([
+                page.waitForResponse(baseURL + api + "/quotes"),
+                button(page, "Preview quote").click(),
+              ]);
+              const quote = await previewed.json();
+              expect(quote).toMatchObject({
+                eligible: 8,
+                planned: 8,
+                plan: {
+                  repeats: 2,
+                  funding: "trial",
+                  targetIds: ["nano", "mini"],
+                },
+              });
+              expect(quote.cost.total).toBe(10728);
+              const dialog = page.getByRole("dialog", { name: "Review quote" });
+              await button(dialog, "Schedule").click();
+              const due = new Date(Date.now() + 85000);
+              due.setUTCSeconds(0, 0);
+              await dialog.getByLabel("Time zone").fill("UTC");
+              await dialog
+                .getByLabel("Local time")
+                .fill(due.toISOString().slice(11, 16));
+              await expect(button(dialog, "Create schedule")).toBeDisabled();
+              await checkBox(dialog, "Approve recurring charges").check();
+              const [created] = await Promise.all([
+                page.waitForResponse(
+                  (r) =>
+                    r.url() === baseURL + api + "/schedules" &&
+                    r.request().method() === "POST",
+                ),
+                button(dialog, "Create schedule").click(),
+              ]);
+              expect(created.ok()).toBe(true);
+              const schedule = await created.json();
+              await save("schedule", schedule);
+              expect(schedule.nextDueAt).toBe(due.toISOString());
+              const patch = async (label: string) => {
+                const [result] = await Promise.all([
+                  page.waitForResponse(
+                    (r) =>
+                      r.url() === baseURL + api + "/schedules/" + schedule.id &&
+                      r.request().method() === "PATCH",
+                  ),
+                  button(page, label).click(),
+                ]);
+                expect(result.ok()).toBe(true);
+                return result.json();
+              };
+              expect((await patch("Pause")).status).toBe("paused");
+              expect((await patch("Resume")).nextDueAt).toBe(due.toISOString());
+              expect((await read(client, api + "/providers")).holds).toEqual(
+                [],
+              );
+              await page.close();
+              await new Promise((resolve) =>
+                setTimeout(resolve, due.getTime() - Date.now() + 1500),
+              );
+              expect(await read(client, api + "/checks")).toHaveLength(0);
+              const worker = await startWorker(revision, "e2e-" + randomUUID());
+              try {
+                await expect
+                  .poll(
+                    async () =>
+                      (await read(client, api + "/schedules"))[0].occurrences
+                        .length,
+                    { timeout: 35000 },
+                  )
+                  .toBe(1);
+                const occurrence = (await read(client, api + "/schedules"))[0]
+                  .occurrences[0];
+                expect(occurrence.status).toBe("started");
+                expect(new Date(occurrence.dueAt).getTime()).toBe(
+                  due.getTime(),
+                );
+                const path = api + "/checks/" + occurrence.checkId;
+                const finish = async (url: string) => {
+                  await expect
+                    .poll(
+                      async () =>
+                        (await read(client, url + "/progress")).pending,
+                      { timeout: 150000 },
+                    )
+                    .toBe(0);
+                  return read(client, url + "/progress");
+                };
+                const progress = await finish(path);
+                await save("progress", progress);
+                expect(progress).toMatchObject({
+                  planned: 8,
+                  answered: 8,
+                  failed: 0,
+                  unknown: 0,
+                  partial: false,
+                  canceled: 0,
+                });
+                const rows = await read(client, path + "/comparison");
+                await save("answers", rows);
+                const receipts = [];
+                const slots = new Set<string>();
+                let cost = 0;
+                for (const row of rows) {
+                  expect([comparisonQuestion, question2]).toContain(
+                    row.question,
+                  );
+                  slots.add(
+                    row.question + "/" + row.route.id + "/" + row.repeat,
+                  );
+                  const receipt = await read(
+                    client,
+                    api + "/checks/" + row.id + "/receipt",
+                  );
+                  expect(receipt).toMatchObject({
+                    id: row.receiptId,
+                    status: "completed",
+                    model: row.route.model,
+                  });
+                  expect(
+                    receipt.output
+                      .flatMap((part: Output) => part.content ?? [])
+                      .map((part: ReceiptPart) => part.text)
+                      .join(""),
+                  ).toBe(row.answer.text);
+                  cost += row.costMicros;
+                  receipts.push(receipt);
+                }
+                await save("receipts", receipts);
+                expect(new Set(receipts.map((r) => r.id)).size).toBe(8);
+                expect(slots.size).toBe(8);
+                expect(progress.spentMicros).toBe(cost);
+                expect(cost).toBeLessThanOrEqual(quote.cost.total);
+                const reopened = await context.newPage();
+                await reopened.goto(
+                  dashboard + "&view=checks&check=" + occurrence.checkId,
+                );
+                await expect(reopened.getByRole("article")).toHaveCount(8);
+                await expect(
+                  reopened.getByRole("region", { name: "Run progress" }),
+                ).toContainText("8 answered");
+                for (const width of [1360, 390]) {
+                  await reopened.setViewportSize({ width, height: 900 });
+                  expect(
+                    await reopened.evaluate(
+                      () => document.documentElement.scrollWidth,
+                    ),
+                  ).toBeLessThanOrEqual(width);
+                  await writeFile(
+                    join(directory, "schedule-" + width + ".png"),
+                    await reopened.screenshot({ fullPage: true }),
+                    { mode: 0o600, flag: "wx" },
+                  );
+                }
+                await reopened.goto(dashboard + "&view=providers");
+                await button(reopened, "Schedules").click();
+                await button(reopened, "Cancel schedule").click();
+                await button(reopened, "Confirm cancellation").click();
+                await expect
+                  .poll(
+                    async () =>
+                      (await read(client, api + "/schedules"))[0].status,
+                  )
+                  .toBe("canceled");
+                const extra = await post(client, api + "/quotes", {
+                  ...quote.plan,
+                  targetIds: ["nano"],
+                  repeats: 3,
+                });
+                expect(extra.cost.total).toBe(3420);
+                const check = await post(client, api + "/checks", {
+                  quoteId: extra.id,
+                  setVersion: extra.setVersion,
+                  requestKey: randomUUID(),
+                });
+                const second = api + "/checks/" + check.id;
+                await expect
+                  .poll(
+                    async () =>
+                      (await read(client, second + "/comparison")).some(
+                        (r: { status: string }) => r.status === "waiting",
+                      ),
+                    { timeout: 25000, intervals: [100, 150] },
+                  )
+                  .toBe(true);
+                const canceled = await post(client, second + "/cancel", {});
+                expect(canceled.canceled).toBeGreaterThan(0);
+                const partial = await finish(second);
+                await save("partial", partial);
+                expect(partial.answered).toBeGreaterThan(0);
+                expect(partial.answered + partial.canceled).toBe(6);
+                expect(partial.partial).toBe(true);
+                const remaining = await read(client, second + "/comparison");
+                await save("cancellation", remaining);
+                for (const r of remaining.filter(
+                  (r: { outcome: string }) => r.outcome === "canceled",
+                ))
+                  expect(r.receiptId).toBeNull();
+                expect(await read(client, path + "/progress")).toEqual(
+                  progress,
+                );
+                const [history] = await read(client, api + "/schedules");
+                expect(history.occurrences).toHaveLength(1);
+                expect(history.occurrences[0].progress).toEqual(progress);
+                expect(await read(client, api + "/budgets")).toContainEqual(
+                  expect.objectContaining({
+                    funding: "trial",
+                    heldMicros: 0,
+                    heldUnits: 0,
+                    spentMicros: cost + partial.spentMicros,
+                    spentUnits: 8 + partial.answered,
+                  }),
+                );
+              } finally {
+                await worker();
+              }
+            },
+            true,
+          );
+        } finally {
+          await stop();
+        }
+      });
+      return;
+    }
     if (env.PEDICULE_COMPARE_TEST === "1") {
       test("live comparison", async ({ context, page }, info) => {
         test.setTimeout(240_000);

@@ -243,12 +243,17 @@ DECLARE
  s public.schedules; q public.spend_quotes; w uuid; p uuid; reason_code text;
  stamp timestamptz; late boolean; request_id uuid:=gen_random_uuid(); quote_key uuid; hold_key uuid;
  billing_month text; month_end timestamptz; first_job uuid;
+ zone text; next_local timestamp;
 BEGIN
  SELECT workspace_id INTO w FROM public.schedules WHERE id=schedule_key AND status='active' AND next_due_at=intended;
  IF NOT FOUND OR intended>clock_timestamp() OR following<=intended OR following IS NULL THEN RETURN false; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(w::text,0));
  SELECT * INTO s FROM public.schedules WHERE id=schedule_key AND status='active' AND next_due_at=intended FOR UPDATE;
  IF NOT FOUND THEN RETURN false; END IF;
+ zone:=s.timing->>'timeZone';
+ next_local:=((intended AT TIME ZONE zone)::date+CASE WHEN s.timing->>'cadence'='weekly' THEN 7 ELSE 1 END)
+   +(s.timing->>'time')::time;
+ IF (following AT TIME ZONE zone)<>next_local AND following<>(next_local AT TIME ZONE zone) THEN RETURN false; END IF;
  stamp:=clock_timestamp();
  p:=s.project_id;
  late:=stamp>intended+interval '1 minute';
@@ -293,7 +298,7 @@ GRANT EXECUTE ON FUNCTION pedicule.due_schedules(),pedicule.take_window(uuid,tim
 --> statement-breakpoint
 CREATE OR REPLACE FUNCTION pedicule.end_check(check_key uuid,outcome text,failure text,amount bigint) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE h uuid;
+DECLARE h uuid; maximum bigint;
 BEGIN
   UPDATE public.checks SET status=$2,error=failure,finished_at=clock_timestamp(),lease=NULL,
     outcome=CASE WHEN $2='canceled' THEN 'canceled'
@@ -302,7 +307,8 @@ BEGIN
       CASE WHEN failure IN ('UNSUPPORTED_PLAN','UNSUPPORTED_MARKET','UNSUPPORTED_QUESTION','ROUTE_UNAVAILABLE') THEN 'unsupported' ELSE 'failed' END
       ELSE checks.outcome END,
     cost_micros=CASE WHEN failure='OPENAI_QUOTA_EXHAUSTED' THEN 0 ELSE amount END
-    WHERE id=check_key RETURNING hold_id INTO h;
+    WHERE id=check_key RETURNING hold_id,(input->>'maximumMicros')::bigint INTO h,maximum;
+  IF amount>maximum THEN failure:='BUDGET_EXCEEDED'; END IF;
   UPDATE public.external_tasks SET finished_at=clock_timestamp() WHERE check_id=check_key;
   IF failure IN ('ACCESS_REVOKED','MONITORING_REQUIRED','AUTHORIZATION_CHANGED','ROUTE_UNAVAILABLE','CONNECTION_UNAVAILABLE',
      'BUDGET_EXCEEDED','PROVIDER_UNAVAILABLE','OPENAI_QUOTA_EXHAUSTED','OPENAI_SPEND_LIMIT') OR failure ~ '_(401|403)$' THEN
@@ -413,7 +419,9 @@ BEGIN
       )
       SELECT sum(amount),sum(used),sum(amount) FILTER(WHERE project_id=c.project_id),sum(used) FILTER(WHERE project_id=c.project_id)
         INTO total_amount,total_units,project_amount,project_units FROM usage;
-      IF h.status NOT IN ('reserved','running') OR h.expires_at<=clock_timestamp() OR h.owner_id<>c.owner_id
+      IF h.status NOT IN ('reserved','running') OR h.owner_id<>c.owner_id
+        OR (h.status='reserved' AND h.expires_at<=clock_timestamp())
+        OR h.period<>to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM')
         OR NOT EXISTS(SELECT FROM public.funding_entitlements e WHERE e.workspace_id=ws AND e.funding=h.funding
           AND e.enabled AND e.limit_units>=total_units AND e.limit_micros>=total_amount)
         OR NOT EXISTS(SELECT FROM public.spend_budgets b WHERE b.workspace_id=ws AND b.project_id=c.project_id AND b.funding=h.funding
