@@ -1,5 +1,6 @@
 import {
   dashboardCursor,
+  sourceFilters,
   dashboardRecords,
   reportGroups,
   resourceId,
@@ -35,7 +36,10 @@ const listKeys = ["by", "variants", "misses", "unmeasured", "promptCursor"];
 const originKeys = [
   "mode",
   "tab",
-  "rival",
+  ...Object.keys(sourceFilters.shape),
+  "article",
+  "batch",
+  "versionId",
   "comparisonMarket",
   "outcomeView",
   "period",
@@ -49,7 +53,12 @@ const originKeys = [
 
 function backLink(base: string, query: Query) {
   const { origin } = query;
-  if (origin === "competitors" || origin === "home" || origin === "visibility")
+  if (
+    origin === "sources" ||
+    origin === "competitors" ||
+    origin === "home" ||
+    origin === "visibility"
+  )
     return {
       href: carry(base.replace("/prompts?", "/" + origin + "?"), query, [
         "by",

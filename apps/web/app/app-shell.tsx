@@ -4,6 +4,7 @@ import { can, type Project, type Workspace } from "@repo/contracts";
 import {
   Activity,
   Gauge,
+  Globe,
   BookOpen,
   ChartNoAxesCombined,
   ChevronRight,
@@ -72,6 +73,7 @@ function destinations({ workspace, project, view, dashboard, user }: Props) {
           target("visibility", ChartNoAxesCombined),
           target("prompts", MessagesSquare),
           target("competitors", Swords),
+          target("sources", Globe),
         ],
       },
       {

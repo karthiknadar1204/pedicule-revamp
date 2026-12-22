@@ -1,6 +1,7 @@
 import {
   can,
   competitorView,
+  sourceFilters,
   dashboardStatus,
   dashboardViews,
   libraryState,
@@ -23,6 +24,7 @@ import { portfolio, workspacePath, workspacesPath } from "../dashboard/paths";
 import { Icon } from "./glyph";
 import { carry, pages, route, percent, type Page, type Query } from "./links";
 import { Toolbar } from "./toolbar";
+import { Sources } from "./sources";
 import { Competitors } from "./competitors";
 import { Prompts } from "./prompts";
 import { Home } from "./home";
@@ -117,7 +119,8 @@ export async function Dashboard({
   const comparison = competitorView.safeParse(
     page === "competitors" ? query : {},
   );
-  if (!comparison.success) notFound();
+  const sources = sourceFilters.safeParse(page === "sources" ? query : {});
+  if (!comparison.success || !sources.success) notFound();
   const { user, workspace, selected, path, status } =
     await dashboardContext(query);
   const settings = portfolio(workspace.id) + "&project=" + selected.id;
@@ -164,11 +167,13 @@ export async function Dashboard({
   const beforeFirstCheck = !status.latest && !report.metrics.scheduled;
   const props = { path, report, query, base, live, canManage };
   const context =
-    page === "competitors"
-      ? Object.keys(competitorView.shape)
-      : page === "prompts"
-        ? ["misses", "variants", "unmeasured"]
-        : ["by"];
+    page === "sources"
+      ? Object.keys(sourceFilters.shape)
+      : page === "competitors"
+        ? Object.keys(competitorView.shape)
+        : page === "prompts"
+          ? ["misses", "variants", "unmeasured"]
+          : ["by"];
   const active = carry(query.snapshotId ? live : base, query, context);
   const current = pages[page];
   const label = ({ id, name }: { id: string; name: string }) => ({ id, name });
@@ -189,6 +194,7 @@ export async function Dashboard({
         <Toolbar
           {...{ page, path, views, canManage, reset }}
           {...comparison.data}
+          {...sources.data}
           title={title}
           refreshing={liveView && waiting}
           filters={report.filters}
@@ -221,6 +227,12 @@ export async function Dashboard({
             buyers={buyers}
             topics={topics}
             beforeFirstCheck={beforeFirstCheck}
+          />
+        ) : page === "sources" ? (
+          <Sources
+            {...props}
+            canManage={status.reviewed && can(workspace.role, "sites.manage")}
+            canExport={can(workspace.role, "exports.sensitive")}
           />
         ) : page === "competitors" ? (
           <Competitors {...props} />

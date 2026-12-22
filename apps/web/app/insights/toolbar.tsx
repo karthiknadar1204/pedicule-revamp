@@ -1,6 +1,8 @@
 "use client";
 import {
   competitorView,
+  sourceFilters,
+  type SourceFilters,
   groupBy,
   type CompetitorView,
   reportQuery,
@@ -26,30 +28,31 @@ import { channels, pages, periodName, route, type Page } from "./links";
 import ui from "./insights.module.css";
 
 type Labels = { id: string; name: string }[];
-type Props = CompetitorView & {
-  title: string;
-  refreshing: boolean;
-  workspace: string;
-  project: string;
-  path: string;
-  filters: ReportFilters;
-  views: DashboardViews;
-  canManage: boolean;
-  page: Page;
-  reset: string;
-  by: string | undefined;
-  variants: boolean;
-  misses: boolean;
-  unmeasured: boolean;
-  options: {
-    buyers: Labels;
-    topics: Labels;
-    products: Labels;
-    markets: string[];
-    languages: string[];
-    assistants: string[];
+type Props = CompetitorView &
+  SourceFilters & {
+    title: string;
+    refreshing: boolean;
+    workspace: string;
+    project: string;
+    path: string;
+    filters: ReportFilters;
+    views: DashboardViews;
+    canManage: boolean;
+    page: Page;
+    reset: string;
+    by: string | undefined;
+    variants: boolean;
+    misses: boolean;
+    unmeasured: boolean;
+    options: {
+      buyers: Labels;
+      topics: Labels;
+      products: Labels;
+      markets: string[];
+      languages: string[];
+      assistants: string[];
+    };
   };
-};
 const titles = {
   cohort: "Cohort",
   channel: "Channel",
@@ -83,8 +86,10 @@ function tabParams({
   page,
   ...comparison
 }: CompetitorView &
+  SourceFilters &
   Pick<Props, "page"> &
   Partial<Pick<Props, "by" | "variants" | "misses" | "unmeasured">>) {
+  if (page === "sources") return sourceFilters.parse(comparison);
   if (page === "competitors") return competitorView.parse(comparison);
   const grouping = groupBy.safeParse(by);
   if (page === "visibility" && grouping.success) return { by: grouping.data };
