@@ -58,15 +58,13 @@ function citation(
 ): Citation | null {
   if (note.type !== "url_citation" || !safeUrl(note.url)) return null;
   const { start_index: start, end_index: end, title } = note;
-  if (
-    !count(start) ||
-    !count(end) ||
-    start > end ||
-    end > length ||
-    typeof title !== "string"
-  )
-    return null;
-  return { url: note.url, title, start: offset + start, end: offset + end };
+  const placed = count(start) && count(end) && start < end && end <= length;
+  return {
+    url: note.url,
+    title: typeof title === "string" ? title : "",
+    start: placed ? offset + start : 0,
+    end: placed ? offset + end : 0,
+  };
 }
 
 export function responseOutput(response: ObjectFields): ModelOutput {
@@ -101,6 +99,7 @@ export function responseOutput(response: ObjectFields): ModelOutput {
       for (const note of records(part.annotations ?? [])) {
         const link = citation(note, offset, part.text.length);
         if (link) {
+          if (!link.title || !link.end) citationsComplete = false;
           citations.push(link);
           continue;
         }

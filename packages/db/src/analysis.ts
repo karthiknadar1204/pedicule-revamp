@@ -69,7 +69,9 @@ function assessmentQuestion(text: string, mentions: Mention[]) {
       name,
       matched: quote,
       recommended,
-      excerpt: text.slice(Math.max(0, start - 125), end + 125),
+      excerpt: text
+        .slice(Math.max(0, start - 125), end + 125)
+        .replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, ""),
     }));
   if (!items.length) throw new WorkspaceError(409, "NO_CONFIRMED_MENTIONS");
   const question = JSON.stringify({ items });
@@ -103,19 +105,23 @@ function present(row: Entry) {
             (j) => j.tone !== "unknown" || j.recommended !== null,
           )
         ? "completed"
-        : ["completed", "failed", "unresolved"].includes(status)
+        : ["completed", "failed", "unresolved", "canceled"].includes(status)
           ? "unknown"
           : "pending";
+  const byName = new Map(row.judgments.map((item) => [item.name, item]));
   const judgments =
-    assessment === "denied" || assessment === "unknown"
-      ? confirmed(mentions).map((m) => ({
-          name: m.name,
-          tone: "unknown",
-          recommended: null,
-          excerpt: null,
-          model: assessmentModel,
-        }))
-      : row.judgments;
+    assessment === "none" || assessment === "pending"
+      ? []
+      : confirmed(mentions).map(
+          (m) =>
+            (assessment === "completed" && byName.get(m.name)) || {
+              name: m.name,
+              tone: "unknown",
+              recommended: null,
+              excerpt: null,
+              model: assessmentModel,
+            },
+        );
   return {
     ...row,
     assessment,
@@ -271,13 +277,15 @@ export function analysisService(
     });
   }
   async function assess(id: string, input: AssessmentInput) {
+    const requestKey = input.requestKey.toLowerCase();
     await scoped(workspaceId, projectId, "write", async (tx, role) => {
       authorize(role, "spend");
       const { data, measurement } = await original(tx, id);
       const v = required((await revisions(tx, [id]))[0]);
       if (v.status !== "ready" || v.revision !== input.revision)
         throw new WorkspaceError(409, "REVIEW_CHANGED");
-      if (v.assessmentKey === input.requestKey) return;
+      if (v.assessmentKey === requestKey || v.deniedKeys.includes(requestKey))
+        return;
       if (v.assessmentId) throw new WorkspaceError(409, "ALREADY_ASSESSED");
       const question = assessmentQuestion(data.text, await mentions(tx, v));
       const [source] = await tx
@@ -318,7 +326,7 @@ export function analysisService(
           const hold = await spending.reserveCheck(
             nested,
             quote.id,
-            input.requestKey,
+            requestKey,
             1,
           );
           const item: PlannedQuestion = {
@@ -349,7 +357,7 @@ export function analysisService(
             .update(versions)
             .set({
               assessmentId: required(rows[0]).id,
-              assessmentKey: input.requestKey,
+              assessmentKey: requestKey,
               denial: null,
             })
             .where(filter);
@@ -367,7 +375,10 @@ export function analysisService(
           throw error;
         await tx
           .update(versions)
-          .set({ assessmentKey: input.requestKey, denial: error.code })
+          .set({
+            deniedKeys: [...v.deniedKeys, requestKey],
+            denial: error.code,
+          })
           .where(filter);
       }
     });

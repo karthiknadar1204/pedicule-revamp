@@ -5,7 +5,13 @@ import {
   readMigrationConfig,
   readWorkerDatabaseConfig,
 } from "@repo/config";
-import type { QuoteInput } from "@repo/contracts";
+import {
+  MENTION_RULE,
+  answer as answerSchema,
+  assessmentMicros,
+  type AssessmentInput,
+  type QuoteInput,
+} from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import {
   authSchema,
@@ -764,4 +770,226 @@ test("a schedule stops on a final price overrun and a later budget cut blocks a 
     ),
   ).toMatchObject({ reason: "BUDGET_EXCEEDED", checkId: null });
   await checks.updateSchedule(scheduled.id, { action: "cancel" });
+});
+
+async function analyzeRetained(count: number) {
+  const pending = await runner.dueAnalyses();
+  expect(pending).toHaveLength(count);
+  for (const job of pending) {
+    const results = await Promise.all([
+      runner.analyze(job),
+      runner.analyze(job),
+    ]);
+    expect(results.sort()).toEqual([false, true]);
+  }
+  expect(await runner.dueAnalyses()).toEqual([]);
+}
+
+test("retained answers keep reviewed versions and reject an unfunded assessment without collecting again", async () => {
+  const { w, p, checks, reader, secondary, spending, plan } = fixture;
+  const catalog = libraryService(api, owner, w, p);
+  const rival = {
+    name: "GitHub Pages",
+    aliases: [],
+    exclusions: [],
+    domains: ["pages.github.com"],
+    confirmed: true,
+    evidence: "Developer documentation",
+  };
+  const rivalId = (await catalog.saveRival(null, rival)).id;
+  await catalog.saveProduct((await catalog.products())[0]!.id, {
+    aliases: ["Website"],
+    exclusions: [],
+    evidence: "Review this term",
+  });
+  const set = await catalog.freeze();
+  await spending.budget({
+    funding: "trial",
+    limitUnits: 100,
+    limitMicros: 1_000_000,
+  });
+  const { input } = await request({ ...plan, setId: set.id, repeats: 2 });
+  const { id } = await checks.start(input);
+  const group = await checks.comparison(id);
+  const url =
+    "https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages?utm_source=openai";
+  const query = "GitHub Pages official documentation what is GitHub Pages";
+  const text =
+    "GitHub Pages is GitHub’s static site hosting service that publishes a website directly from a GitHub repository (using HTML, CSS, and JavaScript, optionally via a build process). ([docs.github.com](" +
+    url +
+    "))";
+  const saved = [
+    {
+      text,
+      inputTokens: 8488,
+      outputTokens: 94,
+      searchCalls: 1,
+      searches: [{ type: "search", queries: [query], urls: [url] }],
+      bodyLinks: [url],
+      citations: [
+        {
+          url,
+          title: "What is GitHub Pages?",
+          start: text.indexOf("[docs.github.com]"),
+          end: text.length - 1,
+        },
+      ],
+    },
+    {
+      text: "GitHub Pages is a service that lets you publish your website directly from a GitHub repository for free.",
+      inputTokens: 35,
+      outputTokens: 25,
+      searchCalls: 0,
+      searches: [],
+      bodyLinks: [],
+      citations: [],
+    },
+  ];
+  const ids: string[] = [];
+  for (const [index, answer] of saved.entries()) {
+    const check = group[index]!;
+    const answerId = crypto.randomUUID();
+    const data = {
+      ...answer,
+      observedModel: check.model,
+      observedAt: check.createdAt,
+      region: null,
+      cachedTokens: null,
+      entities: [rival.name],
+    };
+    await db`insert into answers(workspace_id,project_id,check_id,id,data)
+      values (${w},${p},${check.id},${answerId},${JSON.stringify(data)}::text::jsonb)`;
+    expect(answerSchema.parse(await checks.answer(answerId))).toEqual({
+      id: answerId,
+      ...data,
+    });
+    await db`update checks set outcome='answered' where id=${check.id}`;
+    await db`select pedicule.end_check(${check.id},'completed',null,0)`;
+    ids.push(answerId);
+  }
+  const first = ids[0]!;
+  const second = ids[1]!;
+  const before = await spending.get();
+  const service = checks.analysis;
+  expect(await service.history(first)).toMatchObject({
+    pending: true,
+    versions: [],
+    canAssess: true,
+  });
+  await expect(secondary.analysis.history(first)).rejects.toMatchObject({
+    status: 404,
+  });
+  await expect(checkRunner(api).dueAnalyses()).rejects.toMatchObject({
+    cause: { code: "42501" },
+  });
+  await analyzeRetained(2);
+  const original = (await service.history(first)).versions[0]!;
+  expect(original).toMatchObject({
+    revision: 1,
+    rule: MENTION_RULE,
+    queryState: "captured",
+    queries: [query],
+    assessment: "none",
+  });
+  expect(
+    original.sources.map((source) => [source.role, source.firstCitation]),
+  ).toEqual([
+    ["returned", false],
+    ["cited", true],
+    ["linked", false],
+  ]);
+  expect(original.mentions.map((hit) => hit.quote)).toEqual([
+    "GitHub Pages",
+    "website",
+  ]);
+  expect((await service.history(second)).versions[0]!.queryState).toBe(
+    "no_search",
+  );
+  expect(await reader.analysis.history(first)).toMatchObject({
+    canAssess: false,
+    versions: [original],
+  });
+  const hit = original.mentions[1]!;
+  expect(hit.review).toBe("common_word");
+  const review = {
+    name: hit.name,
+    start: hit.start,
+    end: hit.end,
+    accept: false,
+  };
+  const edit = {
+    requestKey: crypto.randomUUID(),
+    scope: "answer" as const,
+    review,
+  };
+  await expect(reader.analysis.reanalyze(first, edit)).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(
+    service.reanalyze(first, { ...edit, review: { ...review, start: 0 } }),
+  ).rejects.toMatchObject({ code: "REVIEW_CHANGED" });
+  const duplicate = await Promise.all([
+    service.reanalyze(first, edit),
+    service.reanalyze(first, edit),
+  ]);
+  expect(duplicate).toEqual([{ queued: 1 }, { queued: 1 }]);
+  await expect(service.reanalyze(second, edit)).rejects.toMatchObject({
+    code: "REQUEST_CONFLICT",
+  });
+  await expect(
+    service.reanalyze(first, { ...edit, requestKey: crypto.randomUUID() }),
+  ).rejects.toMatchObject({ code: "ANALYSIS_PENDING" });
+  await analyzeRetained(1);
+  const reviewed = (await service.history(first)).versions[0]!;
+  expect(reviewed.mentions.map((m) => m.quote)).toEqual(["GitHub Pages"]);
+  await catalog.saveRival(rivalId, { ...rival, aliases: ["GitHub"] });
+  const refresh = {
+    requestKey: crypto.randomUUID(),
+    scope: "comparison" as const,
+  };
+  expect(await service.reanalyze(first, refresh)).toEqual({ queued: 2 });
+  await analyzeRetained(2);
+  expect(await service.reanalyze(first, refresh)).toEqual({ queued: 2 });
+  const updated = (await service.history(first)).versions[0]!;
+  expect(updated.mentions.map((m) => m.quote)).toEqual([
+    "GitHub Pages",
+    "GitHub",
+    "GitHub",
+  ]);
+  expect(updated.sources).toEqual(original.sources);
+  expect(
+    (await service.history(second)).versions.map((v) => v.revision),
+  ).toEqual([2, 1]);
+  const trial = (await spending.budgets()).find((b) => b.funding === "trial")!;
+  await spending.budget({
+    funding: "trial",
+    limitMicros: trial.spentMicros + trial.heldMicros,
+    limitUnits: trial.limitUnits,
+  });
+  const assess: AssessmentInput = {
+    requestKey: crypto.randomUUID(),
+    revision: 3,
+    maximumMicros: assessmentMicros,
+  };
+  await expect(reader.analysis.assess(first, assess)).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(
+    service.assess(first, { ...assess, revision: 1 }),
+  ).rejects.toMatchObject({ code: "REVIEW_CHANGED" });
+  const denied = await service.assess(first, assess);
+  expect(await service.assess(first, assess)).toEqual(denied);
+  expect(denied.versions[0]).toMatchObject({
+    revision: 3,
+    assessment: "denied",
+    error: "BUDGET_EXCEEDED",
+    costMicros: null,
+    mentions: updated.mentions,
+    judgments: [
+      { name: rival.name, tone: "unknown", recommended: null, excerpt: null },
+    ],
+  });
+  expect(denied.versions.slice(1)).toEqual([reviewed, original]);
+  expect((await spending.get()).holds).toEqual(before.holds);
+  expect((await checks.answer(first)).text).toBe(text);
 });

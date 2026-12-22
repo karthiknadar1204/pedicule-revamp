@@ -65,6 +65,7 @@ export function parseAssessment(
     const { excerpt, recommended } = result.data;
     if (
       !nonblank(excerpt) ||
+      /\p{Surrogate}/u.test(excerpt) ||
       !source.excerpt.includes(excerpt) ||
       !excerpt.includes(matched)
     )
