@@ -1,0 +1,62 @@
+.filters {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.filters label {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 130px;
+  gap: 6px;
+  font-weight: 500;
+  font-size: 12px;
+}
+.filters .search {
+  flex-basis: 225px;
+}
+.filters input,
+.filters select {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 9px;
+  font-size: 13px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.results {
+  margin: 22px 0 18px;
+  border-top: 1px solid var(--border);
+}
+.record {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 15px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border);
+}
+.record strong {
+  font-weight: 500;
+}
+.record p,
+.record time {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  margin-top: 5px;
+}
+.record time {
+  white-space: nowrap;
+}
+.record span {
+  text-transform: capitalize;
+}
+@media (max-width: 620px) {
+  .record {
+    display: block;
+  }
+}

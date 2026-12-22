@@ -4,6 +4,8 @@ import {
   capture,
   checkInput,
   decision,
+  directRequestBody,
+  parseSuggestions,
   quoteInput,
   proposals,
 } from "./index";
@@ -111,4 +113,113 @@ test("evidence preserves the difference between negative and unknown", () => {
   expect(
     capture.safeParse({ ...report, observedLogin: "anonymous" }).success,
   ).toBe(false);
+});
+
+test("topic drafts lock the topic, buyer and product to the selected IDs and enforce the output count", () => {
+  const variation = {
+    topicId: crypto.randomUUID(),
+    buyerId: crypto.randomUUID(),
+    productId: crypto.randomUUID(),
+    count: 20,
+  };
+  const plan = quoteInput.parse({
+    purpose: "onboarding",
+    variation,
+    targetIds: ["nano"],
+    markets: ["India"],
+    language: "en",
+    repeats: 1,
+    inputTokens: 8192,
+    outputTokens: 3072,
+    retries: 0,
+    judgment: false,
+    rendering: false,
+    funding: "trial",
+  });
+  for (const count of [0, 21, 1.5])
+    expect(
+      quoteInput.safeParse({ ...plan, variation: { ...variation, count } })
+        .success,
+    ).toBe(false);
+  expect(
+    quoteInput.safeParse({
+      ...plan,
+      purpose: undefined,
+      setId: crypto.randomUUID(),
+    }).success,
+  ).toBe(false);
+  expect(quoteInput.safeParse({ ...plan, outputTokens: 1800 }).success).toBe(
+    false,
+  );
+  const labels = {
+    company: "Studio",
+    buyer: "Artists",
+    product: "Portfolio",
+    topic: "Publishing",
+  };
+  const question = JSON.stringify(labels);
+  const request = directRequestBody("openai", {
+    purpose: "onboarding",
+    variation,
+    question,
+    market: "India",
+    model: "gpt-5.4-nano-2026-03-17",
+    instructions: "Write concise questions.",
+    outputTokens: 3072,
+    search: false,
+  });
+  expect(request).toMatchObject({
+    input: question,
+    text: {
+      format: {
+        strict: true,
+        name: "topic_variations",
+        schema: { properties: { items: { minItems: 20, maxItems: 20 } } },
+      },
+    },
+  });
+  const draft = {
+    specificity: "general",
+    question: "How do I host a portfolio?",
+  };
+  const single = JSON.stringify({ items: [draft] });
+  const one = { ...variation, count: 1 };
+  expect(parseSuggestions(one, question, single)).toMatchObject({
+    variation: one,
+    company: labels.company,
+    items: [
+      {
+        ...draft,
+        topic: labels.topic,
+        buyer: labels.buyer,
+        product: labels.product,
+      },
+    ],
+  });
+  expect(() => parseSuggestions(variation, question, single)).toThrow();
+  const duplicates = JSON.stringify({
+    items: [draft, { ...draft, question: "how do I host a portfolio" }],
+  });
+  expect(
+    parseSuggestions({ ...variation, count: 2 }, question, duplicates).items,
+  ).toHaveLength(1);
+  for (const extra of [
+    { topic: "Other" },
+    { specificity: "unknown" },
+    { competitor: "Unrequested" },
+  ]) {
+    expect(() =>
+      parseSuggestions(
+        one,
+        question,
+        JSON.stringify({ items: [{ ...draft, ...extra }] }),
+      ),
+    ).toThrow();
+  }
+  expect(decision.safeParse({ company: false, accepted: [19] }).success).toBe(
+    true,
+  );
+  expect(decision.safeParse({ company: false, accepted: [20] }).success).toBe(
+    false,
+  );
 });

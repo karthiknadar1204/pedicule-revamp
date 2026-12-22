@@ -26,6 +26,7 @@ export type ApiReadiness = z.infer<typeof apiReadiness>;
 export const mePath = "/api/v1/me";
 
 export const currentUser = z.object({
+  operator: z.optional(z.literal(true)),
   id: z.string(),
   name: z.string(),
   email: z.string(),
@@ -34,6 +35,7 @@ export const currentUser = z.object({
 export type CurrentUser = z.infer<typeof currentUser>;
 
 export * from "./workspaces";
+export * from "./operations";
 export * from "./tasks";
 export * from "./sites";
 export * from "./library";
@@ -54,3 +56,4 @@ export * from "./breakdowns";
 export * from "./competitors";
 export * from "./claim-rules";
 export * from "./automatic-assessments";
+export * from "./activity-search";

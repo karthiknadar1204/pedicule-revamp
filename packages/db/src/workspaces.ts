@@ -1,10 +1,12 @@
 import {
+  type ActivitySearch,
   type CurrentUser,
   type ProjectUpdate,
   type Workspace,
 } from "@repo/contracts";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
+import { searchActivity } from "./activity-search";
 import { membershipService } from "./memberships";
 import {
   authorize,
@@ -205,6 +207,12 @@ export function workspaceService(database: Database, actor: CurrentUser) {
     getProject,
     updateProject,
     activity,
+    searchActivity(w: string, filters: ActivitySearch) {
+      return scoped(w, null, "read", async (tx, role) => {
+        authorize(role, "activity.read");
+        return searchActivity(tx, w, filters);
+      });
+    },
     ...membershipService(context),
   };
 }

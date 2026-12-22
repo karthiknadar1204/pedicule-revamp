@@ -141,6 +141,20 @@
       "when": 1797969637001,
       "tag": "0019_customer_routes",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797969912563,
+      "tag": "0020_operator_insights",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797970045388,
+      "tag": "0021_searchable_activity",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,6 @@
 import {
   acceptInput,
+  activitySearch,
   challengeInput,
   domainInput,
   profileInput,
@@ -241,6 +242,13 @@ export function workspaceRoutes(
       ),
     ),
   );
+  workspace.get("/activity/search", async (c) => {
+    const filters = activitySearch.safeParse(c.req.query());
+    if (!filters.success) return c.json({ code: "INVALID_INPUT" }, 400);
+    return c.json(
+      await c.var.service.searchActivity(c.var.workspaceId, filters.data),
+    );
+  });
   workspace.get("/activity", async (c) =>
     c.json(await c.var.service.activity(c.var.workspaceId)),
   );

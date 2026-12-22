@@ -9,6 +9,7 @@ import { connect } from "../src/connection";
 import {
   authSchema,
   openDatabase,
+  operatorService,
   scheduledProject,
   workspaceService,
 } from "../src";
@@ -56,6 +57,25 @@ test("a single pooled connection isolates projects, invitations and scheduled gr
       sql`select rolsuper,rolbypassrls from pg_roles where rolname=current_user`,
     );
     expect(runtime).toMatchObject({ rolsuper: false, rolbypassrls: false });
+    const admin = operatorService(db, alice);
+    expect(await admin.allowed()).toBe(false);
+    await expect(admin.overview(7)).rejects.toMatchObject({ status: 403 });
+    await expect(
+      db.db
+        .execute(sql`insert into pedicule.operators values (${bob.id})`)
+        .execute(),
+    ).rejects.toThrow();
+    await owner`insert into pedicule.operators(user_id) values (${alice.id})`;
+    expect(await admin.allowed()).toBe(true);
+    expect(await operatorService(db, bob).allowed()).toBe(false);
+    await expect(operatorService(db, bob).overview(30)).rejects.toMatchObject({
+      status: 403,
+    });
+    const summary = await admin.overview(90);
+    expect(summary.accounts).toBeGreaterThanOrEqual(3);
+    expect(JSON.stringify(summary)).not.toContain(alice.email);
+    await owner`delete from pedicule.operators where user_id=${alice.id}`;
+    await expect(admin.overview(7)).rejects.toMatchObject({ status: 403 });
     const { id: w } = await agency.createWorkspace("Studio");
     const { id: other } = await client.createWorkspace("Separate");
     const first = await agency.createProject(w, "North");

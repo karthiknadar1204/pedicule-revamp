@@ -3,6 +3,7 @@
 import { can, type Project, type Workspace } from "@repo/contracts";
 import {
   Activity,
+  Gauge,
   BookOpen,
   ChartNoAxesCombined,
   ChevronRight,
@@ -35,7 +36,7 @@ import s from "./shell.module.css";
 
 type Item = { name: string; icon: LucideIcon; href: string; active: boolean };
 type Props = {
-  user: { name: string; email: string };
+  user: { name: string; email: string; operator?: true };
   workspace: Workspace;
   project: Project | null;
   view: string;
@@ -44,7 +45,7 @@ type Props = {
   children: ReactNode;
 };
 
-function destinations({ workspace, project, view, dashboard }: Props) {
+function destinations({ workspace, project, view, dashboard, user }: Props) {
   const root = portfolio(workspace.id);
   const groups: { label: string; items: Item[] }[] = [];
   if (project) {
@@ -109,7 +110,20 @@ function destinations({ workspace, project, view, dashboard }: Props) {
       active: view === "activity",
       href: root + "&view=activity",
     });
-  return [...groups, { label: "Workspace", items }];
+  groups.push({ label: "Workspace", items });
+  if (user.operator)
+    groups.push({
+      label: "Administration",
+      items: [
+        {
+          name: "Operations",
+          icon: Gauge,
+          href: root + "&view=operations",
+          active: view === "operations",
+        },
+      ],
+    });
+  return groups;
 }
 
 function LinkProgress() {

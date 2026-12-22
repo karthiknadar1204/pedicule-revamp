@@ -1,5 +1,5 @@
-import { mePath, type CurrentUser } from "@repo/contracts";
-import type { Database } from "@repo/db";
+import { mePath, operationWindow, type CurrentUser } from "@repo/contracts";
+import { operatorService, WorkspaceError, type Database } from "@repo/db";
 import { Hono } from "hono";
 import type { createAuth } from "./auth";
 import { workspaceRoutes } from "./workspace-routes";
@@ -61,7 +61,25 @@ export function authRoutes(
     return next();
   });
 
-  routes.get(mePath, (c) => c.json(c.var.actor));
+  routes.get(mePath, async (c) => {
+    const operator = await operatorService(database, c.var.actor).allowed();
+    return c.json(operator ? { ...c.var.actor, operator: true } : c.var.actor);
+  });
+  routes.get("/api/v1/operations", async (c) => {
+    const days = operationWindow.safeParse(c.req.query("days") ?? "7");
+    if (!days.success) return c.json({ code: "INVALID_INPUT" }, 400);
+    try {
+      return c.json(
+        await operatorService(database, c.var.actor).overview(
+          Number(days.data),
+        ),
+      );
+    } catch (error) {
+      if (error instanceof WorkspaceError)
+        return c.json({ code: error.code }, error.status);
+      throw error;
+    }
+  });
   return routes.route(
     "/api/v1",
     workspaceRoutes(database, vaultKey, suppliers ?? []),

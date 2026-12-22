@@ -1,5 +1,4 @@
 import {
-  activities,
   analysisHistory,
   can,
   checkComparison,
@@ -16,13 +15,14 @@ import {
   resourceId,
   siteState,
   workspaces,
-  type Activity,
   type Project,
 } from "@repo/contracts";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AppShell } from "../app-shell";
 import { account, read, readLibrary } from "./api";
+import { History } from "./activity";
+import { OperatorDashboard } from "./operations";
 import { Checks, Details } from "./checks";
 import { Library } from "./library";
 import { Providers } from "./providers";
@@ -41,53 +41,6 @@ export const metadata = {
   title: "Dashboard | Pedicule",
   robots: { index: false },
 };
-
-const actions = {
-  "workspace.created": "Created workspace",
-  "project.created": "Created project",
-  "project.renamed": "Renamed project",
-  "schedule.enabled": "Enabled scheduled work for",
-  "schedule.disabled": "Disabled scheduled work for",
-  "invitation.created": "Invited",
-  "invitation.revoked": "Revoked invitation for",
-  "invitation.accepted": "Accepted invitation for",
-  "member.updated": "Changed access for",
-  "member.removed": "Removed",
-  "ownership.transferred": "Transferred ownership to",
-} satisfies Record<Activity["action"], string>;
-
-const timestamp = new Intl.DateTimeFormat("en", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  timeZone: "UTC",
-  timeZoneName: "short",
-});
-
-function History({ records }: { records: Activity[] }) {
-  return (
-    <>
-      <h1>Activity</h1>
-      <ol className={styles.list}>
-        {records.map((entry) => (
-          <li key={entry.id} className={styles.row}>
-            <div>
-              <strong>
-                {actions[entry.action]} {entry.subject}
-              </strong>
-              <p>{entry.actorName}</p>
-            </div>
-            <time dateTime={entry.createdAt}>
-              {timestamp.format(new Date(entry.createdAt))}
-            </time>
-          </li>
-        ))}
-      </ol>
-    </>
-  );
-}
 
 function distinguishNames<T extends { id: string; name: string }>(items: T[]) {
   const counts = new Map<string, number>();
@@ -109,6 +62,7 @@ type Query = {
   check?: string;
   revision?: string;
   section?: string;
+  days?: string;
 };
 
 export default async function Dashboard({
@@ -282,7 +236,15 @@ export default async function Dashboard({
       />
     );
   } else if (viewHistory && view === "activity") {
-    content = <History records={await read(api + "/activity", activities)} />;
+    content = <History workspaceId={workspace.id} query={query} />;
+  } else if (view === "operations" && user.operator) {
+    content = (
+      <OperatorDashboard
+        base={base + "&view=operations"}
+        section={query.section ?? "health"}
+        days={query.days ?? "7"}
+      />
+    );
   } else {
     notFound();
   }

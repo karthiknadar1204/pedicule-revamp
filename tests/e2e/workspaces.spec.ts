@@ -153,6 +153,37 @@ test("workspace and project access follows the current grant in three browser pr
       .getByRole("listitem")
       .filter({ hasText: "Renamed project" });
     await expect(rename).toContainText("North Media");
+    const activity = north.workspace + "/activity/search";
+    expect((await editor.page.request.get(activity)).status()).toBe(403);
+    expect((await other.page.request.get(activity)).status()).toBe(404);
+    expect(
+      (
+        await page.request.get(activity + "?from=2026-12-02&to=2026-12-01")
+      ).status(),
+    ).toBe(400);
+    expect((await page.request.get(activity + "?page=0")).status()).toBe(400);
+    await page
+      .getByRole("searchbox", { name: "Search activity" })
+      .fill("rENAMED");
+    await page
+      .getByRole("combobox", { name: "Project", exact: true })
+      .selectOption({ label: "North Media" });
+    await page
+      .getByRole("combobox", { name: "Category" })
+      .selectOption("workspace");
+    await button(page, "Search").click();
+    await expect(page).toHaveURL(/q=rENAMED/);
+    await expect(rename).toContainText("North Media");
+    await expect(page.getByText("Created project South Studio")).toHaveCount(0);
+    await page
+      .getByRole("combobox", { name: "Project", exact: true })
+      .selectOption({ label: "South Studio" });
+    await button(page, "Search").click();
+    await expect(
+      page.getByText("No activity matches these filters."),
+    ).toBeVisible();
+    await link(page, "Reset").click();
+    await expect(rename).toContainText("North Media");
     expect(await page.locator("body").innerText()).not.toContain(
       invitation.hash.slice(1),
     );

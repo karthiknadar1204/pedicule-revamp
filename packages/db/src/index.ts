@@ -79,6 +79,7 @@ export function openDatabase(config: DatabaseConfig, endpoint?: Endpoint) {
 
 export type Database = ReturnType<typeof openDatabase>;
 
+export { operatorService } from "./operations";
 export { workspaceService } from "./workspaces";
 export {
   monitoringAllowed,

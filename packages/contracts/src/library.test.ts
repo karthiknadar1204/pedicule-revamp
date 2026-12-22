@@ -94,6 +94,7 @@ test("question inputs preserve wording, enforce valid metadata and keep assistan
     { searches: ["reports"] },
     { source: "provider" },
     { track: "other" },
+    { specificity: "unknown" },
     { productId: "unscoped" },
     { buyerId: null },
     { topicId: "" },
@@ -264,4 +265,21 @@ test("preview reports invalid rows independently and rejects invalid files", () 
   expect(
     previewQuestions("text" + "\na".repeat(100), context, defaults),
   ).toHaveLength(100);
+});
+
+test("CSV specificity is optional and only accepts the three reporting labels", () => {
+  const rows = previewQuestions(
+    "text,specificity\nWhich app is best?,general\nWhich app is best for founders?,mid\nWhich app works offline for a team of 5?,niche\nDoes this work?,\nWhat else?,unknown",
+    context,
+    defaults,
+  );
+  expect(rows.map((row) => row.question?.specificity)).toEqual([
+    "general",
+    "mid",
+    "niche",
+    undefined,
+    undefined,
+  ]);
+  expect(rows[3]!.error).toBeNull();
+  expect(rows[4]!.error).toContain("specificity");
 });
