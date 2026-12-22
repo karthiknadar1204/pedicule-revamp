@@ -142,3 +142,26 @@ test("a four-week volume preview combines weekly app and daily API runs per mark
   expect(() => volumePreview(rows, 1.5)).toThrow();
   expect(() => volumePreview(rows, Number.MAX_SAFE_INTEGER)).toThrow();
 });
+
+test("custom intervals use whole local days and bounded volume", () => {
+  const rule = {
+    ...daily,
+    cadence: "custom" as const,
+    intervalDays: 14,
+    time: "10:00",
+    timeZone: "America/New_York",
+  };
+  for (const intervalDays of [undefined, 0, 91, 1.5])
+    expect(timing.safeParse({ ...rule, intervalDays }).success).toBe(false);
+  expect(timing.safeParse({ ...daily, intervalDays: 3 }).success).toBe(false);
+  expect(nextDates(rule, new Date("2025-03-03T15:00Z"), 2)).toEqual([
+    "2025-03-17T14:00:00.000Z",
+    "2025-03-31T14:00:00.000Z",
+  ]);
+  expect(
+    volumePreview(
+      [{ ...rule, questions: 1, targets: 1, repeats: 1, markets: 2 }],
+      4,
+    ),
+  ).toBe(4);
+});

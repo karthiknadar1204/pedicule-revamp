@@ -93,6 +93,12 @@ async function verifyMissingAccess(page: Page, api: string) {
   const dialog = page.getByRole("dialog", { name: "Review quote" });
   await button(dialog, "Schedule").click();
   await expect(dialog).toContainText("28 runs over four weeks");
+  await dialog.getByLabel("Cadence").selectOption("custom");
+  await expect(dialog).toContainText("2 runs over four weeks");
+  await dialog.getByLabel("Interval in days").fill("91");
+  await expect(dialog).toContainText("1–90 whole days");
+  await dialog.getByLabel("Interval in days").fill("3");
+  await expect(dialog).toContainText("10 runs over four weeks");
   await dialog.getByLabel("Cadence").selectOption("weekly");
   await dialog.getByLabel("Day of week").selectOption("4");
   await dialog.getByLabel("Local time").fill("17:45");

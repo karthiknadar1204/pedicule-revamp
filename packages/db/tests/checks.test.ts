@@ -730,6 +730,31 @@ test("market groups keep one reservation after the start deadline and bound rate
   expect((await hold(input.quoteId)).status).toBe("released");
 });
 
+test("a custom schedule advances by local calendar days through a clock change", async () => {
+  const { checks } = fixture;
+  await authorizeMonitoring();
+  const input = await approveSchedule("skip");
+  const schedule = await checks.createSchedule({
+    ...input,
+    timing: {
+      cadence: "custom",
+      time: "10:00",
+      timeZone: "America/New_York",
+      weekday: null,
+      intervalDays: 14,
+    },
+  });
+  await db`update schedules set next_due_at='2025-03-03T15:00:00Z' where id=${schedule.id}`;
+  const [rejected] =
+    await db`select pedicule.take_window(id,next_due_at,next_due_at+interval '1 day') as taken from schedules where id=${schedule.id}`;
+  expect(rejected!.taken).toBe(false);
+  expect(await runner.scanSchedules()).toBe(1);
+  const [result] = await checks.schedules();
+  expect(result!.nextDueAt).toBe("2025-03-17T14:00:00.000Z");
+  expect(result!.occurrences[0]!.status).toBe("missed");
+  await checks.updateSchedule(schedule.id, { action: "cancel" });
+});
+
 test("a schedule stops on a final price overrun and a later budget cut blocks a new window", async () => {
   const { checks, plan, w } = fixture;
   await authorizeMonitoring();

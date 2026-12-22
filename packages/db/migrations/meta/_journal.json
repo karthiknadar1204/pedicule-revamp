@@ -120,6 +120,13 @@
       "when": 1797967135816,
       "tag": "0016_competitor_evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797969402362,
+      "tag": "0017_custom_schedule_interval",
+      "breakpoints": true
     }
   ]
 }

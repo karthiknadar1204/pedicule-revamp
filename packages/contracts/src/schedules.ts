@@ -5,7 +5,11 @@ import { resourceId } from "./workspaces";
 const positive = z.int().check(z.positive());
 const count = z.int().check(z.nonnegative());
 const date = z.iso.datetime({ offset: true });
-const cadence = z.enum(["daily", "weekly"]);
+const cadence = z.enum(["daily", "weekly", "custom"]);
+const intervalDays = z.optional(positive.check(z.lte(90)));
+function validInterval(rule: { cadence: string; intervalDays?: number }) {
+  return (rule.cadence === "custom") === (rule.intervalDays !== undefined);
+}
 const missed = z.enum(["fresh", "skip"]);
 const day = 86_400_000;
 
@@ -35,12 +39,14 @@ const timeZone = item(80).check(
 export const timing = z
   .strictObject({
     cadence,
+    intervalDays,
     timeZone,
     time: z.string().check(z.regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)),
     weekday: z.nullable(count.check(z.lte(6))),
   })
   .check(
-    z.refine((rule) => (rule.cadence === "daily") === (rule.weekday === null)),
+    z.refine((rule) => (rule.cadence === "weekly") === (rule.weekday !== null)),
+    z.refine(validInterval),
   );
 
 export const scheduleInput = z.strictObject({
@@ -132,7 +138,7 @@ export function nextDates(rule: Timing, after: Date, length: number): string[] {
   start.setUTCHours(Number(time.slice(0, 2)), Number(time.slice(3)), 0, 0);
   const daysUntil =
     weekday === null ? 0 : (weekday - start.getUTCDay() + 7) % 7;
-  const step = (weekday === null ? 1 : 7) * day;
+  const step = (rule.intervalDays ?? (weekday === null ? 1 : 7)) * day;
   const dates: string[] = [];
   let previous = after.getTime();
   let local = start.getTime() + daysUntil * day;
@@ -146,13 +152,16 @@ export function nextDates(rule: Timing, after: Date, length: number): string[] {
   return dates;
 }
 
-const volumeRow = z.object({
-  questions: count,
-  targets: count,
-  repeats: positive,
-  markets: count,
-  cadence,
-});
+const volumeRow = z
+  .object({
+    questions: count,
+    targets: count,
+    repeats: positive,
+    markets: count,
+    cadence,
+    intervalDays,
+  })
+  .check(z.refine(validInterval));
 export type VolumeRow = z.infer<typeof volumeRow>;
 
 export function volumePreview(rows: VolumeRow[], weeks: number): number {
@@ -161,7 +170,9 @@ export function volumePreview(rows: VolumeRow[], weeks: number): number {
   for (const row of rows) {
     const { questions, targets, repeats, markets, cadence } =
       volumeRow.parse(row);
-    const runs = weeks * (cadence === "daily" ? 7 : 1);
+    const runs = Math.ceil(
+      (weeks * 7) / (row.intervalDays ?? (cadence === "daily" ? 1 : 7)),
+    );
     slots += questions * targets * repeats * markets * runs;
   }
   return count.parse(slots);

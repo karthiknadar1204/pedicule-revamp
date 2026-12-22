@@ -204,7 +204,7 @@ export function Schedules({
       {!schedules.length && (
         <div className={styles.welcome}>
           <h2>No schedules yet</h2>
-          <p>Daily and weekly checks continue while your browser is closed.</p>
+          <p>Scheduled checks continue while your browser is closed.</p>
         </div>
       )}
       {schedules.map((s) => {

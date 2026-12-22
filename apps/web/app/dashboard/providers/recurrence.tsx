@@ -24,6 +24,10 @@ const days = [
 ];
 
 export function frequency(rule: Timing) {
+  if (rule.cadence === "custom")
+    return rule.intervalDays === 1
+      ? "Daily"
+      : "Every " + rule.intervalDays + " days";
   return rule.weekday === null ? "Daily" : "Every " + days[rule.weekday];
 }
 
@@ -57,7 +61,7 @@ export function ScheduleForm({
         setApproved(false);
         setNow(new Date());
       },
-      Date.parse(first) - now.getTime(),
+      Math.min(2_147_483_647, Date.parse(first) - now.getTime()),
     );
     return () => clearTimeout(timer);
   }, [first, now]);
@@ -66,7 +70,9 @@ export function ScheduleForm({
     setNow(new Date());
     setRule({ ...rule, ...update });
   }
-  const runs = rule.cadence === "weekly" ? 4 : 28;
+  const runs = valid.success
+    ? Math.ceil(28 / (rule.intervalDays ?? (rule.cadence === "weekly" ? 7 : 1)))
+    : 0;
   return (
     <>
       <div className={styles.grid}>
@@ -76,16 +82,47 @@ export function ScheduleForm({
             value={rule.cadence}
             onChange={(e) =>
               change(
-                e.target.value === "daily"
-                  ? { cadence: "daily", weekday: null }
-                  : { cadence: "weekly", weekday: 1 },
+                e.target.value === "custom"
+                  ? { cadence: "custom", weekday: null, intervalDays: 14 }
+                  : e.target.value === "daily"
+                    ? {
+                        cadence: "daily",
+                        weekday: null,
+                        intervalDays: undefined,
+                      }
+                    : {
+                        cadence: "weekly",
+                        weekday: 1,
+                        intervalDays: undefined,
+                      },
               )
             }
           >
             <option value="daily">Daily</option>
             <option value="weekly">Weekly</option>
+            <option value="custom">Every N days</option>
           </select>
         </label>
+        {rule.cadence === "custom" && (
+          <label>
+            Interval in days
+            <input
+              type="number"
+              min={1}
+              max={90}
+              step={1}
+              required
+              value={rule.intervalDays ?? ""}
+              onChange={(e) =>
+                change({
+                  intervalDays: e.target.value
+                    ? Number(e.target.value)
+                    : undefined,
+                })
+              }
+            />
+          </label>
+        )}
         {rule.weekday !== null && (
           <label>
             Day of week
@@ -149,19 +186,23 @@ export function ScheduleForm({
         </div>
       ) : (
         <p role="alert">
-          Enter a time and a valid time zone, such as Asia/Kolkata.
+          Enter a valid time and time zone. Custom intervals must be 1–90 whole
+          days.
         </p>
       )}
       <p>
         When clocks move forward, a missing time shifts forward by the gap. When
         clocks move back, only the first occurrence runs.
       </p>
-      <p>
-        {runs} runs over four weeks ·{" "}
-        {(runs * quote.planned).toLocaleString("en")} requests ·{" "}
-        {usd(quote.cost.total * runs)} maximum. Each run needs sufficient
-        budget.
-      </p>
+      {valid.success && (
+        <p>
+          {rule.cadence === "custom" ? "Up to " : ""}
+          {runs} {runs === 1 ? "run" : "runs"} over four weeks ·{" "}
+          {(runs * quote.planned).toLocaleString("en")} requests ·{" "}
+          {usd(quote.cost.total * runs)} maximum. Each run needs sufficient
+          budget.
+        </p>
+      )}
       {!settings.scheduleReady && (
         <p role="alert">
           Verify your website, review its profile and enable Scheduled work on
@@ -178,8 +219,8 @@ export function ScheduleForm({
           disabled={disabled || !valid.success || !settings.scheduleReady}
         />
         <span id="schedule-terms">
-          I approve up to {usd(quote.cost.total)} per {rule.cadence} run until I
-          pause or cancel · {payers[quote.plan.funding]}
+          I approve up to {usd(quote.cost.total)} per run ({frequency(rule)})
+          until I pause or cancel · {payers[quote.plan.funding]}
         </span>
       </label>
       <button
