@@ -220,13 +220,25 @@ export async function reportDays(
      c.input->>'language' as language,c.input->'route' as route,
      a.data->>'observedModel' as "observedModel",coalesce(v.rule,'pending') as rule,
      coalesce(v.entities,c.input->'entities') as entities
-   from checks c join observations o on o.check_id=c.id
-   left join answers a on a.check_id=c.id
+   from checks c
+   join lateral (
+     select id,prompt_id,revision,check_id,repeat,target,market,capability_version from observations
+     where (workspace_id,project_id,check_id)=(c.workspace_id,c.project_id,c.id) limit 1
+   ) o on true
    left join lateral (
-     select id,revision,status,assessment_id,rule,entities from analysis_versions where answer_id=a.id
+     select id,data from answers
+     where (workspace_id,project_id,check_id)=(c.workspace_id,c.project_id,c.id) limit 1
+   ) a on true
+   left join lateral (
+     select id,revision,status,assessment_id,rule,entities from analysis_versions
+     where (workspace_id,project_id,answer_id)=(c.workspace_id,c.project_id,a.id)
      order by (status='ready') desc,revision desc limit 1
    ) v on true
-   left join checks assessment on assessment.id=v.assessment_id
+   left join lateral (
+     select status from checks
+     where v.assessment_id is not null and (workspace_id,project_id,id)=(c.workspace_id,c.project_id,v.assessment_id)
+     limit 1
+   ) assessment on true
    where c.workspace_id=${workspaceId} and c.project_id=${projectId}
      and ${window}
      and c.input->>'purpose'='measurement'
@@ -250,9 +262,15 @@ export async function reportDays(
  ), facts as (
    select s.*,q.buyer_id as "buyerId",q.data->>'source' as source,q.topic_id as "topicId",q.data->>'productId' as "productId",q.data->>'journey' as journey,
     q.data->>'specificity' as "specificityLabel",q.data->>'targetUrl' as "targetUrl",q.data->>'track' as track,q.kind,q.company,q.hostname,q.rivals,
-    array(select h.data from entity_mentions h where h.answer_id=s."answerId" and h.revision=s."analysisRevision" order by h.position) as hits,
-    array(select j.data from judgments j where j.answer_id=s."answerId" and j.revision=s."analysisRevision") as judgments,
-    array(select p.data->>'page' from answer_sources p where p.answer_id=s."answerId" and p.revision=s."analysisRevision" and p.data->>'role'='cited' and p.data->>'firstCitation'='true' and p.data->>'page' is not null) as pages
+    array(select h.data from entity_mentions h
+      where (h.workspace_id,h.project_id,h.answer_id,h.revision)=(${workspaceId},${projectId},s."answerId",s."analysisRevision")
+      order by h.position) as hits,
+    array(select j.data from judgments j
+      where (j.workspace_id,j.project_id,j.answer_id,j.revision)=(${workspaceId},${projectId},s."answerId",s."analysisRevision")
+      order by j.position) as judgments,
+    array(select p.data->>'page' from answer_sources p
+      where (p.workspace_id,p.project_id,p.answer_id,p.revision)=(${workspaceId},${projectId},s."answerId",s."analysisRevision")
+      and p.data->>'role'='cited' and p.data->>'firstCitation'='true' and p.data->>'page' is not null) as pages
    from samples s join days d on d.day=s.day and d.records is null
     join questions q on (q.version,q.prompt_id,q.revision)=(s.version,s."promptId",s.revision)
  ), grouped as (
