@@ -216,6 +216,15 @@ function Estimate({
             </select>
           </label>
         </div>
+        {funding !== "customer" &&
+          !settings.platformReady &&
+          settings.customerReady && (
+            <p>
+              Live requests need your own OpenAI API key. Verify it in
+              Connections, set a limit in Budgets, then choose Your API key
+              under Funding.
+            </p>
+          )}
         {funding === "customer" &&
           (keys.length ? (
             <label>

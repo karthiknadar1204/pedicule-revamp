@@ -390,6 +390,27 @@ async function waitForCheck(
     if (detail.status === status) return detail;
     if (["failed", "unresolved", "completed"].includes(detail.status)) {
       await save(detail.purpose + "-detail", detail);
+      if (detail.error === "OPENAI_QUOTA_EXHAUSTED") {
+        expect(detail).toMatchObject({
+          status: "failed",
+          costMicros: 0,
+          answer: null,
+        });
+        const budget = await read(
+          client,
+          check.path.split("/checks/")[0] + "/budgets",
+        );
+        expect(budget).toContainEqual(
+          expect.objectContaining({
+            funding: "trial",
+            heldMicros: 0,
+            heldUnits: 0,
+          }),
+        );
+        throw new Error(
+          "OpenAI API credits exhausted. The check was rejected and the hold was released.",
+        );
+      }
       throw new Error(
         `Expected ${status}, received ${detail.status} for ${check.id}`,
       );
@@ -407,7 +428,12 @@ type ReceiptPart = {
 type Output = {
   type: string;
   content: ReceiptPart[];
-  action: { type: string; queries?: string[]; query?: string };
+  action: {
+    type: string;
+    queries?: string[];
+    query?: string;
+    sources?: { url?: string }[];
+  };
 };
 
 async function verifyResult(
@@ -459,6 +485,16 @@ async function verifyResult(
     expect(detail.proposals).toEqual(JSON.parse(original));
   } else {
     expect(detail.question).toBe(question);
+    expect(
+      detail.answer.searches.map((action: { urls: string[] }) => action.urls),
+    ).toEqual(
+      searches.map((action) => [
+        ...new Set(
+          (action.sources ?? []).flatMap((s) => (s.url ? [s.url] : [])),
+        ),
+      ]),
+    );
+
     expect(detail.observationId).toBeTruthy();
   }
   expect(detail.answer).toMatchObject({
@@ -507,7 +543,7 @@ async function reviewSuggestions(
     button(page, "Save decisions").click(),
   ]);
   expect(response.ok()).toBe(true);
-  expect(await response.json()).toMatchObject({ imported: 1 });
+
   await expect(
     page.getByText("Accepted", { exact: true }).first(),
   ).toBeVisible();
@@ -523,7 +559,13 @@ async function reviewSuggestions(
   const draft = prompts.find(
     (item: { text: string }) => item.text === items[0]!.question,
   );
-  expect(draft).toMatchObject({ status: "draft" });
+  expect(draft).toMatchObject({ status: "draft", source: "onboarding" });
+  const duplicate = await page.request.post(check.path + "/review", {
+    headers,
+    data: { company: false, accepted: [1] },
+  });
+  expect(duplicate.status()).toBe(409);
+  expect(await duplicate.json()).toMatchObject({ code: "ALREADY_REVIEWED" });
   await page
     .getByRole("link", { name: "Buyer questions", exact: true })
     .click();

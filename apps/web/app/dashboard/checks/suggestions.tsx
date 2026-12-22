@@ -53,9 +53,11 @@ export function Suggestions({
           const { code } = await response.json();
           if (code !== "ALREADY_REVIEWED") {
             setError(
-              code === "INVALID_SELECTION"
-                ? "Check the selected suggestions."
-                : "Could not save decisions. Check your access and website profile.",
+              code === "PRODUCT_LIMIT"
+                ? "The project can have up to 20 products. Select fewer new products."
+                : code === "INVALID_SELECTION"
+                  ? "Check the selected suggestions."
+                  : "Could not save decisions. Check your access and website profile.",
             );
           }
         }

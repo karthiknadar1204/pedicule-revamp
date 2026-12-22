@@ -55,7 +55,9 @@
         "BETTER_AUTH_URL",
         "BETTER_AUTH_SECRET",
         "GOOGLE_CLIENT_ID",
-        "GOOGLE_CLIENT_SECRET"
+        "GOOGLE_CLIENT_SECRET",
+        "PROVIDER_VAULT_KEY",
+        "CHECK_PLATFORM_ENABLED"
       ],
       "env": ["API_PORT", "BUILD_REVISION"],
       "cache": false,
@@ -67,7 +69,9 @@
         "DATABASE_POOL_MAX",
         "REDIS_URL",
         "QUEUE_PREFIX",
-        "DISPATCH_INTERVAL_MS"
+        "DISPATCH_INTERVAL_MS",
+        "CHECK_VAULT_KEY",
+        "CHECK_OPENAI_KEY"
       ],
       "env": ["BUILD_REVISION"],
       "cache": false,
