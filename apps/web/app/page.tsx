@@ -65,7 +65,7 @@ export default function Home() {
               your brand.
             </h1>
             <p>
-              Track how often ChatGPT, Perplexity, and Gemini mention your brand
+              See which AI answers mention your brand, recommend your products,
               and cite your website.
             </p>
             <GoogleSignIn />
@@ -78,9 +78,9 @@ export default function Home() {
             <details>
               <summary>What counts as a brand mention?</summary>
               <p>
-                A mention means an AI answer names your brand. If ChatGPT names
-                your brand in 60 out of 100 answers, your mention rate on
-                ChatGPT is 60%. Repeated mentions in one answer count once.
+                An answer counts once when it names your brand, even if the name
+                appears several times. If 60 out of 100 eligible answers mention
+                your brand, your mention rate is 60%.
               </p>
             </details>
             <details>
@@ -98,7 +98,9 @@ export default function Home() {
                 The demo uses sample data representing 100 answers per platform
                 each day. The chart shows the daily rate across all three
                 platforms. Select a date on the chart to compare the individual
-                results.
+                results. The demo illustrates several platforms. You can see
+                which providers are available in your project before you run a
+                check.
               </p>
             </details>
           </div>

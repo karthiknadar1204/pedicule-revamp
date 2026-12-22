@@ -517,6 +517,11 @@ test("Home distinguishes setup from partial data, and excluded checks explain mi
     ).toBeVisible();
     await expect(page.getByText(/Stale · Over 7 days/)).toBeVisible();
     await expect(page.getByText("No upcoming checks.")).toBeVisible();
+    for (const tab of ["Schedules", "Budgets"]) {
+      await link(page, "Manage " + tab.toLowerCase()).click();
+      await expect(button(page, tab)).toHaveAttribute("aria-pressed", "true");
+      await page.goto(url("home", first));
+    }
     await link(page, "10 eligible · 13 checks").click();
     await expect(link(page, question)).toHaveCount(13);
     await page

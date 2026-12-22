@@ -222,7 +222,8 @@ export default async function Dashboard({
       ]);
       content = (
         <Providers
-          key={selected.id}
+          key={selected.id + (query.section ?? "")}
+          initialSection={query.section}
           {...details}
           state={state}
           settings={settings}

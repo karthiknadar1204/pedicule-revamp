@@ -54,6 +54,18 @@ export function observations(count: number) {
   return count + (count === 1 ? " observation" : " observations");
 }
 
+export function localDate(iso: string, timeZone: string) {
+  return new Intl.DateTimeFormat("en", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone,
+    timeZoneName: "shortOffset",
+  }).format(new Date(iso));
+}
+
 const timestamp = new Intl.DateTimeFormat("en", {
   day: "numeric",
   month: "short",

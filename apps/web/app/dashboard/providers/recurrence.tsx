@@ -7,7 +7,7 @@ import {
   type Timing,
 } from "@repo/contracts";
 import { useEffect, useState } from "react";
-import { payers, usd } from "./format";
+import { localDate, payers, usd } from "./format";
 import ui from "../workspace.module.css";
 import styles from "../library/library.module.css";
 
@@ -22,18 +22,6 @@ const days = [
   "Friday",
   "Saturday",
 ];
-
-export function localDate(iso: string, timeZone: string) {
-  return new Intl.DateTimeFormat("en", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone,
-    timeZoneName: "shortOffset",
-  }).format(new Date(iso));
-}
 
 export function frequency(rule: Timing) {
   return rule.weekday === null ? "Daily" : "Every " + days[rule.weekday];

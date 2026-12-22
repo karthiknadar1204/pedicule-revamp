@@ -257,7 +257,7 @@ export async function Evidence({
           <h2>{mentions ? "Mention" : metricNames[metric.data]} evidence</h2>
           <span className={ui.muted}>
             {args.data.channel && channels[args.data.channel] + " · "}
-            {data.total} records
+            {data.total} {data.total === 1 ? "record" : "records"}
           </span>
         </header>
         {tabs && (

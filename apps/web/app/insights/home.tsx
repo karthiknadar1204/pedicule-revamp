@@ -12,7 +12,12 @@ import {
 import Link from "next/link";
 import { read } from "../dashboard/api";
 import { ProfileSetup } from "../dashboard/projects";
-import { observations, payers, time, usd } from "../dashboard/providers/format";
+import {
+  localDate,
+  observations,
+  payers,
+  usd,
+} from "../dashboard/providers/format";
 import { Icon } from "./glyph";
 import { channels } from "./links";
 import { Summary } from "./summary";
@@ -94,7 +99,7 @@ export async function Home({
           {partial && <span className={ui.loss}>Partial coverage</span>}
           {status.latest && (
             <span className={ui.muted}>
-              Latest check · {time(status.latest)}
+              Latest check · {localDate(status.latest, report.filters.timeZone)}
             </span>
           )}
         </div>
@@ -206,7 +211,7 @@ export async function Home({
           ) : (
             upcoming.slice(0, 3).map((s) => (
               <div key={s.id}>
-                <strong>{time(s.due)}</strong>
+                <strong>{localDate(s.due, s.timing.timeZone)}</strong>
                 <p className={ui.muted}>
                   {s.targets.join(", ")} · {observations(s.planned)}
                 </p>
@@ -215,7 +220,7 @@ export async function Home({
           )}
           {recurring && (
             <div>
-              <Link prefetch={false} href={providers}>
+              <Link prefetch={false} href={providers + "&section=schedules"}>
                 Manage schedules <Icon name="arrow" />
               </Link>
             </div>
@@ -253,7 +258,7 @@ export async function Home({
           )}
           {budgets && (
             <div>
-              <Link prefetch={false} href={providers}>
+              <Link prefetch={false} href={providers + "&section=budgets"}>
                 Manage budgets <Icon name="arrow" />
               </Link>
             </div>

@@ -117,8 +117,8 @@ export function Summary({
                 className={ui.muted}
                 href={href("collection")}
               >
-                {m.eligible} eligible · {m.scheduled} checks{" "}
-                <Icon name="arrow" />
+                {m.eligible} eligible · {m.scheduled}{" "}
+                {m.scheduled === 1 ? "check" : "checks"} <Icon name="arrow" />
               </Link>
             </div>
             <div className={ui.tiles}>
@@ -196,9 +196,12 @@ export function Summary({
                 </div>
                 <p className={ui.muted}>
                   Complete citation data for {m.citationCoverage.numerator} of{" "}
-                  {m.eligible} answers · Recommendation assessed for{" "}
-                  {m.judgmentCoverage.numerator} of{" "}
-                  {m.judgmentCoverage.denominator} mentions
+                  {m.eligible} {m.eligible === 1 ? "answer" : "answers"} ·
+                  Recommendation assessed for {m.judgmentCoverage.numerator} of{" "}
+                  {m.judgmentCoverage.denominator}{" "}
+                  {m.judgmentCoverage.denominator === 1
+                    ? "mention"
+                    : "mentions"}
                 </p>
               </div>
             )}

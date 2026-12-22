@@ -89,12 +89,14 @@ export function Providers({
   state,
   settings,
   schedules,
+  initialSection,
 }: {
   workspace: Workspace;
   project: Project;
   state: ProviderState;
   settings: CheckSettings | null;
   schedules: Schedule[];
+  initialSection: string | undefined;
 }) {
   const router = useRouter();
   const path = workspacePath(workspace.id) + "/projects/" + project.id;
@@ -108,7 +110,9 @@ export function Providers({
     ...(manage ? ["Connections"] : []),
     ...(spend ? ["Budgets"] : []),
   ];
-  const [selected, setSelected] = useState(tabs[0]!);
+  const [selected, setSelected] = useState(
+    tabs.find((tab) => tab.toLowerCase() === initialSection) ?? tabs[0]!,
+  );
   const section = tabs.includes(selected) ? selected : "Targets";
   const [panel, setPanel] = useState<Panel | null>(null);
   const [pending, start] = useTransition();
