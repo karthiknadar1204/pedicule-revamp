@@ -40,6 +40,7 @@ export type Daily = Record<Measure, Metric> & {
   day: string;
   assistant?: string;
   channel: ReportGroup["channel"];
+  judgmentCoverage: Metric;
 };
 type Props = { rows: Daily[]; from: string; to: string };
 const dayNumber = (iso: string) => Date.parse(iso) / 86400000;
@@ -49,9 +50,26 @@ const shortDate = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
 });
 
+function reading(row: Daily, measure: Measure) {
+  const { value, numerator, denominator } = row[measure];
+  const recommendation = measure === "recommendationAmongAnswers";
+  if (recommendation && row.judgmentCoverage.value === 0)
+    return { value: null, detail: "Not assessed" };
+  if (value === null) return { value, detail: missing[measure] };
+  if (measure === "averageRank")
+    return { value, detail: denominator + " ranked" };
+  const partial =
+    recommendation &&
+    row.judgmentCoverage.numerator < row.judgmentCoverage.denominator;
+  return {
+    value,
+    detail: numerator + " of " + denominator + (partial ? " · Partial" : ""),
+  };
+}
+
 export function VisibilityTrend({ rows, from, to }: Props) {
   const [measure, select] = useState<Measure>("mentionRate");
-  const measured = rows.filter((row) => row[measure].value !== null);
+  const measured = rows.filter((row) => reading(row, measure).value !== null);
   const days = measured.length ? measured : rows;
   const firstDay = days[0]?.day === days.at(-1)?.day ? days[0]?.day : undefined;
   return (
@@ -101,12 +119,10 @@ function DaySummary({ measure, rows }: { measure: Measure; rows: Daily[] }) {
   const rank = measure === "averageRank";
   return (
     <dl className={css.samples}>
-      {rows.map(
-        ({
-          channel,
-          assistant,
-          [measure]: { value, numerator, denominator },
-        }) => (
+      {rows.map((row) => {
+        const { channel, assistant } = row;
+        const { value, detail } = reading(row, measure);
+        return (
           <div key={channel + ":" + assistant} className={css.sample}>
             <dt>
               <span
@@ -124,13 +140,7 @@ function DaySummary({ measure, rows }: { measure: Measure; rows: Daily[] }) {
                   ? "#" + Number(value.toFixed(2))
                   : percent(value)}
               </strong>
-              <span>
-                {value === null
-                  ? missing[measure]
-                  : rank
-                    ? denominator + " ranked"
-                    : numerator + " of " + denominator}
-              </span>
+              <span>{detail}</span>
             </dd>
             {!rank && value !== null && (
               <dd aria-hidden className={css.track}>
@@ -143,8 +153,8 @@ function DaySummary({ measure, rows }: { measure: Measure; rows: Daily[] }) {
               </dd>
             )}
           </div>
-        ),
-      )}
+        );
+      })}
     </dl>
   );
 }
@@ -152,20 +162,25 @@ function DaySummary({ measure, rows }: { measure: Measure; rows: Daily[] }) {
 function Plot({ rows, from, to, measure }: Props & { measure: Measure }) {
   const [cursor, setCursor] = useState<number | null>(null);
   const rank = measure === "averageRank";
-  const points = rows.flatMap(({ day, channel, [measure]: metric }) => {
-    const { value, denominator, numerator } = metric;
+  const points = rows.flatMap((row) => {
+    const { day, channel } = row;
+    const { value, detail: sample } = reading(row, measure);
     if (value === null) return [];
-    const detail = rank
-      ? "#" + Number(value.toFixed(2)) + " (" + denominator + " ranked)"
-      : percent(value) + " (" + numerator + "/" + denominator + ")";
+    const label = rank ? "#" + Number(value.toFixed(2)) : percent(value);
+    const detail = label + " (" + sample + ")";
     return [{ day, channel, value, detail, date: dayNumber(day) }];
   });
 
   if (!points.length)
     return (
       <div className={css.empty}>
-        <ChartLine size={20} /> No eligible data for{" "}
-        {labels[measure].toLowerCase()} in this period.
+        <ChartLine size={20} />
+        {measure === "recommendationAmongAnswers" &&
+        rows.some((row) => row.judgmentCoverage.value === 0)
+          ? "No brand mentions have been assessed in this period."
+          : "No eligible data for " +
+            labels[measure].toLowerCase() +
+            " in this period."}
       </div>
     );
 
@@ -187,7 +202,7 @@ function Plot({ rows, from, to, measure }: Props & { measure: Measure }) {
   const y = (value: number) =>
     (rank ? (value - 1) / (step * 4) : 1 - value) * 100 + "%";
   const last = dates.length - 1;
-  const active = cursor ?? last;
+  const active = Math.min(cursor ?? last, last);
   const selected = points.filter((p) => p.date === dates[active]);
   const { day } = selected[0]!;
   const heading = periodName(day, day);
@@ -316,7 +331,7 @@ function Plot({ rows, from, to, measure }: Props & { measure: Measure }) {
                         cx={x(date)}
                         cy={y(value)}
                         r={
-                          (cursor !== null && date === dates[cursor] ? 5 : 3) +
+                          (cursor !== null && date === dates[active] ? 5 : 3) +
                           inner * 2
                         }
                       />

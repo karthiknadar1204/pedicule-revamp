@@ -29,6 +29,7 @@ type Props = {
   report: VisibilityReport;
   query: Query;
   base: string;
+  live: string;
   path: string;
 };
 const dimensions = {
@@ -81,6 +82,7 @@ function sample(day: string, { channel, metrics }: ReportGroup): Daily {
   const {
     mentionRate,
     recommendationAmongAnswers,
+    judgmentCoverage,
     averageRank,
     ownedPage,
     positive,
@@ -90,6 +92,7 @@ function sample(day: string, { channel, metrics }: ReportGroup): Daily {
     channel,
     mentionRate,
     recommendationAmongAnswers,
+    judgmentCoverage,
     averageRank,
     ownedPage,
     positive,
@@ -107,10 +110,11 @@ async function dailyMetrics(endpoint: string) {
   }
 }
 
-export async function Visibility({ report, query, base, path }: Props) {
+export async function Visibility({ report, query, base, live, path }: Props) {
   const parsed = groupBy.safeParse(query.by ?? "assistant");
   if (!parsed.success) notFound();
   const by = parsed.data;
+  const navigation = query.snapshotId ? base : live;
   const first = base + "&by=" + by;
   const params = new URLSearchParams({ by, limit: "20" });
   if (query.groupCursor) params.set("cursor", query.groupCursor);
@@ -135,7 +139,7 @@ export async function Visibility({ report, query, base, path }: Props) {
     <>
       {samples.length > 0 && (
         <VisibilityTrend
-          key={report.snapshotId}
+          key={report.projectId}
           rows={samples}
           from={report.filters.from}
           to={report.filters.to}
@@ -154,7 +158,7 @@ export async function Visibility({ report, query, base, path }: Props) {
               prefetch={false}
               key={key}
               aria-current={key === by ? "page" : undefined}
-              href={base + "&by=" + key}
+              href={navigation + "&by=" + key}
             >
               {label}
             </Link>
@@ -220,14 +224,18 @@ export async function Visibility({ report, query, base, path }: Props) {
                           prefetch={false}
                           href={rateLink("recommendationAmongAnswers")}
                         >
-                          {percent(m.recommendationAmongAnswers.value)}
+                          {m.judgmentCoverage.value === 0
+                            ? "Not assessed"
+                            : percent(m.recommendationAmongAnswers.value)}
                         </Link>
-                        <small>
-                          {m.recommendationAmongAnswers.numerator} /{" "}
-                          {m.recommendationAmongAnswers.denominator}
-                          {m.judgmentCoverage.numerator <
-                            m.judgmentCoverage.denominator && " · Partial"}
-                        </small>
+                        {m.judgmentCoverage.value !== 0 && m.eligible > 0 && (
+                          <small>
+                            {m.recommendationAmongAnswers.numerator} /{" "}
+                            {m.recommendationAmongAnswers.denominator}
+                            {m.judgmentCoverage.numerator <
+                              m.judgmentCoverage.denominator && " · Partial"}
+                          </small>
+                        )}
                       </td>
                       <td data-label="Owned citations">
                         {m.ownedPage.denominator ? (

@@ -185,6 +185,18 @@ export async function OriginalAnswer({
         )}
         <AnswerText answer={original} mentions={mentions} />
       </article>
+      {version &&
+        row.answered &&
+        !row.citations &&
+        (row.search || original.citations.length > 0) && (
+          <p className={ui.muted}>
+            {original.citations.some((item) => !item.title)
+              ? "A cited page is missing its title."
+              : "Complete citation data was unavailable."}{" "}
+            The mention rate includes this answer. The owned citation rate
+            excludes it.
+          </p>
+        )}
       {version ? (
         <Sources evidence={version} />
       ) : (

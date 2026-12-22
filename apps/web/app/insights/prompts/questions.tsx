@@ -133,7 +133,7 @@ function Prompt({ row, base }: { row: Row; base: string }) {
             )}
             <span>
               <span className="sr-only">Current </span>v{question.revision} ·{" "}
-              {question.status} · {question.track}
+              {question.status} · {question.kind} · {question.track}
             </span>
             {!result && (
               <>

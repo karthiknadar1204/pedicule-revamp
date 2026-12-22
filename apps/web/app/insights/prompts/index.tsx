@@ -265,7 +265,7 @@ export async function Prompts(props: Props) {
     misses,
   );
 
-  const root = carry(base, query, ["by"]);
+  const root = carry(query.snapshotId ? base : props.live, query, ["by"]);
   const section = variants ? root + "&variants=true" : root;
   const views = firstRun
     ? []

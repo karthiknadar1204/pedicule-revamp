@@ -27,20 +27,25 @@ export function AnswerFacts({ row }: { row: ReportRecord }) {
       : row.recommended
         ? "Recommended"
         : "Not recommended";
-  const citation = !row.citations
-    ? "Citation data unavailable"
-    : row.owned
+  const citation = row.citations
+    ? row.owned
       ? "Owned page cited"
-      : "No owned citation";
+      : "No owned citation"
+    : row.channel === "api" && !row.search
+      ? "Search off"
+      : "Citation data incomplete";
   return (
     <div className={ui.row}>
       {row.rank !== null && <span>Rank {row.rank}</span>}
-      {row.mentions > 0 && (
-        <>
-          <span>{recommendation}</span>
-          <span>Tone · {row.tone}</span>
-        </>
-      )}
+      {row.mentions > 0 &&
+        (row.recommended === null && row.tone === "unknown" ? (
+          <span>Recommendation and tone unassessed</span>
+        ) : (
+          <>
+            <span>{recommendation}</span>
+            <span>Tone · {row.tone}</span>
+          </>
+        ))}
       <span>{citation}</span>
       {row.exact && <span>Exact target cited</span>}
     </div>
@@ -79,6 +84,33 @@ export function Rate({ metric }: { metric: Metric }) {
       <strong>{percent(metric.value)}</strong>
     </span>
   );
+}
+
+function tileReading(
+  key: keyof typeof measures,
+  metrics: VisibilityReport["metrics"],
+) {
+  const { numerator, denominator, value } = metrics[key];
+  if (key === "averageRank")
+    return {
+      value: value?.toFixed(1) ?? "—",
+      note: denominator ? denominator + " ranked" : "No ranked mentions",
+    };
+  if (!denominator)
+    return {
+      value: "—",
+      note: key === "ownedPage" ? "No citation data" : "No eligible data",
+    };
+  const coverage = metrics.judgmentCoverage;
+  const partial =
+    key === "recommendationAmongAnswers" &&
+    coverage.numerator < coverage.denominator;
+  if (partial && !coverage.numerator)
+    return { value: "—", note: "Not assessed" };
+  return {
+    value: percent(value),
+    note: numerator + " / " + denominator + (partial ? " · Partial" : ""),
+  };
 }
 
 export function Summary({
@@ -134,8 +166,7 @@ export function Summary({
             <div className={ui.tiles}>
               {(Object.keys(measures) as (keyof typeof measures)[]).map(
                 (key) => {
-                  const { numerator, denominator, value } = m[key];
-                  const rank = key === "averageRank";
+                  const reading = tileReading(key, m);
                   const description = channel + "-" + key;
                   return (
                     <Link
@@ -149,24 +180,8 @@ export function Summary({
                       <span>
                         {measures[key]} <Icon name="up" />
                       </span>
-                      <strong>
-                        {rank ? (value?.toFixed(1) ?? "—") : percent(value)}
-                      </strong>
-                      <small id={description}>
-                        {!denominator
-                          ? rank
-                            ? "No ranked mentions"
-                            : key === "ownedPage"
-                              ? "No citation data"
-                              : "No eligible data"
-                          : rank
-                            ? denominator + " ranked"
-                            : numerator + " / " + denominator}
-                        {key === "recommendationAmongAnswers" &&
-                          m.judgmentCoverage.denominator >
-                            m.judgmentCoverage.numerator &&
-                          " · Partial"}
-                      </small>
+                      <strong>{reading.value}</strong>
+                      <small id={description}>{reading.note}</small>
                     </Link>
                   );
                 },
@@ -200,17 +215,27 @@ export function Summary({
               <div className={ui.detail}>
                 <div className={ui.row}>
                   <strong>Sentiment</strong>
-                  {tones.map((t) => (
-                    <Link
-                      prefetch={false}
-                      key={t}
-                      className={ui.tone}
-                      href={href(t)}
-                    >
-                      {t} · {m[t].numerator}
-                    </Link>
-                  ))}
-                  <span className={ui.muted}>{m.judgedTone} classified</span>
+                  {m.judgedTone === 0 ? (
+                    <span className={ui.muted}>
+                      {m.mentionRate.numerator
+                        ? "Not assessed"
+                        : "No brand mentions"}
+                    </span>
+                  ) : (
+                    tones.map((t) => (
+                      <Link
+                        prefetch={false}
+                        key={t}
+                        className={ui.tone}
+                        href={href(t)}
+                      >
+                        {t} · {m[t].numerator}
+                      </Link>
+                    ))
+                  )}
+                  {m.judgedTone > 0 && (
+                    <span className={ui.muted}>{m.judgedTone} classified</span>
+                  )}
                 </div>
                 <p className={ui.muted}>
                   Complete citation data for {m.citationCoverage.numerator} of{" "}
