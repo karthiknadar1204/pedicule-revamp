@@ -69,6 +69,11 @@
   letter-spacing: -0.01em;
 }
 
+.prompt {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .table {
   width: 100%;
   border-collapse: collapse;

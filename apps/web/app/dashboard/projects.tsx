@@ -238,18 +238,32 @@ export function ProjectDetails({
       </Link>
       <div className={styles.row}>
         <h1>{saved.name}</h1>
-        <Link
-          className={styles.secondary}
-          prefetch={false}
-          href={
-            portfolio(workspace.id) +
-            "&project=" +
-            selected.id +
-            "&view=providers"
-          }
-        >
-          Providers and budgets
-        </Link>
+        <div className={styles.buttons}>
+          <Link
+            className={styles.secondary}
+            prefetch={false}
+            href={
+              portfolio(workspace.id) +
+              "&project=" +
+              selected.id +
+              "&view=providers"
+            }
+          >
+            Providers and budgets
+          </Link>
+          <Link
+            className={styles.primary}
+            prefetch={false}
+            href={
+              portfolio(workspace.id) +
+              "&project=" +
+              selected.id +
+              "&view=checks"
+            }
+          >
+            Checks
+          </Link>
+        </div>
       </div>
       <Website path={path} workspace={workspace} projectId={selected.id} />
       <ProjectSummary path={path + "/summaries"} />

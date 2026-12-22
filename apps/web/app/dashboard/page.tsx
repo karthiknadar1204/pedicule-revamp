@@ -1,6 +1,9 @@
 import {
-  can,
   activities,
+  can,
+  checkDetail,
+  checkList,
+  checkSettings,
   invitations,
   libraryState,
   providerState,
@@ -8,6 +11,7 @@ import {
   project,
   projects,
   resourceId,
+  siteState,
   workspaces,
   type Activity,
 } from "@repo/contracts";
@@ -16,6 +20,7 @@ import { notFound, redirect } from "next/navigation";
 import { Brand } from "../brand";
 import { SignOut } from "../google-sign-in";
 import { account, read } from "./api";
+import { Checks, Details } from "./checks";
 import { Library } from "./library";
 import { Providers } from "./providers";
 import { Members } from "./members";
@@ -88,7 +93,12 @@ function distinguishNames<T extends { id: string; name: string }>(items: T[]) {
   );
 }
 
-type Query = { workspace?: string; project?: string; view?: string };
+type Query = {
+  workspace?: string;
+  project?: string;
+  view?: string;
+  check?: string;
+};
 
 export default async function Dashboard({
   searchParams,
@@ -112,23 +122,58 @@ export default async function Dashboard({
   const base = portfolio(workspace.id);
   const api = workspacePath(workspace.id);
   const view = query.view ?? "projects";
+  if (
+    query.check !== undefined &&
+    (view !== "checks" || !resourceId.safeParse(query.check).success)
+  )
+    notFound();
   let content;
   if (query.project !== undefined) {
     if (
       !query.workspace ||
-      !["projects", "library", "providers"].includes(view) ||
+      !["projects", "library", "providers", "checks"].includes(view) ||
       !resourceId.safeParse(query.project).success
     )
       notFound();
     const selected = await read(`${api}/projects/${query.project}`, project);
     const path = `${api}/projects/${selected.id}`;
     const details = { workspace, project: selected };
-    if (view === "providers") {
+    if (view === "checks") {
+      if (query.check) {
+        const check = await read(path + "/checks/" + query.check, checkDetail);
+        const reviewed = check.decision
+          ? (await read(path + "/site-profile", siteState)).profile.reviewed
+          : false;
+        content = (
+          <Details
+            key={check.id}
+            {...details}
+            initial={check}
+            reviewed={reviewed}
+          />
+        );
+      } else {
+        content = (
+          <Checks
+            key={selected.id}
+            {...details}
+            initial={await read(path + "/checks", checkList)}
+          />
+        );
+      }
+    } else if (view === "providers") {
+      const [state, settings] = await Promise.all([
+        read(path + "/providers", providerState),
+        can(workspace.role, "spend")
+          ? read(path + "/check-settings", checkSettings)
+          : null,
+      ]);
       content = (
         <Providers
           key={selected.id}
           {...details}
-          state={await read(path + "/providers", providerState)}
+          state={state}
+          settings={settings}
         />
       );
     } else if (view === "library") {

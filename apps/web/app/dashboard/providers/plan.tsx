@@ -1,6 +1,7 @@
 import {
   quoteInput,
   type BudgetBalance,
+  type CheckSettings,
   type CostBreakdown,
   type Funding,
   type ProviderState,
@@ -14,23 +15,86 @@ import ui from "../workspace.module.css";
 import styles from "../library/library.module.css";
 import css from "./providers.module.css";
 
-export function Plan({
-  state,
-  back,
-  preview,
-}: {
+type PlanProps = {
+  settings: CheckSettings;
   state: ProviderState;
   back: string;
   preview: (input: QuoteInput) => void;
-}) {
+};
+
+export function Plan(props: PlanProps) {
+  const [setup, setSetup] = useState(false);
+  return (
+    <div className={styles.stack}>
+      <div className={ui.buttons} role="group" aria-label="Request type">
+        <button
+          type="button"
+          className={setup ? ui.secondary : ui.primary}
+          aria-pressed={!setup}
+          onClick={() => setSetup(false)}
+        >
+          Measurement
+        </button>
+        <button
+          type="button"
+          className={setup ? ui.primary : ui.secondary}
+          aria-pressed={setup}
+          onClick={() => setSetup(true)}
+        >
+          Onboarding suggestions
+        </button>
+      </div>
+      <Estimate
+        key={setup ? "onboarding" : "measurement"}
+        {...props}
+        setup={setup}
+      />
+    </div>
+  );
+}
+
+function Estimate({
+  state,
+  back,
+  preview,
+  settings,
+  setup,
+}: PlanProps & { setup: boolean }) {
   const [funding, setFunding] = useState<Funding>("trial");
   const [error, setError] = useState("");
   const budget = state.budgets.find((item) => item.funding === funding);
-  const keys = state.connections.filter((item) => item.status === "verified");
+  const keys = state.connections.filter(
+    (item) =>
+      item.status === "verified" && (!setup || item.supplier === "openai"),
+  );
+  const nano = state.targets.find((target) => target.id === "nano");
+  const setupMarkets = nano?.markets.filter(
+    (market) => !nano.disabledMarkets.includes(market),
+  );
   const markets = [
     ...new Set(state.targets.flatMap((target) => target.markets)),
   ];
-  if (!state.sets.length)
+  if (setup && !settings.onboardingReady)
+    return (
+      <div className={styles.welcome}>
+        <h2>Save your website first</h2>
+        <p>
+          Suggestions need a readable heading or excerpt. Open the project to
+          add your website or retry reading the page.
+        </p>
+        <Link className={ui.primary} prefetch={false} href={back}>
+          Open project
+        </Link>
+      </div>
+    );
+  if (setup && (nano?.unavailable || !nano?.price || !setupMarkets?.length))
+    return (
+      <p>
+        Onboarding needs GPT-5.4 nano with an enabled market. Check Targets for
+        availability.
+      </p>
+    );
+  if (!setup && !state.sets.length)
     return (
       <div className={styles.welcome}>
         <h2>Choose questions first</h2>
@@ -52,16 +116,31 @@ export function Plan({
         event.preventDefault();
         const form = new FormData(event.currentTarget);
         const result = quoteInput.safeParse({
-          setId: form.get("setId"),
-          targetIds: form.getAll("target"),
-          markets: form.getAll("market"),
-          language: form.get("language"),
-          repeats: Number(form.get("repeats")),
-          inputTokens: Number(form.get("inputTokens")),
-          outputTokens: Number(form.get("outputTokens")),
-          retries: Number(form.get("retries")),
-          judgment: form.has("judgment"),
-          rendering: form.has("rendering"),
+          ...(setup
+            ? {
+                purpose: "onboarding",
+                targetIds: ["nano"],
+                markets: [form.get("market")],
+                language: "en",
+                repeats: 1,
+                inputTokens: 8192,
+                outputTokens: 1800,
+                retries: 0,
+                judgment: false,
+                rendering: false,
+              }
+            : {
+                setId: form.get("setId"),
+                targetIds: form.getAll("target"),
+                markets: form.getAll("market"),
+                language: form.get("language"),
+                repeats: Number(form.get("repeats")),
+                inputTokens: Number(form.get("inputTokens")),
+                outputTokens: Number(form.get("outputTokens")),
+                retries: Number(form.get("retries")),
+                judgment: form.has("judgment"),
+                rendering: form.has("rendering"),
+              }),
           funding,
           ...(funding === "customer" && {
             connectionId: form.get("connectionId"),
@@ -69,7 +148,9 @@ export function Plan({
         });
         if (!result.success) {
           setError(
-            "Select a question set, at least one assistant and a market. Check the funding and limits.",
+            setup
+              ? "Select an available market and funding source."
+              : "Select a question set, at least one assistant and a market. Check the funding and limits.",
           );
           return;
         }
@@ -77,19 +158,45 @@ export function Plan({
       }}
     >
       <section className={styles.card}>
-        <h2>Estimate a run</h2>
+        <h2>{setup ? "Suggest buyer questions" : "Estimate a run"}</h2>
+        {setup ? (
+          <p>
+            Use your saved website content to suggest company details, products,
+            buyers, topics, competitors and questions. You choose what to save.
+            Onboarding stays separate from measurements.
+          </p>
+        ) : (
+          <p>
+            To run a paid check, choose a set with one question, one assistant,
+            one market and one repeat. Leave retries, judgments and rendering
+            off. You can still reserve a budget for larger plans.
+          </p>
+        )}
         <div className={styles.grid}>
-          <label>
-            Question set
-            <select name="setId" required>
-              {state.sets.map((set) => (
-                <option key={set.id} value={set.id}>
-                  Version {set.version} · {set.count}{" "}
-                  {set.count === 1 ? "question" : "questions"}
-                </option>
-              ))}
-            </select>
-          </label>
+          {setup ? (
+            <label>
+              Market
+              <select name="market" required>
+                {setupMarkets?.map((market) => (
+                  <option key={market} value={market}>
+                    {market}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <label>
+              Question set
+              <select name="setId" required>
+                {state.sets.map((set) => (
+                  <option key={set.id} value={set.id}>
+                    Version {set.version} · {set.count}{" "}
+                    {set.count === 1 ? "question" : "questions"}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label>
             Funding
             <select
@@ -133,108 +240,117 @@ export function Plan({
             project limits in Budgets.
           </p>
         )}
-        <fieldset className={css.choices}>
-          <legend>Assistants</legend>
-          {state.targets.map((target) => (
-            <label key={target.id} className={styles.check}>
-              <input
-                type="checkbox"
-                name="target"
-                value={target.id}
-                aria-label={target.assistant}
-                disabled={!!target.unavailable || !target.price}
-              />
-              <span>
-                {target.assistant}
-                <small>{target.unavailable ?? target.model}</small>
-              </span>
-            </label>
-          ))}
-        </fieldset>
-        <fieldset className={css.choices}>
-          <legend>Markets</legend>
-          {markets.map((market) => (
-            <label key={market} className={styles.check}>
-              <input type="checkbox" name="market" value={market} />
-              {market}
-            </label>
-          ))}
-        </fieldset>
-        <p>
-          Markets describe the intended audience. Provider location is
-          unverified.
-        </p>
-        <div className={styles.grid}>
-          <label>
-            Language
-            <select name="language">
-              <option value="en">English</option>
-            </select>
-          </label>
-          <label>
-            Repeats
-            <input
-              type="number"
-              name="repeats"
-              min={1}
-              max={10}
-              defaultValue={1}
-              required
-            />
-          </label>
-        </div>
+        {setup ? (
+          <p>GPT-5.4 nano · English · Search off · One request</p>
+        ) : (
+          <>
+            <fieldset className={css.choices}>
+              <legend>Assistants</legend>
+              {state.targets.map((target) => (
+                <label key={target.id} className={styles.check}>
+                  <input
+                    type="checkbox"
+                    name="target"
+                    value={target.id}
+                    aria-label={target.assistant}
+                    disabled={!!target.unavailable || !target.price}
+                  />
+                  <span>
+                    {target.assistant}
+                    <small>{target.unavailable ?? target.model}</small>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            <fieldset className={css.choices}>
+              <legend>Markets</legend>
+              {markets.map((market) => (
+                <label key={market} className={styles.check}>
+                  <input type="checkbox" name="market" value={market} />
+                  {market}
+                </label>
+              ))}
+            </fieldset>
+            <p>
+              Markets describe the intended audience. Provider location is
+              unverified.
+            </p>
+            <div className={styles.grid}>
+              <label>
+                Language
+                <select name="language">
+                  <option value="en">English</option>
+                </select>
+              </label>
+              <label>
+                Repeats
+                <input
+                  type="number"
+                  name="repeats"
+                  min={1}
+                  max={10}
+                  defaultValue={1}
+                  required
+                />
+              </label>
+            </div>
+          </>
+        )}
       </section>
       <section className={styles.card}>
         <h2>Usage limits</h2>
-        <div className={styles.grid}>
-          <label>
-            Input tokens
-            <input
-              type="number"
-              name="inputTokens"
-              min={1024}
-              max={16384}
-              defaultValue={4096}
-              required
-            />
-          </label>
-          <label>
-            Output tokens
-            <input
-              type="number"
-              name="outputTokens"
-              min={128}
-              max={4096}
-              defaultValue={1024}
-              required
-            />
-          </label>
-          <label>
-            Retries
-            <input
-              type="number"
-              name="retries"
-              min={0}
-              max={2}
-              defaultValue={0}
-              required
-            />
-          </label>
-        </div>
-        <div className={styles.grid}>
-          <label className={styles.check}>
-            <input type="checkbox" name="judgment" />
-            Include judgments
-          </label>
-          <label className={styles.check}>
-            <input type="checkbox" name="rendering" />
-            Include page rendering
-          </label>
-        </div>
-        <p>
-          Previews and reservations only. Neither sends questions to suppliers
-          or creates a charge.
-        </p>
+        {setup ? (
+          <p>8,192 input tokens · 1,800 output tokens · No retries</p>
+        ) : (
+          <>
+            <div className={styles.grid}>
+              <label>
+                Input tokens
+                <input
+                  type="number"
+                  name="inputTokens"
+                  min={1024}
+                  max={16384}
+                  defaultValue={4096}
+                  required
+                />
+              </label>
+              <label>
+                Output tokens
+                <input
+                  type="number"
+                  name="outputTokens"
+                  min={128}
+                  max={4096}
+                  defaultValue={1024}
+                  required
+                />
+              </label>
+              <label>
+                Retries
+                <input
+                  type="number"
+                  name="retries"
+                  min={0}
+                  max={2}
+                  defaultValue={0}
+                  required
+                />
+              </label>
+            </div>
+            <div className={styles.grid}>
+              <label className={styles.check}>
+                <input type="checkbox" name="judgment" />
+                Include judgments
+              </label>
+              <label className={styles.check}>
+                <input type="checkbox" name="rendering" />
+                Include page rendering
+              </label>
+            </div>
+          </>
+        )}
+        <p>Previewing a quote is free. A paid request needs your approval.</p>
         {error && <p role="alert">{error}</p>}
         <div>
           <button
@@ -265,11 +381,18 @@ export function Review({
   quote,
   budget,
   reserve,
+  run,
+  settings,
+  question,
 }: {
+  settings: CheckSettings | null;
+  run: (() => void) | null;
+  question: string | null;
   quote: SpendQuote;
   budget: BudgetBalance | undefined;
   reserve: (() => void) | null;
 }) {
+  const [approved, setApproved] = useState(false);
   const [expired, setExpired] = useState(false);
   useEffect(() => {
     const timer = setTimeout(
@@ -279,6 +402,20 @@ export function Review({
     return () => clearTimeout(timer);
   }, [quote.expiresAt]);
   const { plan, cost, eligible, planned } = quote;
+  const setup = plan.purpose === "onboarding";
+  const ready =
+    plan.funding === "customer"
+      ? settings?.customerReady
+      : settings?.platformReady;
+  const live =
+    run &&
+    planned === 1 &&
+    eligible === 1 &&
+    (setup || question) &&
+    !plan.judgment &&
+    !plan.rendering &&
+    !plan.retries &&
+    ["nano", "mini", "nano-search"].includes(plan.targetIds[0]!);
   const affordable =
     budget?.enabled &&
     budget.availableMicros >= cost.total &&
@@ -304,7 +441,8 @@ export function Review({
       <div>
         <strong>{quote.products.join(", ")}</strong>
         <p>
-          Set version {quote.setVersion} · {plan.language} · {plan.repeats}{" "}
+          {setup ? "Onboarding" : "Set version " + quote.setVersion} ·{" "}
+          {plan.language} · {plan.repeats}{" "}
           {plan.repeats === 1 ? "repeat" : "repeats"}
         </p>
         <p>
@@ -320,6 +458,12 @@ export function Review({
           {plan.retries} {plan.retries === 1 ? "retry" : "retries"}
         </p>
       </div>
+      {setup && quote.website && (
+        <details className={styles.stack}>
+          <summary>Website excerpt for OpenAI</summary>
+          <div className={css.prompt}>{quote.website}</div>
+        </details>
+      )}
       <table className={css.table}>
         <thead>
           <tr>
@@ -366,9 +510,7 @@ export function Review({
           <p>
             {expired
               ? "Quote expired. Preview the plan again."
-              : "Quote expires " + time(quote.expiresAt) + "."}{" "}
-            Only eligible observations will be reserved. No charges or supplier
-            requests.
+              : "Quote expires " + time(quote.expiresAt) + "."}
           </p>
           {!affordable && budget && (
             <p role="alert">
@@ -378,8 +520,58 @@ export function Review({
               your limits in Budgets.
             </p>
           )}
+          {live && (
+            <div className={styles.inset + " " + styles.stack}>
+              <strong>
+                {setup
+                  ? "Generate onboarding suggestions"
+                  : "Run one paid check"}
+              </strong>
+              {question && <div className={css.prompt}>{question}</div>}
+              <p>
+                {setup
+                  ? "This sends the website excerpt above"
+                  : "This sends the question above"}{" "}
+                to OpenAI. OpenAI stores the request and response for background
+                processing and retrieval.
+                {quote.targets.some((t) => t.search) &&
+                  " The maximum includes " +
+                    usd(cost.search) +
+                    " for one web search and search context."}
+              </p>
+              {!ready && (
+                <p>Live requests are unavailable for this funding source.</p>
+              )}
+              <label className={styles.check}>
+                <input
+                  type="checkbox"
+                  aria-label="Approve paid request"
+                  aria-describedby="payment-terms"
+                  checked={approved}
+                  onChange={(event) => setApproved(event.target.checked)}
+                  disabled={!ready || !affordable || expired}
+                />
+                <span id="payment-terms">
+                  I approve spending up to {usd(cost.total)} ·{" "}
+                  {payers[plan.funding]}
+                </span>
+              </label>
+              <button
+                type="button"
+                className={ui.primary}
+                onClick={run}
+                disabled={!approved || !ready || !affordable || expired}
+              >
+                {setup ? "Generate paid suggestions" : "Run paid check"}
+              </button>
+            </div>
+          )}
+          <p>
+            Reserving only holds the budget for eligible observations. No
+            request is sent and no charge is made.
+          </p>
           <button
-            className={ui.primary}
+            className={live ? ui.secondary : ui.primary}
             onClick={reserve}
             disabled={expired || !eligible || !affordable}
           >

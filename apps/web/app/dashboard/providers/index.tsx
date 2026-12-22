@@ -3,6 +3,9 @@
 import {
   can,
   spendQuote,
+  questionSet,
+  resourceId,
+  type CheckSettings,
   type BudgetBalance,
   type Project,
   type ProviderState,
@@ -25,7 +28,12 @@ import styles from "../library/library.module.css";
 type Panel =
   | KeyAction
   | { type: "Edit budget"; budget: BudgetBalance }
-  | { type: "Review quote"; quote: SpendQuote; requestKey: string }
+  | {
+      type: "Review quote";
+      quote: SpendQuote;
+      requestKey: string;
+      question: string | null;
+    }
   | { type: "Reserved quote"; quote: SpendQuote };
 
 export type Actions = {
@@ -53,6 +61,13 @@ const errors: Record<string, string> = {
   HOLD_IN_USE: "Work has started. This reservation cannot be released.",
   REQUEST_CONFLICT: "The reservation changed. Review it in Budgets.",
   NO_ELIGIBLE_TARGETS: "No selected targets are available for this plan.",
+  UNSUPPORTED_PLAN:
+    "Select one approved question, assistant, market and repeat. Turn off judgments, rendering and retries.",
+  PROVIDER_UNAVAILABLE: "Live checks are unavailable for this funding source.",
+  PROFILE_REQUIRED:
+    "Save a website with readable content before requesting suggestions.",
+  INPUT_LIMIT:
+    "The request exceeds the input limit. Increase the input tokens or shorten the question.",
   INVALID_INPUT: "Check your selections and try again.",
   INVALID_MARKET: "Choose an available market for this target.",
   CAP_BELOW_USAGE:
@@ -63,10 +78,12 @@ export function Providers({
   workspace,
   project,
   state,
+  settings,
 }: {
   workspace: Workspace;
   project: Project;
   state: ProviderState;
+  settings: CheckSettings | null;
 }) {
   const router = useRouter();
   const path = workspacePath(workspace.id) + "/projects/" + project.id;
@@ -126,19 +143,44 @@ export function Providers({
             type: "Reserved quote",
             quote: spendQuote.parse(data),
           });
-        if (resource === "/quotes")
+        if (resource === "/checks") {
+          router.push(back + "&view=checks&check=" + resourceId.parse(data.id));
+          return;
+        }
+        if (resource === "/quotes") {
+          const quote = spendQuote.parse(data);
+          let question: string | null = null;
+          if (quote.plan.setId && quote.planned === 1) {
+            const result = await fetch(
+              path + "/prompt-sets/" + quote.plan.setId,
+              {
+                redirect: "error",
+                cache: "no-store",
+                signal: AbortSignal.timeout(15000),
+              },
+            );
+            if (!result.ok) throw new Error();
+            const set = questionSet.parse(await result.json());
+            if (set.version !== quote.setVersion || set.questions.length !== 1)
+              throw new Error();
+            question = set.questions[0]!.text;
+          }
           return open({
             type: "Review quote",
-            quote: spendQuote.parse(data),
+            quote,
             requestKey: crypto.randomUUID(),
+            question,
           });
+        }
         open(null);
         setNotice(notice);
         if (resource.endsWith("/reserve")) setSelected("Budgets");
         router.refresh();
       } catch {
         setError(
-          "Could not confirm the request. Refresh to check the current state.",
+          resource === "/checks"
+            ? "Unable to confirm submission. Look in Checks before starting another request."
+            : "Could not confirm the request. Refresh to check the current state.",
         );
       }
     });
@@ -155,11 +197,20 @@ export function Providers({
         ← {project.name}
       </Link>
       <div className={styles.head}>
-        <h1>Providers and budgets</h1>
+        <div className={ui.row}>
+          <h1>Providers and budgets</h1>
+          <Link
+            className={ui.secondary}
+            prefetch={false}
+            href={back + "&view=checks"}
+          >
+            Checks
+          </Link>
+        </div>
         <p>
           {project.name} ·{" "}
           {spend
-            ? "Plan and reserve usage"
+            ? "Plan and run checks"
             : manage
               ? "Manage provider access"
               : "Read only"}
@@ -186,9 +237,14 @@ export function Providers({
         </div>
         {!panel && error && <p role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
-        {spend && (
+        {spend && settings && (
           <div hidden={section !== "Plan"}>
-            <Plan state={state} back={back} preview={preview} />
+            <Plan
+              state={state}
+              back={back}
+              settings={settings}
+              preview={preview}
+            />
           </div>
         )}
         {section === "Targets" && (
@@ -214,6 +270,23 @@ export function Providers({
             {"quote" in panel ? (
               <Review
                 quote={panel.quote}
+                settings={settings}
+                question={panel.type === "Review quote" ? panel.question : null}
+                run={
+                  panel.type === "Review quote"
+                    ? () =>
+                        request(
+                          "/checks",
+                          "POST",
+                          {
+                            quoteId: panel.quote.id,
+                            requestKey: panel.requestKey,
+                            setVersion: panel.quote.setVersion,
+                          },
+                          "",
+                        )
+                    : null
+                }
                 budget={state.budgets.find(
                   (item) => item.funding === panel.quote.plan.funding,
                 )}
