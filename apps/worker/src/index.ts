@@ -1,6 +1,11 @@
 import { readWorkerConfig } from "@repo/config";
 import { openDatabase, taskRunner } from "@repo/db";
-import { startConsumer, startDispatcher, summaryProcessor } from "./queue";
+import {
+  startConsumer,
+  startDispatcher,
+  startWebsiteConsumer,
+  summaryProcessor,
+} from "./queue";
 
 const config = readWorkerConfig(process.env);
 const revision = config.BUILD_REVISION;
@@ -8,6 +13,7 @@ const database = openDatabase(config);
 const runner = taskRunner(database);
 const dispatcher = startDispatcher(runner, config);
 const consumer = startConsumer(summaryProcessor(runner), config);
+const websites = startWebsiteConsumer(runner, config);
 let stopping = false;
 let retry: ReturnType<typeof setTimeout> | undefined;
 
@@ -43,7 +49,7 @@ async function stop() {
     process.exit(1);
   }, 15_000);
   try {
-    await Promise.all([dispatcher.close(), consumer.close()]);
+    await Promise.all([dispatcher.close(), consumer.close(), websites.close()]);
     await database.close();
     report("stopped");
     process.exit(0);

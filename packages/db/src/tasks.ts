@@ -63,6 +63,7 @@ export function taskService(database: Database, actor: CurrentUser) {
         .from(tasks)
         .where(
           and(
+            eq(tasks.kind, "summary"),
             eq(tasks.requesterId, actor.id),
             eq(tasks.requestKey, input.requestKey),
             eq(tasks.workspaceId, workspaceId),
@@ -82,6 +83,7 @@ export function taskService(database: Database, actor: CurrentUser) {
         .from(tasks)
         .where(
           and(
+            eq(tasks.kind, "summary"),
             eq(tasks.requesterId, actor.id),
             eq(tasks.workspaceId, w),
             eq(tasks.projectId, p),
@@ -111,7 +113,13 @@ export function taskService(database: Database, actor: CurrentUser) {
         const [row] = await tx
           .select()
           .from(tasks)
-          .where(and(eq(tasks.id, id), eq(tasks.requesterId, actor.id)));
+          .where(
+            and(
+              eq(tasks.id, id),
+              eq(tasks.kind, "summary"),
+              eq(tasks.requesterId, actor.id),
+            ),
+          );
         return view(required(row));
       },
     );

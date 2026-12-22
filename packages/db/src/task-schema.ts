@@ -29,6 +29,11 @@ export const tasks = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     requestKey: uuid("request_key").notNull(),
+    kind: text("kind")
+      .$type<"summary" | "site_read" | "verification">()
+      .notNull()
+      .default("summary"),
+    challengeId: uuid("challenge_id"),
     period: text("period").$type<SummaryPeriod>().notNull(),
     status: text("status").$type<Task["status"]>().notNull().default("queued"),
     attempts: integer("attempts").notNull().default(0),
@@ -40,6 +45,11 @@ export const tasks = pgTable(
     finishedAt: time("finished_at"),
   },
   (t) => [
+    check(
+      "task_kind",
+      sql`${t.kind} in ('summary','site_read','verification') and (${t.kind} = 'verification') = (${t.challengeId} is not null)`,
+    ),
+    unique("task_project_id").on(t.workspaceId, t.projectId, t.id),
     unique("task_request").on(t.requesterId, t.requestKey),
     foreignKey({
       columns: [t.workspaceId, t.projectId],

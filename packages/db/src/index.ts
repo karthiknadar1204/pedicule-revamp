@@ -81,9 +81,11 @@ export type Database = ReturnType<typeof openDatabase>;
 
 export { workspaceService } from "./workspaces";
 export {
+  monitoringAllowed,
   scheduledProject,
   WorkspaceError,
   type ScheduledGrant,
 } from "./tenant";
 export { taskService } from "./tasks";
 export { taskRunner } from "./task-runner";
+export { siteService, DuplicateDomain } from "./sites";

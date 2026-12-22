@@ -1,5 +1,8 @@
 import {
   acceptInput,
+  challengeInput,
+  domainInput,
+  profileInput,
   invitationInput,
   memberAccess,
   memberId,
@@ -12,6 +15,8 @@ import {
 } from "@repo/contracts";
 import {
   WorkspaceError,
+  DuplicateDomain,
+  siteService,
   taskService,
   workspaceService,
   type Database,
@@ -49,6 +54,8 @@ export function workspaceRoutes(database: Database) {
   const api = new Hono<{ Variables: Variables }>();
 
   api.onError((error, c) => {
+    if (error instanceof DuplicateDomain)
+      return c.json({ code: error.code, projectId: error.projectId }, 409);
     if (error instanceof WorkspaceError)
       return c.json({ code: error.code }, error.status);
     if (error instanceof HTTPException && error.status === 404)
@@ -139,6 +146,57 @@ export function workspaceRoutes(database: Database) {
       ),
       202,
     ),
+  );
+
+  function sites(variables: Variables, projectId: string) {
+    return siteService(
+      database,
+      variables.actor,
+      variables.workspaceId,
+      id(projectId, resourceId),
+    );
+  }
+  workspace.get("/projects/:projectId/site-profile", async (c) =>
+    c.json(await sites(c.var, c.req.param("projectId")).get()),
+  );
+  workspace.get("/projects/:projectId/domains", async (c) =>
+    c.json((await sites(c.var, c.req.param("projectId")).get())?.domains ?? []),
+  );
+  workspace.post("/projects/:projectId/domains", json(domainInput), async (c) =>
+    c.json(
+      await sites(c.var, c.req.param("projectId")).add(c.req.valid("json")),
+      202,
+    ),
+  );
+  workspace.patch(
+    "/projects/:projectId/site-profile",
+    json(profileInput),
+    async (c) =>
+      c.json(
+        await sites(c.var, c.req.param("projectId")).save(c.req.valid("json")),
+      ),
+  );
+  workspace.post("/projects/:projectId/site-reads", async (c) =>
+    c.json(await sites(c.var, c.req.param("projectId")).request(null), 202),
+  );
+  workspace.post(
+    "/projects/:projectId/verification-challenges",
+    json(challengeInput),
+    async (c) =>
+      c.json(
+        await sites(c.var, c.req.param("projectId")).issue(c.req.valid("json")),
+        201,
+      ),
+  );
+  workspace.post(
+    "/projects/:projectId/verification-challenges/:id/check",
+    async (c) =>
+      c.json(
+        await sites(c.var, c.req.param("projectId")).request(
+          id(c.req.param("id"), resourceId),
+        ),
+        202,
+      ),
   );
 
   workspace.get("/members", async (c) =>

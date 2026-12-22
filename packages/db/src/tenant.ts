@@ -13,7 +13,7 @@ export type Tx = Parameters<Parameters<Database["db"]["transaction"]>[0]>[0];
 
 export class WorkspaceError extends Error {
   constructor(
-    readonly status: 403 | 404 | 409,
+    readonly status: 400 | 403 | 404 | 409 | 429,
     readonly code: string,
   ) {
     super(code);
@@ -85,16 +85,14 @@ export function tenant(database: Database, actor: CurrentUser) {
     action: Activity["action"],
     subject: string,
   ) {
-    return tx
-      .insert(auditEvents)
-      .values({
-        actorId: actor.id,
-        actorName: actor.name,
-        workspaceId,
-        projectId,
-        action,
-        subject,
-      });
+    return tx.insert(auditEvents).values({
+      actorId: actor.id,
+      actorName: actor.name,
+      workspaceId,
+      projectId,
+      action,
+      subject,
+    });
   }
 
   return { actor, directory, scoped, audit };
@@ -119,5 +117,20 @@ export function scheduledProject(database: Database, grant: ScheduledGrant) {
         and(eq(projects.workspaceId, workspaceId), eq(projects.id, projectId)),
       );
     return project ?? null;
+  });
+}
+
+export function monitoringAllowed(
+  database: Database,
+  grant: ScheduledGrant,
+  hostname: string,
+) {
+  return database.db.transaction(async (tx) => {
+    const { workspaceId, projectId, grantId } = grant;
+    await setScope(tx, "", workspaceId, projectId, grantId);
+    const { rows } = await tx.execute<{ allowed: boolean }>(
+      sql`select pedicule.monitoring_allowed(${workspaceId},${projectId},${hostname}) as allowed`,
+    );
+    return rows[0]?.allowed === true;
   });
 }

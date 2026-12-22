@@ -1,0 +1,221 @@
+import { expect, test } from "bun:test";
+import {
+  readDatabaseConfig,
+  readMigrationConfig,
+  readWorkerDatabaseConfig,
+} from "@repo/config";
+import { sql } from "drizzle-orm";
+import {
+  authSchema,
+  openDatabase,
+  monitoringAllowed,
+  siteService,
+  taskRunner,
+  workspaceService,
+} from "../src";
+import { connect } from "../src/connection";
+import { setScope } from "../src/tenant";
+
+function actor(name: string) {
+  const id = crypto.randomUUID();
+  return {
+    id,
+    name,
+    email: id + "@example.org",
+    emailVerified: true,
+    createdAt: new Date(),
+  };
+}
+
+test("only managers can read drafts and only a current proof enables its exact hostname", async () => {
+  const config = readDatabaseConfig(process.env);
+  const workerConfig = readWorkerDatabaseConfig(process.env);
+  const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
+  for (const url of [
+    config.DATABASE_URL,
+    workerConfig.DATABASE_URL,
+    DATABASE_URL_UNPOOLED,
+  ]) {
+    if (!["localhost", "127.0.0.1"].includes(new URL(url).hostname))
+      throw new Error("Site fixtures require local PostgreSQL");
+  }
+  const db = connect(DATABASE_URL_UNPOOLED, 1);
+  const api = openDatabase(config);
+  const worker = openDatabase(workerConfig);
+  const runner = taskRunner(worker);
+  const owner = actor("Owner");
+  const admin = actor("Admin");
+  const editor = actor("Editor");
+  const agency = workspaceService(api, owner);
+  const hostname = "studio.example.org";
+  const url = "https://" + hostname + "/";
+
+  async function claim() {
+    const [job] = await runner.leaseDeliveries();
+    if (!job || job.queue !== "website") throw new Error("Missing website job");
+    expect(await runner.claim(job.taskId, "analysis")).toBeNull();
+    expect(await runner.claim(job.taskId, "website")).toBe(1);
+    return job.taskId;
+  }
+
+  async function preview() {
+    const id = await claim();
+    expect(await runner.siteInput(id, 1)).toEqual({ kind: "site_read", url });
+    expect(
+      await runner.completeSite(id, 1, {
+        status: "ready",
+        reason: null,
+        originalUrl: url,
+        finalUrl: url,
+        canonicalUrl: url,
+        name: "Studio",
+        description: "Portfolio",
+        language: "en",
+        headings: ["Studio"],
+        excerpt: "Portfolio",
+        fingerprint: null,
+        candidates: [],
+      }),
+    ).toBe(true);
+  }
+
+  try {
+    await api.db.insert(authSchema.user).values([owner, admin, editor]);
+    const { id: w } = await agency.createWorkspace("Sites");
+    const { id: p } = await agency.createProject(w, "Studio");
+    const other = await agency.createProject(w, "Other");
+    for (const [person, role] of [
+      [admin, "admin"],
+      [editor, "editor"],
+    ] as const) {
+      const invitation = await agency.invite(w, {
+        email: person.email,
+        role,
+        projectIds: [p],
+      });
+      await workspaceService(api, person).accept(invitation.token);
+    }
+    const manager = siteService(api, admin, w, p);
+    const reader = siteService(api, editor, w, p);
+    await expect(
+      siteService(api, admin, w, other.id).get(),
+    ).rejects.toMatchObject({ status: 404 });
+    await manager.add({ url });
+    await preview();
+    const profile = {
+      company: "Edited Studio",
+      market: "India",
+      timeZone: "Asia/Kolkata",
+      language: "en",
+      description: "",
+      exclusions: [],
+      products: ["Reports"],
+      subdomains: ["docs." + hostname],
+      reviewed: false,
+    };
+    await manager.save(profile);
+    const pending = await manager.issue({ hostname, method: "dns" });
+    const proof = pending.domains[0]!.challenge!;
+    expect(pending.read?.name).toBe("Studio");
+    expect(await reader.get()).toBeNull();
+    await expect(reader.request(proof.id)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(
+      siteService(api, owner, w, other.id).request(proof.id),
+    ).rejects.toMatchObject({ status: 404 });
+    await api.db.transaction(async (tx) => {
+      await setScope(tx, editor.id, w, p, "");
+      const { rows } = await tx.execute(sql`select project_id from site_profiles
+        union all select project_id from products union all select project_id from project_domains
+        union all select project_id from site_reads union all select project_id from verification_challenges`);
+      expect(rows).toHaveLength(0);
+    });
+    await expect(
+      api.db.transaction(async (tx) => {
+        await setScope(tx, admin.id, w, p, "");
+        await tx.execute(
+          sql`update verification_challenges set verified_at=now() where id=${proof.id}`,
+        );
+      }),
+    ).rejects.toMatchObject({ cause: { code: "42501" } });
+    await manager.save({ ...profile, reviewed: true });
+    const check = async (result: "valid" | "missing") => {
+      await manager.request(proof.id);
+      const id = await claim();
+      expect(await runner.siteInput(id, 1)).toEqual({
+        kind: "verification",
+        hostname,
+        method: "dns",
+        value: proof.value,
+      });
+      expect(await runner.completeSite(id, 1, { proof: result })).toBe(true);
+    };
+    await agency.updateProject(w, p, { scheduled: true });
+    const [entry] = await db<
+      { id: string }[]
+    >`select id from project_service_grants where workspace_id=${w} and project_id=${p}`;
+    const grant = { workspaceId: w, projectId: p, grantId: entry!.id };
+    expect(await monitoringAllowed(worker, grant, hostname)).toBe(false);
+    await check("valid");
+    expect(await monitoringAllowed(worker, grant, hostname)).toBe(true);
+    expect(await monitoringAllowed(worker, grant, "docs." + hostname)).toBe(
+      false,
+    );
+    expect(
+      await monitoringAllowed(
+        worker,
+        { ...grant, grantId: crypto.randomUUID() },
+        hostname,
+      ),
+    ).toBe(false);
+    expect(await reader.get()).toMatchObject({
+      monitoringAllowed: true,
+      read: null,
+      profile: { company: profile.company },
+      domains: [
+        { status: "verified", challenge: null },
+        { status: "unverified", challenge: null },
+      ],
+    });
+    await check("missing");
+    expect(await monitoringAllowed(worker, grant, hostname)).toBe(false);
+    expect((await manager.get())?.monitoringAllowed).toBe(false);
+    await check("valid");
+    await manager.request(proof.id);
+    const retry = await claim();
+    await runner.failAttempt(retry, 1);
+    for (const attempt of [2, 3]) {
+      await db`update tasks set next_attempt_at=now() where id=${retry}`;
+      expect(await runner.claim(retry, "website")).toBe(attempt);
+      await runner.failAttempt(retry, attempt);
+    }
+    expect(
+      await db`select status from tasks where id=${retry} and status='review'`,
+    ).toHaveLength(1);
+    for (const service of [manager, reader])
+      expect((await service.get())?.monitoringAllowed).toBe(false);
+    await check("valid");
+    expect((await reader.get())?.monitoringAllowed).toBe(true);
+    await manager.request(proof.id);
+    const expired = await claim();
+    await db`update verification_challenges set expires_at=now()-interval '1 day' where id=${proof.id}`;
+    expect(await runner.completeSite(expired, 1, { proof: "valid" })).toBe(
+      false,
+    );
+    await expect(manager.request(proof.id)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect((await reader.get())?.monitoringAllowed).toBe(false);
+    expect(await monitoringAllowed(worker, grant, hostname)).toBe(false);
+    for (let i = 1; i < 5; i++) {
+      await manager.request(null);
+      await preview();
+    }
+    await expect(manager.request(null)).rejects.toMatchObject({ status: 429 });
+    expect((await manager.get())?.profile.company).toBe(profile.company);
+  } finally {
+    await db`delete from "user" where id in (${owner.id},${admin.id},${editor.id})`;
+    await Promise.all([db.close(), api.close(), worker.close()]);
+  }
+}, 30000);

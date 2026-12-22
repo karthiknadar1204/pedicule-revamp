@@ -10,7 +10,7 @@
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
     "db:provision": "bun src/provision.ts",
-    "test:migrations": "bun test tests/migrations.test.ts && bun test tests/isolation.test.ts tests/tasks.test.ts"
+    "test:migrations": "bun test tests/migrations.test.ts && bun test tests/isolation.test.ts && bun test tests/tasks.test.ts && bun test tests/sites.test.ts"
   },
   "dependencies": {
     "@repo/config": "workspace:*",

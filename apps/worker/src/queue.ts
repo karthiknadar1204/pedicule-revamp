@@ -1,7 +1,8 @@
-import { resourceId } from "@repo/contracts";
+import { resourceId, siteRead } from "@repo/contracts";
 import type { taskRunner } from "@repo/db";
 import { Queue, Worker, type Job } from "bullmq";
 import { Redis } from "ioredis";
+import { checkProof, readWebsite } from "./website";
 
 type Runner = ReturnType<typeof taskRunner>;
 type Config = {
@@ -10,8 +11,12 @@ type Config = {
   DISPATCH_INTERVAL_MS: number;
 };
 
-const queueName = "analysis";
-const jobName = "project-summary-v1";
+const jobNames = {
+  analysis: "project-summary-v1",
+  website: "website-v1",
+} as const;
+type QueueName = keyof typeof jobNames;
+type Delivery = Awaited<ReturnType<Runner["leaseDeliveries"]>>[number];
 
 function warn(event: string) {
   console.warn(JSON.stringify({ event }));
@@ -37,14 +42,21 @@ export function startDispatcher(runner: Runner, config: Config) {
     connectTimeout: 3000,
     commandTimeout: 3000,
   });
-  const queue = new Queue(queueName, {
-    prefix: config.QUEUE_PREFIX,
-    connection: redis,
-    defaultJobOptions: { removeOnComplete: true, removeOnFail: true },
-    skipWaitingForReady: true,
-    skipVersionCheck: true,
-  });
-  queue.on("error", () => warn("queue_unavailable"));
+  function producer(name: QueueName) {
+    const queue = new Queue(name, {
+      prefix: config.QUEUE_PREFIX,
+      connection: redis,
+      defaultJobOptions: { removeOnComplete: true, removeOnFail: true },
+      skipWaitingForReady: true,
+      skipVersionCheck: true,
+    });
+    queue.on("error", () => warn("queue_unavailable"));
+    return queue;
+  }
+  const queues = {
+    analysis: producer("analysis"),
+    website: producer("website"),
+  };
 
   function monitor() {
     if (redis.status === "ready")
@@ -53,15 +65,14 @@ export function startDispatcher(runner: Runner, config: Config) {
   redis.on("ready", monitor);
   const health = setInterval(monitor, 60_000);
 
-  async function deliver(taskId: string, version: number) {
+  async function deliver({ taskId, version, queue }: Delivery) {
+    const target = queue ?? "analysis";
     let sent = false;
     try {
-      await queue.add(
-        jobName,
+      await queues[target].add(
+        jobNames[target],
         { version: 1, taskId },
-        {
-          jobId: `summary-v1-${taskId}-${version}`,
-        },
+        { jobId: `${jobNames[target]}-${taskId}-${version}` },
       );
       sent = true;
     } catch {
@@ -73,8 +84,8 @@ export function startDispatcher(runner: Runner, config: Config) {
   async function dispatch() {
     const leases = await runner.leaseDeliveries();
     await Promise.all(
-      leases.map(({ taskId, version }) =>
-        deliver(taskId, version).catch(() => warn("delivery_record_failed")),
+      leases.map((lease) =>
+        deliver(lease).catch(() => warn("delivery_record_failed")),
       ),
     );
   }
@@ -96,41 +107,54 @@ export function startDispatcher(runner: Runner, config: Config) {
       clearInterval(timer);
       clearInterval(health);
       await pending;
-      await queue.close();
+      await Promise.all(Object.values(queues).map((queue) => queue.close()));
       redis.disconnect();
     },
   };
 }
 
-export function summaryProcessor(runner: Runner) {
+async function processWebsite(runner: Runner, id: string, version: number) {
+  const input = await runner.siteInput(id, version);
+  if (input === null) return runner.completeSite(id, version, null);
+  if (input.kind === "verification") {
+    const proof = await checkProof(input);
+    return runner.completeSite(id, version, { proof });
+  }
+  const read = siteRead.parse(await readWebsite(input.url));
+  return runner.completeSite(id, version, read);
+}
+
+function processorFor(runner: Runner, queue: QueueName) {
   return async (job: Job) => {
     const id = resourceId.safeParse(job.data?.taskId);
     if (
-      job.name !== jobName ||
+      job.name !== jobNames[queue] ||
       job.data?.version !== 1 ||
       !id.success ||
       Object.keys(job.data).length !== 2
     ) {
-      throw new Error("Invalid summary message");
+      throw new Error("Invalid task message");
     }
     let version: number | null = null;
     try {
-      version = await runner.claim(id.data);
+      version = await runner.claim(id.data, queue);
       if (version === null) return;
-      await runner.completeSummary(id.data, version);
+      if (queue === "website") await processWebsite(runner, id.data, version);
+      else await runner.completeSummary(id.data, version);
     } catch {
       if (version !== null) {
         await runner
           .failAttempt(id.data, version)
           .catch(() => warn("attempt_record_failed"));
       }
-      throw new Error("Summary attempt failed");
+      throw new Error("Task attempt failed");
     }
   };
 }
 
-export function startConsumer(
-  processor: ReturnType<typeof summaryProcessor>,
+function consume(
+  queueName: QueueName,
+  processor: ReturnType<typeof processorFor>,
   config: Config,
 ) {
   const consumer = new Worker(queueName, processor, {
@@ -144,4 +168,19 @@ export function startConsumer(
   consumer.on("error", () => warn("consumer_unavailable"));
   consumer.on("failed", () => warn("task_processing_failed"));
   return consumer;
+}
+
+export function summaryProcessor(runner: Runner) {
+  return processorFor(runner, "analysis");
+}
+
+export function startConsumer(
+  processor: ReturnType<typeof processorFor>,
+  config: Config,
+) {
+  return consume("analysis", processor, config);
+}
+
+export function startWebsiteConsumer(runner: Runner, config: Config) {
+  return consume("website", processorFor(runner, "website"), config);
 }
