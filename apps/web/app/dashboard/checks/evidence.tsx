@@ -103,6 +103,8 @@ function Source({
 const inline =
   /\*\*([^*\n]+)\*\*|\x60([^\x60\n]+)\x60|(?<!!)\[([^[\]\n]+)\]\((https?:\/\/(?:[^()\s<>]|\([^()\s<>]*\))+)\)/gi;
 
+const blocks = /^(#{1,6}[ \t]+)([^\r\n]+)|^([-*+] )(?=\S)/gm;
+
 export function AnswerText({
   answer,
   mentions,
@@ -146,8 +148,8 @@ export function AnswerText({
     return nodes;
   }
 
-  const hasMarkdown = text.search(inline) !== -1;
-  function formatted(from: number, to: number, cited: boolean) {
+  const hasMarkdown = text.search(inline) !== -1 || text.search(blocks) !== -1;
+  function inlineParts(from: number, to: number, cited: boolean) {
     const parts: ReactNode[] = [];
     let cursor = from;
     for (const match of text.slice(from, to).matchAll(inline)) {
@@ -172,6 +174,33 @@ export function AnswerText({
       cursor = end;
     }
     parts.push(marked(cursor, to));
+    return parts;
+  }
+
+  function formatted(from: number, to: number, cited: boolean) {
+    if (cited) return inlineParts(from, to, true);
+    const parts: ReactNode[] = [];
+    let cursor = from;
+    for (const match of text.slice(from, to).matchAll(blocks)) {
+      const [token, heading, , bullet] = match;
+      const start = from + match.index;
+      if (start && text[start - 1] !== "\n") continue;
+      parts.push(inlineParts(cursor, start, false));
+      cursor = start + token.length;
+      parts.push(
+        <Fragment key={start}>
+          <span className={css.syntax}>{heading ?? bullet}</span>
+          {heading ? (
+            <strong className={css.heading}>
+              {inlineParts(start + heading.length, cursor, false)}
+            </strong>
+          ) : (
+            <span className={css.bullet} aria-hidden />
+          )}
+        </Fragment>,
+      );
+    }
+    parts.push(inlineParts(cursor, to, false));
     return parts;
   }
 

@@ -177,8 +177,14 @@ export async function OriginalAnswer({
               {row.mentions === 1 ? "mention" : "mentions"}
             </span>
             <span>
-              <strong>Rivals mentioned</strong> ·{" "}
-              {rivals.length ? rivals.join(", ") : "None"}
+              {row.rivals.length ? (
+                <>
+                  <strong>Tracked rivals mentioned</strong> ·{" "}
+                  {rivals.length ? rivals.join(", ") : "None"}
+                </>
+              ) : (
+                "No rivals tracked"
+              )}
             </span>
             <AnswerFacts row={row} />
           </div>

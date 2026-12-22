@@ -152,6 +152,21 @@ ol.sources {
   font-size: 0.91em;
 }
 
+.reader strong.heading {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+
+.reader .bullet::before {
+  content: "•";
+  color: var(--muted-foreground);
+  padding-inline: 3px 8px;
+}
+
+.reader:has(:checked) .bullet {
+  display: none;
+}
+
 .reader .syntax {
   display: none;
 }
