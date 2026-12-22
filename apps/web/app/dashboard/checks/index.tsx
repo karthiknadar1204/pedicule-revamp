@@ -351,12 +351,14 @@ export function Details({
   workspace,
   project,
   initial: check,
+  revision,
   analysis,
   comparison,
   progress,
   reviewed,
 }: Scope & {
   initial: CheckDetail;
+  revision: number | null;
   analysis: AnalysisHistory | null;
   comparison: CheckDetail[];
   progress: RunProgress;
@@ -506,6 +508,7 @@ export function Details({
             answer={answer}
             capture={capture}
             history={analysis}
+            initialRevision={revision}
             path={projectPath + "/answers/" + answer.id}
             library={back + "&view=library&section=setup"}
             comparison={comparison.filter((item) => item.answer).length > 1}

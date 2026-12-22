@@ -107,6 +107,7 @@ const owner = [
   "exports.sensitive",
   "agents.manage",
   "schedules.manage",
+  "reports.rebuild",
   "activity.read",
 ] as const;
 const permissions = { owner, admin, editor, viewer };

@@ -27,6 +27,7 @@ import { account, read } from "./api";
 import { Checks, Details } from "./checks";
 import { Library } from "./library";
 import { Providers } from "./providers";
+import { Reports } from "./reports";
 import { Members } from "./members";
 import { portfolio, workspacesPath, workspacePath } from "./paths";
 import { ProjectDetails, ProjectList, WorkspacePicker } from "./projects";
@@ -102,6 +103,7 @@ type Query = {
   project?: string;
   view?: string;
   check?: string;
+  revision?: string;
   section?: string;
 };
 
@@ -136,14 +138,18 @@ export default async function Dashboard({
   if (query.project !== undefined) {
     if (
       !query.workspace ||
-      !["projects", "library", "providers", "checks"].includes(view) ||
+      !["projects", "library", "providers", "checks", "reports"].includes(
+        view,
+      ) ||
       !resourceId.safeParse(query.project).success
     )
       notFound();
     const selected = await read(`${api}/projects/${query.project}`, project);
     const path = `${api}/projects/${selected.id}`;
     const details = { workspace, project: selected };
-    if (view === "checks") {
+    if (view === "reports") {
+      content = <Reports {...details} query={query} />;
+    } else if (view === "checks") {
       if (query.check) {
         const checkPath = path + "/checks/" + query.check;
         const [check, progress] = await Promise.all([
@@ -166,12 +172,20 @@ export default async function Dashboard({
                 analysisHistory,
               )
             : null;
+        const revision =
+          query.revision === undefined ? null : Number(query.revision);
+        if (
+          revision !== null &&
+          !analysis?.versions.some((item) => item.revision === revision)
+        )
+          notFound();
         const reviewed = check.decision
           ? (await read(path + "/site-profile", siteState)).profile.reviewed
           : false;
         content = (
           <Details
-            key={check.id}
+            key={check.id + "-" + revision}
+            revision={revision}
             {...details}
             initial={selectedCheck}
             analysis={analysis}

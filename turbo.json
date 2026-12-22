@@ -42,6 +42,7 @@
         "CI",
         "PLAYWRIGHT_BROWSERS_PATH",
         "REDIS_URL",
+        "DATABASE_URL_UNPOOLED",
         "DATABASE_URL",
         "WORKER_DATABASE_URL",
         "DATABASE_POOL_MAX"

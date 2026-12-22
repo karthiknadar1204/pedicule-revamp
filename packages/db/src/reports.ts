@@ -74,12 +74,14 @@ function summarize(rows: ReportRecord[]) {
   const channels = new Map<ReportRecord["channel"], ReportRecord[]>();
   const rivals = new Set<string>();
   const analysisVersions = new Set<number>();
+  let freshness: string | null = null;
   const eligibleIds: string[] = [];
   const excluded: Record<string, number> = {};
   for (const row of rows) {
     const group = channels.get(row.channel) ?? [];
     group.push(row);
     channels.set(row.channel, group);
+    if (row.observed) freshness = row.createdAt;
     if (row.answered) eligibleIds.push(row.observationId);
     if (row.excluded)
       excluded[row.excluded] = (excluded[row.excluded] ?? 0) + 1;
@@ -92,7 +94,7 @@ function summarize(rows: ReportRecord[]) {
     excluded,
     analysisVersions: [...analysisVersions].sort((a, b) => a - b),
     rivals: [...rivals].sort(),
-    freshness: rows.at(-1)?.createdAt ?? null,
+    freshness,
     channels: [...channels].map(([channel, group]) => ({
       channel,
       metrics: calculateMetrics(group),
@@ -128,7 +130,7 @@ export function reportService(
     action: (tx: Tx, zone: string) => Promise<T>,
   ) {
     return scoped(workspaceId, projectId, mode, async (tx, role) => {
-      authorize(role, mode === "read" ? "reports.read" : "schedules.manage");
+      authorize(role, mode === "read" ? "reports.read" : "reports.rebuild");
       const [project] = await tx
         .select({ zone: siteProfiles.timeZone })
         .from(projects)
@@ -175,13 +177,8 @@ export function reportService(
         version: metricVersion,
         cohort: request.cohort ?? "discovery",
       };
-      const { previousFrom, previousTo } = filters;
-      const days = await reportDays(
-        tx,
-        scope,
-        { from: previousFrom ?? from, to, timeZone },
-        source !== "raw",
-      );
+      const { previousTo } = filters;
+      const days = await reportDays(tx, scope, filters, source !== "raw");
       const { current, metrics, excludedCohort } = select(
         days.filter((d) => d.day >= from),
         filters,

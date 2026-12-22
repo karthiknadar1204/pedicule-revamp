@@ -23,6 +23,7 @@ type Props = {
   answer: Answer;
   capture: Capture | null;
   history: AnalysisHistory;
+  initialRevision: number | null;
   path: string;
   library: string;
   comparison: boolean;
@@ -103,6 +104,7 @@ export function Analysis({
   answer,
   capture,
   history,
+  initialRevision,
   path,
   library,
   comparison,
@@ -113,7 +115,7 @@ export function Analysis({
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
-  const [revision, select] = useState<number | null>(null);
+  const [revision, select] = useState(initialRevision);
   const latest = history.versions[0];
   const version =
     history.versions.find((item) => item.revision === revision) ?? latest;
@@ -160,7 +162,7 @@ export function Analysis({
   }
   return (
     <>
-      <section className={styles.card}>
+      <section id="answer" className={styles.card}>
         <h2>Answer</h2>
         <AnswerText answer={answer} mentions={version?.mentions ?? []} />
         {version && version.mentions.length > 0 && (

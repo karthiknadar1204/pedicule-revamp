@@ -252,6 +252,18 @@ export function ProjectDetails({
             Providers and budgets
           </Link>
           <Link
+            className={styles.secondary}
+            prefetch={false}
+            href={
+              portfolio(workspace.id) +
+              "&project=" +
+              selected.id +
+              "&view=reports"
+            }
+          >
+            Reports
+          </Link>
+          <Link
             className={styles.primary}
             prefetch={false}
             href={

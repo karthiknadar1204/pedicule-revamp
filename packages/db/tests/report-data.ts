@@ -1,0 +1,549 @@
+import { randomUUID } from "node:crypto";
+import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
+import {
+  assessmentModel,
+  extractMentions,
+  extractSources,
+  MENTION_RULE,
+  observationRoute,
+  type Answer,
+  type Capture,
+  type ObservationRoute,
+  type CurrentUser,
+  type Outcome,
+  type QuestionSet,
+} from "@repo/contracts";
+import { eq, sql } from "drizzle-orm";
+import {
+  authSchema,
+  libraryService,
+  openDatabase,
+  siteService,
+  spendingService,
+  workspaceService,
+} from "../src";
+import { catalogEntities } from "../src/analysis";
+import {
+  answers,
+  checks,
+  holds,
+  judgments,
+  observations,
+  priceVersions,
+} from "../src/schema";
+import { required } from "../src/tenant";
+
+const config = readDatabaseConfig(process.env);
+const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
+for (const url of [config.DATABASE_URL, DATABASE_URL_UNPOOLED])
+  if (!["localhost", "127.0.0.1"].includes(new URL(url).hostname))
+    throw new Error("Report fixtures require isolated PostgreSQL");
+
+const api = openDatabase(config);
+const owner = openDatabase({
+  DATABASE_URL: DATABASE_URL_UNPOOLED,
+  DATABASE_POOL_MAX: 1,
+});
+const targetUrl = "https://reports.invalid/accounting";
+const market = "India";
+const language = "en";
+type Retained = {
+  question: string;
+  route: ObservationRoute;
+  capture: Capture;
+  answer: Omit<Answer, "id">;
+};
+const githubArticle =
+  "https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages?ref=insys.fr";
+const github: Retained = {
+  question:
+    "Search the web for GitHub Pages vs Netlify hosting. Tell me two facts about GitHub Pages using https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages only. Include an inline citation to this same article after EACH sentence. Link that article twice.",
+  route: {
+    id: "nano-search",
+    assistant: "GPT-5.4 nano + web",
+    channel: "api",
+    supplier: "openai",
+    model: "gpt-5.4-nano-2026-03-17",
+    login: "api-key",
+    search: true,
+    capabilityVersion: 1,
+  },
+  capture: {
+    searchRan: true,
+    queriesCaptured: true,
+    citationsComplete: true,
+    observedMarket: null,
+    observedLogin: "api-key",
+    domains: [],
+  },
+  answer: {
+    text: "1) GitHub Pages is a static site hosting service that takes HTML, CSS, and JavaScript files from a GitHub repository (and can optionally run them through a build process) to publish a website. ([docs.github.com](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages?ref=insys.fr&utm_source=openai))  \n[GitHub Pages article (link 1)](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages)\n\n2) GitHub Pages lets you host a website about yourself, your organization, or your project directly from a repository on GitHub. ([docs.github.com](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages?ref=insys.fr&utm_source=openai))  \n[GitHub Pages article (link 2)](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages)",
+    searches: [
+      {
+        type: "search",
+        queries: [
+          "site:docs.github.com what is GitHub Pages Getting started with GitHub Pages",
+        ],
+        urls: [
+          "https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site",
+          "https://docs.github.com/en/pages/getting-started-with-github-pages",
+          githubArticle,
+          "https://docs.github.com/en/enterprise-cloud%40latest/pages/getting-started-with-github-pages/what-is-github-pages?apiVersion=2022-11-28",
+          "https://docs.github.com/en/pages/quickstart",
+          "https://docs.github.com/en/enterprise-server%403.22/pages/getting-started-with-github-pages/what-is-github-pages",
+          "https://docs.github.com/en/enterprise-cloud%40latest/pages/getting-started-with-github-pages",
+          "https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site?ref=the-contrarian",
+          "https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site?source=post_page---------------------------",
+          "https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site?source=post_page-----b18ac9da7d19----------------------",
+          "https://docs.github.com/en/pages",
+          "https://docs.github.com/en/pages/quickstart?apiVersion=2022-11-28",
+        ],
+      },
+    ],
+    citations: [
+      {
+        url: "https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages?ref=insys.fr&utm_source=openai",
+        title: "What is GitHub Pages? - GitHub Docs",
+        start: 193,
+        end: 332,
+      },
+      {
+        url: "https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages?ref=insys.fr&utm_source=openai",
+        title: "What is GitHub Pages? - GitHub Docs",
+        start: 586,
+        end: 725,
+      },
+    ],
+    bodyLinks: [
+      "https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages?ref=insys.fr&utm_source=openai)",
+      "https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages",
+    ],
+    entities: ["GitHub Pages"],
+    searchCalls: 1,
+    region: null,
+    observedModel: "gpt-5.4-nano-2026-03-17",
+    observedAt: "2026-12-22T14:54:31.000Z",
+    inputTokens: 8567,
+    cachedTokens: 0,
+    outputTokens: 215,
+  },
+};
+const questions = [
+  "Which accounting tools suit freelancers?",
+  "What software can reconcile transactions?",
+  "How should I track expenses?",
+  "Can Acme track my spending?",
+];
+const rival = (name: string) => ({
+  name,
+  aliases: [],
+  exclusions: [],
+  domains: [name.toLowerCase() + ".invalid"],
+  confirmed: true,
+  evidence: "Accounting tools",
+});
+
+type Scope = { workspaceId: string; projectId: string };
+type Sample = {
+  date: string;
+  prompt: number;
+  text: string;
+  outcome?: Outcome;
+  citations?: string[];
+  capture?: Partial<Capture>;
+  recommend?: boolean;
+  changedSupplier?: boolean;
+  retained?: Retained;
+};
+
+function initialSamples(): Sample[] {
+  const day = "2026-01-01T12:00:00Z";
+  const base = { date: day, prompt: 0 };
+  const records: Sample[] = [
+    {
+      ...base,
+      text: "Top two:\n1. Orbit\n2. Acme\nI recommend Acme over Orbit.",
+      citations: [targetUrl + "?utm_source=search", targetUrl],
+      recommend: true,
+    },
+    {
+      ...base,
+      text: "Top four:\n1. Orbit\n2. Kite\n3. Delta\n4. Acme\nI recommend Acme alongside Orbit.",
+      citations: ["https://reports.invalid/pricing"],
+      recommend: true,
+    },
+    {
+      ...base,
+      text: "Acme or Orbit? I do not recommend Acme.",
+      recommend: false,
+    },
+    {
+      ...base,
+      text: "Orbit works offline. Orbit supports exporting.",
+      capture: { domains: ["reports.invalid"] },
+    },
+    ...Array.from({ length: 4 }, () => ({
+      ...base,
+      text: "Orbit supports teams. Orbit imports bank statements.",
+    })),
+    {
+      ...base,
+      text: "Orbit has a trial. Try Orbit.",
+      capture: { citationsComplete: null },
+    },
+    {
+      ...base,
+      text: "Orbit has an app. Orbit works online.",
+      capture: { searchRan: false },
+    },
+    { ...base, text: "", outcome: "no_overview" },
+    { ...base, text: "", outcome: "no_overview" },
+    { ...base, text: "", outcome: "failed" },
+  ];
+  for (const [prompt, count] of [10, 2].entries()) {
+    for (let i = 0; i < count; i++)
+      records.push({
+        date: "2026-01-02T12:00:00Z",
+        prompt,
+        text: i + 1 < count ? "Acme" : "Orbit",
+      });
+  }
+  for (const prompt of [0, 1, 2])
+    records.push({ date: "2026-01-03T12:00:00Z", prompt, text: "Orbit" });
+  for (const [date, count] of [
+    ["2026-03-08T04:59:59Z", 1],
+    ["2026-03-08T05:00:00Z", 1001],
+    ["2026-03-09T03:59:59Z", 2],
+    ["2026-03-09T04:00:00Z", 1],
+  ] as const)
+    for (let i = 0; i < count; i++)
+      records.push({ date, prompt: 0, text: "Orbit" });
+  return records;
+}
+
+async function store(
+  actor: CurrentUser,
+  scope: Scope,
+  set: QuestionSet,
+  samples: Sample[],
+) {
+  const { workspaceId, projectId } = scope;
+  const spending = spendingService(
+    api,
+    actor,
+    workspaceId,
+    projectId,
+    undefined,
+  );
+  const quote = await spending.preview({
+    setId: set.id,
+    targetIds: [samples[0]?.retained?.route.id ?? "google-overview"],
+    markets: [market],
+    language,
+    repeats: 1,
+    inputTokens: 4096,
+    outputTokens: 512,
+    retries: 0,
+    judgment: false,
+    rendering: false,
+    funding: "trial",
+  });
+  const target = observationRoute.parse(quote.targets[0]);
+  const [price] = await owner.db
+    .select()
+    .from(priceVersions)
+    .where(eq(priceVersions.targetId, target.id));
+  const { id, rates } = required(price);
+  const entities = catalogEntities(set.context);
+  const holdId = randomUUID();
+  const jobs: (typeof checks.$inferInsert)[] = [];
+  const observationsToInsert: (typeof observations.$inferInsert)[] = [];
+  const retained: (typeof answers.$inferInsert)[] = [];
+  const decisions: (typeof judgments.$inferInsert)[] = [];
+  const extracted = new Map<string, unknown>();
+
+  for (const [ordinal, sample] of samples.entries()) {
+    const question = required(
+      set.questions.find(
+        (q) =>
+          q.text === (sample.retained?.question ?? questions[sample.prompt]),
+      ),
+    );
+    const time = new Date(sample.date);
+    const checkId = randomUUID();
+    const promptId = question.id;
+    const route =
+      sample.retained?.route ??
+      (sample.changedSupplier
+        ? { ...target, supplier: "google" as const }
+        : target);
+    const capture: Capture = sample.retained?.capture ?? {
+      searchRan: true,
+      queriesCaptured: true,
+      citationsComplete: true,
+      observedMarket: market,
+      observedLogin: route.login,
+      domains: [],
+      ...sample.capture,
+    };
+    const outcome = sample.outcome ?? "answered";
+    const repeat = (ordinal % 13) + 1;
+    jobs.push({
+      ...scope,
+      id: checkId,
+      ownerId: actor.id,
+      requestKey: randomUUID(),
+      quoteId: quote.id,
+      holdId,
+      comparisonId: checkId,
+      ordinal,
+      outcome,
+      capture,
+      status: outcome === "failed" ? "failed" : "completed",
+      createdAt: time,
+      finishedAt: time,
+      input: {
+        route,
+        repeat,
+        promptId,
+        funding: "trial",
+        maximumMicros: rates.observation,
+        setVersion: set.version,
+        language,
+        attemptId: randomUUID(),
+        purpose: "measurement",
+        question: question.text,
+        instructions: "",
+        model: route.model,
+        search: route.search,
+        market,
+        inputTokens: 4096,
+        outputTokens: 512,
+        entities,
+        price: { id, ...rates },
+      },
+    });
+    observationsToInsert.push({
+      ...scope,
+      checkId,
+      promptId,
+      revision: question.revision,
+      target: route.id,
+      capabilityVersion: route.capabilityVersion,
+      market,
+      repeat,
+    });
+    if (outcome !== "answered") continue;
+    const answerId = randomUUID();
+    const { text } = sample;
+    const mentions = extractMentions(text, entities);
+    const data = sample.retained?.answer ?? {
+      text,
+      observedModel: route.model,
+      region: null,
+      observedAt: time.toISOString(),
+      inputTokens: null,
+      cachedTokens: null,
+      outputTokens: null,
+      searchCalls: capture.searchRan ? 1 : 0,
+      searches: capture.searchRan
+        ? [{ type: "search", queries: [question.text], urls: [] }]
+        : [],
+      citations: (sample.citations ?? []).map((url) => ({
+        url,
+        title: "Accounting",
+        start: 0,
+        end: 0,
+      })),
+      bodyLinks: [],
+      entities: [...new Set(mentions.map((m) => m.name))],
+    };
+    retained.push({ ...scope, id: answerId, checkId, data });
+    extracted.set(answerId, { mentions, ...extractSources(data, capture) });
+    if (sample.recommend !== undefined)
+      decisions.push({
+        ...scope,
+        answerId,
+        revision: 1,
+        position: 1,
+        data: {
+          name: set.context.company,
+          tone: sample.recommend ? "positive" : "negative",
+          recommended: sample.recommend,
+          excerpt: text,
+          model: assessmentModel,
+        },
+      });
+  }
+
+  await owner.db.transaction(async (tx) => {
+    await tx.insert(holds).values({
+      ...scope,
+      id: holdId,
+      quoteId: quote.id,
+      ownerId: actor.id,
+      requestKey: randomUUID(),
+      fingerprint: randomUUID(),
+      period: required(samples[0]).date.slice(0, 7),
+      funding: "trial",
+      status: "settled",
+      amountMicros: 0,
+      units: samples.length,
+      expiresAt: new Date(quote.expiresAt),
+    });
+    await tx.insert(checks).values(jobs);
+    await tx.insert(observations).values(observationsToInsert);
+    await tx.insert(answers).values(retained);
+    await tx.execute(sql`select pedicule.save_analysis(v.id, entry.value, ${MENTION_RULE})
+       from jsonb_each(${JSON.stringify(Object.fromEntries(extracted))}::jsonb) entry
+       join analysis_versions v on v.answer_id=entry.key::uuid
+       where v.workspace_id=${workspaceId} and v.project_id=${projectId} and v.revision=1`);
+    if (decisions.length) await tx.insert(judgments).values(decisions);
+  });
+}
+
+async function catalog(
+  actor: CurrentUser,
+  scope: Scope,
+  company: string,
+  product: string,
+  page: string,
+  texts: string[],
+) {
+  const { workspaceId, projectId } = scope;
+  const site = siteService(api, actor, workspaceId, projectId);
+  await site.add({ url: new URL(page).origin });
+  await site.save({
+    company,
+    language,
+    market,
+    timeZone: "UTC",
+    products: [product],
+    exclusions: [],
+    subdomains: [],
+    description: "",
+    reviewed: true,
+  });
+  const library = libraryService(api, actor, workspaceId, projectId);
+  const { id: buyerId } = await library.saveLabel("buyers", null, {
+    name: "Founders",
+    evidence: "",
+  });
+  const { id: topicId } = await library.saveLabel("topics", null, {
+    name: product,
+    evidence: "",
+  });
+  const { id: productId } = required((await library.products())[0]);
+  if (company === "Acme") await library.saveRival(null, rival("Orbit"));
+  await library.importQuestions(
+    texts.map((text) => ({
+      text,
+      buyerId,
+      topicId,
+      productId,
+      language,
+      market,
+      targetUrl: page,
+      journey: "decision",
+      intent: "Research",
+      source: "csv",
+      track: "monitoring",
+      constraints: "",
+      evidence: "",
+    })),
+  );
+  await library.review({ items: await library.prompts(), status: "approved" });
+  return library.freeze();
+}
+
+async function initialize(actor: CurrentUser) {
+  const agency = workspaceService(api, actor);
+  const workspaceId = (await agency.createWorkspace("Report test")).id;
+  const projectId = (await agency.createProject(workspaceId, "Accounting")).id;
+  const otherId = (await agency.createProject(workspaceId, "Retained answers"))
+    .id;
+  const scope = { workspaceId, projectId };
+  const set = await catalog(
+    actor,
+    scope,
+    "Acme",
+    "Books",
+    targetUrl,
+    questions.slice(0, 3),
+  );
+  await store(actor, scope, set, initialSamples());
+  const replay = { workspaceId, projectId: otherId };
+  const previous = await catalog(
+    actor,
+    replay,
+    "GitHub Pages",
+    "Static sites",
+    githubArticle,
+    [github.question],
+  );
+  await store(actor, replay, previous, [
+    {
+      date: github.answer.observedAt,
+      prompt: 0,
+      text: github.answer.text,
+      retained: github,
+    },
+  ]);
+  const { productId, topicId } = required(set.questions[0]);
+  const promptId = required(
+    set.questions.find((q) => q.text === questions[0]),
+  ).id;
+  return { ...scope, otherId, topicId, productId, promptId };
+}
+
+async function extend(actor: CurrentUser, scope: Scope) {
+  const library = libraryService(
+    api,
+    actor,
+    scope.workspaceId,
+    scope.projectId,
+  );
+  const old = await library.getSet(required((await library.sets())[0]).id);
+  if (old.context.hostname !== "reports.invalid" || old.version !== 1)
+    throw new Error("Expected a dedicated report project");
+  const date = "2026-01-04T12:00:00Z";
+  await store(actor, scope, old, [
+    { date, prompt: 0, text: "Acme" },
+    { date, prompt: 1, text: "Acme", changedSupplier: true },
+  ]);
+  await library.saveRival(null, rival("Juniper"));
+  const { buyerId, topicId, productId } = required(old.questions[0]);
+  const branded = await library.create({
+    buyerId,
+    topicId,
+    productId,
+    targetUrl,
+    text: required(questions[3]),
+    language,
+    market,
+    journey: "decision",
+    intent: "Research",
+    source: "manual",
+    track: "monitoring",
+    constraints: "",
+    evidence: "",
+  });
+  await library.review({ items: [branded], status: "approved" });
+  await store(actor, scope, await library.freeze(), [
+    { date, prompt: 2, text: "Juniper or Acme" },
+    { date, prompt: 3, text: "Acme" },
+  ]);
+}
+
+try {
+  const [actorId, workspaceId, projectId] = process.argv.slice(2);
+  const [user] = await owner.db
+    .select()
+    .from(authSchema.user)
+    .where(eq(authSchema.user.id, required(actorId)));
+  const actor = required(user);
+  if (workspaceId && projectId) await extend(actor, { workspaceId, projectId });
+  else console.log(JSON.stringify(await initialize(actor)));
+} finally {
+  await Promise.all([api.close(), owner.close()]);
+}

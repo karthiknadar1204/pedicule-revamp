@@ -16,7 +16,10 @@ import { sql } from "drizzle-orm";
 import type { ProviderScope } from "./provider-targets";
 import type { Tx } from "./tenant";
 
-type Period = Pick<ReportFilters, "from" | "to" | "timeZone">;
+type Period = Pick<
+  ReportFilters,
+  "from" | "to" | "timeZone" | "previousFrom" | "previousTo"
+>;
 type Raw = Pick<
   ReportRecord,
   | "observationId"
@@ -68,12 +71,17 @@ type Result = {
   raw: Raw[] | null;
 };
 
+function host(name: string) {
+  return name.toLowerCase().replace(/^www\./, "");
+}
+
 function owns(page: string, domains: Set<string>, exclusions: string[]) {
   const url = URL.parse(page);
-  if (!url || !domains.has(url.hostname.replace(/^www\./, ""))) return false;
+  if (!url || !domains.has(host(url.hostname))) return false;
   return !exclusions.some((entry) => {
     const excluded = URL.parse(entry, url.origin);
-    if (!excluded || excluded.hostname !== url.hostname) return false;
+    if (!excluded || host(excluded.hostname) !== host(url.hostname))
+      return false;
     const path = excluded.pathname.replace(/\/$/, "");
     return url.pathname === path || url.pathname.startsWith(path + "/");
   });
@@ -107,11 +115,7 @@ function record(day: string, raw: Raw): ReportRecord {
   } = raw;
   const [entity, ...others] = entities;
   const company = entity?.name ?? original;
-  const domains = new Set(
-    (entity?.domains ?? [hostname]).map((d) =>
-      d.toLowerCase().replace(/^www\./, ""),
-    ),
-  );
+  const domains = new Set((entity?.domains ?? [hostname]).map(host));
   const excludedPages = [...(entity?.excludedPages ?? [])].sort();
   const rivals = (
     entity?.domains
@@ -151,7 +155,7 @@ function record(day: string, raw: Raw): ReportRecord {
     search: route.search,
     observed:
       status === "completed" &&
-      ["answered", "no_overview", "refused"].includes(fields.outcome),
+      ["answered", "no_overview"].includes(fields.outcome),
     citations,
     owned: owned.length > 0,
     exact: !!target && owned.includes(target),
@@ -185,7 +189,16 @@ export async function reportDays(
   useDaily: boolean,
 ): Promise<Day[]> {
   const { workspaceId, projectId } = scope;
-  const { from, to, timeZone } = period;
+  const { from, to, timeZone, previousFrom, previousTo } = period;
+  const betweenDays = (
+    start: string,
+    end: string,
+  ) => sql`(c.created_at >= (${start}::date::timestamp at time zone ${timeZone})
+    and c.created_at < ((${end}::date + 1)::timestamp at time zone ${timeZone}))`;
+  const window =
+    previousFrom && previousTo
+      ? sql`(${betweenDays(previousFrom, previousTo)} or ${betweenDays(from, to)})`
+      : betweenDays(from, to);
   const { rows } = await tx.execute<Result>(sql`
  with samples as materialized (
    select o.id as "observationId", o.prompt_id as "promptId", o.revision, o.check_id as "checkId", o.repeat,
@@ -205,8 +218,7 @@ export async function reportDays(
    ) v on true
    left join checks assessment on assessment.id=v.assessment_id
    where c.workspace_id=${workspaceId} and c.project_id=${projectId}
-     and c.created_at >= (${from}::date::timestamp at time zone ${timeZone})
-     and c.created_at < ((${to}::date+1)::timestamp at time zone ${timeZone})
+     and ${window}
      and c.input->>'purpose'='measurement'
  ), stamps as (
    select day,md5(string_agg(jsonb_build_array("observationId",status,outcome,capture,"answerId",analysis,"analysisStatus",assessment)::text,',' order by "observationId")) as stamp

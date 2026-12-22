@@ -19,6 +19,7 @@ test("privileged operations are independent of project editing", () => {
     "exports.sensitive",
     "agents.manage",
     "schedules.manage",
+    "reports.rebuild",
   ] as const) {
     expect(can("admin", permission)).toBe(false);
     expect(can("owner", permission)).toBe(true);
