@@ -19,3 +19,4 @@ export * from "./schedule-schema";
 export * from "./analysis-schema";
 export * from "./report-schema";
 export * from "./competitor-schema";
+export * from "./assessment-schema";
