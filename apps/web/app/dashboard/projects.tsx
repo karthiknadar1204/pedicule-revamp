@@ -8,7 +8,20 @@ import {
   type Project,
   type Workspace,
 } from "@repo/contracts";
+import {
+  ArrowRight,
+  Building2,
+  Check,
+  ChevronDown,
+  FolderOpen,
+  LayoutDashboard,
+  Plus,
+} from "lucide-react";
 import Link from "next/link";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Modal } from "./modal";
@@ -16,7 +29,8 @@ import { ProjectSummary } from "./summary";
 import { Website } from "./website";
 import { useMutation } from "./mutation";
 import { portfolio, workspacePath, workspacesPath } from "./paths";
-import styles from "./workspace.module.css";
+import ui from "./workspace.module.css";
+import styles from "./projects.module.css";
 
 function Create({ parent }: { parent: Workspace | null }) {
   const router = useRouter();
@@ -27,13 +41,16 @@ function Create({ parent }: { parent: Workspace | null }) {
 
   return (
     <>
-      <button
+      <Button
         type="button"
         onClick={() => setOpen(true)}
-        className={parent ? styles.primary : styles.add}
+        variant={parent ? "default" : "ghost"}
+        size={parent ? "default" : "icon-sm"}
+        aria-label={"New " + kind}
+        title={"New " + kind}
       >
-        <span aria-hidden="true">+</span> New {kind}
-      </button>
+        <Plus /> {parent && "New project"}
+      </Button>
       {open && (
         <Modal
           title={"New " + kind}
@@ -41,7 +58,7 @@ function Create({ parent }: { parent: Workspace | null }) {
           close={() => setOpen(false)}
         >
           <form
-            className={styles.form}
+            className={ui.form}
             onSubmit={(event) => {
               event.preventDefault();
               const name = new FormData(event.currentTarget).get("name");
@@ -62,7 +79,8 @@ function Create({ parent }: { parent: Workspace | null }) {
           >
             <label>
               {title}
-              <input
+              <Input
+                placeholder={parent ? "Acme Analytics" : "Acme Studio"}
                 name="name"
                 type="text"
                 maxLength={80}
@@ -71,9 +89,9 @@ function Create({ parent }: { parent: Workspace | null }) {
               />
             </label>
             {error && <p role="alert">{error}</p>}
-            <button className={styles.primary} disabled={pending}>
+            <Button type="submit" disabled={pending}>
               Create {kind}
-            </button>
+            </Button>
           </form>
         </Modal>
       )}
@@ -91,64 +109,26 @@ export function WorkspacePicker({
   const router = useRouter();
   return (
     <div className={styles.picker}>
-      <label htmlFor="workspace">Workspace</label>
-      <span className={styles.role}>{active.role}</span>
-      <select
-        id="workspace"
-        value={active.id}
-        onChange={(event) => router.push(portfolio(event.currentTarget.value))}
-      >
-        {workspaces.map((item) => (
-          <option key={item.id} value={item.id}>
-            {item.name}
-          </option>
-        ))}
-      </select>
+      <label className={styles.workspace}>
+        <Building2 size={15} />
+        <select
+          aria-label="Workspace"
+          title={active.name + " · " + active.role}
+          value={active.id}
+          onChange={(event) =>
+            router.push(portfolio(event.currentTarget.value))
+          }
+        >
+          {workspaces.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </select>
+        <ChevronDown size={13} />
+      </label>
       <Create parent={null} />
     </div>
-  );
-}
-
-function Folder() {
-  return (
-    <svg width="152" height="118" viewBox="0 0 152 118" aria-hidden="true">
-      <path fill="#145a43" d="M15 22q0-7 7-7h34l15 13h56q7 0 7 7v67H15z" />
-      <rect
-        x="30"
-        y="24"
-        width="88"
-        height="67"
-        rx="5"
-        fill="#d6f7d8"
-        transform="rotate(-8 74 58)"
-      />
-      <rect
-        x="40"
-        y="28"
-        width="85"
-        height="61"
-        rx="5"
-        fill="white"
-        transform="rotate(9 82 55)"
-      />
-      <defs>
-        <clipPath id="cover">
-          <path d="M7 52q-1-7 6-7h126q7 0 6 7l-8 49q-1 6-7 6H22q-6 0-7-6Z" />
-        </clipPath>
-      </defs>
-      <g clipPath="url(#cover)">
-        <rect x="7" y="45" width="138" height="64" fill="#a3eec4" />
-        {Array.from({ length: 21 }, (_, i) => (
-          <path
-            key={i}
-            d={`M0 ${46 + 4 * i}C55 ${43 + 5 * i} 77 ${126 + 1.8 * i} 152 ${32 + 3 * i}`}
-            stroke="#16855d"
-            fill="none"
-            strokeWidth="1.1"
-          />
-        ))}
-      </g>
-    </svg>
   );
 }
 
@@ -162,42 +142,62 @@ export function ProjectList({
   const owner = can(workspace.role, "projects.create");
   return (
     <>
-      <div className={styles.row}>
+      <div className={ui.row}>
         <h1>Projects</h1>
-        {owner && <Create parent={workspace} />}
+        {owner && projects.length > 0 && <Create parent={workspace} />}
       </div>
       {projects.length === 0 ? (
         <div className={styles.empty}>
-          <Folder />
+          <div className={styles.art} aria-hidden="true">
+            <FolderOpen size={34} strokeWidth={1.35} />
+          </div>
           <h2>{owner ? "Start your first project" : "No projects assigned"}</h2>
           <p>
             {owner
-              ? "Create a project for each company you track, then choose who can work on it."
+              ? "Add a website to see when AI assistants mention your brand and which sources they cite."
               : "Ask the workspace owner to give you access to a project."}
           </p>
+          {owner && <Create parent={workspace} />}
         </div>
       ) : (
-        <ul className={styles.list}>
-          {projects.map((item) => (
-            <li key={item.id}>
-              <Link
-                prefetch={false}
-                className={styles.project}
-                href={portfolio(workspace.id) + "&project=" + item.id}
-                aria-label={item.name}
-              >
-                <span className={styles.tile} aria-hidden="true">
-                  {Array.from(item.name)[0]}
-                </span>
-                <strong>{item.name}</strong>
-                {owner && item.scheduled && <span>Scheduled work enabled</span>}
-                <svg viewBox="0 0 20 20" aria-hidden="true">
-                  <path d="m8 5 5 5-5 5" />
-                </svg>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <Card className="rounded-lg py-0">
+          <ul className={styles.list}>
+            {projects.map((item) => (
+              <li key={item.id}>
+                <Link
+                  prefetch={false}
+                  className={styles.project}
+                  href={portfolio(workspace.id) + "&project=" + item.id}
+                  aria-label={item.name}
+                >
+                  <span className={styles.tile} aria-hidden="true">
+                    {Array.from(item.name)[0]}
+                  </span>
+                  <span className="min-w-0">
+                    <strong>{item.name}</strong>
+                    <span className={styles.hint}>Website and settings</span>
+                  </span>
+                </Link>
+                {owner && item.scheduled && (
+                  <Badge variant="secondary" className="hidden md:inline-flex">
+                    <Check />
+                    Scheduled work enabled
+                  </Badge>
+                )}
+                <Link
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                  href={
+                    "/home?workspace=" + workspace.id + "&project=" + item.id
+                  }
+                  prefetch={false}
+                  aria-label={"Dashboard for " + item.name}
+                >
+                  <LayoutDashboard /> Dashboard
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
     </>
   );
@@ -226,11 +226,11 @@ export function ProfileSetup({
       </p>
       <div>
         <Link
-          className={styles.primary}
+          className={buttonVariants()}
           href={portfolio(workspace.id) + "&project=" + project.id}
           prefetch={false}
         >
-          Set up website
+          Set up website <ArrowRight />
         </Link>
       </div>
     </>
@@ -245,6 +245,7 @@ export function ProjectDetails({
   project: Project;
 }) {
   const { run, pending, error } = useMutation();
+  const router = useRouter();
   const [saved, setSaved] = useState<Project>(selected);
   const [name, setName] = useState(selected.name);
   const [scheduled, setScheduled] = useState(selected.scheduled);
@@ -256,130 +257,92 @@ export function ProjectDetails({
       const result = await write(path, "PATCH", changes);
       const value = project.parse(await result.json());
       setSaved(value);
-      if ("name" in changes) setName(value.name);
+      if ("name" in changes) {
+        setName(value.name);
+        router.refresh();
+      }
       setMessage("name" in changes ? "Changes saved." : "Schedule saved.");
     });
   }
 
   return (
     <>
-      <Link
-        className={styles.back}
-        prefetch={false}
-        href={portfolio(workspace.id)}
-      >
-        ← All projects
-      </Link>
-      <div className={styles.row}>
-        <h1>{saved.name}</h1>
-        <div className={styles.buttons}>
-          <Link
-            className={styles.primary}
-            prefetch={false}
-            href={"/home?workspace=" + workspace.id + "&project=" + selected.id}
-          >
-            Home
-          </Link>
-          <Link
-            className={styles.secondary}
-            prefetch={false}
-            href={
-              portfolio(workspace.id) +
-              "&project=" +
-              selected.id +
-              "&view=providers"
-            }
-          >
-            Providers and budgets
-          </Link>
-          <Link
-            className={styles.secondary}
-            prefetch={false}
-            href={
-              portfolio(workspace.id) +
-              "&project=" +
-              selected.id +
-              "&view=reports"
-            }
-          >
-            Reports
-          </Link>
-          <Link
-            className={styles.primary}
-            prefetch={false}
-            href={
-              portfolio(workspace.id) +
-              "&project=" +
-              selected.id +
-              "&view=checks"
-            }
-          >
-            Checks
-          </Link>
-        </div>
-      </div>
+      <h1>{saved.name}</h1>
       <Website path={path} workspace={workspace} projectId={selected.id} />
+      {(can(workspace.role, "projects.edit") ||
+        can(workspace.role, "schedules.manage")) && (
+        <section className={styles.settings}>
+          <h2>Project settings</h2>
+          {can(workspace.role, "projects.edit") && (
+            <form
+              className={styles.rename}
+              onSubmit={(event) => {
+                event.preventDefault();
+                update({ name });
+              }}
+            >
+              <label>
+                Project name
+                <Input
+                  value={name}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    setMessage("");
+                  }}
+                  maxLength={80}
+                  required
+                  disabled={pending}
+                />
+              </label>
+              <Button
+                type="submit"
+                variant="outline"
+                disabled={pending || !name.trim() || name.trim() === saved.name}
+              >
+                Save changes
+              </Button>
+            </form>
+          )}
+          {can(workspace.role, "schedules.manage") && (
+            <form
+              className={styles.schedule}
+              onSubmit={(event) => {
+                event.preventDefault();
+                update({ scheduled });
+              }}
+            >
+              <div>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={scheduled}
+                    onChange={(event) => {
+                      setScheduled(event.target.checked);
+                      setMessage("");
+                    }}
+                    disabled={pending}
+                  />
+                  Scheduled work
+                </label>
+                <p>
+                  Allow recurring checks for this project. Set the frequency in
+                  Providers and budgets.
+                </p>
+              </div>
+              <Button
+                type="submit"
+                variant="outline"
+                disabled={pending || scheduled === saved.scheduled}
+              >
+                Save schedule
+              </Button>
+            </form>
+          )}
+          {error && <p role="alert">{error}</p>}
+          {message && <p role="status">{message}</p>}
+        </section>
+      )}
       <ProjectSummary path={path + "/summaries"} />
-      {can(workspace.role, "projects.edit") && (
-        <form
-          className={styles.form}
-          onSubmit={(event) => {
-            event.preventDefault();
-            update({ name });
-          }}
-        >
-          <label>
-            Project name
-            <input
-              value={name}
-              onChange={(event) => {
-                setName(event.target.value);
-                setMessage("");
-              }}
-              maxLength={80}
-              required
-              disabled={pending}
-            />
-          </label>
-          <button
-            className={styles.primary}
-            disabled={pending || !name.trim() || name.trim() === saved.name}
-          >
-            Save changes
-          </button>
-        </form>
-      )}
-      {can(workspace.role, "schedules.manage") && (
-        <form
-          className={styles.schedule}
-          onSubmit={(event) => {
-            event.preventDefault();
-            update({ scheduled });
-          }}
-        >
-          <label>
-            <input
-              type="checkbox"
-              checked={scheduled}
-              onChange={(event) => {
-                setScheduled(event.target.checked);
-                setMessage("");
-              }}
-              disabled={pending}
-            />
-            Scheduled work
-          </label>
-          <p>Allow scheduled jobs to read this project when they run.</p>
-          <button
-            className={styles.secondary}
-            disabled={pending || scheduled === saved.scheduled}
-          >
-            Save schedule
-          </button>
-        </form>
-      )}
-      {error && <p role="alert">{error}</p>}
-      {message && <p role="status">{message}</p>}
     </>
   );
 }

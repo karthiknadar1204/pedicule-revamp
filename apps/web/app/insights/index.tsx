@@ -13,8 +13,7 @@ import {
 } from "@repo/contracts";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { Brand } from "../brand";
-import { SignOut } from "../google-sign-in";
+import { AppShell } from "../app-shell";
 import { account, read } from "../dashboard/api";
 import { ProfileSetup } from "../dashboard/projects";
 import { portfolio, workspacePath, workspacesPath } from "../dashboard/paths";
@@ -63,14 +62,6 @@ function reportParams(query: Query, status: DashboardStatus) {
   }
   return params;
 }
-
-const management = [
-  ["prompts", "Question library", "library"],
-  ["checks", "Checks", "checks"],
-  ["wallet", "Providers & budgets", "providers"],
-  ["reports", "Reports", "reports"],
-  ["settings", "Project settings", "projects"],
-] as const;
 
 export async function Dashboard({
   page,
@@ -141,57 +132,15 @@ export async function Dashboard({
   const current = pages[page];
   const label = ({ id, name }: { id: string; name: string }) => ({ id, name });
   return (
-    <div className={ui.shell}>
-      <aside className={ui.sidebar}>
-        <div className={ui.brand}>
-          <Link prefetch={false} href="/dashboard" aria-label="Workspaces">
-            <Brand />
-          </Link>
-        </div>
-        <Link
-          prefetch={false}
-          className={ui.project}
-          href={portfolio(workspace.id)}
-        >
-          <span>
-            <small>{workspace.name}</small>
-            <strong>{selected.name}</strong>
-          </span>
-          <Icon name="swap" />
-        </Link>
-        <nav aria-label="Dashboards" className={ui.nav}>
-          {(Object.keys(pages) as Page[]).map((key) => (
-            <Link
-              prefetch={false}
-              key={key}
-              aria-current={key === page ? "page" : undefined}
-              href={base.replace("/" + page + "?", "/" + key + "?")}
-            >
-              <Icon name={key} />
-              {pages[key]}
-            </Link>
-          ))}
-        </nav>
-        <nav aria-label="Management" className={ui.manage}>
-          {management
-            .filter(([, , view]) => status.reviewed || view !== "library")
-            .map(([icon, name, view]) => (
-              <Link
-                prefetch={false}
-                key={view}
-                href={settings + "&view=" + view}
-              >
-                <Icon name={icon} />
-                {name}
-              </Link>
-            ))}
-        </nav>
-        <div className={ui.profile}>
-          <strong>{user.name}</strong>
-          <SignOut />
-        </div>
-      </aside>
-      <main className={ui.main}>
+    <AppShell
+      user={user}
+      workspace={workspace}
+      project={selected}
+      view={page}
+      picker={null}
+      dashboard={{ page, base, reviewed: status.reviewed }}
+    >
+      <div className={ui.main}>
         <Toolbar
           {...{ page, path, views, canManage, reset }}
           filters={report.filters}
@@ -219,7 +168,7 @@ export async function Dashboard({
             <ProfileSetup workspace={workspace} project={selected} />
           </section>
         ) : page === "prompts" ? (
-          <Prompts {...props} />
+          <Prompts {...props} buyers={buyers} topics={topics} />
         ) : detail ? (
           <Evidence {...props} page={page} />
         ) : page === "visibility" ? (
@@ -243,7 +192,7 @@ export async function Dashboard({
             <Icon name="arrow" />
           </Link>
         </footer>
-      </main>
-    </div>
+      </div>
+    </AppShell>
   );
 }

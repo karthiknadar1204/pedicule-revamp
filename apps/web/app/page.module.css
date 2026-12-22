@@ -4,7 +4,7 @@
 }
 
 .header {
-  background: white;
+  background: var(--card);
   border-bottom: 1px solid var(--rule);
 }
 
@@ -44,7 +44,7 @@
 }
 
 .link {
-  color: var(--accent);
+  color: var(--highlight);
   text-decoration: none;
   font-size: 14px;
   font-weight: 540;
@@ -68,8 +68,8 @@
 }
 
 .refresh {
-  background: white;
-  border: 1px solid #cdd9d3;
+  background: var(--card);
+  border: 1px solid var(--border);
   padding: 9px 15px;
   border-radius: 9px;
   box-shadow: 0 2px 3px #153a2c09;
@@ -78,7 +78,7 @@
 }
 
 .refresh:hover {
-  background: #edf4ee;
+  background: var(--accent);
 }
 
 .refresh:disabled svg {
@@ -146,7 +146,7 @@
 }
 
 .details {
-  background: white;
+  background: var(--card);
   margin: 24px auto 64px;
   border: 1px solid var(--rule);
   border-radius: 18px;
@@ -166,7 +166,7 @@
 
 .top span,
 .details dt {
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 
 .top span {
@@ -175,7 +175,7 @@
 
 .details dl > div {
   padding: 17px 0;
-  border-top: 1px solid #e7ece8;
+  border-top: 1px solid var(--border);
 }
 
 .details dd {
@@ -188,8 +188,8 @@
 
 .method {
   margin-right: 9px;
-  color: var(--accent);
-  background: #e4f6ec;
+  color: var(--highlight);
+  background: #35231c;
   font-size: 12px;
   font-weight: 620;
   padding: 3px 6px;

@@ -3,7 +3,10 @@ import {
   type SiteProfile,
   type SiteState,
 } from "@repo/contracts";
+import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import styles from "./website.module.css";
 import ui from "./workspace.module.css";
 
@@ -83,9 +86,9 @@ export function Preview({
             </p>
           )}
         </div>
-        <button className={ui.secondary} disabled={reading} onClick={refresh}>
-          Refresh preview
-        </button>
+        <Button variant="outline" disabled={reading} onClick={refresh}>
+          <RefreshCw /> Refresh preview
+        </Button>
       </div>
       {read && (
         <details>
@@ -261,15 +264,17 @@ export function Review({
         submit(true);
       }}
     >
-      <h3>Review profile</h3>
-      <p>
-        Check the details and fill any gaps. Once saved, your edits take
-        priority over future previews.
-      </p>
+      <div className={styles.intro}>
+        <h3>Review profile</h3>
+        <p>
+          Check your company details. Future website previews preserve saved
+          edits.
+        </p>
+      </div>
       <div className={styles.grid}>
         <label>
           Company name
-          <input
+          <Input
             required
             maxLength={160}
             value={fields.company}
@@ -278,7 +283,7 @@ export function Review({
         </label>
         <label>
           Market
-          <input
+          <Input
             required
             maxLength={120}
             placeholder="India"
@@ -288,7 +293,7 @@ export function Review({
         </label>
         <label>
           Language
-          <input
+          <Input
             required
             maxLength={35}
             placeholder="en or en-IN"
@@ -298,7 +303,7 @@ export function Review({
         </label>
         <label>
           Time zone
-          <input
+          <Input
             required
             maxLength={80}
             placeholder="Asia/Kolkata"
@@ -323,6 +328,51 @@ export function Review({
           onChange={(e) => change({ description: e.target.value })}
         />
       </label>
+      <div className={ui.row}>
+        <div className={styles.intro}>
+          <h3>Products</h3>
+          <p>Add at least one product to start writing buyer questions.</p>
+        </div>
+        <Button
+          variant="outline"
+          type="button"
+          disabled={products.length >= 20}
+          onClick={() => change({ products: [...products, ""] })}
+        >
+          <Plus /> Add product
+        </Button>
+      </div>
+      {products.map((product, i) => (
+        <div key={i} className={styles.address}>
+          <label>
+            Product {i + 1}
+            <Input
+              value={product}
+              maxLength={120}
+              onChange={(e) =>
+                change({
+                  products: products.map((value, j) =>
+                    j === i ? e.target.value : value,
+                  ),
+                })
+              }
+            />
+          </label>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            title="Remove product"
+            aria-label={"Remove product " + (i + 1)}
+            onClick={() =>
+              change({ products: products.filter((_, j) => i !== j) })
+            }
+          >
+            <Trash2 />
+          </Button>
+        </div>
+      ))}
+      <h3>Brand and website rules</h3>
       <div className={styles.grid}>
         <label>
           Brand aliases
@@ -342,9 +392,8 @@ export function Review({
         </label>
       </div>
       <p>
-        Use one phrase per line. Aliases count as company mentions. Ignore
-        phrases that refer to something else. Reanalyze saved answers to apply
-        changes.
+        Enter one phrase per line. Aliases count as mentions. Ignored phrases
+        exclude false matches. Reanalyze saved answers to apply changes.
       </p>
       <div className={styles.grid}>
         <label>
@@ -370,66 +419,23 @@ export function Review({
         Use one hostname or excluded page per line. Save the profile before
         verifying subdomains.
       </p>
-      <div className={ui.row}>
-        <strong>Products</strong>
-        <button
-          className={ui.secondary}
-          type="button"
-          disabled={products.length >= 20}
-          onClick={() => change({ products: [...products, ""] })}
-        >
-          Add product
-        </button>
-      </div>
-      {products.map((product, i) => (
-        <div key={i} className={styles.address}>
-          <label>
-            Product {i + 1}
-            <input
-              value={product}
-              maxLength={120}
-              onChange={(e) =>
-                change({
-                  products: products.map((value, j) =>
-                    j === i ? e.target.value : value,
-                  ),
-                })
-              }
-            />
-          </label>
-          <button
-            type="button"
-            className={ui.remove}
-            aria-label={"Remove product " + (i + 1)}
-            onClick={() =>
-              change({ products: products.filter((_, j) => i !== j) })
-            }
-          >
-            Remove
-          </button>
-        </div>
-      ))}
       {invalid && <p role="alert">{invalid}</p>}
       <div className={ui.buttons}>
-        <button className={ui.primary}>
+        <Button type="submit">
           {profile.reviewed ? "Save profile" : "Finish setup"}
-        </button>
+        </Button>
         {!profile.reviewed && (
-          <button
-            type="button"
-            className={ui.secondary}
-            onClick={() => submit(false)}
-          >
+          <Button type="button" variant="outline" onClick={() => submit(false)}>
             Save draft
-          </button>
+          </Button>
         )}
-        <button type="button" className={ui.secondary} onClick={back}>
+        <Button type="button" variant="outline" onClick={back}>
           Manage verification
-        </button>
+        </Button>
         {profile.reviewed && (
-          <button type="button" className={ui.secondary} onClick={cancel}>
+          <Button type="button" variant="outline" onClick={cancel}>
             Cancel edits
-          </button>
+          </Button>
         )}
       </div>
     </form>

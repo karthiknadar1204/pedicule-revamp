@@ -17,11 +17,11 @@ import {
   siteState,
   workspaces,
   type Activity,
+  type Project,
 } from "@repo/contracts";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { Brand } from "../brand";
-import { SignOut } from "../google-sign-in";
+import { AppShell } from "../app-shell";
 import { account, read, readLibrary } from "./api";
 import { Checks, Details } from "./checks";
 import { Library } from "./library";
@@ -139,6 +139,7 @@ export default async function Dashboard({
   )
     notFound();
   let content;
+  let selected: Project | null = null;
   if (query.project !== undefined) {
     if (
       !query.workspace ||
@@ -148,7 +149,7 @@ export default async function Dashboard({
       !resourceId.safeParse(query.project).success
     )
       notFound();
-    const selected = await read(`${api}/projects/${query.project}`, project);
+    selected = await read(`${api}/projects/${query.project}`, project);
     const path = `${api}/projects/${selected.id}`;
     const details = { workspace, project: selected };
     if (view === "reports") {
@@ -287,66 +288,20 @@ export default async function Dashboard({
   }
 
   return (
-    <div className={styles.shell}>
-      <header className={styles.header}>
-        <Brand />
-        <div className={styles.account}>
-          <strong>{user.name}</strong>
-          <p>{user.email}</p>
-        </div>
-        <SignOut />
-      </header>
-      <div className={styles.layout}>
-        <aside>
-          <WorkspacePicker
-            key={workspace.id}
-            active={workspace}
-            workspaces={distinguishNames(available)}
-          />
-          <nav aria-label="Workspace">
-            <Link
-              prefetch={false}
-              href={base}
-              aria-current={
-                query.project !== undefined || view === "projects"
-                  ? "page"
-                  : undefined
-              }
-            >
-              <svg viewBox="0 0 20 20" aria-hidden="true">
-                <path d="M2 6V4a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 8h16" />
-              </svg>
-              Projects
-            </Link>
-            {manageMembers && (
-              <Link
-                prefetch={false}
-                href={base + "&view=members"}
-                aria-current={view === "members" ? "page" : undefined}
-              >
-                <svg viewBox="0 0 20 20" aria-hidden="true">
-                  <circle cx="7" cy="6" r="3" />
-                  <path d="M1.5 17v-1c0-5.3 11-5.3 11 0v1M13 3a3 3 0 0 1 0 6m2 3q3.5.8 3.5 4v1" />
-                </svg>
-                Members
-              </Link>
-            )}
-            {viewHistory && (
-              <Link
-                prefetch={false}
-                href={base + "&view=activity"}
-                aria-current={view === "activity" ? "page" : undefined}
-              >
-                <svg viewBox="0 0 20 20" aria-hidden="true">
-                  <path d="M2 7a8 8 0 1 1 .5 7M2 3v4h4M10 6v4l3 2" />
-                </svg>
-                Activity
-              </Link>
-            )}
-          </nav>
-        </aside>
-        <main>{content}</main>
-      </div>
-    </div>
+    <AppShell
+      user={user}
+      workspace={workspace}
+      project={selected}
+      view={view}
+      picker={
+        <WorkspacePicker
+          key={workspace.id}
+          active={workspace}
+          workspaces={distinguishNames(available)}
+        />
+      }
+    >
+      <div className={styles.shell}>{content}</div>
+    </AppShell>
   );
 }

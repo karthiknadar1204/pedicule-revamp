@@ -19,13 +19,13 @@ function Contours() {
           y2="720"
           gradientUnits="userSpaceOnUse"
         >
-          <stop stopColor="#7fd9a5" stopOpacity=".36" />
-          <stop offset=".52" stopColor="#14a06e" stopOpacity=".75" />
-          <stop offset=".86" stopColor="#36b582" stopOpacity=".42" />
-          <stop offset="1" stopColor="#76d7af" stopOpacity="0" />
+          <stop stopColor="#eea47c" stopOpacity=".05" />
+          <stop offset=".52" stopColor="#ee7950" stopOpacity=".42" />
+          <stop offset=".86" stopColor="#dc5524" stopOpacity=".25" />
+          <stop offset="1" stopColor="#b44327" stopOpacity="0" />
         </linearGradient>
       </defs>
-      <g stroke="url(#ridge)" strokeWidth="1.15">
+      <g stroke="url(#ridge)" strokeWidth="1">
         {Array.from({ length: 68 }, (_, i) => {
           const bend = Math.round(48 * Math.sin(i / 13));
           return (
@@ -61,12 +61,13 @@ export default function Home() {
           <Contours />
           <section className={styles.hero}>
             <h1>
-              See how AI sees <br />
-              your brand.
+              Does AI recommend
+              <br />
+              <span>your brand?</span>
             </h1>
             <p>
-              See which AI answers mention your brand, recommend your products,
-              and cite your website.
+              Track what AI assistants tell buyers about your products and which
+              sources they cite.
             </p>
             <GoogleSignIn />
           </section>
@@ -95,12 +96,10 @@ export default function Home() {
             <details>
               <summary>Where do the demo numbers come from?</summary>
               <p>
-                The demo uses sample data representing 100 answers per platform
-                each day. The chart shows the daily rate across all three
-                platforms. Select a date on the chart to compare the individual
-                results. The demo illustrates several platforms. You can see
-                which providers are available in your project before you run a
-                check.
+                The demo uses 100 sample answers per platform each day. The
+                chart shows the daily rate across all three platforms. Select a
+                date to compare them. Your project lists the providers available
+                for live checks.
               </p>
             </details>
           </div>

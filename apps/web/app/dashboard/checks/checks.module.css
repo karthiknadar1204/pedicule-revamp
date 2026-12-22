@@ -1,14 +1,15 @@
 .text {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   line-height: 1.7;
 }
 
 a.link:link,
 a.link:visited {
-  color: var(--accent);
+  color: var(--highlight);
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-color: #95baab;
+  text-decoration-color: color-mix(in srgb, currentColor 50%, transparent);
 }
 
 a.link:hover {
@@ -18,9 +19,14 @@ a.link:hover {
 .sources {
   display: grid;
   gap: 10px;
+  list-style: disc;
   padding-left: 1.4em;
   margin-top: 8px;
-  font-size: 14px;
+  font-size: 13px;
+}
+
+ol.sources {
+  list-style-type: decimal;
 }
 
 .comparison {
@@ -32,47 +38,48 @@ a.link:hover {
 .comparison article {
   align-content: start;
   gap: 10px;
-  padding: 18px;
+  padding: 14px;
 }
 
 .comparison article[data-selected="true"] {
-  border-color: #82b29a;
-  background: #f6fcf7;
+  border-color: #78432f;
+  background: color-mix(in srgb, var(--primary) 10%, var(--card));
 }
 
 .comparison h3 {
-  font-size: 17px;
-  font-weight: 580;
+  font-size: 15px;
+  font-weight: 540;
   letter-spacing: -0.02em;
 }
 
 .comparison a {
   justify-self: start;
-  font-size: 14px;
-  font-weight: 550;
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .excerpt {
   max-height: 12em;
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow: auto;
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .report dt {
-  color: var(--muted);
-  font-size: 14px;
+  color: var(--muted-foreground);
+  font-size: 13px;
 }
 
 .report dd {
   margin: 0;
-  font-size: 15px;
-  font-weight: 550;
+  font-size: 14px;
+  font-weight: 500;
 }
 
 .progress {
-  accent-color: var(--accent);
-  height: 10px;
+  accent-color: var(--primary);
+  height: 8px;
   width: 100%;
 }
 
@@ -86,21 +93,22 @@ a.link:hover {
 }
 
 .highlight {
-  border-radius: 4px;
-  background: #ddf5e7;
-  color: #07583d;
+  border-radius: 3px;
+  padding-inline: 2px;
+  background: #183529;
+  color: #90deb7;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
 
 .highlight[data-kind="domain"] {
-  background: #eef3f0;
-  color: #41564f;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
 }
 
 .highlight[data-review="true"] {
-  color: #755122;
-  background: #fbf1dc;
+  color: var(--chart-4);
+  background: #362b19;
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }

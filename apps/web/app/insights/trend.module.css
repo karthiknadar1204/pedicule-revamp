@@ -1,0 +1,110 @@
+.trend {
+  container-type: inline-size;
+  min-width: 0;
+  color: var(--foreground);
+  padding-bottom: 38px;
+  font-variant-numeric: tabular-nums;
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  width: fit-content;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  padding: 3px;
+  background: #121212;
+  margin-bottom: 24px;
+}
+.controls button {
+  border-radius: 6px;
+  color: var(--muted-foreground);
+}
+.controls button:hover {
+  background: #202020;
+  color: var(--foreground);
+}
+.controls button[aria-pressed="true"] {
+  color: #faf9f6;
+  background: #303030;
+  box-shadow: 0 1px 3px #0003;
+}
+.empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  min-height: 220px;
+}
+.plot {
+  position: relative;
+  height: clamp(170px, 23cqi, 228px);
+  margin: 26px 9px 0 46px;
+  font-size: 12px;
+  color: #9c9c9c;
+  cursor: crosshair;
+  user-select: none;
+}
+.plot:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 8px;
+}
+.lines {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.rule {
+  position: absolute;
+  width: 100%;
+  border-top: 1px solid var(--border);
+}
+.rule span {
+  position: absolute;
+  right: calc(100% + 12px);
+  transform: translateY(-50%);
+}
+.axis {
+  position: absolute;
+  top: calc(100% + 14px);
+  width: 100%;
+}
+.axis span {
+  position: absolute;
+  white-space: nowrap;
+}
+.guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed #777;
+  pointer-events: none;
+}
+.tooltip {
+  width: max-content;
+  position: absolute;
+  top: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--input);
+  background: var(--popover);
+  padding: 10px 12px;
+  line-height: 1.65;
+  color: var(--popover-foreground);
+  box-shadow: 0 4px 16px #0004;
+}
+.tooltip strong {
+  display: block;
+  margin-bottom: 3px;
+}
+@container (width < 460px) {
+  .controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+  .axis span:nth-child(even):not(:last-child) {
+    display: none;
+  }
+}

@@ -20,6 +20,7 @@ import {
   Rate,
   Summary,
 } from "./summary";
+import { VisibilityTrend, type Daily } from "./trend";
 import ui from "./insights.module.css";
 
 type Props = {
@@ -74,6 +75,27 @@ function Pages({
   );
 }
 
+async function dailyMetrics(endpoint: string) {
+  const params = new URLSearchParams({ by: "day", limit: "100" });
+  const rows: Daily[] = [];
+  while (true) {
+    const page = await read(endpoint + params, reportGroups);
+    for (const { value: day, channel, metrics } of page.rows) {
+      const { mentionRate, averageRank, ownedPage, positive } = metrics;
+      rows.push({
+        day,
+        channel,
+        mentionRate,
+        averageRank,
+        ownedPage,
+        positive,
+      });
+    }
+    if (!page.next) return rows.reverse();
+    params.set("cursor", page.next);
+  }
+}
+
 export async function Visibility({ report, query, base, path }: Props) {
   const parsed = groupBy.safeParse(query.by ?? "assistant");
   if (!parsed.success) notFound();
@@ -81,12 +103,21 @@ export async function Visibility({ report, query, base, path }: Props) {
   const first = base + "&by=" + by;
   const params = new URLSearchParams({ by, limit: "20" });
   if (query.groupCursor) params.set("cursor", query.groupCursor);
-  const groups = await read(
-    path + "/reports/" + report.snapshotId + "/groups?" + params,
-    reportGroups,
-  );
+  const endpoint = path + "/reports/" + report.snapshotId + "/groups?";
+  const [groups, daily] = await Promise.all([
+    read(endpoint + params, reportGroups),
+    report.channels.length ? dailyMetrics(endpoint) : [],
+  ]);
   return (
     <>
+      {daily.length > 0 && (
+        <VisibilityTrend
+          key={report.snapshotId}
+          rows={daily}
+          from={report.filters.from}
+          to={report.filters.to}
+        />
+      )}
       <Summary report={report} base={carry(base, query, position)} full />
       <section className={ui.card} aria-label="Breakdown">
         <div className={ui.bar}>

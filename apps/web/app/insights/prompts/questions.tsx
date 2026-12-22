@@ -6,11 +6,15 @@ import type {
   QuestionStatus,
   ReportRecord,
 } from "@repo/contracts";
+import { ChevronRight, Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { channels, percent } from "../links";
-import ui from "../insights.module.css";
 import css from "./prompts.module.css";
 
 export type PromptRow = {
@@ -24,6 +28,11 @@ export type PromptRow = {
   } | null;
 };
 
+type Row = PromptRow & {
+  buyer: string | undefined;
+  topic: string | undefined;
+};
+
 const actions = {
   approved: "Approve",
   paused: "Pause",
@@ -31,8 +40,33 @@ const actions = {
   archived: "Archive",
 } as const;
 
-function Prompt({ row, base }: { row: PromptRow; base: string }) {
-  const { id, question, label, result } = row;
+function Mentions({ rows }: { rows: Row[] }) {
+  const totals = { "Never named": 0, "Sometimes named": 0, "Always named": 0 };
+  for (const { result } of rows) {
+    if (!result || result.rate.value === null) continue;
+    const { numerator, denominator } = result.rate;
+    if (numerator === 0) totals["Never named"]++;
+    else if (numerator === denominator) totals["Always named"]++;
+    else totals["Sometimes named"]++;
+  }
+  return (
+    <div
+      className={css.counts}
+      aria-label="Brand mentions by prompt and channel"
+      role="group"
+    >
+      {Object.entries(totals).map(([name, count]) => (
+        <Card key={name} className={css.count}>
+          <span>{name}</span>
+          <strong>{count}</strong>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function Prompt({ row, base }: { row: Row; base: string }) {
+  const { id, question, label, result, topic, buyer } = row;
   return (
     <>
       <div className={css.info}>
@@ -40,6 +74,7 @@ function Prompt({ row, base }: { row: PromptRow; base: string }) {
           <Link
             prefetch={false}
             className={css.title}
+            title={label}
             aria-describedby={id + "-" + result.channel}
             href={
               base +
@@ -55,7 +90,7 @@ function Prompt({ row, base }: { row: PromptRow; base: string }) {
           <strong>{label}</strong>
         )}
         {question && (
-          <div className={ui.muted}>
+          <div className={css.hint}>
             {question.text !== label && <p>Current text · {question.text}</p>}
             Current v{question.revision} · {question.status} · {question.track}
             {!result && (
@@ -68,16 +103,21 @@ function Prompt({ row, base }: { row: PromptRow; base: string }) {
           </div>
         )}
       </div>
+      <div className={css.segment}>
+        <span>{topic ?? "—"}</span>
+        <span className={css.hint}>{buyer ?? "—"}</span>
+      </div>
       {result && (
         <div id={id + "-" + result.channel} className={css.score}>
-          <span className={ui.tag}>{channels[result.channel]}</span>
-          <div>
+          <span className={css.channel}>{channels[result.channel]}</span>
+          <div className={css.rate}>
             <strong>{percent(result.rate.value)}</strong>
-            <p className={ui.muted}>
+            <p className={css.hint}>
               {result.rate.numerator} of {result.rate.denominator} eligible ·{" "}
               {result.scheduled} {result.scheduled === 1 ? "check" : "checks"}
             </p>
           </div>
+          <ChevronRight size={15} aria-hidden />
         </div>
       )}
     </>
@@ -86,11 +126,13 @@ function Prompt({ row, base }: { row: PromptRow; base: string }) {
 
 export function Questions({
   rows,
+  paged,
   path,
   base,
   canManage,
 }: {
-  rows: PromptRow[];
+  rows: Row[];
+  paged: boolean;
   path: string;
   base: string;
   canManage: boolean;
@@ -101,10 +143,19 @@ export function Questions({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const [search, setSearch] = useState("");
+  const needle = search.trim().toLowerCase();
+  const visible = rows.filter(({ label, question, topic, buyer }) =>
+    [label, question?.text, topic, buyer].some((part) =>
+      part?.toLowerCase().includes(needle),
+    ),
+  );
+  const measured = Boolean(rows[0]?.result);
   const revisions = new Map<string, number>();
-  for (const { question } of rows)
+  for (const { question } of visible)
     if (question) revisions.set(question.id, question.revision);
-  const full = selected.length === revisions.size;
+  const full = revisions.size > 0 && selected.length === revisions.size;
+  const selectable = canManage && revisions.size > 0;
 
   function choose(ids: string[]) {
     setSelected(ids);
@@ -149,68 +200,128 @@ export function Questions({
 
   return (
     <>
-      {canManage && revisions.size > 0 && (
+      {measured && <Mentions rows={visible} />}
+      <div className={css.searchBar}>
+        <div className={css.search}>
+          <Search size={15} aria-hidden />
+          <Input
+            type="search"
+            aria-label="Search prompts"
+            placeholder="Search questions, topics and buyers"
+            className="pl-8 text-[13px] md:text-[13px]"
+            value={search}
+            disabled={pending}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              choose([]);
+            }}
+          />
+        </div>
+        <span className={css.hint} role="status">
+          {paged &&
+            (measured
+              ? "Counts and search cover this page. "
+              : "Search covers this page. ")}
+          {visible.length} {visible.length === 1 ? "result" : "results"}
+        </span>
+      </div>
+      {selected.length > 0 && (
         <div className={css.bulk}>
-          <label>
-            <input
-              type="checkbox"
-              aria-label="Select this page"
+          <span>{selected.length} selected · Applies across all channels</span>
+          {(Object.keys(actions) as QuestionStatus[]).map((status) => (
+            <Button
+              size="sm"
+              variant="outline"
               disabled={pending}
-              checked={full}
-              onChange={() => choose(full ? [] : [...revisions.keys()])}
-            />
-            {selected.length
-              ? selected.length + " selected"
-              : "Select this page"}
-          </label>
-          {selected.length > 0 &&
-            (Object.keys(actions) as QuestionStatus[]).map((status) => (
-              <button
-                className={ui.button}
-                disabled={pending}
-                key={status}
-                onClick={() => update(status)}
-              >
-                {actions[status]}
-              </button>
-            ))}
-          {error && <span role="alert">{error}</span>}
-          <span role="status">{pending ? "Updating…" : notice}</span>
+              key={status}
+              onClick={() => update(status)}
+            >
+              {actions[status]}
+            </Button>
+          ))}
         </div>
       )}
-      <ul className={css.list} aria-label="Prompts">
-        {rows.map((row) => {
-          const { id, label, question, result } = row;
-          const checked = selected.includes(id);
-          return (
-            <li
-              key={id + "-" + result?.channel}
-              className={css.item}
-              data-selected={checked}
-            >
-              {canManage && question && (
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={pending}
-                  aria-label={"Select " + label}
-                  aria-describedby={
-                    result ? id + "-" + result.channel : undefined
-                  }
-                  onChange={() =>
-                    choose(
-                      checked
-                        ? selected.filter((value) => value !== id)
-                        : [...selected, id],
-                    )
-                  }
-                />
-              )}
-              <Prompt row={row} base={base} />
-            </li>
-          );
-        })}
-      </ul>
+      {error && (
+        <span role="alert" className="text-destructive">
+          {error}
+        </span>
+      )}
+      {(pending || notice) && (
+        <span role="status">{pending ? "Updating…" : notice}</span>
+      )}
+      {visible.length === 0 ? (
+        <div className={css.empty}>
+          <strong>No matching prompts</strong>
+          <Button variant="outline" onClick={() => setSearch("")}>
+            Clear search
+          </Button>
+        </div>
+      ) : (
+        <div
+          className={css.table}
+          data-selectable={selectable}
+          data-measured={measured}
+        >
+          <div className={css.heading}>
+            {selectable && (
+              <Checkbox
+                aria-label={
+                  needle ? "Select matching questions" : "Select this page"
+                }
+                title={
+                  needle ? "Select matching questions" : "Select this page"
+                }
+                disabled={pending}
+                checked={full}
+                indeterminate={selected.length > 0 && !full}
+                onCheckedChange={() =>
+                  choose(full ? [] : [...revisions.keys()])
+                }
+              />
+            )}
+            <span>Prompt</span>
+            <span>Topic / Buyer</span>
+            {measured && (
+              <>
+                <span>Channel</span>
+                <span className={css.rate}>Mention rate</span>
+              </>
+            )}
+          </div>
+          <ul className={css.list} aria-label="Prompts">
+            {visible.map((row) => {
+              const { id, label, question, result } = row;
+              const checked = selected.includes(id);
+              return (
+                <li
+                  key={id + "-" + result?.channel}
+                  className={css.item}
+                  data-selected={checked}
+                >
+                  {selectable && (
+                    <Checkbox
+                      checked={checked}
+                      disabled={pending || !question}
+                      aria-label={"Select " + label}
+                      aria-describedby={
+                        result ? id + "-" + result.channel : undefined
+                      }
+                      onCheckedChange={() =>
+                        choose(
+                          checked
+                            ? selected.filter((value) => value !== id)
+                            : [...selected, id],
+                        )
+                      }
+                    />
+                  )}
+                  <Prompt row={row} base={base} />
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
     </>
   );
 }

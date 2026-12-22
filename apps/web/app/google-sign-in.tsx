@@ -1,6 +1,8 @@
 "use client";
 
 import { createAuthClient } from "better-auth/client";
+import { LoaderCircle, LogOut } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import styles from "./auth.module.css";
@@ -52,15 +54,22 @@ export function GoogleSignIn({
   }
   const compact = variant === "compact";
   return (
-    <button
+    <Button
       type="button"
+      variant={compact ? "outline" : "secondary"}
+      size={compact ? "default" : "lg"}
       className={compact ? styles.compact : styles.google}
       onClick={signIn}
       disabled={pending}
+      aria-busy={pending}
     >
-      {!compact && <GoogleIcon />}
+      {pending ? (
+        <LoaderCircle aria-hidden className="motion-safe:animate-spin" />
+      ) : (
+        !compact && <GoogleIcon />
+      )}
       {compact ? "Sign in" : "Continue with Google"}
-    </button>
+    </Button>
   );
 }
 
@@ -75,14 +84,23 @@ export function SignOut() {
 
   return (
     <div className={styles.exit}>
-      <button
+      <Button
         type="button"
-        className={styles.compact}
+        variant="ghost"
+        size="icon-sm"
+        className="text-muted-foreground hover:text-foreground"
+        aria-label="Sign out"
+        title="Sign out"
         onClick={signOut}
+        aria-busy={state === "pending"}
         disabled={state === "pending"}
       >
-        Sign out
-      </button>
+        {state === "pending" ? (
+          <LoaderCircle aria-hidden className="motion-safe:animate-spin" />
+        ) : (
+          <LogOut aria-hidden />
+        )}
+      </Button>
       {state === "error" && (
         <span role="alert">Sign-out failed. Try again.</span>
       )}

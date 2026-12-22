@@ -8,7 +8,19 @@ import {
   type SiteState,
   type Workspace,
 } from "@repo/contracts";
+import {
+  ArrowRight,
+  Check,
+  Copy,
+  FileText,
+  Globe,
+  ListChecks,
+  Server,
+} from "lucide-react";
 import Link from "next/link";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useEffect, useState } from "react";
 import { portfolio } from "./paths";
 import { Preview, Profile, Review, type Edits } from "./site-profile";
@@ -35,17 +47,68 @@ function Progress({
 }) {
   if (site === undefined || site?.profile.reviewed) return null;
   const current = !site ? 1 : step === "verify" ? 2 : 3;
-  return <span className={styles.progress}>Step {current} of 3</span>;
+  return (
+    <span className={styles.progress}>
+      Step {current} of 3
+      {[1, 2, 3].map((step) => (
+        <span key={step} aria-hidden="true" data-active={step <= current} />
+      ))}
+    </span>
+  );
+}
+
+function ProofValue({ label, value }: { label: string; value: string }) {
+  const [state, setState] = useState<"copied" | "failed">();
+  useEffect(() => {
+    if (!state) return;
+    const timer = setTimeout(() => setState(undefined), 2400);
+    return () => clearTimeout(timer);
+  }, [state]);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setState("copied");
+    } catch {
+      setState("failed");
+    }
+  }
+  return (
+    <div>
+      <span>{label}</span>
+      <div className={styles.value}>
+        <code>{value}</code>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={"Copy " + label}
+          title={"Copy " + label}
+          onClick={copy}
+        >
+          {state === "copied" ? <Check /> : <Copy />}
+        </Button>
+      </div>
+      <span aria-live="polite">
+        {state === "copied"
+          ? "Copied"
+          : state === "failed"
+            ? "Select the text and copy it manually."
+            : ""}
+      </span>
+    </div>
+  );
 }
 
 function Verification({
   site,
   post,
   proceed,
+  returnToProfile,
 }: {
   site: SiteState;
   post: Post;
   proceed: () => void;
+  returnToProfile: boolean;
 }) {
   const [hostname, setHostname] = useState(site.hostname);
   const domain = site.domains.find((d) => d.hostname === hostname);
@@ -59,11 +122,17 @@ function Verification({
     : "https://" + hostname + "/.well-known/pedicule-verification.txt";
   return (
     <div className={styles.stack}>
-      <h3>Verify ownership</h3>
-      <p>
-        Verify each hostname separately. You can review the profile now and
-        verify later.
-      </p>
+      <div className={styles.intro}>
+        <div className={styles.title}>
+          <h3>Verify ownership</h3>
+          {!verified && <Badge variant="secondary">Optional for now</Badge>}
+        </div>
+        <p>
+          {verified
+            ? "Each hostname needs its own verification."
+            : "Verify that you control this domain before scheduling recurring checks. You can finish setup and run manual checks without verification."}
+        </p>
+      </div>
       {site.domains.length > 1 && (
         <label>
           Hostname
@@ -82,17 +151,26 @@ function Verification({
       {!verified && (
         <div className={ui.buttons}>
           {(["dns", "file"] as const).map((method) => (
-            <button
+            <Button
               key={method}
-              className={ui.secondary}
+              type="button"
+              variant="outline"
               aria-pressed={!expired && challenge?.method === method}
               disabled={checking || (!expired && challenge?.method === method)}
               onClick={() =>
                 post("/verification-challenges", { hostname, method })
               }
             >
-              {method === "dns" ? "DNS TXT" : "HTTPS file"}
-            </button>
+              {method === "dns" ? (
+                <>
+                  <Server /> DNS TXT
+                </>
+              ) : (
+                <>
+                  <FileText /> HTTPS file
+                </>
+              )}
+            </Button>
           ))}
         </div>
       )}
@@ -102,13 +180,25 @@ function Verification({
             {verified
               ? "Keep the proof in place for future checks."
               : dns
-                ? "Add this TXT record at your DNS provider."
+                ? "Add a TXT record in your DNS provider’s dashboard. Pedicule only reads public DNS records and never edits your settings."
                 : "Publish a text file at this address with the exact value below."}
           </p>
-          <strong>{dns ? "Record name" : "File URL"}</strong>
-          <code>{record}</code>
-          <strong>{dns ? "TXT value" : "File contents"}</strong>
-          <code>{challenge.value}</code>
+          <ProofValue
+            key={record}
+            label={dns ? "Record name" : "File URL"}
+            value={record}
+          />
+          {dns && !verified && (
+            <p>
+              If the provider appends <strong>.{hostname}</strong>{" "}
+              automatically, enter just <strong>_pedicule</strong> as the name.
+            </p>
+          )}
+          <ProofValue
+            key={challenge.id}
+            label={dns ? "TXT value" : "File contents"}
+            value={challenge.value}
+          />
           {!dns && (
             <a
               download="pedicule-verification.txt"
@@ -127,19 +217,14 @@ function Verification({
             </time>
             .
           </p>
-          {!verified && (
-            <p>
-              A new challenge is valid for 24 hours. Changing methods replaces
-              this challenge.
-            </p>
-          )}
+          {!verified && <p>Changing methods replaces this value.</p>}
         </div>
       )}
       <ProofNotice domain={domain} />
       <div className={ui.buttons}>
         {challenge && !expired && (
-          <button
-            className={ui.primary}
+          <Button
+            type="button"
             disabled={checking}
             onClick={() =>
               post("/verification-challenges/" + challenge.id + "/check", {})
@@ -150,14 +235,16 @@ function Verification({
               : verified
                 ? "Recheck verification"
                 : "Check verification"}
-          </button>
+          </Button>
         )}
-        <button
-          className={challenge && !expired ? ui.secondary : ui.primary}
+        <Button
+          type="button"
+          variant={challenge && !expired ? "outline" : "default"}
           onClick={proceed}
         >
-          Review profile
-        </button>
+          {returnToProfile ? "Back to profile" : "Review profile"}{" "}
+          <ArrowRight />
+        </Button>
       </div>
     </div>
   );
@@ -194,6 +281,7 @@ function ProofNotice({ domain }: { domain: SiteDomain }) {
         again later.
       </p>
     );
+  if (!domain.challenge) return null;
   return (
     <p>
       Verification lasts seven days. An expired or failed check pauses
@@ -229,6 +317,9 @@ export function Website({
   const [notice, setNotice] = useState("");
   const polling = site?.reading || site?.domains.some((d) => d.checking);
   const current = manage ? (step ?? resume(site)) : "profile";
+  const returnToProfile = Boolean(
+    site?.profile.reviewed && Object.keys(edits).length === 0,
+  );
   const primary = site?.domains.find(
     (domain) => domain.hostname === site.hostname,
   );
@@ -327,24 +418,23 @@ export function Website({
 
   if (!manage && !site?.profile.reviewed && !retry) return null;
   return (
-    <section
-      className={ui.summary + " " + styles.site}
-      aria-labelledby="website-title"
-    >
+    <section className={styles.site} aria-labelledby="website-title">
       <div className={styles.title}>
+        <Globe size={17} aria-hidden="true" />
         <h2 id="website-title">Website</h2>
         {manage && !denied && <Progress site={site} step={current} />}
         {site && !denied && (
           <strong className={styles.host}>{site.hostname}</strong>
         )}
         {primary && !denied && (
-          <span
+          <Badge
+            variant="secondary"
             className={
-              primary.status === "verified" ? styles.verified : styles.draft
+              primary.status === "verified" ? styles.verified : undefined
             }
           >
             {primary.checking ? "Checking…" : proofLabels[primary.status]}
-          </span>
+          </Badge>
         )}
       </div>
       {denied ? (
@@ -356,14 +446,18 @@ export function Website({
           {retry ? (
             <div className={ui.buttons}>
               <p role="alert">Could not load the latest website details.</p>
-              <button className={ui.secondary} onClick={() => setRetry(false)}>
+              <Button variant="outline" onClick={() => setRetry(false)}>
                 Retry
-              </button>
+              </Button>
             </div>
           ) : (
             site === undefined && <p>Loading website…</p>
           )}
-          <fieldset disabled={saving} className={styles.stack}>
+          <fieldset
+            disabled={saving}
+            className={styles.stack}
+            aria-busy={saving}
+          >
             {site === null && manage && (
               <form
                 className={styles.stack}
@@ -373,13 +467,14 @@ export function Website({
                 }}
               >
                 <p>
-                  Enter your primary website to preview its public pages and
-                  build a company profile.
+                  Enter your website to fill in your company profile from its
+                  public pages. You can review and edit everything before
+                  saving.
                 </p>
                 <div className={styles.address}>
                   <label>
                     Website URL
-                    <input
+                    <Input
                       type="text"
                       inputMode="url"
                       autoCapitalize="none"
@@ -395,9 +490,9 @@ export function Website({
                       }}
                     />
                   </label>
-                  <button className={ui.primary} disabled={!url.trim()}>
-                    Add website
-                  </button>
+                  <Button type="submit" disabled={saving || !url.trim()}>
+                    {saving ? "Adding…" : "Add website"} <ArrowRight />
+                  </Button>
                 </div>
                 {duplicate !== undefined && (
                   <div className={styles.stack}>
@@ -408,7 +503,7 @@ export function Website({
                     <div className={ui.buttons}>
                       {duplicate && (
                         <Link
-                          className={ui.secondary}
+                          className={buttonVariants({ variant: "outline" })}
                           href={
                             portfolio(workspace.id) + "&project=" + duplicate
                           }
@@ -416,15 +511,15 @@ export function Website({
                           Open existing project
                         </Link>
                       )}
-                      <button
+                      <Button
                         type="button"
-                        className={ui.secondary}
+                        variant="outline"
                         onClick={() =>
                           post("/domains", { url, separate: true })
                         }
                       >
                         Use separate project
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 )}
@@ -437,7 +532,8 @@ export function Website({
               <Verification
                 site={site}
                 post={post}
-                proceed={() => show("review")}
+                returnToProfile={returnToProfile}
+                proceed={() => show(returnToProfile ? "profile" : "review")}
               />
             )}
             {site && current === "review" && (
@@ -463,7 +559,7 @@ export function Website({
                 <div className={ui.buttons}>
                   <Link
                     prefetch={false}
-                    className={ui.primary}
+                    className={buttonVariants()}
                     href={
                       portfolio(workspace.id) +
                       "&project=" +
@@ -471,22 +567,16 @@ export function Website({
                       "&view=library"
                     }
                   >
-                    Buyer questions
+                    <ListChecks /> Buyer questions
                   </Link>
                   {manage && (
                     <>
-                      <button
-                        className={ui.secondary}
-                        onClick={() => show("review")}
-                      >
+                      <Button variant="outline" onClick={() => show("review")}>
                         Edit profile
-                      </button>
-                      <button
-                        className={ui.secondary}
-                        onClick={() => show("verify")}
-                      >
+                      </Button>
+                      <Button variant="outline" onClick={() => show("verify")}>
                         Manage verification
-                      </button>
+                      </Button>
                     </>
                   )}
                 </div>

@@ -9,6 +9,7 @@ import {
   type Project,
   type VisibilityReport,
 } from "@repo/contracts";
+import { Radar } from "lucide-react";
 import Link from "next/link";
 import { read } from "../dashboard/api";
 import { ProfileSetup } from "../dashboard/projects";
@@ -89,28 +90,42 @@ export async function Home({
   const prompts = base.replace("/home?", "/prompts?");
   return (
     <>
-      <div className={ui.spread}>
-        <div className={ui.row}>
-          {paused && <span className={ui.loss}>Paused</span>}
-          {status.running > 0 && (
-            <span className={ui.tag}>Running · {status.running}</span>
-          )}
-          {stale && <span className={ui.loss}>Stale · Over 7 days</span>}
-          {partial && <span className={ui.loss}>Partial coverage</span>}
+      {m.eligible > 0 && (
+        <p className={ui.headline}>
+          {m.mentionRate.numerator} of {m.eligible} eligible{" "}
+          {m.eligible === 1 ? "answer" : "answers"} mentioned{" "}
+          <span>{project.name}</span>.
+        </p>
+      )}
+      {(status.latest || status.running > 0 || paused || partial) && (
+        <div className={ui.spread}>
+          <div className={ui.row}>
+            {paused && <span className={ui.loss}>Paused</span>}
+            {status.running > 0 && (
+              <span className={ui.tag}>Running · {status.running}</span>
+            )}
+            {stale && <span className={ui.loss}>Stale · Over 7 days</span>}
+            {partial && <span className={ui.loss}>Partial coverage</span>}
+            {status.latest && (
+              <span className={ui.muted}>
+                Latest check ·{" "}
+                {localDate(status.latest, report.filters.timeZone)}
+              </span>
+            )}
+          </div>
           {status.latest && (
-            <span className={ui.muted}>
-              Latest check · {localDate(status.latest, report.filters.timeZone)}
-            </span>
+            <Link
+              prefetch={false}
+              href={base.replace("/home?", "/visibility?")}
+            >
+              View visibility <Icon name="arrow" />
+            </Link>
           )}
         </div>
-        {status.latest && (
-          <Link prefetch={false} href={base.replace("/home?", "/visibility?")}>
-            View visibility <Icon name="arrow" />
-          </Link>
-        )}
-      </div>
+      )}
       {!status.latest ? (
-        <section className={ui.panel}>
+        <section className={ui.start}>
+          <Radar aria-hidden size={27} />
           <h2>Start tracking visibility</h2>
           {status.reviewed ? (
             <>

@@ -1,4 +1,8 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+"use client";
+import type { ReactNode } from "react";
+import { X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import styles from "./workspace.module.css";
 
 export function Modal({
@@ -14,37 +18,33 @@ export function Modal({
   pending: boolean;
   wide?: boolean;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const heading = useId();
-  useEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby={heading}
-      className={styles.modal}
-      data-wide={wide}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!pending) close();
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !pending) close();
       }}
     >
-      <header className={styles.row}>
-        <h2 id={heading}>{title}</h2>
-        <button
-          type="button"
-          aria-label="Close"
-          className={styles.close}
-          onClick={close}
-          disabled={pending}
-        >
-          ×
-        </button>
-      </header>
-      {children}
-    </dialog>
+      <DialogContent
+        showCloseButton={false}
+        className={styles.modal}
+        data-wide={wide}
+      >
+        <header className={styles.row}>
+          <DialogTitle>{title}</DialogTitle>
+          <Button
+            type="button"
+            aria-label="Close"
+            size="icon-sm"
+            variant="ghost"
+            onClick={close}
+            disabled={pending}
+          >
+            <X />
+          </Button>
+        </header>
+        {children}
+      </DialogContent>
+    </Dialog>
   );
 }

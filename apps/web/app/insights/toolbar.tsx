@@ -10,7 +10,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Modal } from "../dashboard/modal";
 import { useMutation } from "../dashboard/mutation";
-import { Icon } from "./glyph";
+import { Bookmark, CalendarDays, ListFilter, BookmarkPlus } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { channels, pages, periodName, route, type Page } from "./links";
 import ui from "./insights.module.css";
 
@@ -142,29 +143,32 @@ export function Toolbar(props: Props) {
       <header className={ui.spread}>
         <h1>{pages[page]}</h1>
         <div className={ui.row}>
-          <button className={ui.button} onClick={() => setPanel("Saved views")}>
-            <Icon name="save" />
-            Saved views
-          </button>
+          <Button variant="outline" onClick={() => setPanel("Filters")}>
+            <CalendarDays />
+            {periodName(f.from, f.to)}
+          </Button>
+          <Button variant="outline" onClick={() => setPanel("Filters")}>
+            <ListFilter />
+            Filters
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="Saved views"
+            title="Saved views"
+            onClick={() => setPanel("Saved views")}
+          >
+            <Bookmark />
+          </Button>
           {canManage && (
-            <button
-              className={ui.primary}
-              onClick={() => setPanel("Save view")}
-            >
+            <Button variant="outline" onClick={() => setPanel("Save view")}>
+              <BookmarkPlus />
               Save view
-            </button>
+            </Button>
           )}
         </div>
       </header>
       <div className={ui.row}>
-        <button className={ui.button} onClick={() => setPanel("Filters")}>
-          <Icon name="calendar" />
-          {periodName(f.from, f.to)}
-        </button>
-        <button className={ui.button} onClick={() => setPanel("Filters")}>
-          <Icon name="filters" />
-          Filters
-        </button>
         {fields.map(
           (k) =>
             f[k] && (

@@ -6,7 +6,9 @@ import {
   unmeasuredPrompts,
   type VisibilityReport,
 } from "@repo/contracts";
+import { Plus } from "lucide-react";
 import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
 import { notFound } from "next/navigation";
 import { read } from "../../dashboard/api";
 import { portfolio } from "../../dashboard/paths";
@@ -24,6 +26,8 @@ type Props = {
   base: string;
   live: string;
   canManage: boolean;
+  buyers: { id: string; name: string }[];
+  topics: { id: string; name: string }[];
 };
 
 const listKeys = ["by", "variants", "misses", "unmeasured", "promptCursor"];
@@ -194,7 +198,7 @@ async function loadRows(
 }
 
 export async function Prompts(props: Props) {
-  const { report, query, path, base, canManage } = props;
+  const { report, query, path, base, canManage, buyers, topics } = props;
   for (const cursor of [query.promptCursor, query.repeatCursor])
     if (cursor !== undefined && !dashboardCursor.safeParse(cursor).success)
       notFound();
@@ -238,7 +242,7 @@ export async function Prompts(props: Props) {
     "&view=library";
   return (
     <div className={ui.stack}>
-      <section className={ui.card}>
+      <section className={css.prompts}>
         <div className={css.header}>
           <nav className={css.tabs} aria-label="Prompt source">
             <Link
@@ -256,8 +260,8 @@ export async function Prompts(props: Props) {
               Generated variants
             </Link>
           </nav>
-          <Link prefetch={false} href={library} className={ui.button}>
-            Manage questions <Icon name="arrow" />
+          <Link prefetch={false} href={library} className={buttonVariants()}>
+            <Plus aria-hidden /> Manage questions
           </Link>
         </div>
         <div className={css.controls}>
@@ -273,18 +277,25 @@ export async function Prompts(props: Props) {
               </Link>
             ))}
           </nav>
-          <p className={ui.muted}>
+          <p className={css.hint}>
             {unmeasured
               ? "Current questions with no matching checks in this report."
               : misses
-                ? "No brand mention in at least two eligible answers from the same channel."
-                : "Mention rates are shown by channel. Changes apply to the current question across all channels."}
+                ? "Your brand was absent from all eligible answers on a channel with at least two answers."
+                : "Each row tracks one prompt on one channel. Only eligible answers count toward mentions."}
           </p>
         </div>
         {page.rows.length ? (
           <Questions
             key={carry(props.live, query, listKeys)}
-            rows={page.rows}
+            rows={page.rows.map((row) => ({
+              ...row,
+              buyer: buyers.find((buyer) => buyer.id === row.question?.buyerId)
+                ?.name,
+              topic: topics.find((topic) => topic.id === row.question?.topicId)
+                ?.name,
+            }))}
+            paged={Boolean(query.promptCursor || page.next)}
             path={path}
             canManage={canManage}
             base={carry(base, query, listKeys)}
