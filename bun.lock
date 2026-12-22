@@ -15,6 +15,7 @@
       "dependencies": {
         "@repo/config": "workspace:*",
         "@repo/contracts": "workspace:*",
+        "@repo/db": "workspace:*",
         "hono": "5.0.4",
       },
       "devDependencies": {
@@ -70,6 +71,7 @@
       "name": "worker",
       "dependencies": {
         "@repo/config": "workspace:*",
+        "@repo/db": "workspace:*",
       },
       "devDependencies": {
         "@repo/eslint-config": "workspace:*",

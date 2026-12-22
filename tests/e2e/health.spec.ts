@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { env } from "node:process";
@@ -21,10 +22,36 @@ async function startApi(revision: string) {
   };
 }
 
+async function verifyWorker(revision: string) {
+  const worker = spawn("bun", ["dist/index.js"], {
+    cwd: new URL("../../apps/worker/", import.meta.url),
+    env: { ...env, BUILD_REVISION: revision },
+  });
+  let output = "";
+  worker.stdout.on("data", (chunk) => {
+    output += chunk.toString();
+  });
+  try {
+    await expect.poll(() => output).toContain('"event":"build_observed"');
+    const line = output
+      .split("\n")
+      .find((line) => line.includes('"event":"build_observed"'));
+    expect(JSON.parse(line!)).toMatchObject({
+      revision,
+      registeredAt: expect.any(String),
+      observedAt: expect.any(String),
+    });
+  } finally {
+    if (worker.kill("SIGTERM")) await once(worker, "exit");
+  }
+}
+
 test("the home page recovers when the API restarts", async ({ page }) => {
+  test.setTimeout(45_000);
   const status = page.getByTestId("api-status");
   const revision = page.getByTestId("api-revision");
-  let stopApi = await startApi("e2e-abc123");
+  const build = "e2e-" + randomUUID();
+  let stopApi = await startApi(build);
 
   try {
     const [response] = await Promise.all([
@@ -40,10 +67,16 @@ test("the home page recovers when the API restarts", async ({ page }) => {
     expect(await response.json()).toEqual({
       service: "api",
       status: "ok",
-      revision: "e2e-abc123",
+      revision: build,
     });
     await expect(status).toContainText("Operational");
-    await expect(revision).toHaveText("e2e-abc123");
+    await expect(revision).toHaveText(build);
+    const ready = await page.request.get("/api/health/ready");
+    expect(ready.status()).toBe(200);
+    expect(ready.headers()["cache-control"]).toBe("no-store");
+    expect(ready.headers()["x-request-id"]).toBeTruthy();
+    expect(await ready.json()).toEqual({ service: "api", status: "ready" });
+    await verifyWorker(build);
 
     await stopApi();
     await expect(status).toContainText("Unavailable");

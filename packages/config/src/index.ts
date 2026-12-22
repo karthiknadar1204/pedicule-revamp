@@ -3,7 +3,7 @@ import { z } from "zod";
 
 type Environment = Record<string, string | undefined>;
 
-const runtime = z.object({
+const runtime = database.extend({
   BUILD_REVISION: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
 });
 

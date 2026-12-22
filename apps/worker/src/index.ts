@@ -1,15 +1,39 @@
 import { readWorkerConfig } from "@repo/config";
+import { openDatabase } from "@repo/db";
 
-const { BUILD_REVISION: revision } = readWorkerConfig(process.env);
+const config = readWorkerConfig(process.env);
+const revision = config.BUILD_REVISION;
+const database = openDatabase(config);
+let stopping = false;
+let retry: ReturnType<typeof setTimeout> | undefined;
 
 function report(status: "ready" | "heartbeat" | "stopped") {
   console.log(JSON.stringify({ service: "worker", status, revision }));
 }
 
+async function observeBuild(attempt: number) {
+  try {
+    const build = await database.observeBuild(revision);
+    if (build) {
+      console.log(JSON.stringify({ event: "build_observed", ...build }));
+      return;
+    }
+  } catch {
+    if (!stopping)
+      console.warn(JSON.stringify({ event: "database_unavailable" }));
+  }
+  if (stopping) return;
+  const delay = Math.min(1000 * 2 ** attempt, 600_000);
+  retry = setTimeout(() => observeBuild(attempt + 1), delay);
+}
+
 const heartbeat = setInterval(() => report("heartbeat"), 60_000);
 
-function stop() {
+async function stop() {
+  stopping = true;
   clearInterval(heartbeat);
+  clearTimeout(retry);
+  await database.close();
   report("stopped");
   process.exit(0);
 }
@@ -17,3 +41,4 @@ function stop() {
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
 report("ready");
+void observeBuild(0);

@@ -8,7 +8,10 @@ for (const { command, signal } of [
 ] as const) {
   test(`worker starts and exits on ${signal}`, async () => {
     const worker = spawn(process.execPath, command, {
-      env: { BUILD_REVISION: "integration" },
+      env: {
+        BUILD_REVISION: "integration",
+        DATABASE_URL: process.env.DATABASE_URL,
+      },
     });
     const options = { signal: AbortSignal.timeout(4000) };
     try {

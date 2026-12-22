@@ -26,13 +26,31 @@
     "check-types": { "dependsOn": ["^check-types"] },
     "test": { "dependsOn": ["^test"] },
     "test:integration": {
+      "passThroughEnv": ["DATABASE_URL", "DATABASE_POOL_MAX"],
       "dependsOn": ["build"],
       "cache": false
     },
     "test:e2e": {
       "dependsOn": ["web#build", "api#build", "worker#build"],
-      "passThroughEnv": ["CI", "PLAYWRIGHT_BROWSERS_PATH"],
+      "passThroughEnv": [
+        "CI",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "DATABASE_URL",
+        "DATABASE_POOL_MAX"
+      ],
       "cache": false
+    },
+    "api#dev": {
+      "passThroughEnv": ["DATABASE_URL", "DATABASE_POOL_MAX"],
+      "env": ["API_PORT", "BUILD_REVISION"],
+      "cache": false,
+      "persistent": true
+    },
+    "worker#dev": {
+      "passThroughEnv": ["DATABASE_URL", "DATABASE_POOL_MAX"],
+      "env": ["BUILD_REVISION"],
+      "cache": false,
+      "persistent": true
     },
     "dev": {
       "env": ["API_ORIGIN", "API_PORT", "BUILD_REVISION"],

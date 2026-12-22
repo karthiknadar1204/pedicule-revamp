@@ -9,3 +9,16 @@ export const apiHealth = z.object({
 });
 
 export type ApiHealth = z.infer<typeof apiHealth>;
+
+export const readyPath = "/api/health/ready";
+
+export const apiReadiness = z.discriminatedUnion("status", [
+  z.object({ service: z.literal("api"), status: z.literal("ready") }),
+  z.object({
+    service: z.literal("api"),
+    status: z.literal("unavailable"),
+    dependency: z.literal("database"),
+  }),
+]);
+
+export type ApiReadiness = z.infer<typeof apiReadiness>;

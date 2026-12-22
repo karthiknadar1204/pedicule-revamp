@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
 import { apiHealth, healthPath } from "@repo/contracts";
+import { readDatabaseConfig } from "@repo/config";
+import { openDatabase } from "@repo/db";
 import { createApp } from "../src/app";
 
 test("Bun serves the API over HTTP", async () => {
-  const app = createApp("integration");
+  const database = openDatabase(readDatabaseConfig(process.env));
+  const app = createApp("integration", database);
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -15,6 +18,7 @@ test("Bun serves the API over HTTP", async () => {
     expect(apiHealth.parse(await res.json()).revision).toBe("integration");
   } finally {
     await server.stop(true);
+    await database.close();
   }
 });
 

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { apiHealth, healthPath } from "@repo/contracts";
-import { createApp } from "../src/app";
+import { createLiveApp } from "../src/app";
 
-const app = createApp("test-revision");
+const app = createLiveApp("test-revision");
 
 test("health returns the running revision and distinct request IDs", async () => {
   const first = await app.request(healthPath);
