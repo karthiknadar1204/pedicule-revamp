@@ -1,44 +1,148 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+@theme inline {
+  --font-heading: var(--font-sans);
+  --font-sans: var(--font-geist-sans), sans-serif;
+  --font-mono: var(--font-geist-mono), monospace;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
 :root {
-  color-scheme: light;
-  --ink: #162e2a;
-  --muted: #596d68;
-  --rule: #dce5e0;
-  --accent: #07694c;
+  color-scheme: dark;
+  --background: #090909;
+  --foreground: #f2f2ef;
+  --card: #141414;
+  --card-foreground: var(--foreground);
+  --popover: #181818;
+  --popover-foreground: var(--foreground);
+  --primary: #bd4824;
+  --primary-foreground: #fff;
+  --secondary: #20201f;
+  --secondary-foreground: #ededeb;
+  --muted: #1a1a19;
+  --muted-foreground: #a5a5a1;
+  --accent: #252524;
+  --accent-foreground: var(--foreground);
+  --destructive: #ff9787;
+  --border: #2a2a29;
+  --input: #363634;
+  --ring: #ff8c62;
+  --chart-1: #f38f68;
+  --chart-2: #a8a8ff;
+  --chart-3: #7fcfc1;
+  --chart-4: #e5bf73;
+  --chart-5: #d997bd;
+  --radius: 0.425rem;
+  --sidebar: #0d0d0d;
+  --sidebar-foreground: #d1d1ce;
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: white;
+  --sidebar-accent: #212120;
+  --sidebar-accent-foreground: white;
+  --sidebar-border: #242423;
+  --sidebar-ring: var(--ring);
+  --ink: var(--foreground);
+  --rule: var(--border);
+  --green: var(--foreground);
+  --highlight: #f39a77;
 }
 
-* {
-  box-sizing: border-box;
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+    font-size: 14px;
+    letter-spacing: -0.012em;
+    font-variant-numeric: tabular-nums;
+  }
+  :is(button, select, summary, [role="button"]):not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+  ::selection {
+    background: #90391f;
+    color: white;
+  }
+  h1 {
+    font-size: 1.65rem;
+    line-height: 1.24;
+    letter-spacing: -0.036em;
+    font-weight: 530;
+  }
+  h2 {
+    font-size: 1.0625rem;
+    line-height: 1.35;
+    letter-spacing: -0.025em;
+    font-weight: 520;
+  }
+  strong,
+  h3,
+  th {
+    font-weight: 540;
+  }
+  input {
+    accent-color: var(--primary);
+  }
+  svg.lucide {
+    stroke-width: 1.65;
+  }
 }
 
-body {
-  margin: 0;
-  color: var(--ink);
-  background: #f6f8f6;
-  font:
-    15px/1.5 var(--font-geist-sans),
-    sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-
-button {
-  font: inherit;
-  cursor: pointer;
-  color: inherit;
-}
-
-button:disabled {
-  cursor: progress;
-}
-
-:focus-visible {
-  outline: 3px solid #09855c;
-  outline-offset: 4px;
-}
-
-h1,
-h2,
-p,
-dl,
-dd {
-  margin: 0;
+@layer components {
+  [data-slot="button"] {
+    font-size: 13px;
+    font-weight: 480;
+    letter-spacing: -0.008em;
+  }
+  [data-slot="button"]:where(.bg-primary) {
+    background-image: linear-gradient(#ffffff10, transparent);
+    box-shadow:
+      inset 0 1px #ffffff1f,
+      0 1px 2px #0003;
+  }
 }
