@@ -78,3 +78,10 @@ export function openDatabase(config: DatabaseConfig, endpoint?: Endpoint) {
 }
 
 export type Database = ReturnType<typeof openDatabase>;
+
+export { workspaceService } from "./workspaces";
+export {
+  scheduledProject,
+  WorkspaceError,
+  type ScheduledGrant,
+} from "./tenant";

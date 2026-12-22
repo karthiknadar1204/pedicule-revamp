@@ -18,7 +18,9 @@ try {
     ...auth.options,
     plugins: [testUtils()],
   }).$context;
-  const { id, name, email } = await test.saveUser(test.createUser());
+  const { id, name, email } = await test.saveUser(
+    test.createUser({ emailVerified: true }),
+  );
   try {
     const cookies = await test.getCookies({ userId: id });
     const expired = await test.login({ userId: id });

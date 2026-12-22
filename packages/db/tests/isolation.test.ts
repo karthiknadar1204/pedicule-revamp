@@ -1,0 +1,167 @@
+import { expect, test } from "bun:test";
+import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
+import { inArray, sql } from "drizzle-orm";
+import { connect } from "../src/connection";
+import {
+  authSchema,
+  openDatabase,
+  scheduledProject,
+  workspaceService,
+} from "../src";
+import { setScope } from "../src/tenant";
+import {
+  projectAccess,
+  projects,
+  serviceGrants,
+} from "../src/workspace-schema";
+
+function fixture(name: string) {
+  const id = crypto.randomUUID();
+  return {
+    id,
+    email: id + "@example.org",
+    name,
+    emailVerified: true,
+    createdAt: new Date(),
+  };
+}
+
+test("a single pooled connection isolates projects, invitations and scheduled grants", async () => {
+  const config = readDatabaseConfig({ ...process.env, DATABASE_POOL_MAX: "1" });
+  const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
+  for (const url of [config.DATABASE_URL, DATABASE_URL_UNPOOLED]) {
+    if (!["localhost", "127.0.0.1"].includes(new URL(url).hostname))
+      throw new Error("Isolation fixtures require local PostgreSQL");
+  }
+  const db = openDatabase(config);
+  const owner = connect(DATABASE_URL_UNPOOLED, 1);
+  const alice = fixture("Agency");
+  const bob = fixture("Client");
+  const edit = fixture("Editor");
+  const users = [alice, bob, edit];
+  const agency = workspaceService(db, alice);
+  const editor = workspaceService(db, edit);
+  const client = workspaceService(db, bob);
+  try {
+    await db.db.insert(authSchema.user).values(users);
+    const [runtime] = await db.db.execute(
+      sql`select rolsuper,rolbypassrls from pg_roles where rolname=current_user`,
+    );
+    expect(runtime).toMatchObject({ rolsuper: false, rolbypassrls: false });
+    const { id: w } = await agency.createWorkspace("Studio");
+    const { id: other } = await client.createWorkspace("Separate");
+    const first = await agency.createProject(w, "North");
+    const second = await agency.createProject(w, "South");
+    const foreign = await client.createProject(other, "Hidden");
+    const input = {
+      email: edit.email,
+      role: "editor" as const,
+      projectIds: [first.id],
+    };
+    const expired = await agency.invite(w, input);
+    await owner`update invitations set expires_at=now()-interval '1 day' where workspace_id=${w} and email=${edit.email}`;
+    await expect(editor.accept(expired.token)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(await agency.listInvitations(w)).toEqual([]);
+    const { token } = await agency.invite(w, input);
+    await editor.accept(token);
+    const scopedRows = (actor: string, workspace: string, project: string) =>
+      db.db.transaction(async (tx) => {
+        await setScope(tx, actor, workspace, project, "");
+        return tx.select({ id: projects.id }).from(projects);
+      });
+    for (let i = 0; i < 3; i++) {
+      expect(await scopedRows(alice.id, w, first.id)).toEqual([
+        { id: first.id },
+      ]);
+      expect(await scopedRows(edit.id, w, second.id)).toHaveLength(0);
+      expect(await scopedRows(alice.id, w, second.id)).toEqual([
+        { id: second.id },
+      ]);
+      expect(await scopedRows(edit.id, w, first.id)).toEqual([
+        { id: first.id },
+      ]);
+      expect(await scopedRows(alice.id, other, foreign.id)).toHaveLength(0);
+      expect(await scopedRows(bob.id, other, foreign.id)).toEqual([
+        { id: foreign.id },
+      ]);
+    }
+    await expect(
+      db.db.transaction(async (tx) => {
+        await setScope(tx, alice.id, w, "portfolio", "");
+        await tx
+          .insert(projectAccess)
+          .values({ workspaceId: w, userId: edit.id, projectId: foreign.id });
+      }),
+    ).rejects.toMatchObject({ cause: { errno: "23503" } });
+    const hidden = await db.db
+      .execute(sql`select id from workspaces union all select id from projects
+      union all select workspace_id from workspace_members union all select workspace_id from project_access
+      union all select id from invitations union all select invitation_id from invitation_projects
+      union all select id from audit_events union all select id from project_service_grants`);
+    expect(hidden).toHaveLength(0);
+    await db.db.transaction(async (tx) => {
+      await setScope(tx, edit.id, w, second.id, "");
+      expect(
+        await tx.update(projects).set({ name: "Denied" }).returning(),
+      ).toHaveLength(0);
+    });
+    const changes = await editor.updateProject(w, first.id, {
+      name: "Renamed",
+    });
+    expect(changes.name).toBe("Renamed");
+    expect((await agency.getProject(w, second.id)).name).toBe(second.name);
+    await agency.removeMember(w, edit.id);
+    await expect(editor.getProject(w, first.id)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(await scopedRows(edit.id, w, first.id)).toHaveLength(0);
+
+    await agency.updateProject(w, first.id, { scheduled: true });
+    const [grant] = await db.db.transaction(async (tx) => {
+      await setScope(tx, alice.id, w, first.id, "");
+      return tx
+        .select({
+          workspaceId: serviceGrants.workspaceId,
+          projectId: serviceGrants.projectId,
+          grantId: serviceGrants.id,
+        })
+        .from(serviceGrants);
+    });
+    if (!grant) throw new Error("Missing service grant");
+    expect(await scheduledProject(db, grant)).toEqual({
+      id: first.id,
+      name: "Renamed",
+    });
+    expect(
+      await scheduledProject(db, { ...grant, projectId: second.id }),
+    ).toBeNull();
+    expect(
+      await scheduledProject(db, { ...grant, grantId: crypto.randomUUID() }),
+    ).toBeNull();
+    await agency.updateProject(w, first.id, { scheduled: false });
+    expect(await scheduledProject(db, grant)).toBeNull();
+    await agency.updateProject(w, first.id, { scheduled: true });
+    expect(await scheduledProject(db, grant)).toBeNull();
+    const history =
+      await owner`select * from audit_events where workspace_id=${w}`;
+    expect(history).toContainEqual(
+      expect.objectContaining({
+        actor_id: edit.id,
+        project_id: first.id,
+        action: "project.renamed",
+      }),
+    );
+    expect(JSON.stringify(history)).not.toContain(token);
+  } finally {
+    await db.db.delete(authSchema.user).where(
+      inArray(
+        authSchema.user.id,
+        users.map((u) => u.id),
+      ),
+    );
+    await owner.close();
+    await db.close();
+  }
+}, 30000);

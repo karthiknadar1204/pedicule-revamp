@@ -52,7 +52,7 @@ export function createAuth(
         if (path !== "/sign-in/social") return;
         if (
           body.provider !== "google" ||
-          body.callbackURL !== "/dashboard" ||
+          !["/dashboard", "/invite"].includes(body.callbackURL) ||
           Object.keys(body).some(
             (key) => !["provider", "callbackURL"].includes(key),
           )

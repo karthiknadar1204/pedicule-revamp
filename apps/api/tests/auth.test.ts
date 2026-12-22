@@ -25,7 +25,10 @@ function testAuth(database: ReturnType<typeof openDatabase>) {
 test("Google sign-in requests only identity and handles cancellation without a session", async () => {
   const database = openDatabase(readDatabaseConfig(process.env));
   const auth = testAuth(database);
-  const app = createApp("auth-test", database).route("/", authRoutes(auth));
+  const app = createApp("auth-test", database).route(
+    "/",
+    authRoutes(auth, database),
+  );
   const post = (path: string, source: string, body: object) =>
     app.request(origin + path, {
       method: "POST",
@@ -40,6 +43,7 @@ test("Google sign-in requests only identity and handles cancellation without a s
     for (const params of [
       { callbackURL: "https://untrusted.example" },
       { callbackURL: "/unexpected" },
+      { callbackURL: "/invite?redirect=untrusted" },
       { errorCallbackURL: "https://untrusted.example" },
       { newUserCallbackURL: "//untrusted.example" },
       { scopes: ["https://www.googleapis.com/auth/analytics.readonly"] },
