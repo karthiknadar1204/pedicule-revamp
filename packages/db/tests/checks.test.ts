@@ -122,9 +122,9 @@ async function setup() {
     p,
     plan,
     revision,
-    checks: checkService(api, owner, w, p, vault, true),
-    reader: checkService(api, viewer, w, p, vault, true),
-    secondary: checkService(api, owner, w, other, vault, true),
+    checks: checkService(api, owner, w, p, vault, ["openai"]),
+    reader: checkService(api, viewer, w, p, vault, ["openai"]),
+    secondary: checkService(api, owner, w, other, vault, ["openai"]),
     spending: spendingService(api, owner, w, p, vault),
   };
 }
@@ -158,11 +158,12 @@ async function hold(quoteId: string) {
 
 test("unsupported plans, stale versions and missing authorization create no holds", async () => {
   const { w, p, checks, reader, spending, plan } = fixture;
-  const unavailable = checkService(api, owner, w, p, vault, false);
+  const unavailable = checkService(api, owner, w, p, vault, []);
   const { input } = await request(plan);
   const retry = await request({ ...plan, retries: 1 });
   expect(await unavailable.settings()).toEqual({
     platformReady: false,
+    platformTargets: [],
     customerReady: true,
     onboardingReady: false,
   });
@@ -349,4 +350,108 @@ test("an expired submission lease leaves the amount held and forbids another att
   expect(
     await db`select id from billable_attempts where hold_id=${reservation.id}`,
   ).toHaveLength(1);
+});
+
+test("an unavailable app cannot be replaced by a model API or bought as partial coverage", async () => {
+  const { spending, checks, plan } = fixture;
+  const routes = await spending.targets();
+  for (const id of ["app", "gemini-app", "google-overview", "google-mode"]) {
+    const app = routes.find((r) => r.id === id);
+    expect(app).toMatchObject({
+      channel: "app",
+      supplier: "dataforseo",
+      login: "signed-out",
+      price: null,
+    });
+    expect(app?.unavailable).toBeTruthy();
+  }
+  expect(routes.find((r) => r.id === "gemini-api")).toMatchObject({
+    channel: "api",
+    supplier: "google",
+    search: false,
+  });
+  expect(routes.find((r) => r.id === "claude")?.unavailable).toBeTruthy();
+  const { input, quote } = await request({
+    ...plan,
+    targetIds: ["nano", "app"],
+  });
+  expect(quote.planned).toBe(2);
+  expect(quote.eligible).toBe(1);
+  await expect(checks.start(input)).rejects.toMatchObject({
+    code: "UNSUPPORTED_PLAN",
+  });
+  expect((await spending.get()).holds.some((h) => h.quoteId === quote.id)).toBe(
+    false,
+  );
+});
+
+test("a comparison holds its full budget until the final independent attempt ends", async () => {
+  const { checks, reader, secondary, plan, spending } = fixture;
+  const { input, quote } = await request({
+    ...plan,
+    targetIds: ["nano", "mini"],
+    repeats: 2,
+  });
+  const [initial, duplicate] = await Promise.all([
+    checks.start(input),
+    checks.start(input),
+  ]);
+  expect(initial).toEqual(duplicate);
+  const group = await checks.comparison(initial.id);
+  expect(group.map((c) => [c.route.id, c.repeat])).toEqual([
+    ["nano", 1],
+    ["nano", 2],
+    ["mini", 1],
+    ["mini", 2],
+  ]);
+  expect(new Set(group.map((c) => c.observationId)).size).toBe(4);
+  expect(new Set(group.map((c) => c.comparisonId)).size).toBe(1);
+  expect(
+    group.every((c) => c.promptId && c.outcome === "pending" && !c.capture),
+  ).toBe(true);
+  expect(group.reduce((sum, c) => sum + c.maximumMicros, 0)).toBe(
+    quote.cost.total,
+  );
+  expect(await reader.comparison(group[3]!.id)).toEqual(group);
+  await expect(secondary.comparison(initial.id)).rejects.toMatchObject({
+    status: 404,
+  });
+  const ids = group.map((c) => c.id);
+  const attempts = await Promise.all(ids.map((id) => runner.claim(id)));
+  expect(new Set(attempts.map((j) => j!.input.attemptId)).size).toBe(4);
+  const keyless = { state: "rejected" as const, error: "PROVIDER_UNAVAILABLE" };
+  for (const job of attempts)
+    expect(runner.key(job!.credential, undefined, vault)).toBeNull();
+  await runner.record(initial.id, attempts[0]!.lease, keyless);
+  expect((await hold(quote.id)).status).toBe("running");
+  await expect(
+    spending.release((await hold(quote.id)).id),
+  ).rejects.toMatchObject({ code: "HOLD_IN_USE" });
+  await Promise.all(
+    ids
+      .slice(1)
+      .map((id, i) => runner.record(id, attempts[i + 1]!.lease, keyless)),
+  );
+  expect((await hold(quote.id)).status).toBe("released");
+  expect(
+    (await checks.comparison(initial.id)).every((c) => c.outcome === "failed"),
+  ).toBe(true);
+});
+
+test("withdrawing live verification prevents a queued supplier call", async () => {
+  const { checks, plan } = fixture;
+  const { input } = await request(plan);
+  const { id } = await checks.start(input);
+  const [old] =
+    await db`select verified_at from provider_capabilities where id='nano'`;
+  await db`update provider_capabilities set verified_at=null where id='nano'`;
+  try {
+    expect(await runner.claim(id)).toBeNull();
+    expect(await checks.detail(id)).toMatchObject({
+      outcome: "unsupported",
+      error: "ROUTE_UNAVAILABLE",
+    });
+  } finally {
+    await db`update provider_capabilities set verified_at=${old!.verified_at} where id='nano'`;
+  }
 });

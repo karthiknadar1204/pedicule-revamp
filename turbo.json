@@ -57,6 +57,8 @@
         "GOOGLE_CLIENT_ID",
         "GOOGLE_CLIENT_SECRET",
         "PROVIDER_VAULT_KEY",
+        "OPENAI_WEBHOOK_SECRET",
+        "CHECK_PLATFORM_SUPPLIERS",
         "CHECK_PLATFORM_ENABLED"
       ],
       "env": ["API_PORT", "BUILD_REVISION"],
@@ -71,7 +73,11 @@
         "QUEUE_PREFIX",
         "DISPATCH_INTERVAL_MS",
         "CHECK_VAULT_KEY",
-        "CHECK_OPENAI_KEY"
+        "CHECK_OPENAI_KEY",
+        "CHECK_ANTHROPIC_KEY",
+        "CHECK_GEMINI_KEY",
+        "CHECK_PERPLEXITY_KEY",
+        "CHECK_DATAFORSEO_KEY"
       ],
       "env": ["BUILD_REVISION"],
       "cache": false,

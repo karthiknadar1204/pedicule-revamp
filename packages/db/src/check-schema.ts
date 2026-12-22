@@ -1,5 +1,9 @@
 import type {
   Answer,
+  Capture,
+  Outcome,
+  ObservationRoute,
+  ProviderTarget,
   CheckStatus,
   Decision,
   PriceVersion,
@@ -31,6 +35,9 @@ const scope = () => ({
 const date = (name: string) => timestamp(name, { withTimezone: true });
 
 export type FrozenInput = {
+  route: ObservationRoute;
+  repeat: number;
+  promptId: string | null;
   funding: "trial" | "managed" | "customer";
   maximumMicros: number;
   setVersion: number | null;
@@ -54,8 +61,12 @@ export const checks = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     ownerId: text("owner_id").notNull(),
     requestKey: uuid("request_key").notNull(),
-    quoteId: uuid("quote_id").notNull().unique(),
-    holdId: uuid("hold_id").notNull().unique(),
+    quoteId: uuid("quote_id").notNull(),
+    holdId: uuid("hold_id").notNull(),
+    comparisonId: uuid("comparison_id").notNull(),
+    ordinal: integer("ordinal").notNull(),
+    outcome: text("outcome").$type<Outcome>().notNull().default("pending"),
+    capture: jsonb("capture").$type<Capture>(),
     input: jsonb("input").$type<FrozenInput>().notNull(),
     status: text("status").$type<CheckStatus>().notNull().default("queued"),
     error: text("error"),
@@ -68,6 +79,18 @@ export const checks = pgTable(
     decision: jsonb("decision").$type<Decision>(),
   },
   (t) => [
+    unique("check_quote_position").on(t.quoteId, t.ordinal),
+    unique("comparison_position").on(
+      t.workspaceId,
+      t.projectId,
+      t.comparisonId,
+      t.ordinal,
+    ),
+    index("check_hold").on(t.holdId),
+    check(
+      "check_outcome",
+      sql`${t.outcome} in ('pending','answered','refused','no_overview','failed','unknown_submission','unsupported')`,
+    ),
     unique("check_scope").on(t.workspaceId, t.projectId, t.id),
     unique("check_request").on(t.workspaceId, t.projectId, t.requestKey),
     foreignKey({
@@ -163,4 +186,57 @@ export const answers = pgTable(
     data: jsonb("data").$type<Omit<Answer, "id">>().notNull(),
   },
   (t) => [link(t)],
+).enableRLS();
+
+export const providerCapabilities = pgTable("provider_capabilities", {
+  id: text("id").primaryKey(),
+  version: integer("version").notNull(),
+  permissionAt: date("permission_at"),
+  verifiedAt: date("verified_at"),
+  reason: text("reason").notNull(),
+  settings: jsonb("settings")
+    .$type<
+      Omit<
+        ProviderTarget,
+        "id" | "capabilityVersion" | "price" | "disabledMarkets" | "unavailable"
+      >
+    >()
+    .notNull(),
+  rate: text("rate"),
+}).enableRLS();
+
+export const externalTasks = pgTable(
+  "external_tasks",
+  {
+    ...child(),
+    supplier: text("supplier").notNull(),
+    account: text("account").notNull(),
+    externalId: text("external_id").notNull(),
+    polls: integer("polls").notNull().default(0),
+    createdAt: date("created_at").notNull().defaultNow(),
+    finishedAt: date("finished_at"),
+  },
+  (t) => [
+    link(t),
+    unique("external_identity").on(t.supplier, t.account, t.externalId),
+  ],
+).enableRLS();
+
+export const callbackReceipts = pgTable(
+  "callback_receipts",
+  {
+    eventId: text("event_id").primaryKey(),
+    externalId: text("external_id").notNull(),
+    kind: text("kind").notNull(),
+    digest: text("digest").notNull(),
+    state: text("state").notNull(),
+    receivedAt: date("received_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("callback_external").on(t.externalId),
+    check(
+      "callback_state",
+      sql`${t.state} in ('waiting','matched','quarantined')`,
+    ),
+  ],
 ).enableRLS();

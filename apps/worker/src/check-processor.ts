@@ -1,22 +1,30 @@
 import type { readWorkerConfig } from "@repo/config";
 import type { checkRunner } from "@repo/db";
-import { analyze, retrieve, submit, usage, type RequestSpec } from "./openai";
+import type { RouteSupplier } from "@repo/contracts";
+import { completeDirect, submitDirect, retrieveDirect } from "./direct";
+import { completeCollection, submitCollection } from "./collection";
 
 export type CheckRunner = ReturnType<typeof checkRunner>;
 export type CheckKeys = Pick<
   ReturnType<typeof readWorkerConfig>,
-  "CHECK_OPENAI_KEY" | "CHECK_VAULT_KEY"
+  | "CHECK_OPENAI_KEY"
+  | "CHECK_VAULT_KEY"
+  | "CHECK_ANTHROPIC_KEY"
+  | "CHECK_GEMINI_KEY"
+  | "CHECK_PERPLEXITY_KEY"
+  | "CHECK_DATAFORSEO_KEY"
 >;
 
-function completion(raw: string, input: RequestSpec) {
-  const costMicros = usage(raw, input)?.costMicros ?? null;
-  const failure = { costMicros, answer: null, proposals: null };
-  if (costMicros === null) return { ...failure, error: "MISSING_USAGE" };
-  try {
-    return { ...analyze(raw, input), costMicros, error: null };
-  } catch {
-    return { ...failure, error: "ANALYSIS_FAILED" };
-  }
+function platformKey(config: CheckKeys, supplier: RouteSupplier) {
+  const keys = {
+    openai: config.CHECK_OPENAI_KEY,
+    anthropic: config.CHECK_ANTHROPIC_KEY,
+    google: config.CHECK_GEMINI_KEY,
+    perplexity: config.CHECK_PERPLEXITY_KEY,
+    dataforseo: config.CHECK_DATAFORSEO_KEY,
+    openrouter: undefined,
+  };
+  return keys[supplier];
 }
 
 export async function processCheck(
@@ -26,16 +34,27 @@ export async function processCheck(
 ) {
   const job = await runner.claim(checkId);
   if (!job) return;
-  const { lease, input, receiptId, raw, credential } = job;
+  const { lease, input, receiptId, raw, credential, receivedAt } = job;
+  const app = input.route.channel === "app";
   if (raw !== null) {
-    await runner.complete(checkId, lease, completion(raw, input));
+    const result = app
+      ? completeCollection(raw, input)
+      : completeDirect(raw, input, receivedAt);
+    await runner.complete(checkId, lease, result);
     return;
   }
-  const key = await runner.key(
-    credential,
-    config.CHECK_OPENAI_KEY,
-    config.CHECK_VAULT_KEY,
-  );
+  const { supplier } = input.route;
+  const customer = input.funding === "customer";
+  const authorized = customer
+    ? supplier === "openai" && credential?.supplier === supplier
+    : !credential;
+  const key = authorized
+    ? runner.key(
+        credential,
+        customer ? undefined : platformKey(config, supplier),
+        config.CHECK_VAULT_KEY,
+      )
+    : null;
   if (!key) {
     await runner.record(checkId, lease, {
       state: receiptId === null ? "rejected" : "unknown",
@@ -43,9 +62,10 @@ export async function processCheck(
     });
     return;
   }
+  const submit = app ? submitCollection : submitDirect;
   const result =
     receiptId === null
       ? await submit(input, key)
-      : await retrieve(receiptId, key);
+      : await retrieveDirect(input, receiptId, key);
   await runner.record(checkId, lease, result);
 }

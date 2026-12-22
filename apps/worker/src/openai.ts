@@ -1,8 +1,14 @@
-import type { Answer, PriceVersion, Proposals } from "@repo/contracts";
+import type { ObservationRoute, PriceVersion } from "@repo/contracts";
+import type { checkRunner } from "@repo/db";
 
-export { analyze, usage } from "./openai-receipt";
+type Runner = ReturnType<typeof checkRunner>;
+export type Submission = Parameters<Runner["record"]>[2];
+export type Completion = Parameters<Runner["complete"]>[2];
 
 export type RequestSpec = {
+  route: ObservationRoute;
+  repeat: number;
+  language: string;
   attemptId: string;
   purpose: "measurement" | "onboarding";
   question: string;
@@ -16,22 +22,6 @@ export type RequestSpec = {
   price: PriceVersion;
 };
 
-export type Submission =
-  | { state: "pending" | "final"; id: string; raw: string }
-  | { state: "rejected" | "unknown"; error: string };
-
-export type Analysis = {
-  answer: Omit<Answer, "id">;
-  proposals: Proposals | null;
-};
-
-export type UsageReceipt = Pick<
-  Answer,
-  "inputTokens" | "cachedTokens" | "outputTokens" | "searchCalls"
-> & { costMicros: number };
-
-const endpoint = "https://api.openai.com/v1/responses";
-const receiptId = /^resp_[a-zA-Z0-9_-]{1,200}$/;
 const country = new Map([
   ["India", "IN"],
   ["Canada", "CA"],
@@ -79,79 +69,13 @@ const proposalFormat = {
 };
 
 const sources = "web_search_call.action.sources";
-const rejected = new Set([400, 401, 403, 404, 413, 422, 429]);
-
-async function request(
-  key: string,
-  call: { id: string } | { attemptId: string; body: string },
-): Promise<Submission> {
-  const read = "id" in call;
-  const unknown = {
-    state: "unknown",
-    error: read ? "RETRIEVAL_UNCERTAIN" : "SUBMISSION_UNCERTAIN",
-  } as const;
-  if (read && !receiptId.test(call.id)) return unknown;
-
-  try {
-    const url = read
-      ? endpoint + "/" + call.id + "?include[]=" + sources
-      : endpoint;
-    const response = await fetch(url, {
-      method: read ? "GET" : "POST",
-      headers: {
-        Authorization: "Bearer " + key,
-        ...(!read && {
-          "Content-Type": "application/json",
-          "X-Client-Request-Id": call.attemptId,
-        }),
-      },
-      body: read ? undefined : call.body,
-      redirect: "error",
-      signal: AbortSignal.timeout(20_000),
-      cache: "no-store",
-    });
-    const raw = await response.text();
-    const data = JSON.parse(raw);
-    if (!response.ok) {
-      if (!read && rejected.has(response.status) && data?.error && !data.id)
-        return {
-          state: "rejected",
-          error:
-            data.error.code === "credit_balance_exhausted"
-              ? "OPENAI_QUOTA_EXHAUSTED"
-              : "OPENAI_" + response.status,
-        };
-      return unknown;
-    }
-    if (
-      typeof data?.id !== "string" ||
-      !receiptId.test(data.id) ||
-      (read && data.id !== call.id)
-    )
-      return unknown;
-    const final = ["completed", "incomplete", "failed", "cancelled"].includes(
-      data.status,
-    );
-    return { state: final ? "final" : "pending", id: data.id, raw };
-  } catch {
-    return unknown;
-  }
-}
-
-export function retrieve(id: string, key: string): Promise<Submission> {
-  return request(key, { id });
-}
-
-export async function submit(
-  input: RequestSpec,
-  key: string,
-): Promise<Submission> {
+export function openAIOptions(input: RequestSpec) {
   const location = country.get(input.market);
   const onboarding = input.purpose === "onboarding";
   if (input.search && (!location || onboarding)) {
-    return { state: "rejected", error: "UNSUPPORTED_PLAN" };
+    return null;
   }
-  const options = input.search
+  return input.search
     ? {
         tools: [
           {
@@ -167,21 +91,4 @@ export async function submit(
     : onboarding
       ? { text: { format: proposalFormat } }
       : {};
-  const bytes =
-    Buffer.byteLength(input.instructions) +
-    Buffer.byteLength(input.question) +
-    Buffer.byteLength(JSON.stringify(options));
-  if (bytes + 64 > input.inputTokens)
-    return { state: "rejected", error: "INPUT_LIMIT" };
-  const body = JSON.stringify({
-    model: input.model,
-    background: true,
-    store: true,
-    service_tier: "default",
-    instructions: input.instructions,
-    input: input.question,
-    max_output_tokens: input.outputTokens,
-    ...options,
-  });
-  return request(key, { attemptId: input.attemptId, body });
 }

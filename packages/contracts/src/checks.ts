@@ -85,7 +85,7 @@ export const answer = z.object({
   inputTokens: z.nullable(count),
   cachedTokens: z.nullable(count),
   outputTokens: z.nullable(count),
-  searchCalls: count,
+  searchCalls: z.nullable(count),
   searches: z.array(searchAction),
   citations: z.array(citation),
   bodyLinks: z.array(z.string()),

@@ -38,7 +38,7 @@ type Variables = {
 export function workspaceRoutes(
   database: Database,
   vaultKey: string | undefined,
-  platformReady: boolean,
+  suppliers: readonly string[],
 ) {
   const api = new Hono<{ Variables: Variables }>();
 
@@ -245,7 +245,7 @@ export function workspaceRoutes(
   workspace.route("/projects/:projectId", libraryRoutes(database));
   workspace.route(
     "/projects/:projectId",
-    providerRoutes(database, vaultKey, platformReady),
+    providerRoutes(database, vaultKey, suppliers),
   );
   return api;
 }

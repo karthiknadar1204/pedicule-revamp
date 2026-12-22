@@ -18,7 +18,7 @@ import { id, json } from "./validation";
 export function providerRoutes(
   database: Database,
   vaultKey: string | undefined,
-  platformReady: boolean,
+  suppliers: readonly string[],
 ) {
   type Variables = {
     actor: CurrentUser;
@@ -47,7 +47,7 @@ export function providerRoutes(
         c.var.workspaceId,
         projectId,
         vaultKey,
-        platformReady,
+        suppliers,
       ),
     );
     return next();
@@ -118,6 +118,9 @@ export function providerRoutes(
   api.get("/checks", async (c) => c.json(await c.var.checks.list()));
   api.get("/checks/:id", async (c) =>
     c.json(await c.var.checks.detail(id(c.req.param("id"), resourceId))),
+  );
+  api.get("/checks/:id/comparison", async (c) =>
+    c.json(await c.var.checks.comparison(id(c.req.param("id"), resourceId))),
   );
   api.get("/checks/:id/receipt", async (c) =>
     c.body(await c.var.checks.receipt(id(c.req.param("id"), resourceId)), 200, {

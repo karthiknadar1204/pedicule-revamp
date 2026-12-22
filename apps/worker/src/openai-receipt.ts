@@ -1,97 +1,34 @@
+import { type Citation, type SearchAction } from "@repo/contracts";
 import {
-  proposals,
-  questionKey,
-  type Citation,
-  type SearchAction,
-} from "@repo/contracts";
-import type { Analysis, RequestSpec, UsageReceipt } from "./openai";
+  count,
+  nonblank,
+  object,
+  records,
+  safeUrl,
+  type ObjectFields,
+} from "./answer-evidence";
+import type { ModelOutput } from "./direct-models";
 
-type ObjectFields = Record<string, unknown>;
-
-function object(value: unknown): value is ObjectFields {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function records(value: unknown): ObjectFields[] {
-  if (!Array.isArray(value) || !value.every(object))
-    throw new Error("Invalid response items");
-  return value;
-}
-
-function receipt(raw: string): ObjectFields {
-  const value: unknown = JSON.parse(raw);
-  if (!object(value) || value.object !== "response")
-    throw new Error("Invalid response");
-  return value;
-}
-
-function count(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-function cost(response: ObjectFields, input: RequestSpec): UsageReceipt | null {
-  const data = response.usage;
-  if (!object(data) || !object(data.input_tokens_details)) return null;
-  const inputTokens = data.input_tokens;
-  const outputTokens = data.output_tokens;
-  const cachedTokens = data.input_tokens_details.cached_tokens;
-  if (
-    !count(inputTokens) ||
-    !count(outputTokens) ||
-    !count(cachedTokens) ||
-    cachedTokens > inputTokens
-  )
-    return null;
-  let searchCalls = 0;
+export function searchCount(response: ObjectFields) {
+  const tools = response.tool_usage;
+  if (object(tools) && object(tools.web_search))
+    return tools.web_search.num_requests;
+  let calls = 0;
   for (const item of records(response.output)) {
     if (item.type !== "web_search_call") continue;
     if (!object(item.action)) return null;
-    const type = item.action.type;
-    if (type === "search") searchCalls++;
-    else if (type !== "open_page" && type !== "find_in_page") return null;
+    switch (item.action.type) {
+      case "search":
+        calls++;
+        break;
+      case "open_page":
+      case "find_in_page":
+        break;
+      default:
+        return null;
+    }
   }
-  const prices = input.price;
-  const perMillion =
-    BigInt(inputTokens - cachedTokens) * BigInt(prices.input) +
-    BigInt(cachedTokens) * BigInt(prices.input / 10) +
-    BigInt(outputTokens) * BigInt(prices.output);
-  const costMicros =
-    Number((perMillion + 999_999n) / 1_000_000n) + 10_000 * searchCalls;
-  if (!count(costMicros)) return null;
-  return { inputTokens, cachedTokens, outputTokens, searchCalls, costMicros };
-}
-
-export function usage(raw: string, input: RequestSpec): UsageReceipt | null {
-  try {
-    return cost(receipt(raw), input);
-  } catch {
-    return null;
-  }
-}
-
-function safeUrl(text: unknown): text is string {
-  if (
-    typeof text !== "string" ||
-    !/^https?:\/\//i.test(text) ||
-    /[\\\s\p{Cc}]/u.test(text)
-  )
-    return false;
-  const url = URL.parse(text);
-  return !!url && !url.username && !url.password;
-}
-
-function bodyLinks(text: string) {
-  const urls = new Set<string>();
-  for (const [match] of text.matchAll(/\bhttps?:\/\/[^\s<>"'\x60\]]+/gi)) {
-    let url = match.replace(/[.,!?;:]+$/, "");
-    if (url.endsWith(")") && !url.includes("(")) url = url.slice(0, -1);
-    if (safeUrl(url)) urls.add(url);
-  }
-  return [...urls];
-}
-
-function nonblank(text: unknown): text is string {
-  return typeof text === "string" && !!text.trim();
+  return calls;
 }
 
 function searchAction(action: ObjectFields): SearchAction {
@@ -114,96 +51,79 @@ function searchAction(action: ObjectFields): SearchAction {
   };
 }
 
-function extract(output: unknown) {
+function citation(
+  note: ObjectFields,
+  offset: number,
+  length: number,
+): Citation | null {
+  if (note.type !== "url_citation" || !safeUrl(note.url)) return null;
+  const { start_index: start, end_index: end, title } = note;
+  if (
+    !count(start) ||
+    !count(end) ||
+    start > end ||
+    end > length ||
+    typeof title !== "string"
+  )
+    return null;
+  return { url: note.url, title, start: offset + start, end: offset + end };
+}
+
+export function responseOutput(response: ObjectFields): ModelOutput {
+  if (response.status !== "completed") {
+    const reason = object(response.incomplete_details)
+      ? response.incomplete_details.reason
+      : null;
+    if (reason === "content_filter") return { refused: true };
+    return {
+      error:
+        reason === "max_output_tokens" ? "OUTPUT_LIMIT" : "RESPONSE_INCOMPLETE",
+    };
+  }
   let text = "";
   const citations: Citation[] = [];
   const searches: SearchAction[] = [];
-  for (const item of records(output)) {
+  let citationsComplete: boolean | null = true;
+  const domains = new Set<string>();
+  for (const item of records(response.output)) {
     if (item.type === "web_search_call" && object(item.action)) {
       searches.push(searchAction(item.action));
     }
     if (item.type !== "message" || item.role !== "assistant") continue;
     for (const part of records(item.content)) {
+      if (part.type === "refusal") return { refused: true };
       if (part.type !== "output_text" || typeof part.text !== "string")
         continue;
       const offset = text.length;
       text += part.text;
+      if (!Array.isArray(part.annotations) && citationsComplete)
+        citationsComplete = null;
       for (const note of records(part.annotations ?? [])) {
-        if (note.type !== "url_citation" || !safeUrl(note.url)) continue;
-        const { start_index: start, end_index: end, title } = note;
-        if (
-          !count(start) ||
-          !count(end) ||
-          start > end ||
-          end > part.text.length ||
-          typeof title !== "string"
-        )
+        const link = citation(note, offset, part.text.length);
+        if (link) {
+          citations.push(link);
           continue;
-        citations.push({
-          url: note.url,
-          title,
-          start: offset + start,
-          end: offset + end,
-        });
+        }
+        citationsComplete = false;
+        if (
+          note.type === "url_citation" &&
+          nonblank(note.domain) &&
+          /^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/i.test(note.domain)
+        )
+          domains.add(note.domain.toLowerCase());
       }
     }
   }
-  if (!text.trim()) throw new Error("Missing answer text");
-  return { text, citations, searches };
-}
-
-function phrase(text: string) {
-  const normalized = questionKey(text);
-  return normalized && " " + normalized + " ";
-}
-
-function matched(text: string, entities: RequestSpec["entities"]) {
-  const detected = new Set<string>();
-  const normalized = phrase(text);
-  for (const { name, aliases, exclusions } of entities) {
-    let candidate = normalized;
-    for (const phraseToSkip of exclusions.map(phrase)) {
-      if (phraseToSkip) candidate = candidate.replaceAll(phraseToSkip, " ");
-    }
-    if (
-      [name, ...aliases]
-        .map(phrase)
-        .some((value) => value && candidate.includes(value))
-    )
-      detected.add(name);
-  }
-  return [...detected];
-}
-
-export function analyze(raw: string, input: RequestSpec): Analysis {
-  const response = receipt(raw);
-  const usage = cost(response, input);
   const timestamp = response.completed_at ?? response.created_at;
-  if (
-    response.status !== "completed" ||
-    !nonblank(response.model) ||
-    !count(timestamp) ||
-    !usage
-  )
-    throw new Error("Response incomplete");
-  const { text, citations, searches } = extract(response.output);
-  const onboarding = input.purpose === "onboarding";
-  const suggestions = onboarding ? proposals.parse(JSON.parse(text)) : null;
+  if (!count(timestamp)) return { error: "MISSING_TIMESTAMP" };
   return {
-    answer: {
-      text,
-      observedModel: response.model,
-      region: nonblank(response.region) ? response.region : null,
-      observedAt: new Date(timestamp * 1000).toISOString(),
-      inputTokens: usage.inputTokens,
-      cachedTokens: usage.cachedTokens,
-      outputTokens: usage.outputTokens,
-      searchCalls: usage.searchCalls,
-      searches,
-      citations,
-      bodyLinks: bodyLinks(text),
-      entities: onboarding ? [] : matched(text, input.entities),
-    },
-    proposals: suggestions,
+    text,
+    citations,
+    searches,
+    citationsComplete,
+    domains: [...domains],
+    model: response.model,
+    region: response.region,
+    observedAt: new Date(timestamp * 1000).toISOString(),
   };
 }

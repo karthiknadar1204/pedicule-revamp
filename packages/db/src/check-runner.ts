@@ -1,4 +1,4 @@
-import type { Answer, Proposals } from "@repo/contracts";
+import type { Answer, Capture, Outcome, Proposals } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { openCredential, type EncryptedKey } from "./provider-credentials";
@@ -9,12 +9,15 @@ type Claim = {
   input: FrozenInput;
   receiptId: string | null;
   raw: string | null;
+  receivedAt: string | null;
   credential: EncryptedKey | null;
 };
 type Submission =
   | { state: "pending" | "final"; id: string; raw: string }
   | { state: "rejected" | "unknown"; error: string };
 type Completion = {
+  outcome: Outcome;
+  capture: Capture | null;
   costMicros: number | null;
   answer: Omit<Answer, "id"> | null;
   proposals: Proposals | null;
@@ -57,9 +60,22 @@ export function checkRunner({ db }: Database) {
   }
   async function complete(id: string, lease: string, result: Completion) {
     const { rows } = await db.execute<{ saved: boolean }>(
-      sql`select pedicule.complete_check(${id},${lease},${result.costMicros},${result.answer ? JSON.stringify(result.answer) : null}::jsonb,${result.proposals ? JSON.stringify(result.proposals) : null}::jsonb,${result.error}) as saved`,
+      sql`select pedicule.complete_check(${id},${lease},${result.costMicros},${result.answer ? JSON.stringify(result.answer) : null}::jsonb,${result.proposals ? JSON.stringify(result.proposals) : null}::jsonb,${result.error},${result.outcome},${result.capture ? JSON.stringify(result.capture) : null}::jsonb) as saved`,
     );
     return rows[0]?.saved === true;
   }
   return { due, claim, key, record, complete };
+}
+
+export async function recordCallback(
+  { db }: Database,
+  eventId: string,
+  externalId: string,
+  kind: string,
+  digest: string,
+) {
+  const { rows } = await db.execute<{ state: string }>(
+    sql`select pedicule.openai_callback(${eventId},${externalId},${kind},${digest}) as state`,
+  );
+  return rows[0]?.state;
 }

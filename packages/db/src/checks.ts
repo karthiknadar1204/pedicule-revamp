@@ -1,5 +1,7 @@
 import {
   checkDetail,
+  canRunQuote,
+  observationRoute,
   checkSummary,
   type CurrentUser,
   type CheckInput,
@@ -18,7 +20,12 @@ import {
 } from "./check-schema";
 import { quotes, billableAttempts, providerWork } from "./provider-schema";
 import { promptSets, revisions, setMembers } from "./library-schema";
-import { matches, websiteInput, type ProviderScope } from "./provider-targets";
+import {
+  matches,
+  targets as catalog,
+  websiteInput,
+  type ProviderScope,
+} from "./provider-targets";
 import { spendingService } from "./spending";
 import { libraryService } from "./library";
 
@@ -29,6 +36,8 @@ function summary(row: Check) {
   return checkSummary.parse({
     ...row.input,
     id: row.id,
+    comparisonId: row.comparisonId,
+    outcome: row.outcome,
     status: row.status,
     createdAt: row.createdAt.toISOString(),
     finishedAt: row.finishedAt?.toISOString() ?? null,
@@ -106,7 +115,7 @@ export function checkService(
   workspaceId: string,
   projectId: string,
   vaultKey: string | undefined,
-  platformReady: boolean,
+  suppliers: readonly string[],
 ) {
   const scope = { workspaceId, projectId };
   const { scoped } = tenant(database, actor);
@@ -143,11 +152,17 @@ export function checkService(
     );
   }
   function settings() {
-    return access("owner", async (tx) => ({
-      platformReady,
-      customerReady: !!vaultKey,
-      onboardingReady: !!(await websiteInput(tx, scope)),
-    }));
+    return access("owner", async (tx) => {
+      const platformTargets = (await catalog(tx, scope))
+        .filter((t) => !t.unavailable && suppliers.includes(t.supplier))
+        .map((t) => t.id);
+      return {
+        platformReady: platformTargets.length > 0,
+        platformTargets,
+        customerReady: !!vaultKey,
+        onboardingReady: !!(await websiteInput(tx, scope)),
+      };
+    });
   }
   function start({ quoteId, requestKey, setVersion }: CheckInput) {
     return access("write", async (tx) => {
@@ -169,42 +184,29 @@ export function checkService(
         .from(quotes)
         .where(and(matches(scope, quotes), eq(quotes.id, quoteId)));
       const quote = required(row);
-      const { plan, targets, planned, eligible, cost } = quote.data;
+      const { plan, targets, eligible } = quote.data;
       if (quote.creatorId !== actor.id || setVersion !== quote.data.setVersion)
         throw new WorkspaceError(409, "QUOTE_CHANGED");
-      const target = required(targets[0]);
-      if (
-        planned !== 1 ||
-        eligible !== 1 ||
-        targets.length !== 1 ||
-        !["mini", "nano", "nano-search"].includes(target.id) ||
-        plan.markets.length !== 1 ||
-        plan.repeats !== 1 ||
-        plan.retries ||
-        plan.judgment ||
-        plan.rendering ||
-        plan.language !== "en"
-      )
+      if (!canRunQuote(quote.data))
         throw new WorkspaceError(409, "UNSUPPORTED_PLAN");
-      if (plan.funding === "customer" ? !vaultKey : !platformReady)
+      if (
+        plan.funding === "customer"
+          ? !vaultKey
+          : targets.some((target) => !suppliers.includes(target.supplier))
+      )
         throw new WorkspaceError(409, "PROVIDER_UNAVAILABLE");
-      const hold = await spending.reserveCheck(tx, quoteId, requestKey);
-      const [work] = await tx
-        .select({ id: providerWork.id })
+      const hold = await spending.reserveCheck(
+        tx,
+        quoteId,
+        requestKey,
+        eligible,
+      );
+      const work = await tx
+        .select()
         .from(providerWork)
         .where(
           and(matches(scope, providerWork), eq(providerWork.holdId, hold.id)),
         );
-      const [attempt] = await tx
-        .insert(billableAttempts)
-        .values({
-          ...scope,
-          holdId: hold.id,
-          workId: required(work).id,
-          slot: 0,
-          attempt: 1,
-        })
-        .returning({ id: billableAttempts.id });
       const {
         revision,
         question: prompt,
@@ -212,57 +214,89 @@ export function checkService(
       } = await question(tx, scope, quote);
       const purpose = plan.purpose ?? "measurement";
       const market = required(plan.markets[0]);
-      const input: FrozenInput = {
-        attemptId: required(attempt).id,
-        purpose,
-        question: prompt,
-        entities,
-        market,
-        instructions: instructions(purpose, market, target.search),
-        model: target.model,
-        search: target.search,
-        funding: plan.funding,
-        maximumMicros: cost.total,
-        setVersion,
-        language: plan.language,
-        inputTokens: plan.inputTokens,
-        outputTokens: plan.outputTokens,
-        price: required(target.price),
-      };
-      const [created] = await tx
-        .insert(checks)
-        .values({
-          ...scope,
-          ownerId: actor.id,
-          requestKey,
-          quoteId,
-          holdId: hold.id,
-          input,
+      const id = crypto.randomUUID();
+      const comparisonId = eligible === 1 ? id : crypto.randomUUID();
+      const jobs = targets
+        .flatMap((target) => {
+          const batch = required(
+            work.find((w) => w.targetId === target.id && w.market === market),
+          );
+          return Array.from({ length: plan.repeats }, (_, slot) => ({
+            target,
+            batch,
+            slot,
+          }));
         })
-        .returning({ id: checks.id });
-      const { id } = required(created);
-      await tx
-        .insert(checkAttempts)
-        .values({
-          ...scope,
-          checkId: id,
-          attemptId: input.attemptId,
-          account: plan.connectionId
+        .map(({ target, batch, slot }, ordinal) => {
+          const checkId = ordinal === 0 ? id : crypto.randomUUID();
+          const attemptId = crypto.randomUUID();
+          const route = observationRoute.parse(target);
+          const input: FrozenInput = {
+            attemptId,
+            purpose,
+            question: prompt,
+            entities,
+            market,
+            route,
+            repeat: slot + 1,
+            promptId: revision?.promptId ?? null,
+            instructions:
+              route.channel === "app"
+                ? ""
+                : instructions(purpose, market, target.search),
+            model: target.model,
+            search: target.search,
+            funding: plan.funding,
+            maximumMicros: batch.attemptMicros,
+            setVersion,
+            language: plan.language,
+            inputTokens: plan.inputTokens,
+            outputTokens: plan.outputTokens,
+            price: required(target.price),
+          };
+          const account = plan.connectionId
             ? "connection:" + plan.connectionId
-            : "platform",
+            : route.supplier === "openai"
+              ? "platform"
+              : "platform:" + route.supplier;
+          return {
+            attempt: {
+              ...scope,
+              id: attemptId,
+              holdId: hold.id,
+              workId: batch.id,
+              slot,
+              attempt: 1,
+            },
+            check: {
+              ...scope,
+              id: checkId,
+              ownerId: actor.id,
+              requestKey: ordinal === 0 ? requestKey : crypto.randomUUID(),
+              quoteId,
+              holdId: hold.id,
+              input,
+              ordinal,
+              comparisonId,
+            },
+            link: { ...scope, checkId, attemptId, account },
+            observation: {
+              ...scope,
+              checkId,
+              target: target.id,
+              capabilityVersion: target.capabilityVersion,
+              market,
+              repeat: slot,
+            },
+          };
         });
+      await tx.insert(billableAttempts).values(jobs.map((j) => j.attempt));
+      await tx.insert(checks).values(jobs.map((j) => j.check));
+      await tx.insert(checkAttempts).values(jobs.map((j) => j.link));
       if (revision)
         await tx
           .insert(observations)
-          .values({
-            ...scope,
-            checkId: id,
-            ...revision,
-            target: target.id,
-            capabilityVersion: target.capabilityVersion,
-            market,
-            repeat: 0,
-          });
+          .values(jobs.map((j) => ({ ...j.observation, ...revision })));
       return { id };
     });
   }
@@ -273,30 +307,30 @@ export function checkService(
           .select()
           .from(checks)
           .where(matches(scope, checks))
-          .orderBy(desc(checks.createdAt))
+          .orderBy(desc(checks.createdAt), checks.ordinal)
       ).map(summary),
     );
   }
-  function detail(id: string) {
-    return access("read", async (tx) => {
-      const [row] = await tx
-        .select({
-          check: checks,
-          observationId: observations.id,
-          revision: observations.revision,
-          receiptId: checkAttempts.receiptId,
-          answer: answers,
-        })
-        .from(checks)
-        .leftJoin(observations, eq(observations.checkId, checks.id))
-        .leftJoin(checkAttempts, eq(checkAttempts.checkId, checks.id))
-        .leftJoin(answers, eq(answers.checkId, checks.id))
-        .where(and(matches(scope, checks), eq(checks.id, id)));
-      const { check, observationId, revision, receiptId, answer } =
-        required(row);
+  async function details(tx: Tx, where: ReturnType<typeof eq>) {
+    const rows = await tx
+      .select({
+        check: checks,
+        observationId: observations.id,
+        revision: observations.revision,
+        receiptId: checkAttempts.receiptId,
+        answer: answers,
+      })
+      .from(checks)
+      .leftJoin(observations, eq(observations.checkId, checks.id))
+      .leftJoin(checkAttempts, eq(checkAttempts.checkId, checks.id))
+      .leftJoin(answers, eq(answers.checkId, checks.id))
+      .where(and(matches(scope, checks), where))
+      .orderBy(checks.ordinal);
+    return rows.map(({ check, observationId, revision, receiptId, answer }) => {
       const { input, quoteId, error, decision, proposals } = check;
       return checkDetail.parse({
         ...summary(check),
+        capture: check.capture,
         quoteId,
         error,
         decision,
@@ -310,6 +344,20 @@ export function checkService(
         instructions: input.instructions,
         answer: answer ? { id: answer.id, ...answer.data } : null,
       });
+    });
+  }
+  function detail(id: string) {
+    return access("read", async (tx) =>
+      required((await details(tx, eq(checks.id, id)))[0]),
+    );
+  }
+  function comparison(id: string) {
+    return access("read", async (tx) => {
+      const [entry] = await tx
+        .select({ group: checks.comparisonId })
+        .from(checks)
+        .where(and(matches(scope, checks), eq(checks.id, id)));
+      return details(tx, eq(checks.comparisonId, required(entry).group));
     });
   }
   function receipt(id: string) {
@@ -359,5 +407,5 @@ export function checkService(
       return result;
     });
   }
-  return { settings, start, list, detail, receipt, answer, review };
+  return { settings, start, list, detail, comparison, receipt, answer, review };
 }

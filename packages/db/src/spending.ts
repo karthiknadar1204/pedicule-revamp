@@ -388,8 +388,12 @@ export function spendingService(
     market,
     preview,
     reserve,
-    reserveCheck: (tx: Tx, quoteId: string, requestKey: string) =>
-      reserveIn(tx, quoteId, { requestKey, eligible: 1 }, true),
+    reserveCheck: (
+      tx: Tx,
+      quoteId: string,
+      requestKey: string,
+      eligible: number,
+    ) => reserveIn(tx, quoteId, { requestKey, eligible }, true),
     release,
     targets: () => access("read", (tx) => targets(tx, scope), true),
     budgets: () =>

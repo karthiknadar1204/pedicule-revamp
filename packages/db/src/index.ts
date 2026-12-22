@@ -91,5 +91,5 @@ export { taskRunner } from "./task-runner";
 export { siteService, DuplicateDomain } from "./sites";
 export { libraryService } from "./library";
 export { spendingService } from "./spending";
-export { checkRunner } from "./check-runner";
+export { checkRunner, recordCallback } from "./check-runner";
 export { checkService } from "./checks";

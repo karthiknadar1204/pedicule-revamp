@@ -8,7 +8,7 @@ export function authRoutes(
   auth: ReturnType<typeof createAuth>,
   database: Database,
   vaultKey?: string,
-  platformReady?: boolean,
+  suppliers?: readonly string[],
 ) {
   const routes = new Hono<{ Variables: { actor: CurrentUser } }>();
 
@@ -64,6 +64,6 @@ export function authRoutes(
   routes.get(mePath, (c) => c.json(c.var.actor));
   return routes.route(
     "/api/v1",
-    workspaceRoutes(database, vaultKey, platformReady === true),
+    workspaceRoutes(database, vaultKey, suppliers ?? []),
   );
 }

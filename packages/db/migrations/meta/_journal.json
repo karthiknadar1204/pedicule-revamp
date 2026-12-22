@@ -71,6 +71,13 @@
       "when": 1797945837022,
       "tag": "0009_live_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797947920781,
+      "tag": "0010_assistant_routes",
+      "breakpoints": true
     }
   ]
 }

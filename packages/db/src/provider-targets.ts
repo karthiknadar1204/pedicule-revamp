@@ -1,5 +1,7 @@
 import {
   priceVersion,
+  providerTarget,
+  collectionEligible,
   quoteCost,
   type CostBreakdown,
   type ProviderConnection,
@@ -7,7 +9,8 @@ import {
   type QuoteInput,
   type SpendQuote,
 } from "@repo/contracts";
-import { and, desc, eq, inArray, sql, type SQLWrapper } from "drizzle-orm";
+import { and, desc, eq, sql, type SQLWrapper } from "drizzle-orm";
+import { providerCapabilities } from "./check-schema";
 import { siteReads, siteProfiles } from "./site-schema";
 import { marketRules, priceVersions } from "./provider-schema";
 import { promptSets, revisions, setMembers } from "./library-schema";
@@ -25,27 +28,10 @@ export function matches(
   );
 }
 
-const direct = [
-  {
-    id: "nano",
-    assistant: "GPT-5.4 nano",
-    model: "gpt-5.4-nano-2026-03-17",
-    rate: "nano-2026-03-17-v1",
-  },
-  {
-    id: "nano-search",
-    assistant: "GPT-5.4 nano + web",
-    model: "gpt-5.4-nano-2026-03-17",
-    rate: "nano-search-2026-03-17-v1",
-  },
-  {
-    id: "mini",
-    assistant: "GPT-5.4 mini",
-    model: "gpt-5.4-mini-2026-03-17",
-    rate: "mini-2026-03-17-v1",
-  },
+export const directModels = [
+  "gpt-5.4-nano-2026-03-17",
+  "gpt-5.4-mini-2026-03-17",
 ];
-export const directModels = [...new Set(direct.map((item) => item.model))];
 
 export async function targets(
   tx: Tx,
@@ -56,90 +42,41 @@ export async function targets(
     .from(marketRules)
     .where(matches(scope, marketRules))
     .orderBy(marketRules.market);
-  const prices = await tx
-    .select()
-    .from(priceVersions)
-    .where(
-      inArray(
-        priceVersions.id,
-        direct.map((item) => item.rate),
+  const catalog = await tx
+    .select({ route: providerCapabilities, price: priceVersions })
+    .from(providerCapabilities)
+    .leftJoin(
+      priceVersions,
+      and(
+        eq(priceVersions.id, providerCapabilities.rate),
+        eq(priceVersions.targetId, providerCapabilities.id),
       ),
+    )
+    .orderBy(
+      sql`case ${providerCapabilities.id} when 'nano' then 1 when 'nano-search' then 2 when 'mini' then 3 else 4 end`,
+      providerCapabilities.id,
     );
-  const common = {
-    capabilityVersion: 1,
-    languages: ["en"],
-    markets: [
-      "India",
-      "Canada",
-      "United States",
-      "United Kingdom",
-      "Australia",
-    ],
-    capabilities: {
-      text: false,
-      inlineCitations: false,
-      sources: false,
-      queries: false,
-      location: false,
-    },
-  };
-  const catalog = direct.map(
-    ({ id, assistant, model, rate }): ProviderTarget => {
-      const search = id === "nano-search";
-      const row = prices.find((p) => p.id === rate && p.targetId === id);
-      return {
-        ...common,
-        id,
-        assistant,
-        channel: "api",
-        supplier: "openai",
-        model,
-        login: "api-key",
-        search,
-        capabilities: {
-          ...common.capabilities,
-          text: true,
-          inlineCitations: search,
-          sources: search,
-          queries: search,
-        },
-        disabledMarkets: disabled
-          .filter((rule) => rule.targetId === id)
-          .map((rule) => rule.market),
-        unavailable: row ? null : "No active price for this model.",
-        price: row ? priceVersion.parse({ id: row.id, ...row.rates }) : null,
-      };
-    },
-  );
-  return [
-    ...catalog,
-    {
-      ...common,
-      id: "router",
-      assistant: "OpenRouter",
-      channel: "router",
-      supplier: "openrouter",
-      model: "openai/gpt-5.4-mini",
-      login: "api-key",
-      search: false,
-      disabledMarkets: [],
-      price: null,
-      unavailable: "Routing and tool prices have no verified hard cap.",
-    },
-    {
-      ...common,
-      id: "app",
-      assistant: "ChatGPT",
-      channel: "app",
-      supplier: "openai",
-      model: "Web app",
-      login: "signed-out",
-      search: true,
-      disabledMarkets: [],
-      price: null,
-      unavailable: "App observation and location evidence are untested.",
-    },
-  ];
+  return catalog.map(({ route, price }) => {
+    const verified = route.permissionAt && route.verifiedAt;
+    const rates =
+      verified && price
+        ? priceVersion.parse({ id: price.id, ...price.rates })
+        : null;
+    return providerTarget.parse({
+      ...route.settings,
+      id: route.id,
+      capabilityVersion: route.version,
+      price: rates,
+      unavailable: !verified
+        ? route.reason
+        : rates
+          ? null
+          : "No active price for this model.",
+      disabledMarkets: disabled
+        .filter((rule) => rule.targetId === route.id)
+        .map((rule) => rule.market),
+    });
+  });
 }
 
 function excluded(
@@ -201,7 +138,11 @@ async function questionSource(tx: Tx, scope: ProviderScope, plan: QuoteInput) {
       products: [website.hostname],
       website: website.snippet,
       questions: [
-        { language: "en", bytes: Buffer.byteLength(website.snippet) },
+        {
+          text: website.snippet,
+          language: "en",
+          bytes: Buffer.byteLength(website.snippet),
+        },
       ],
     };
   }
@@ -215,6 +156,7 @@ async function questionSource(tx: Tx, scope: ProviderScope, plan: QuoteInput) {
     .select({
       productId: sql<string>`${revisions.data}->>'productId'`,
       language: sql<string>`${revisions.data}->>'language'`,
+      text: sql<string>`${revisions.data}->>'text'`,
       bytes: sql<number>`octet_length(${revisions.data}->>'text')`,
     })
     .from(setMembers)
@@ -258,11 +200,14 @@ export async function estimate(
     plan.markets.map((market) => {
       const reason =
         excluded(target, plan, market, connection) ??
-        (languageMismatch
-          ? "Question language mismatch"
-          : oversized
-            ? "Question exceeds the conservative input limit"
-            : null);
+        (target.channel === "app" &&
+        questions.some((q) => !collectionEligible(target.id, q.text))
+          ? "Unsupported question for this collector"
+          : languageMismatch
+            ? "Question language mismatch"
+            : oversized
+              ? "Question exceeds the conservative input limit"
+              : null);
       return {
         targetId: target.id,
         market,
