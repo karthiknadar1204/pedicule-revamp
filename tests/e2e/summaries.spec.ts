@@ -10,7 +10,7 @@ async function submit(page: Page) {
   await page.getByRole("button", { name: "New project" }).click();
   await page.getByLabel("Project name").fill("Harbor");
   await page.getByRole("button", { name: "Create project" }).click();
-  await page.getByRole("link", { name: "Harbor" }).click();
+  await page.getByRole("link", { name: "Harbor", exact: true }).click();
   await page.getByLabel("Project name").fill("Harbor Studio");
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByRole("status")).toHaveText("Changes saved.");
