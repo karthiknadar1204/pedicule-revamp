@@ -5,7 +5,8 @@ import type {
   Mention,
   SourceEvidence,
 } from "@repo/contracts";
-import type { ReactNode } from "react";
+import { ArrowUpRight } from "lucide-react";
+import { Fragment, type ReactNode } from "react";
 import { logins, time } from "../providers/format";
 import styles from "../library/library.module.css";
 import ui from "../workspace.module.css";
@@ -63,7 +64,15 @@ export function CaptureDetails({ check }: { check: CheckDetail }) {
   );
 }
 
-function Source({ url, label }: { url: string; label: ReactNode }) {
+function Source({
+  url,
+  label,
+  citation,
+}: {
+  url: string;
+  label: ReactNode;
+  citation?: boolean;
+}) {
   let target: URL;
   try {
     target = new URL(url);
@@ -79,15 +88,20 @@ function Source({ url, label }: { url: string; label: ReactNode }) {
   return (
     <a
       className={css.link}
+      data-citation={citation}
       href={target.href}
       title={target.hostname}
       target="_blank"
       rel="noopener noreferrer nofollow"
     >
       {label}
+      {citation && <ArrowUpRight aria-hidden size={12} />}
     </a>
   );
 }
+
+const inline =
+  /\*\*([^*\n]+)\*\*|\x60([^\x60\n]+)\x60|(?<!!)\[([^[\]\n]+)\]\((https?:\/\/(?:[^()\s<>]|\([^()\s<>]*\))+)\)/gi;
 
 export function AnswerText({
   answer,
@@ -132,18 +146,74 @@ export function AnswerText({
     return nodes;
   }
 
+  const hasMarkdown = text.search(inline) !== -1;
+  function formatted(from: number, to: number, cited: boolean) {
+    const parts: ReactNode[] = [];
+    let cursor = from;
+    for (const match of text.slice(from, to).matchAll(inline)) {
+      const [token, bold, code, link, url] = match;
+      const start = from + match.index;
+      const end = start + token.length;
+      const labelStart = start + (bold ? 2 : 1);
+      const labelEnd = labelStart + (bold ?? code ?? link!).length;
+      parts.push(marked(cursor, start));
+      const label = marked(labelStart, labelEnd);
+      let content: ReactNode = label;
+      if (bold) content = <strong>{label}</strong>;
+      if (code) content = <code>{label}</code>;
+      if (url && !cited) content = <Source url={url} label={label} />;
+      parts.push(
+        <Fragment key={start}>
+          <span className={css.syntax}>{text.slice(start, labelStart)}</span>
+          {content}
+          <span className={css.syntax}>{text.slice(labelEnd, end)}</span>
+        </Fragment>,
+      );
+      cursor = end;
+    }
+    parts.push(marked(cursor, to));
+    return parts;
+  }
+
   const parts: ReactNode[] = [];
   let offset = 0;
   for (const { start, end, url } of [...citations].sort(
     (a, b) => a.start - b.start,
   )) {
     if (start < offset || start >= end || end > text.length) continue;
-    parts.push(marked(offset, start));
-    parts.push(<Source key={start} url={url} label={marked(start, end)} />);
+    parts.push(formatted(offset, start, false));
+    const wrapped =
+      end - start > 4 &&
+      text.startsWith("([", start) &&
+      text.startsWith("))", end - 2);
+    parts.push(
+      <Fragment key={start}>
+        {wrapped && <span className={css.syntax}>(</span>}
+        <Source
+          url={url}
+          citation={wrapped}
+          label={formatted(
+            wrapped ? start + 1 : start,
+            wrapped ? end - 1 : end,
+            true,
+          )}
+        />
+        {wrapped && <span className={css.syntax}>)</span>}
+      </Fragment>,
+    );
     offset = end;
   }
-  parts.push(marked(offset, text.length));
-  return <div className={css.text}>{parts}</div>;
+  parts.push(formatted(offset, text.length, false));
+  return (
+    <section className={css.reader}>
+      <div className={css.text}>{parts}</div>
+      {hasMarkdown && (
+        <label className={css.toggle}>
+          <input type="checkbox" /> Show Markdown
+        </label>
+      )}
+    </section>
+  );
 }
 
 const roles = {
@@ -173,6 +243,7 @@ function PageEvidence({ entries }: { entries: AnswerSource[] }) {
     <li className={styles.record}>
       <div className={styles.info}>
         <div className={css.roles}>
+          <span className={css.host}>{first.host}</span>
           {[...kinds].map((kind) => (
             <span
               key={kind}
@@ -183,17 +254,17 @@ function PageEvidence({ entries }: { entries: AnswerSource[] }) {
           ))}
         </div>
         <strong>
-          {url ? (
-            <Source url={url} label={first.title || first.host} />
-          ) : (
-            first.host
-          )}
+          {url ? <Source url={url} label={first.title || url} /> : first.host}
         </strong>
-        {url && <span>{url}</span>}
         {!url && first.originalUrl && <p>Destination unknown</p>}
         {first.originalUrl && (
           <details>
             <summary>Source records ({entries.length})</summary>
+            {url && (
+              <p>
+                Page · <Source url={url} label={url} />
+              </p>
+            )}
             <ol className={css.sources}>
               {entries.map(
                 ({ originalUrl, destination, role, start, end }, i) => (

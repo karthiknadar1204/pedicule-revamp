@@ -126,3 +126,95 @@ ol.sources {
 .tone {
   text-transform: capitalize;
 }
+
+.reader {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.reader .text {
+  max-width: 88ch;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--secondary-foreground);
+}
+
+.reader strong {
+  color: var(--foreground);
+  font-weight: 625;
+}
+
+.reader code {
+  padding: 1px 4px;
+  background: var(--secondary);
+  border-radius: 4px;
+  font-size: 0.91em;
+}
+
+.reader .syntax {
+  display: none;
+}
+
+.reader a[data-citation="true"] {
+  display: inline;
+  border-radius: 5px;
+  padding: 2px 5px;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  white-space: normal;
+  text-decoration: none;
+  font-size: 12px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.reader a[data-citation="true"]:hover {
+  color: var(--highlight);
+  background: var(--accent);
+}
+
+.reader a svg {
+  display: inline-block;
+  vertical-align: -1px;
+  margin-left: 2px;
+}
+
+.reader label.toggle {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  justify-self: start;
+  font-size: 12px;
+  font-weight: 440;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.reader:has(:checked) .text {
+  max-width: none;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.reader:has(:checked) .syntax {
+  display: inline;
+}
+
+.reader:has(:checked) a,
+.reader:has(:checked) code,
+.reader:has(:checked) strong {
+  font: inherit;
+  background: none;
+  padding: 0;
+}
+
+.reader:has(:checked) svg {
+  display: none;
+}
+
+.host {
+  font-weight: 500;
+  align-self: center;
+  margin-right: 3px;
+}

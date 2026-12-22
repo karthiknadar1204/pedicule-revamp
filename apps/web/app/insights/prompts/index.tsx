@@ -191,6 +191,7 @@ async function loadRows(
         result: {
           channel,
           rate: metrics.mentionRate,
+          citations: metrics.ownedPage,
           scheduled: metrics.scheduled,
         },
       }),
@@ -228,12 +229,12 @@ function promptListText({
     };
   if (misses)
     return {
-      hint: "Your brand was absent from all eligible answers on a channel with at least two answers.",
+      hint: "At least two eligible answers on a channel and no brand mentions.",
       title: "No consistent misses",
       action: adjust,
     };
   return {
-    hint: "Each row tracks one prompt on one channel. Only eligible answers count toward mentions.",
+    hint: "One row per prompt and channel. Owned citations use only answers with complete citation data.",
     title: "No checks in this view",
     action: "Look under Unchecked prompts or change your report filters.",
   };
@@ -285,6 +286,25 @@ export async function Prompts(props: Props) {
           active: unmeasured,
         },
       ];
+  const controls = (
+    <div className={css.controls}>
+      {views.length > 0 && (
+        <nav className={css.views} aria-label="Prompt list">
+          {views.map(({ label, href, active }) => (
+            <Link
+              prefetch={false}
+              key={href}
+              href={href}
+              aria-current={active ? "page" : undefined}
+            >
+              {label}
+            </Link>
+          ))}
+        </nav>
+      )}
+      {firstRun && <p className={css.hint}>{text.hint}</p>}
+    </div>
+  );
   const library =
     portfolio(report.workspaceId) +
     "&project=" +
@@ -314,25 +334,10 @@ export async function Prompts(props: Props) {
             <Plus aria-hidden /> Manage questions
           </Link>
         </div>
-        <div className={css.controls}>
-          {views.length > 0 && (
-            <nav className={css.views} aria-label="Prompt list">
-              {views.map(({ label, href, active }) => (
-                <Link
-                  prefetch={false}
-                  key={href}
-                  href={href}
-                  aria-current={active ? "page" : undefined}
-                >
-                  {label}
-                </Link>
-              ))}
-            </nav>
-          )}
-          <p className={css.hint}>{text.hint}</p>
-        </div>
         {page.rows.length ? (
           <Questions
+            controls={controls}
+            hint={firstRun ? null : text.hint}
             key={carry(props.live, query, listKeys)}
             rows={page.rows.map((row) => ({
               ...row,
@@ -347,10 +352,14 @@ export async function Prompts(props: Props) {
             base={carry(base, query, listKeys)}
           />
         ) : (
-          <div className={css.empty}>
-            <strong>{text.title}</strong>
-            <p className={ui.muted}>{text.action}</p>
-          </div>
+          <>
+            {controls}
+            <div className={css.empty}>
+              <strong>{text.title}</strong>
+              {misses && <p className={ui.muted}>{text.hint}</p>}
+              <p className={ui.muted}>{text.action}</p>
+            </div>
+          </>
         )}
       </section>
       <Pager

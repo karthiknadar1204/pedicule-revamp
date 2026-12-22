@@ -9,7 +9,7 @@ import type {
 import { ChevronRight, Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { type ReactNode, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -24,6 +24,7 @@ export type PromptRow = {
   result: {
     channel: ReportRecord["channel"];
     rate: Metric;
+    citations: Metric;
     scheduled: number;
   } | null;
 };
@@ -41,13 +42,19 @@ const actions = {
 } as const;
 
 function Mentions({ rows }: { rows: Row[] }) {
-  const totals = { "Never named": 0, "Sometimes named": 0, "Always named": 0 };
+  const totals = {
+    "Never mentioned": 0,
+    "Sometimes mentioned": 0,
+    "Always mentioned": 0,
+  };
+  let eligible = 0;
   for (const { result } of rows) {
     if (!result || result.rate.value === null) continue;
+    eligible++;
     const { numerator, denominator } = result.rate;
-    if (numerator === 0) totals["Never named"]++;
-    else if (numerator === denominator) totals["Always named"]++;
-    else totals["Sometimes named"]++;
+    if (numerator === 0) totals["Never mentioned"]++;
+    else if (numerator === denominator) totals["Always mentioned"]++;
+    else totals["Sometimes mentioned"]++;
   }
   return (
     <div
@@ -58,9 +65,36 @@ function Mentions({ rows }: { rows: Row[] }) {
       {Object.entries(totals).map(([name, count]) => (
         <Card key={name} className={css.count}>
           <span>{name}</span>
-          <strong>{count}</strong>
+          <div>
+            <strong>{eligible ? count : "—"}</strong>{" "}
+            {eligible ? "of " + eligible : ""}
+          </div>
+          <div aria-hidden className={css.track}>
+            <div
+              style={{ width: eligible ? (100 * count) / eligible + "%" : 0 }}
+            />
+          </div>
         </Card>
       ))}
+    </div>
+  );
+}
+
+function Score({ label, metric }: { label: string; metric: Metric }) {
+  return (
+    <div className={css.rate}>
+      <span className={css.metricLabel}>{label}</span>
+      <strong>{percent(metric.value)}</strong>
+      <span className={css.hint}>
+        {metric.denominator ? (
+          <>
+            {metric.numerator} / {metric.denominator}
+            <span className="sr-only"> eligible answers</span>
+          </>
+        ) : (
+          "No data"
+        )}
+      </span>
     </div>
   );
 }
@@ -92,7 +126,15 @@ function Prompt({ row, base }: { row: Row; base: string }) {
         {question && (
           <div className={css.hint}>
             {question.text !== label && <p>Current text · {question.text}</p>}
-            Current v{question.revision} · {question.status} · {question.track}
+            {result && (topic || buyer) && (
+              <span className={css.attributes}>
+                {[topic, buyer].filter(Boolean).join(" · ")}
+              </span>
+            )}
+            <span>
+              <span className="sr-only">Current </span>v{question.revision} ·{" "}
+              {question.status} · {question.track}
+            </span>
             {!result && (
               <>
                 {" "}
@@ -103,21 +145,23 @@ function Prompt({ row, base }: { row: Row; base: string }) {
           </div>
         )}
       </div>
-      <div className={css.segment}>
-        <span>{topic ?? "—"}</span>
-        <span className={css.hint}>{buyer ?? "—"}</span>
-      </div>
-      {result && (
+      {result ? (
         <div id={id + "-" + result.channel} className={css.score}>
-          <span className={css.channel}>{channels[result.channel]}</span>
-          <div className={css.rate}>
-            <strong>{percent(result.rate.value)}</strong>
-            <p className={css.hint}>
-              {result.rate.numerator} of {result.rate.denominator} eligible ·{" "}
-              {result.scheduled} {result.scheduled === 1 ? "check" : "checks"}
-            </p>
-          </div>
+          <span className={css.channel}>
+            {channels[result.channel]}
+            <span className="sr-only">
+              {" "}
+              · {result.scheduled} {result.scheduled === 1 ? "check" : "checks"}
+            </span>
+          </span>
+          <Score label="Mention rate" metric={result.rate} />
+          <Score label="Owned citations" metric={result.citations} />
           <ChevronRight size={15} aria-hidden />
+        </div>
+      ) : (
+        <div className={css.segment}>
+          <span>{topic ?? "—"}</span>
+          <span className={css.hint}>{buyer ?? "—"}</span>
         </div>
       )}
     </>
@@ -125,12 +169,16 @@ function Prompt({ row, base }: { row: Row; base: string }) {
 }
 
 export function Questions({
+  controls,
+  hint,
   rows,
   paged,
   path,
   base,
   canManage,
 }: {
+  controls: ReactNode;
+  hint: string | null;
   rows: Row[];
   paged: boolean;
   path: string;
@@ -202,12 +250,13 @@ export function Questions({
     <>
       {measured && <Mentions rows={visible} />}
       <div className={css.searchBar}>
+        {controls}
         <div className={css.search}>
           <Search size={15} aria-hidden />
           <Input
             type="search"
             aria-label="Search prompts"
-            placeholder="Search questions, topics and buyers"
+            placeholder="Search prompts, topics or buyers"
             className="pl-8 text-[13px] md:text-[13px]"
             value={search}
             disabled={pending}
@@ -217,7 +266,10 @@ export function Questions({
             }}
           />
         </div>
-        <span className={css.hint} role="status">
+      </div>
+      <div className={css.caption}>
+        {hint && <span>{hint}</span>}
+        <span role="status">
           {paged &&
             (measured
               ? "Counts and search cover this page. "
@@ -280,12 +332,19 @@ export function Questions({
               />
             )}
             <span>Prompt</span>
-            <span>Topic / Buyer</span>
-            {measured && (
+            {measured ? (
               <>
                 <span>Channel</span>
-                <span className={css.rate}>Mention rate</span>
+                <span className="text-right">Mention rate</span>
+                <span
+                  className="text-right"
+                  title="Share of answers with complete citation data that cite your website"
+                >
+                  Owned citations
+                </span>
               </>
+            ) : (
+              <span>Topic / Buyer</span>
             )}
           </div>
           <ul className={css.list} aria-label="Prompts">
