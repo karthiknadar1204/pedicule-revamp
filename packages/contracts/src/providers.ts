@@ -1,0 +1,189 @@
+import { z } from "zod/mini";
+import { setSummary } from "./library";
+import { item } from "./text";
+import { resourceId } from "./workspaces";
+
+const count = z.int().check(z.nonnegative());
+const positive = z.int().check(z.positive());
+const range = (min: number, max: number) =>
+  z.int().check(z.gte(min), z.lte(max));
+const date = z.iso.datetime({ offset: true });
+const currency = z.literal("USD");
+const targetId = item(120);
+const market = item(120);
+const language = item(35);
+const model = item(160);
+const key = z.string().check(z.regex(/^[!-~]{16,512}$/));
+
+export const funding = z.enum(["trial", "managed", "customer"]);
+export const supplier = z.enum(["openai", "openrouter"]);
+
+const fees = {
+  input: count,
+  output: count,
+  search: count,
+  observation: count,
+  judgment: count,
+  rendering: count,
+};
+
+export const priceVersion = z.object({ id: item(120), currency, ...fees });
+export const providerTarget = z.object({
+  id: targetId,
+  assistant: item(160),
+  channel: z.enum(["api", "router", "app"]),
+  supplier,
+  model,
+  login: z.enum(["api-key", "signed-out"]),
+  search: z.boolean(),
+  capabilityVersion: positive,
+  markets: z.array(market),
+  languages: z.array(language),
+  disabledMarkets: z.array(market),
+  capabilities: z.object({
+    text: z.boolean(),
+    inlineCitations: z.boolean(),
+    sources: z.boolean(),
+    queries: z.boolean(),
+    location: z.boolean(),
+  }),
+  unavailable: z.nullable(item(500)),
+  price: z.nullable(priceVersion),
+});
+
+export const connectionInput = z.strictObject({ supplier, key });
+export const rotateInput = z.strictObject({ version: positive, key });
+export const versionInput = z.strictObject({ version: positive });
+export const providerConnection = z.strictObject({
+  id: resourceId,
+  projectId: resourceId,
+  ownerId: item(255),
+  supplier,
+  version: positive,
+  masked: item(120),
+  status: z.enum(["unverified", "verified", "revoked"]),
+  verifiedModels: z.array(model),
+  updatedAt: date,
+});
+
+export const budgetInput = z.strictObject({
+  funding,
+  limitMicros: range(0, 10_000_000_000),
+  limitUnits: range(0, 100_000),
+});
+export const budgetBalance = z.object({
+  ...budgetInput.shape,
+  period: z.string().check(z.regex(/^\d{4}-(0[1-9]|1[0-2])$/)),
+  currency,
+  spentMicros: count,
+  spentUnits: count,
+  heldMicros: count,
+  heldUnits: count,
+  availableMicros: count,
+  availableUnits: count,
+  enabled: z.boolean(),
+});
+
+function distinct(values: string[]) {
+  return (
+    new Set(values.map((value) => value.toLowerCase())).size === values.length
+  );
+}
+
+export const marketInput = z.strictObject({ market, enabled: z.boolean() });
+export const quoteInput = z
+  .strictObject({
+    setId: resourceId,
+    targetIds: z
+      .array(targetId)
+      .check(z.minLength(1), z.maxLength(4), z.refine(distinct)),
+    markets: z
+      .array(market)
+      .check(z.minLength(1), z.maxLength(8), z.refine(distinct)),
+    language,
+    repeats: range(1, 10),
+    inputTokens: range(1024, 16_384),
+    outputTokens: range(128, 4096),
+    retries: range(0, 2),
+    judgment: z.boolean(),
+    rendering: z.boolean(),
+    funding,
+    connectionId: z.optional(resourceId),
+  })
+  .check(
+    z.refine(
+      (plan) =>
+        (plan.funding === "customer") === (plan.connectionId !== undefined),
+    ),
+  );
+
+export const costBreakdown = z.object({
+  ...fees,
+  retries: count,
+  total: count,
+});
+export const coverage = z.object({
+  targetId,
+  market,
+  count,
+  reason: z.nullable(item(500)),
+  cost: costBreakdown,
+});
+export const spendQuote = z.object({
+  id: resourceId,
+  plan: quoteInput,
+  products: z.array(item(120)),
+  setVersion: positive,
+  targets: z.array(providerTarget),
+  connectionVersion: z.nullable(positive),
+  connectionMask: z.nullable(item(120)),
+  planned: count,
+  eligible: count,
+  coverage: z.array(coverage),
+  cost: costBreakdown,
+  expiresAt: date,
+  currency,
+});
+
+export const reserveInput = z.strictObject({
+  requestKey: resourceId,
+  eligible: positive,
+});
+export const spendHold = z.object({
+  id: resourceId,
+  quoteId: resourceId,
+  requestKey: resourceId,
+  funding,
+  amountMicros: count,
+  units: positive,
+  status: z.enum(["reserved", "running", "released", "settled"]),
+  createdAt: date,
+  expiresAt: date,
+});
+export const providerState = z.object({
+  targets: z.array(providerTarget),
+  connections: z.array(providerConnection),
+  budgets: z.array(budgetBalance),
+  holds: z.array(spendHold),
+  sets: z.array(setSummary),
+  vaultReady: z.boolean(),
+});
+
+export type Funding = z.infer<typeof funding>;
+export type Supplier = z.infer<typeof supplier>;
+export type PriceVersion = z.infer<typeof priceVersion>;
+export type ProviderTarget = z.infer<typeof providerTarget>;
+export type ConnectionInput = z.infer<typeof connectionInput>;
+export type RotateInput = z.infer<typeof rotateInput>;
+export type VersionInput = z.infer<typeof versionInput>;
+export type ProviderConnection = z.infer<typeof providerConnection>;
+export type BudgetInput = z.infer<typeof budgetInput>;
+export type BudgetBalance = z.infer<typeof budgetBalance>;
+export type MarketInput = z.infer<typeof marketInput>;
+export type QuoteInput = z.infer<typeof quoteInput>;
+export type CostBreakdown = z.infer<typeof costBreakdown>;
+export type Coverage = z.infer<typeof coverage>;
+export type SpendQuote = z.infer<typeof spendQuote>;
+export type ReserveInput = z.infer<typeof reserveInput>;
+export type SpendHold = z.infer<typeof spendHold>;
+export type ProviderState = z.infer<typeof providerState>;
