@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
+      USE_NEON: ${{ github.event_name == 'push' && vars.NEON_PROJECT_ID != '' }}
+      QUEUE_PREFIX: ci-${{ github.run_id }}-${{ github.run_attempt }}
       NEXT_TELEMETRY_DISABLED: "1"
       TURBO_TELEMETRY_DISABLED: "1"
     steps:
@@ -30,10 +32,67 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bunx turbo run lint check-types build test
+      - run: bunx turbo run lint check-types build test db:check
       - working-directory: tests/e2e
         run: bunx playwright install --with-deps --only-shell chromium
+      - name: Start isolated PostgreSQL for runs without Neon access
+        if: env.USE_NEON != 'true'
+        id: local
+        run: bash .github/scripts/postgres.sh
+      - name: Set branch expiry
+        if: env.USE_NEON == 'true'
+        id: expiry
+        run: echo "at=$(date -u --date='+1 hour' +%FT%TZ)" >> "$GITHUB_OUTPUT"
+      - name: Create fresh Neon branch
+        if: env.USE_NEON == 'true'
+        id: fresh
+        uses: neondatabase/create-branch-action@fb620d43d4c565abaf088b848a4e28e5c4ea4d9c
+        with:
+          project_id: ${{ vars.NEON_PROJECT_ID }}
+          api_key: ${{ secrets.NEON_API_KEY }}
+          parent_branch: ci-base
+          branch_name: ${{ env.QUEUE_PREFIX }}-fresh
+          role: pedicule_owner
+          database: pedicule
+          expires_at: ${{ steps.expiry.outputs.at }}
+          ssl: verify-full
+      - name: Create upgrade Neon branch
+        if: env.USE_NEON == 'true'
+        id: upgrade
+        uses: neondatabase/create-branch-action@fb620d43d4c565abaf088b848a4e28e5c4ea4d9c
+        with:
+          project_id: ${{ vars.NEON_PROJECT_ID }}
+          api_key: ${{ secrets.NEON_API_KEY }}
+          parent_branch: ci-base
+          branch_name: ${{ env.QUEUE_PREFIX }}-upgrade
+          role: pedicule_owner
+          database: pedicule
+          expires_at: ${{ steps.expiry.outputs.at }}
+          ssl: verify-full
+      - name: Provision restricted roles and test migrations
+        id: roles
+        env:
+          DATABASE_URL_UNPOOLED: ${{ steps.fresh.outputs.db_url || steps.local.outputs.fresh }}
+          UPGRADE_DATABASE_URL_UNPOOLED: ${{ steps.upgrade.outputs.db_url || steps.local.outputs.upgrade }}
+        run: |
+          if [[ "$USE_NEON" == true ]]; then
+            test "${{ steps.fresh.outputs.created }}" = true
+            test "${{ steps.upgrade.outputs.created }}" = true
+          fi
+          bun packages/db/tests/prepare.ts "$GITHUB_OUTPUT"
+          export DATABASE_URL="$(sed -n 's/^runtime=//p' "$GITHUB_OUTPUT")"
+          export UPGRADE_DATABASE_URL="$(sed -n 's/^upgrade=//p' "$GITHUB_OUTPUT")"
+          bun run test:migrations
       - name: Run integration and browser tests
+        env:
+          DATABASE_URL: ${{ steps.roles.outputs.runtime }}
         run: bunx turbo run test:integration test:e2e
       - name: Repeat live tests with cached builds
+        env:
+          DATABASE_URL: ${{ steps.roles.outputs.runtime }}
         run: bunx turbo run test:integration test:e2e
+      - name: Stop local PostgreSQL
+        if: always() && steps.local.outputs.cluster != ''
+        env:
+          CLUSTER: ${{ steps.local.outputs.cluster }}
+        run: '"$(pg_config --bindir)/pg_ctl" -D "$CLUSTER" -m fast -w stop'
