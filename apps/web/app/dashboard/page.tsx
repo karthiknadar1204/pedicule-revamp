@@ -9,7 +9,6 @@ import {
   schedules,
   runProgress,
   invitations,
-  libraryState,
   providerState,
   members,
   project,
@@ -23,14 +22,19 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Brand } from "../brand";
 import { SignOut } from "../google-sign-in";
-import { account, read } from "./api";
+import { account, read, readLibrary } from "./api";
 import { Checks, Details } from "./checks";
 import { Library } from "./library";
 import { Providers } from "./providers";
 import { Reports } from "./reports";
 import { Members } from "./members";
 import { portfolio, workspacesPath, workspacePath } from "./paths";
-import { ProjectDetails, ProjectList, WorkspacePicker } from "./projects";
+import {
+  ProfileSetup,
+  ProjectDetails,
+  ProjectList,
+  WorkspacePicker,
+} from "./projects";
 import styles from "./workspace.module.css";
 
 export const metadata = {
@@ -180,7 +184,10 @@ export default async function Dashboard({
         )
           notFound();
         const reviewed = check.decision
-          ? (await read(path + "/site-profile", siteState)).profile.reviewed
+          ? await read(path + "/site-profile", {
+              parse: (value) =>
+                value !== null && siteState.parse(value).profile.reviewed,
+            })
           : false;
         content = (
           <Details
@@ -223,13 +230,28 @@ export default async function Dashboard({
         />
       );
     } else if (view === "library") {
-      content = (
+      const state = await readLibrary(path);
+      content = state ? (
         <Library
           key={selected.id + (query.section === "setup" ? "-setup" : "")}
           setup={query.section === "setup"}
           {...details}
-          state={await read(path + "/library", libraryState)}
+          state={state}
         />
+      ) : (
+        <>
+          <Link
+            className={styles.back}
+            prefetch={false}
+            href={base + "&project=" + selected.id}
+          >
+            ← {selected.name}
+          </Link>
+          <h1>Buyer questions</h1>
+          <div className={styles.summary}>
+            <ProfileSetup {...details} />
+          </div>
+        </>
       );
     } else {
       content = <ProjectDetails key={selected.id} {...details} />;

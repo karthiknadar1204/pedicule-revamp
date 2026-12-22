@@ -11,6 +11,7 @@ import {
 } from "@repo/contracts";
 import Link from "next/link";
 import { read } from "../dashboard/api";
+import { ProfileSetup } from "../dashboard/projects";
 import { observations, payers, time, usd } from "../dashboard/providers/format";
 import { Icon } from "./glyph";
 import { channels } from "./links";
@@ -70,7 +71,7 @@ export async function Home({
     )
     .sort((a, b) => a.due.localeCompare(b.due));
   const paused =
-    (!project.scheduled && !!status.latest) ||
+    (!project.scheduled && recurring?.some((s) => s.status !== "canceled")) ||
     (!!recurring?.some((s) => s.status === "paused") && !upcoming?.length);
   const stale =
     status.latest &&
@@ -106,21 +107,24 @@ export async function Home({
       {!status.latest ? (
         <section className={ui.panel}>
           <h2>Start tracking visibility</h2>
-          <p>
-            {status.reviewed
-              ? "Run a check on a buyer question to see your first answer here."
-              : "Verify your website and review the company profile to start."}
-          </p>
-          <div>
-            <Link
-              prefetch={false}
-              href={status.reviewed ? settings + "&view=library" : settings}
-              className={ui.primary}
-            >
-              {status.reviewed ? "Open question library" : "Set up website"}{" "}
-              <Icon name="arrow" />
-            </Link>
-          </div>
+          {status.reviewed ? (
+            <>
+              <p>
+                Run a check on a buyer question to see your first answer here.
+              </p>
+              <div>
+                <Link
+                  prefetch={false}
+                  href={settings + "&view=library"}
+                  className={ui.primary}
+                >
+                  Open question library <Icon name="arrow" />
+                </Link>
+              </div>
+            </>
+          ) : (
+            <ProfileSetup workspace={workspace} project={project} />
+          )}
         </section>
       ) : (
         <Summary report={report} base={base} full={false} />
@@ -194,9 +198,7 @@ export async function Home({
             <Icon name="clock" />
           </div>
           {!upcoming ? (
-            <p className={ui.muted}>
-              Only the owner can view schedules.
-            </p>
+            <p className={ui.muted}>Only the owner can view schedules.</p>
           ) : paused ? (
             <p>Scheduled checks are paused.</p>
           ) : !upcoming.length ? (

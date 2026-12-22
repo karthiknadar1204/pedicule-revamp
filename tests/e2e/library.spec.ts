@@ -90,6 +90,50 @@ async function submit(dialog: Locator, action: string) {
   await expect(dialog).toBeHidden();
 }
 
+test("unfinished projects lead to website setup before opening buyer questions", async ({
+  page,
+  project: { path, dashboard, projectId },
+}) => {
+  const fresh = await post(page, path + "/projects", { name: "New company" });
+  const project = dashboard.replace(projectId, fresh.id);
+  const prompts = project.replace("/dashboard", "/prompts");
+  const link = (name: string) => page.getByRole("link", { name, exact: true });
+  await page.goto(project.replace("/dashboard", "/home"));
+  await expect(link("Set up website")).toBeVisible();
+  await expect(link("Question library")).toHaveCount(0);
+  await link("Prompts").click();
+  await expect(page.getByRole("heading", { name: "Prompts" })).toBeVisible();
+  await expect(link("Manage questions")).toHaveCount(0);
+  await link("Set up website").click();
+  await expect(textbox(page, "Website URL")).toBeVisible();
+  await link("Providers and budgets").click();
+  await expect(
+    page.getByRole("heading", { name: "Choose questions first" }),
+  ).toBeVisible();
+  await link("Open project").click();
+  await textbox(page, "Website URL").fill("https://new-company.invalid/");
+  await button(page, "Add website").click();
+  await expect(button(page, "Review profile")).toBeVisible();
+  await page.goto(project + "&view=library");
+  await link("Set up website").click();
+  await button(page, "Review profile").click();
+  await textbox(page, "Company name").fill("New company");
+  await textbox(page, "Market").fill("India");
+  await textbox(page, "Language").fill("en");
+  await button(page, "Add product").click();
+  await textbox(page, "Product 1").fill("Studio");
+  await button(page, "Finish setup").click();
+  await expect(link("Buyer questions")).toBeVisible();
+  await page.goto(prompts);
+  await link("Manage questions").click();
+  await expect(
+    page.getByRole("heading", { name: "Buyer questions" }),
+  ).toBeVisible();
+  await expect(button(page, "Add buyer")).toHaveCount(0);
+  await button(page, "Setup").click();
+  await expect(button(page, "Add buyer")).toBeVisible();
+});
+
 test("reviewed products support CSV preview, variants, saved filters and bulk approval", async ({
   page,
   project: { api, dashboard },

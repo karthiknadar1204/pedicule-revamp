@@ -203,6 +203,40 @@ export function ProjectList({
   );
 }
 
+export function ProfileSetup({
+  workspace,
+  project,
+}: {
+  workspace: Workspace;
+  project: Project;
+}) {
+  if (!can(workspace.role, "sites.manage"))
+    return (
+      <p>
+        Ask the workspace owner or an admin to finish website setup before
+        opening the question library.
+      </p>
+    );
+
+  return (
+    <>
+      <p>
+        Review your website profile and add a product to start writing buyer
+        questions. Verification is required for recurring checks.
+      </p>
+      <div>
+        <Link
+          className={styles.primary}
+          href={portfolio(workspace.id) + "&project=" + project.id}
+          prefetch={false}
+        >
+          Set up website
+        </Link>
+      </div>
+    </>
+  );
+}
+
 export function ProjectDetails({
   workspace,
   project: selected,

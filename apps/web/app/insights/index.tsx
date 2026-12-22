@@ -16,6 +16,7 @@ import { notFound, redirect } from "next/navigation";
 import { Brand } from "../brand";
 import { SignOut } from "../google-sign-in";
 import { account, read } from "../dashboard/api";
+import { ProfileSetup } from "../dashboard/projects";
 import { portfolio, workspacePath, workspacesPath } from "../dashboard/paths";
 import { Icon } from "./glyph";
 import { carry, pages, route, type Page, type Query } from "./links";
@@ -172,12 +173,18 @@ export async function Dashboard({
           ))}
         </nav>
         <nav aria-label="Management" className={ui.manage}>
-          {management.map(([icon, name, view]) => (
-            <Link prefetch={false} key={view} href={settings + "&view=" + view}>
-              <Icon name={icon} />
-              {name}
-            </Link>
-          ))}
+          {management
+            .filter(([, , view]) => status.reviewed || view !== "library")
+            .map(([icon, name, view]) => (
+              <Link
+                prefetch={false}
+                key={view}
+                href={settings + "&view=" + view}
+              >
+                <Icon name={icon} />
+                {name}
+              </Link>
+            ))}
         </nav>
         <div className={ui.profile}>
           <strong>{user.name}</strong>
@@ -203,7 +210,15 @@ export async function Dashboard({
           misses={query.misses === "true"}
           unmeasured={query.unmeasured === "true"}
         />
-        {page === "prompts" ? (
+        {page === "prompts" &&
+        !status.reviewed &&
+        !query.promptIdDetail &&
+        !query.observationId ? (
+          <section className={ui.panel}>
+            <h2>Get started with buyer questions</h2>
+            <ProfileSetup workspace={workspace} project={selected} />
+          </section>
+        ) : page === "prompts" ? (
           <Prompts {...props} />
         ) : detail ? (
           <Evidence {...props} page={page} />
