@@ -69,3 +69,18 @@ a.link:hover {
   font-size: 15px;
   font-weight: 550;
 }
+
+.progress {
+  accent-color: var(--accent);
+  height: 10px;
+  width: 100%;
+}
+
+.groups {
+  display: grid;
+  gap: 14px;
+}
+
+.groups summary {
+  line-height: 1.5;
+}

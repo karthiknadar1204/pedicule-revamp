@@ -5,6 +5,8 @@ import {
   checkDetail,
   checkList,
   checkSettings,
+  schedules,
+  runProgress,
   invitations,
   libraryState,
   providerState,
@@ -141,7 +143,11 @@ export default async function Dashboard({
     const details = { workspace, project: selected };
     if (view === "checks") {
       if (query.check) {
-        const check = await read(path + "/checks/" + query.check, checkDetail);
+        const checkPath = path + "/checks/" + query.check;
+        const [check, progress] = await Promise.all([
+          read(checkPath, checkDetail),
+          read(checkPath + "/progress", runProgress),
+        ]);
         const comparison =
           check.comparisonId === check.id
             ? [check]
@@ -158,6 +164,7 @@ export default async function Dashboard({
             {...details}
             initial={comparison.find((item) => item.id === check.id) ?? check}
             comparison={comparison}
+            progress={progress}
             reviewed={reviewed}
           />
         );
@@ -171,11 +178,14 @@ export default async function Dashboard({
         );
       }
     } else if (view === "providers") {
-      const [state, settings] = await Promise.all([
+      const [state, settings, recurring] = await Promise.all([
         read(path + "/providers", providerState),
         can(workspace.role, "spend")
           ? read(path + "/check-settings", checkSettings)
           : null,
+        can(workspace.role, "schedules.manage")
+          ? read(path + "/schedules", schedules)
+          : [],
       ]);
       content = (
         <Providers
@@ -183,6 +193,7 @@ export default async function Dashboard({
           {...details}
           state={state}
           settings={settings}
+          schedules={recurring}
         />
       );
     } else if (view === "library") {

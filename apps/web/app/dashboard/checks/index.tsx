@@ -7,11 +7,13 @@ import {
   type CheckSummary,
   type Outcome,
   type Project,
+  type RunProgress,
   type Workspace,
 } from "@repo/contracts";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useState } from "react";
+import { useRefresh } from "../refresh";
+import { Progress, Cancel } from "./progress";
 import { portfolio, workspacePath } from "../paths";
 import { payers, route, routeSuppliers, time, usd } from "../providers/format";
 import { Evidence, CaptureDetails } from "./evidence";
@@ -31,6 +33,7 @@ const messages = {
   unresolved:
     "We could not confirm the provider outcome. The budget stays on hold. Starting a new check may charge you twice.",
   completed: "",
+  canceled: "Canceled before submission.",
 } satisfies Record<CheckStatus, string>;
 
 const outcomes = {
@@ -39,6 +42,8 @@ const outcomes = {
   unsupported: "Unsupported",
   refused: "Refused",
   failed: "Failed",
+  skipped: "Skipped",
+  canceled: "Canceled",
   pending: "Pending",
   unknown_submission: "Submission unknown",
 } satisfies Record<Outcome, string>;
@@ -52,6 +57,7 @@ function message(check: CheckDetail) {
     return "The provider confirmed the Google results page had no AI Overview.";
   if (check.outcome === "refused")
     return "The assistant declined to answer this question.";
+  if (check.outcome === "skipped") return "Skipped before submission.";
   if (check.outcome === "unsupported")
     return "The provider does not support the requested settings.";
   return messages[check.status];
@@ -61,18 +67,6 @@ function active(check: CheckSummary) {
   return ["queued", "submitting", "waiting", "analyzing"].includes(
     check.status,
   );
-}
-
-function useRefresh(active: boolean) {
-  const router = useRouter();
-  const [refreshing, start] = useTransition();
-  useEffect(() => {
-    if (!active || refreshing) return;
-    const timer = setInterval(() => {
-      if (!document.hidden) start(() => router.refresh());
-    }, 2500);
-    return () => clearInterval(timer);
-  }, [active, refreshing, router]);
 }
 
 function Status({ check }: { check: CheckSummary }) {
@@ -93,7 +87,10 @@ function Status({ check }: { check: CheckSummary }) {
 }
 
 function cost(check: CheckSummary) {
-  if (check.status === "failed" && check.costMicros === null)
+  if (
+    ["failed", "canceled"].includes(check.status) &&
+    check.costMicros === null
+  )
     return "No charge";
   if (check.costMicros !== null) return usd(check.costMicros);
   return active(check) ? "Pending" : "Unknown";
@@ -161,7 +158,7 @@ export function Checks({
   initial,
 }: Scope & { initial: CheckSummary[] }) {
   const back = portfolio(workspace.id) + "&project=" + project.id;
-  useRefresh(initial.some(active));
+  useRefresh(initial.some(active), 2500);
   return (
     <>
       <Link className={ui.back} prefetch={false} href={back}>
@@ -211,7 +208,13 @@ function Comparison({
     0,
   );
   const maximum = checks.reduce((sum, check) => sum + check.maximumMicros, 0);
-  const pending = checks.filter(active).length;
+  const grouped = new Map<string, CheckDetail[]>();
+  for (const item of checks) {
+    const id = item.promptId + "/" + item.market;
+    const group = grouped.get(id);
+    if (group) group.push(item);
+    else grouped.set(id, [item]);
+  }
   return (
     <section className={styles.stack}>
       <div className={ui.row}>
@@ -221,58 +224,105 @@ function Comparison({
           maximum
         </p>
       </div>
-      {pending > 0 && (
-        <p>{pending} pending. This page updates automatically.</p>
-      )}
-      <div className={css.comparison}>
-        {checks.map((item) => {
-          const current = item.id === selectedId;
-          const label = item.route.assistant + " · Repeat " + item.repeat;
+      <div className={css.groups}>
+        {Array.from(grouped.values()).map((group, index) => {
+          const first = group[0]!;
+          if (grouped.size === 1)
+            return (
+              <Cards
+                key={first.id}
+                checks={group}
+                selectedId={selectedId}
+                back={back}
+                suffix=""
+              />
+            );
           return (
-            <article
-              key={item.id}
-              className={styles.card}
-              data-selected={current}
+            <details
+              key={first.id}
+              open={
+                grouped.size <= 4 ||
+                group.some((item) => item.id === selectedId)
+              }
             >
-              <div>
-                <div className={ui.row}>
-                  <h3>{item.route.assistant}</h3>
-                  <span className={styles.badge}>Repeat {item.repeat}</span>
-                </div>
-                <p>{route(item.route)}</p>
-                <p>
-                  {item.model} · {item.search ? "Search on" : "Search off"}
-                </p>
-              </div>
-              <div className={ui.row}>
-                <Status check={item} />
-                <strong>{cost(item)}</strong>
-              </div>
-              {item.answer ? (
-                <>
-                  <div className={css.excerpt}>{item.answer.text}</div>
-                  <p>
-                    {item.answer.citations.length} citations captured ·{" "}
-                    {item.answer.entities.length} names matched
-                  </p>
-                </>
-              ) : (
-                <p>{message(item)}</p>
-              )}
-              <Link
-                aria-current={current ? "true" : undefined}
-                aria-label={"Open " + label}
-                prefetch={false}
-                className={css.link}
-                href={back + "&view=checks&check=" + item.id + "#observation"}
-              >
-                {current ? "Selected check" : "Open check"} →
-              </Link>
-            </article>
+              <summary>
+                {first.market} · {first.question}
+              </summary>
+              <Cards
+                checks={group}
+                selectedId={selectedId}
+                back={back}
+                suffix={" · Group " + (index + 1)}
+              />
+            </details>
           );
         })}
       </div>
     </section>
+  );
+}
+
+function Cards({
+  checks,
+  selectedId,
+  back,
+  suffix,
+}: {
+  checks: CheckDetail[];
+  selectedId: string;
+  back: string;
+  suffix: string;
+}) {
+  return (
+    <div className={css.comparison}>
+      {checks.map((item) => {
+        const current = item.id === selectedId;
+        const label =
+          item.route.assistant + " · Repeat " + item.repeat + suffix;
+        return (
+          <article
+            key={item.id}
+            className={styles.card}
+            data-selected={current}
+          >
+            <div>
+              <div className={ui.row}>
+                <h3>{item.route.assistant}</h3>
+                <span className={styles.badge}>Repeat {item.repeat}</span>
+              </div>
+              <p>{route(item.route)}</p>
+              <p>
+                {item.model} · {item.search ? "Search on" : "Search off"}
+              </p>
+            </div>
+            <div className={ui.row}>
+              <Status check={item} />
+              <strong>{cost(item)}</strong>
+            </div>
+            {item.answer ? (
+              <>
+                <div className={css.excerpt}>{item.answer.text}</div>
+                <p>
+                  {item.answer.citations.length} citations captured ·{" "}
+                  {item.answer.entities.length} names matched
+                </p>
+              </>
+            ) : (
+              <p>{message(item)}</p>
+            )}
+            <Link
+              aria-current={current ? "true" : undefined}
+              aria-label={"Open " + label}
+              prefetch={false}
+              className={css.link}
+              href={back + "&view=checks&check=" + item.id + "#observation"}
+            >
+              {current ? "Selected check" : "Open check"} →
+            </Link>
+          </article>
+        );
+      })}
+    </div>
   );
 }
 
@@ -303,10 +353,12 @@ export function Details({
   project,
   initial: check,
   comparison,
+  progress,
   reviewed,
 }: Scope & {
   initial: CheckDetail;
   comparison: CheckDetail[];
+  progress: RunProgress;
   reviewed: boolean;
 }) {
   const back = portfolio(workspace.id) + "&project=" + project.id;
@@ -320,7 +372,7 @@ export function Details({
   const setup = check.purpose === "onboarding";
   const { answer, capture } = check;
   const note = message(check);
-  useRefresh(comparison.some(active));
+  useRefresh(progress.pending > 0 || comparison.some(active), 2500);
   return (
     <>
       <Link
@@ -345,6 +397,13 @@ export function Details({
             </p>
           </section>
         )}
+        <Progress
+          path={path}
+          result={progress}
+          allowCancel={
+            owner && comparison.some((item) => item.status === "queued")
+          }
+        />
         {comparison.length > 1 && (
           <Comparison checks={comparison} selectedId={check.id} back={back} />
         )}
@@ -388,6 +447,11 @@ export function Details({
             {check.search ? "Search on" : "Search off"}
             {setup && " · " + check.market + " · " + check.language}
           </p>
+          {owner && comparison.length > 1 && check.status === "queued" && (
+            <div>
+              <Cancel path={path} slot={true} />
+            </div>
+          )}
           <details>
             <summary>Request details</summary>
             <div className={styles.stack}>

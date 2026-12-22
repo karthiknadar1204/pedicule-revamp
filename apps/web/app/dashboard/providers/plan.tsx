@@ -20,6 +20,7 @@ import {
   time,
   usd,
 } from "./format";
+import { ScheduleForm, type Recurrence } from "./recurrence";
 import ui from "../workspace.module.css";
 import styles from "../library/library.module.css";
 import css from "./providers.module.css";
@@ -175,10 +176,9 @@ function Estimate({
           </p>
         ) : (
           <p>
-            Compare up to four assistants using one approved question and one
-            market. Choose up to three repeats per assistant. Leave retries,
-            judgments and rendering off. You can still reserve a budget for
-            larger plans.
+            Compare up to four assistants across your approved question set.
+            Each repeat sends a separate request for every question, assistant
+            and market.
           </p>
         )}
         <div className={styles.grid}>
@@ -307,7 +307,7 @@ function Estimate({
                   type="number"
                   name="repeats"
                   min={1}
-                  max={10}
+                  max={13}
                   defaultValue={1}
                   required
                 />
@@ -401,17 +401,20 @@ export function Review({
   budget,
   reserve,
   run,
+  schedule,
   settings,
-  question,
+  questions,
 }: {
   settings: CheckSettings | null;
   run: (() => void) | null;
-  question: string | null;
+  schedule: ((input: Recurrence) => void) | null;
+  questions: string[];
   quote: SpendQuote;
   budget: BudgetBalance | undefined;
   reserve: (() => void) | null;
 }) {
   const [approved, setApproved] = useState(false);
+  const [recurring, setRecurring] = useState(false);
   const [expired, setExpired] = useState(false);
   useEffect(() => {
     const timer = setTimeout(
@@ -428,7 +431,7 @@ export function Review({
       : !settings?.platformTargets.includes(target.id),
   );
   const ready = !missing.length;
-  const live = run && (setup || question) && canRunQuote(quote);
+  const live = run && (setup || questions.length > 0) && canRunQuote(quote);
   const recipients = new Set(
     quote.targets.map((target) => routeSuppliers[target.supplier]),
   );
@@ -540,18 +543,70 @@ export function Review({
           )}
           {live && (
             <div className={styles.inset + " " + styles.stack}>
+              {schedule && (
+                <div
+                  role="group"
+                  aria-label="Run timing"
+                  className={ui.buttons}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={!recurring}
+                    className={recurring ? ui.secondary : ui.primary}
+                    onClick={() => setRecurring(false)}
+                  >
+                    Run now
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={recurring}
+                    className={recurring ? ui.primary : ui.secondary}
+                    onClick={() => {
+                      setApproved(false);
+                      setRecurring(true);
+                    }}
+                  >
+                    Schedule
+                  </button>
+                </div>
+              )}
               <strong>
                 {setup
                   ? "Generate onboarding suggestions"
-                  : planned === 1
-                    ? "Run one paid check"
-                    : "Approve " + planned + " paid requests"}
+                  : recurring
+                    ? planned +
+                      (planned === 1
+                        ? " paid request per run"
+                        : " paid requests per run")
+                    : planned === 1
+                      ? "Run one paid check"
+                      : "Approve " + planned + " paid requests"}
               </strong>
-              {question && <div className={css.prompt}>{question}</div>}
+              {questions.length === 1 && (
+                <div className={css.prompt}>{questions[0]}</div>
+              )}
+              {questions.length > 1 && (
+                <details>
+                  <summary>
+                    Review {questions.length} approved questions
+                  </summary>
+                  <ol className={styles.preview}>
+                    {questions.map((text, index) => (
+                      <li key={index} className={css.prompt}>
+                        {index + 1}. {text}
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              )}
               <p>
                 {setup
                   ? "This sends the website excerpt above"
-                  : "This sends the question above"}{" "}
+                  : questions.length === 1
+                    ? "This sends the question above"
+                    : "This sends all " +
+                      questions.length +
+                      " approved questions"}{" "}
                 to {Array.from(recipients).join(", ")}.
                 {recipients.has("OpenAI") &&
                   " OpenAI stores the request and response for background processing and retrieval."}
@@ -569,48 +624,62 @@ export function Review({
                   an available assistant or change the funding source.
                 </p>
               )}
-              <label className={styles.check}>
-                <input
-                  type="checkbox"
-                  aria-label="Approve paid request"
-                  aria-describedby="payment-terms"
-                  checked={approved}
-                  onChange={(event) => setApproved(event.target.checked)}
+              {recurring && schedule && settings ? (
+                <ScheduleForm
+                  quote={quote}
+                  settings={settings}
                   disabled={!ready || !affordable || expired}
+                  create={schedule}
                 />
-                <span id="payment-terms">
-                  I approve spending up to {usd(cost.total)} ·{" "}
-                  {payers[plan.funding]}
-                </span>
-              </label>
-              <button
-                type="button"
-                className={ui.primary}
-                onClick={run}
-                disabled={!approved || !ready || !affordable || expired}
-              >
-                {setup ? "Generate paid suggestions" : "Run paid check"}
-              </button>
+              ) : (
+                <>
+                  <label className={styles.check}>
+                    <input
+                      type="checkbox"
+                      aria-label="Approve paid request"
+                      aria-describedby="payment-terms"
+                      checked={approved}
+                      onChange={(event) => setApproved(event.target.checked)}
+                      disabled={!ready || !affordable || expired}
+                    />
+                    <span id="payment-terms">
+                      I approve spending up to {usd(cost.total)} ·{" "}
+                      {payers[plan.funding]}
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    className={ui.primary}
+                    onClick={run}
+                    disabled={!approved || !ready || !affordable || expired}
+                  >
+                    {setup ? "Generate paid suggestions" : "Run paid check"}
+                  </button>
+                </>
+              )}
             </div>
           )}
           {!live && (
             <p>
-              This plan is available for reservation only. To run it now, select
-              one approved question, one market and up to three repeats. Remove
-              excluded routes, retries, judgments and rendering.
+              This plan is available for reservation only. Review excluded
+              targets and usage limits before running checks.
             </p>
           )}
-          <p>
-            Reserving only holds the budget for eligible observations. No
-            request is sent and no charge is made.
-          </p>
-          <button
-            className={live ? ui.secondary : ui.primary}
-            onClick={reserve}
-            disabled={expired || !eligible || !affordable}
-          >
-            Reserve {observations(eligible)}
-          </button>
+          {!recurring && (
+            <>
+              <p>
+                Reserving only holds the budget for eligible observations. No
+                request is sent and no charge is made.
+              </p>
+              <button
+                className={live ? ui.secondary : ui.primary}
+                onClick={reserve}
+                disabled={expired || !eligible || !affordable}
+              >
+                Reserve {observations(eligible)}
+              </button>
+            </>
+          )}
         </>
       )}
     </>

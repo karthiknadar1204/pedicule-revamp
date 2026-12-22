@@ -12,6 +12,7 @@ import {
   type ProviderState,
   type QuoteInput,
   type SpendQuote,
+  type Schedule,
   type Workspace,
 } from "@repo/contracts";
 import Link from "next/link";
@@ -22,18 +23,20 @@ import { portfolio, workspacePath } from "../paths";
 import { BudgetForm, Budgets } from "./budgets";
 import { ConnectionForm, Connections, type KeyAction } from "./connections";
 import { Plan, Review } from "./plan";
+import { Schedules } from "./schedules";
 import { Targets } from "./targets";
 import ui from "../workspace.module.css";
 import styles from "../library/library.module.css";
 
 type Panel =
   | KeyAction
+  | { type: "Cancel schedule"; schedule: Schedule }
   | { type: "Edit budget"; budget: BudgetBalance }
   | {
       type: "Review quote";
       quote: SpendQuote;
       requestKey: string;
-      question: string | null;
+      questions: string[];
     }
   | { type: "Reserved quote"; quote: SpendQuote };
 
@@ -48,6 +51,10 @@ export type Actions = {
 };
 
 const errors: Record<string, string> = {
+  MONITORING_REQUIRED:
+    "Verify your website and enable Scheduled work on the project page.",
+  APPROVAL_CHANGED:
+    "The approved cost or funding changed. Preview the plan again.",
   BUDGET_EXCEEDED:
     "This reservation exceeds the remaining balance. Review your budget or reduce the plan.",
   QUOTE_EXPIRED: "This quote expired. Preview the plan again.",
@@ -63,7 +70,7 @@ const errors: Record<string, string> = {
   REQUEST_CONFLICT: "The reservation changed. Review it in Budgets.",
   NO_ELIGIBLE_TARGETS: "No selected targets are available for this plan.",
   UNSUPPORTED_PLAN:
-    "Choose one approved question and one market. Use up to four assistants and three repeats per assistant. Turn off judgments, rendering and retries.",
+    "Choose approved questions and supported assistants in each selected market. Turn off judgments and rendering.",
   PROVIDER_UNAVAILABLE: "Live checks are unavailable for this funding source.",
   PROFILE_REQUIRED:
     "Save a website with readable content before requesting suggestions.",
@@ -80,11 +87,13 @@ export function Providers({
   project,
   state,
   settings,
+  schedules,
 }: {
   workspace: Workspace;
   project: Project;
   state: ProviderState;
   settings: CheckSettings | null;
+  schedules: Schedule[];
 }) {
   const router = useRouter();
   const path = workspacePath(workspace.id) + "/projects/" + project.id;
@@ -93,6 +102,7 @@ export function Providers({
   const manage = can(workspace.role, "connections.manage");
   const tabs = [
     ...(spend ? ["Plan"] : []),
+    ...(can(workspace.role, "schedules.manage") ? ["Schedules"] : []),
     "Targets",
     ...(manage ? ["Connections"] : []),
     ...(spend ? ["Budgets"] : []),
@@ -150,7 +160,7 @@ export function Providers({
         }
         if (resource === "/quotes") {
           const quote = spendQuote.parse(data);
-          let question: string | null = null;
+          let questions: string[] = [];
           if (quote.plan.setId && canRunQuote(quote)) {
             const result = await fetch(
               path + "/prompt-sets/" + quote.plan.setId,
@@ -162,20 +172,28 @@ export function Providers({
             );
             if (!result.ok) throw new Error();
             const set = questionSet.parse(await result.json());
-            if (set.version !== quote.setVersion || set.questions.length !== 1)
+            if (
+              set.version !== quote.setVersion ||
+              set.questions.length *
+                quote.plan.repeats *
+                quote.plan.markets.length *
+                quote.plan.targetIds.length !==
+                quote.planned
+            )
               throw new Error();
-            question = set.questions[0]!.text;
+            questions = set.questions.map((question) => question.text);
           }
           return open({
             type: "Review quote",
             quote,
             requestKey: crypto.randomUUID(),
-            question,
+            questions,
           });
         }
         open(null);
         setNotice(notice);
         if (resource.endsWith("/reserve")) setSelected("Budgets");
+        if (resource === "/schedules") setSelected("Schedules");
         router.refresh();
       } catch {
         setError(
@@ -248,6 +266,18 @@ export function Providers({
             />
           </div>
         )}
+        {section === "Schedules" && settings && (
+          <Schedules
+            schedules={schedules}
+            enabled={settings.scheduleReady}
+            actions={actions}
+            back={back}
+            plan={() => {
+              open(null);
+              setSelected("Plan");
+            }}
+          />
+        )}
         {section === "Targets" && (
           <Targets targets={state.targets} manage={spend} save={request} />
         )}
@@ -273,7 +303,25 @@ export function Providers({
                 key={panel.quote.id}
                 quote={panel.quote}
                 settings={settings}
-                question={panel.type === "Review quote" ? panel.question : null}
+                questions={panel.type === "Review quote" ? panel.questions : []}
+                schedule={
+                  panel.type === "Review quote" &&
+                  panel.quote.setVersion !== null
+                    ? (recurrence) =>
+                        request(
+                          "/schedules",
+                          "POST",
+                          {
+                            quoteId: panel.quote.id,
+                            requestKey: panel.requestKey,
+                            setVersion: panel.quote.setVersion,
+                            capMicros: panel.quote.cost.total,
+                            ...recurrence,
+                          },
+                          "Schedule created. The first run starts at the next scheduled time.",
+                        )
+                    : null
+                }
                 run={
                   panel.type === "Review quote"
                     ? () =>
@@ -307,6 +355,28 @@ export function Providers({
                     : null
                 }
               />
+            ) : panel.type === "Cancel schedule" ? (
+              <>
+                <p>
+                  Stop future runs of set version {panel.schedule.setVersion}{" "}
+                  for {panel.schedule.targets.join(", ")}? This cannot be
+                  undone. Earlier results stay available. To stop a running
+                  check, cancel it from Checks.
+                </p>
+                <button
+                  className={ui.danger}
+                  onClick={() =>
+                    request(
+                      "/schedules/" + panel.schedule.id,
+                      "PATCH",
+                      { action: "cancel" },
+                      "Schedule canceled.",
+                    )
+                  }
+                >
+                  Confirm cancellation
+                </button>
+              </>
             ) : panel.type === "Edit budget" ? (
               <BudgetForm budget={panel.budget} save={request} />
             ) : (

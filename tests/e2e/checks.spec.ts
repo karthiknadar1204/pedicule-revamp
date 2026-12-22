@@ -1,3 +1,4 @@
+import { verifyScheduleControls } from "./schedule-controls.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
@@ -268,7 +269,7 @@ test("a queued check survives a closed tab, is idempotent and enforces project a
       ).toBe(400);
       const repeated = await post(client, api + "/quotes", {
         ...quote.plan,
-        repeats: 4,
+        retries: 1,
       });
       const unsupported = await approve({ ...valid, quoteId: repeated.id });
       expect(await unsupported.json()).toMatchObject({
@@ -486,6 +487,7 @@ test("a queued comparison keeps four independent checks and one project budget h
       expect(
         await read(page.request, api + "/checks/" + sibling.id + "/comparison"),
       ).toEqual(rows);
+      await verifyScheduleControls(page, api, dashboard, check.path);
     });
   } finally {
     await stop();
