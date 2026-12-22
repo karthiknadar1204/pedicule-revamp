@@ -8,6 +8,8 @@ import {
   type LibraryFilters,
   type LibraryState,
   type LabelInput,
+  type Decision,
+  type Proposals,
   type Question,
   type QuestionEdit,
   type QuestionInput,
@@ -337,6 +339,112 @@ export function libraryService(
     return questions;
   }
 
+  async function applyProposals(
+    tx: Tx,
+    proposals: Proposals,
+    decision: Decision,
+    market: string,
+  ) {
+    const [profile] = await tx
+      .select()
+      .from(siteProfiles)
+      .where(matches(siteProfiles));
+    const site = required(profile);
+    if (decision.company) {
+      await tx
+        .update(siteProfiles)
+        .set({
+          company: proposals.company,
+          description: proposals.description,
+          editedAt: new Date(),
+        })
+        .where(matches(siteProfiles));
+    }
+    if (!decision.accepted.length) return { imported: 0 };
+    const catalog = await context(tx, {
+      ...site,
+      company: decision.company ? proposals.company : site.company,
+    });
+    const inputs: QuestionInput[] = [];
+    const find = <T extends { name: string }>(list: T[], name: string) =>
+      list.find((item) => item.name.toLowerCase() === name.toLowerCase());
+    async function ensureLabel(
+      kind: "buyers" | "topics",
+      name: string,
+      evidence: string,
+    ) {
+      const existing = find(catalog[kind], name);
+      if (existing) return existing.id;
+      const created = await saveEntry(
+        tx,
+        kind === "buyers" ? buyers : topics,
+        null,
+        name,
+        { evidence },
+      );
+      catalog[kind].push(created);
+      return created.id;
+    }
+    for (const index of decision.accepted) {
+      const item = required(proposals.items[index]);
+      const { product, buyer, topic, competitor, evidence } = item;
+      let offering = find(catalog.products, product);
+      if (!offering) {
+        if (catalog.products.length >= 20)
+          throw new WorkspaceError(409, "PRODUCT_LIMIT");
+        const [created] = await tx
+          .insert(products)
+          .values({
+            ...scope,
+            name: product,
+            position: catalog.products.length,
+          })
+          .returning({ id: products.id, name: products.name });
+        offering = {
+          ...required(created),
+          aliases: [],
+          exclusions: [],
+          evidence,
+        };
+        catalog.products.push(offering);
+        await tx
+          .insert(productAliases)
+          .values({
+            ...scope,
+            productId: offering.id,
+            data: { aliases: [], exclusions: [], evidence },
+          });
+      }
+      if (competitor && !find(catalog.competitors, competitor)) {
+        catalog.competitors.push(
+          await saveEntry(tx, competitors, null, competitor, {
+            aliases: [],
+            exclusions: [],
+            domains: [],
+            confirmed: false,
+            evidence,
+          }),
+        );
+      }
+      inputs.push({
+        text: item.question,
+        productId: offering.id,
+        buyerId: await ensureLabel("buyers", buyer, evidence),
+        topicId: await ensureLabel("topics", topic, evidence),
+        language: "en",
+        market,
+        source: "onboarding",
+        track: "monitoring",
+        journey: "consideration",
+        intent: "Evaluate options",
+        evidence,
+        constraints: "",
+        targetUrl: site.url,
+      });
+    }
+    return { imported: (await insert(tx, catalog, inputs)).length };
+  }
+
   function create(input: QuestionInput) {
     return access("write", async (tx, site) => {
       const [question] = await insert(tx, await context(tx, site), [input]);
@@ -562,6 +670,7 @@ export function libraryService(
     saveProduct,
     create,
     edit,
+    applyProposals,
     importQuestions,
     review,
     history,

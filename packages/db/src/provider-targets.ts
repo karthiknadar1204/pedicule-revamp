@@ -7,7 +7,8 @@ import {
   type QuoteInput,
   type SpendQuote,
 } from "@repo/contracts";
-import { and, eq, inArray, sql, type SQLWrapper } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, type SQLWrapper } from "drizzle-orm";
+import { siteReads, siteProfiles } from "./site-schema";
 import { marketRules, priceVersions } from "./provider-schema";
 import { promptSets, revisions, setMembers } from "./library-schema";
 import { required, WorkspaceError, type Tx } from "./tenant";
@@ -32,13 +33,19 @@ const direct = [
     rate: "nano-2026-03-17-v1",
   },
   {
+    id: "nano-search",
+    assistant: "GPT-5.4 nano + web",
+    model: "gpt-5.4-nano-2026-03-17",
+    rate: "nano-search-2026-03-17-v1",
+  },
+  {
     id: "mini",
     assistant: "GPT-5.4 mini",
     model: "gpt-5.4-mini-2026-03-17",
     rate: "mini-2026-03-17-v1",
   },
 ];
-export const directModels = direct.map((item) => item.model);
+export const directModels = [...new Set(direct.map((item) => item.model))];
 
 export async function targets(
   tx: Tx,
@@ -78,6 +85,7 @@ export async function targets(
   };
   const catalog = direct.map(
     ({ id, assistant, model, rate }): ProviderTarget => {
+      const search = id === "nano-search";
       const row = prices.find((p) => p.id === rate && p.targetId === id);
       return {
         ...common,
@@ -87,8 +95,14 @@ export async function targets(
         supplier: "openai",
         model,
         login: "api-key",
-        search: false,
-        capabilities: { ...common.capabilities, text: true },
+        search,
+        capabilities: {
+          ...common.capabilities,
+          text: true,
+          inlineCitations: search,
+          sources: search,
+          queries: search,
+        },
         disabledMarkets: disabled
           .filter((rule) => rule.targetId === id)
           .map((rule) => rule.market),
@@ -147,17 +161,55 @@ function excluded(
   return null;
 }
 
-export type Estimate = Omit<SpendQuote, "id" | "expiresAt">;
-export async function estimate(
-  tx: Tx,
-  scope: ProviderScope,
-  plan: QuoteInput,
-  connection: ProviderConnection | null,
-): Promise<Estimate> {
+export async function websiteInput(tx: Tx, scope: ProviderScope) {
+  const [site] = await tx
+    .select({ hostname: siteProfiles.hostname, data: siteReads.data })
+    .from(siteReads)
+    .innerJoin(siteProfiles, matches(scope, siteProfiles))
+    .where(matches(scope, siteReads))
+    .orderBy(desc(siteReads.readAt))
+    .limit(1);
+  if (
+    !site ||
+    !["ready", "redirected", "incomplete"].includes(site.data.status) ||
+    (!site.data.headings.length && !site.data.excerpt)
+  )
+    return null;
+  const { name, description, headings, excerpt } = site.data;
+  const text = [
+    site.hostname,
+    name,
+    description,
+    ...headings.slice(0, 6),
+    excerpt,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const chars = Array.from(text);
+  let snippet = chars.slice(0, 3600).join("");
+  while (Buffer.byteLength(snippet) > 4300)
+    snippet = Array.from(snippet).slice(0, -100).join("");
+  return { hostname: site.hostname, snippet };
+}
+
+async function questionSource(tx: Tx, scope: ProviderScope, plan: QuoteInput) {
+  if (plan.purpose === "onboarding") {
+    const website = await websiteInput(tx, scope);
+    if (!website) throw new WorkspaceError(409, "PROFILE_REQUIRED");
+    return {
+      version: null,
+      products: [website.hostname],
+      website: website.snippet,
+      questions: [
+        { language: "en", bytes: Buffer.byteLength(website.snippet) },
+      ],
+    };
+  }
+  const setId = required(plan.setId);
   const [set] = await tx
     .select({ version: promptSets.version, context: promptSets.context })
     .from(promptSets)
-    .where(and(matches(scope, promptSets), eq(promptSets.id, plan.setId)));
+    .where(and(matches(scope, promptSets), eq(promptSets.id, setId)));
   const { version, context } = required(set);
   const questions = await tx
     .select({
@@ -174,10 +226,25 @@ export async function estimate(
         eq(revisions.revision, setMembers.revision),
       ),
     )
-    .where(and(matches(scope, setMembers), eq(setMembers.setId, plan.setId)));
+    .where(and(matches(scope, setMembers), eq(setMembers.setId, setId)));
   const products = context.products
     .filter((p) => questions.some((q) => q.productId === p.id))
     .map((p) => p.name);
+  return { version, products, questions, website: null };
+}
+
+export type Estimate = Omit<SpendQuote, "id" | "expiresAt">;
+export async function estimate(
+  tx: Tx,
+  scope: ProviderScope,
+  plan: QuoteInput,
+  connection: ProviderConnection | null,
+): Promise<Estimate> {
+  const { questions, products, version, website } = await questionSource(
+    tx,
+    scope,
+    plan,
+  );
   const catalog = await targets(tx, scope);
   const selected = plan.targetIds.map((id) =>
     required(catalog.find((t) => t.id === id)),
@@ -218,6 +285,7 @@ export async function estimate(
   }
   return {
     plan,
+    ...(website ? { website } : {}),
     products,
     setVersion: version,
     targets: selected,

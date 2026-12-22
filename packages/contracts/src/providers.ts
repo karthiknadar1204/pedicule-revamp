@@ -150,6 +150,7 @@ export const spendQuote = z.object({
   plan: quoteInput,
   products: z.array(item(120)),
   setVersion: z.nullable(positive),
+  website: z.optional(z.string()),
   targets: z.array(providerTarget),
   connectionVersion: z.nullable(positive),
   connectionMask: z.nullable(item(120)),

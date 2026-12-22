@@ -20,6 +20,8 @@ const worker = workerDatabase.and(
   z.object({
     BUILD_REVISION: revision,
     REDIS_URL: redisUrl,
+    CHECK_OPENAI_KEY: z.string().min(16).optional(),
+    CHECK_VAULT_KEY: z.string().base64().optional(),
     QUEUE_PREFIX: z
       .string()
       .regex(/^[a-zA-Z0-9_-]{1,80}$/)
@@ -34,6 +36,7 @@ const worker = workerDatabase.and(
 );
 
 const api = database.extend({
+  CHECK_PLATFORM_ENABLED: z.enum(["0", "1"]).optional(),
   PROVIDER_VAULT_KEY: z
     .string()
     .regex(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/)

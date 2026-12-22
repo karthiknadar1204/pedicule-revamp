@@ -1,5 +1,7 @@
 import {
   budgetInput,
+  checkInput,
+  decision,
   connectionInput,
   marketInput,
   quoteInput,
@@ -9,17 +11,19 @@ import {
   versionInput,
   type CurrentUser,
 } from "@repo/contracts";
-import { spendingService, type Database } from "@repo/db";
+import { checkService, spendingService, type Database } from "@repo/db";
 import { Hono } from "hono";
 import { id, json } from "./validation";
 
 export function providerRoutes(
   database: Database,
   vaultKey: string | undefined,
+  platformReady: boolean,
 ) {
   type Variables = {
     actor: CurrentUser;
     workspaceId: string;
+    checks: ReturnType<typeof checkService>;
     spending: ReturnType<typeof spendingService>;
   };
   const api = new Hono<{ Variables: Variables }>();
@@ -33,6 +37,17 @@ export function providerRoutes(
         c.var.workspaceId,
         projectId,
         vaultKey,
+      ),
+    );
+    c.set(
+      "checks",
+      checkService(
+        database,
+        c.var.actor,
+        c.var.workspaceId,
+        projectId,
+        vaultKey,
+        platformReady,
       ),
     );
     return next();
@@ -93,6 +108,33 @@ export function providerRoutes(
   );
   api.post("/holds/:id/release", async (c) =>
     c.json(await c.var.spending.release(id(c.req.param("id"), resourceId))),
+  );
+  api.get("/check-settings", async (c) =>
+    c.json(await c.var.checks.settings()),
+  );
+  api.post("/checks", json(checkInput), async (c) =>
+    c.json(await c.var.checks.start(c.req.valid("json")), 202),
+  );
+  api.get("/checks", async (c) => c.json(await c.var.checks.list()));
+  api.get("/checks/:id", async (c) =>
+    c.json(await c.var.checks.detail(id(c.req.param("id"), resourceId))),
+  );
+  api.get("/checks/:id/receipt", async (c) =>
+    c.body(await c.var.checks.receipt(id(c.req.param("id"), resourceId)), 200, {
+      "Content-Type": "application/json; charset=UTF-8",
+      "X-Content-Type-Options": "nosniff",
+    }),
+  );
+  api.post("/checks/:id/review", json(decision), async (c) =>
+    c.json(
+      await c.var.checks.review(
+        id(c.req.param("id"), resourceId),
+        c.req.valid("json"),
+      ),
+    ),
+  );
+  api.get("/answers/:id", async (c) =>
+    c.json(await c.var.checks.answer(id(c.req.param("id"), resourceId))),
   );
   return api;
 }

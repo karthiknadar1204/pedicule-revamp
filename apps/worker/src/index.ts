@@ -1,6 +1,7 @@
 import { readWorkerConfig } from "@repo/config";
-import { openDatabase, taskRunner } from "@repo/db";
+import { checkRunner, openDatabase, taskRunner } from "@repo/db";
 import {
+  startCheckConsumer,
   startConsumer,
   startDispatcher,
   startWebsiteConsumer,
@@ -11,9 +12,11 @@ const config = readWorkerConfig(process.env);
 const revision = config.BUILD_REVISION;
 const database = openDatabase(config);
 const runner = taskRunner(database);
-const dispatcher = startDispatcher(runner, config);
+const checks = checkRunner(database);
+const dispatcher = startDispatcher(runner, config, checks);
 const consumer = startConsumer(summaryProcessor(runner), config);
 const websites = startWebsiteConsumer(runner, config);
+const checkConsumer = startCheckConsumer(checks, config);
 let stopping = false;
 let retry: ReturnType<typeof setTimeout> | undefined;
 
@@ -47,9 +50,14 @@ async function stop() {
   setTimeout(() => {
     console.error(JSON.stringify({ event: "worker_shutdown_timeout" }));
     process.exit(1);
-  }, 15_000);
+  }, 30_000);
   try {
-    await Promise.all([dispatcher.close(), consumer.close(), websites.close()]);
+    await Promise.all([
+      dispatcher.close(),
+      consumer.close(),
+      websites.close(),
+      checkConsumer.close(),
+    ]);
     await database.close();
     report("stopped");
     process.exit(0);

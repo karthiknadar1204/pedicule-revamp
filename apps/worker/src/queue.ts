@@ -2,6 +2,11 @@ import { resourceId, siteRead } from "@repo/contracts";
 import type { taskRunner } from "@repo/db";
 import { Queue, Worker, type Job } from "bullmq";
 import { Redis } from "ioredis";
+import {
+  processCheck,
+  type CheckKeys,
+  type CheckRunner,
+} from "./check-processor";
 import { checkProof, readWebsite } from "./website";
 
 type Runner = ReturnType<typeof taskRunner>;
@@ -14,8 +19,10 @@ type Config = {
 const jobNames = {
   analysis: "project-summary-v1",
   website: "website-v1",
+  checks: "check-v1",
 } as const;
 type QueueName = keyof typeof jobNames;
+type TaskQueue = Exclude<QueueName, "checks">;
 type Delivery = Awaited<ReturnType<Runner["leaseDeliveries"]>>[number];
 
 function warn(event: string) {
@@ -35,7 +42,11 @@ async function checkRedis(redis: Redis) {
     warn("redis_capacity_low");
 }
 
-export function startDispatcher(runner: Runner, config: Config) {
+export function startDispatcher(
+  runner: Runner,
+  config: Config,
+  checks?: CheckRunner,
+) {
   const redis = new Redis(config.REDIS_URL, {
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
@@ -56,6 +67,7 @@ export function startDispatcher(runner: Runner, config: Config) {
   const queues = {
     analysis: producer("analysis"),
     website: producer("website"),
+    checks: producer("checks"),
   };
 
   function monitor() {
@@ -81,7 +93,7 @@ export function startDispatcher(runner: Runner, config: Config) {
     await runner.trackDelivery(taskId, version, sent);
   }
 
-  async function dispatch() {
+  async function dispatchTasks() {
     const leases = await runner.leaseDeliveries();
     await Promise.all(
       leases.map((lease) =>
@@ -90,14 +102,29 @@ export function startDispatcher(runner: Runner, config: Config) {
     );
   }
 
+  async function dispatchChecks() {
+    if (!checks) return;
+    const ids = await checks.due();
+    if (!ids.length) return;
+    const bucket = Math.floor(Date.now() / 10_000);
+    await queues.checks.addBulk(
+      ids.map((checkId) => ({
+        name: jobNames.checks,
+        data: { checkId },
+        opts: { jobId: `check-${checkId}-${bucket}` },
+      })),
+    );
+  }
+
   let pending: Promise<void> | undefined;
   function scan() {
     if (pending) return;
-    pending = dispatch()
-      .catch(() => warn("dispatch_scan_failed"))
-      .finally(() => {
-        pending = undefined;
-      });
+    pending = Promise.all([
+      dispatchTasks().catch(() => warn("dispatch_scan_failed")),
+      dispatchChecks().catch(() => warn("check_dispatch_failed")),
+    ]).then(() => {
+      pending = undefined;
+    });
   }
 
   scan();
@@ -124,7 +151,7 @@ async function processWebsite(runner: Runner, id: string, version: number) {
   return runner.completeSite(id, version, read);
 }
 
-function processorFor(runner: Runner, queue: QueueName) {
+function processorFor(runner: Runner, queue: TaskQueue) {
   return async (job: Job) => {
     const id = resourceId.safeParse(job.data?.taskId);
     if (
@@ -183,4 +210,28 @@ export function startConsumer(
 
 export function startWebsiteConsumer(runner: Runner, config: Config) {
   return consume("website", processorFor(runner, "website"), config);
+}
+
+export function startCheckConsumer(
+  runner: CheckRunner,
+  config: Config & CheckKeys,
+) {
+  return consume(
+    "checks",
+    async (job) => {
+      const id = resourceId.safeParse(job.data?.checkId);
+      if (
+        job.name !== jobNames.checks ||
+        !id.success ||
+        Object.keys(job.data).length !== 1
+      )
+        throw new Error("Invalid check message");
+      try {
+        await processCheck(runner, config, id.data);
+      } catch {
+        throw new Error("Check processing failed");
+      }
+    },
+    config,
+  );
 }

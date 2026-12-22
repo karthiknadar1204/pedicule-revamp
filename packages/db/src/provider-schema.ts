@@ -130,13 +130,14 @@ export const quotes = pgTable(
   {
     ...scope(),
     id: id(),
-    setId: uuid("set_id").notNull(),
+    setId: uuid("set_id"),
     creatorId: text("creator_id").notNull(),
     data: jsonb("data").$type<Omit<SpendQuote, "id" | "expiresAt">>().notNull(),
     createdAt: created(),
     expiresAt: time("expires_at"),
   },
   (t) => [
+    projectKey(t),
     unique("quote_scope").on(t.workspaceId, t.projectId, t.id),
     foreignKey({
       columns: [t.workspaceId, t.projectId, t.setId],

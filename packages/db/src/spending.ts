@@ -264,95 +264,102 @@ export function spendingService(
     });
   }
 
-  function reserve(quoteId: string, { requestKey, eligible }: ReserveInput) {
-    return access("write", async (tx) => {
-      const fingerprint = createHash("sha256")
-        .update(JSON.stringify([actor.id, quoteId, eligible]))
-        .digest("hex");
-      const [prior] = await tx
-        .select()
-        .from(holds)
-        .where(and(matches(scope, holds), eq(holds.requestKey, requestKey)));
-      if (prior) {
-        if (prior.fingerprint !== fingerprint)
-          throw new WorkspaceError(409, "REQUEST_CONFLICT");
-        return publicHold(prior);
-      }
-      const quote = await getQuote(tx, quoteId);
-      const { plan, cost, coverage } = quote.data;
-      if (quote.creatorId !== actor.id || quote.data.eligible !== eligible)
-        throw new WorkspaceError(409, "QUOTE_CHANGED");
-      if (quote.expiresAt.getTime() <= Date.now())
-        throw new WorkspaceError(409, "QUOTE_EXPIRED");
-      const period = periodOf(new Date());
-      await lockBudget(tx, scope, plan.funding, period);
-      await recheck(tx, quote);
-      const expired = await tx
-        .update(holds)
-        .set({ status: "released" })
-        .where(
-          and(
-            matches(scope, holds),
-            eq(holds.status, "reserved"),
-            lte(holds.expiresAt, new Date()),
-          ),
-        )
-        .returning({ id: holds.id });
-      await clearOutbox(
-        tx,
-        scope,
-        expired.map((row) => row.id),
-      );
-      const balance = required(
-        (await balances(tx, scope, actor.id, period)).find(
-          (b) => b.funding === plan.funding,
+  async function reserveIn(
+    tx: Tx,
+    quoteId: string,
+    { requestKey, eligible }: ReserveInput,
+    paid: boolean,
+  ) {
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify([actor.id, quoteId, eligible]))
+      .digest("hex");
+    const [prior] = await tx
+      .select()
+      .from(holds)
+      .where(and(matches(scope, holds), eq(holds.requestKey, requestKey)));
+    if (prior) {
+      if (paid || prior.fingerprint !== fingerprint)
+        throw new WorkspaceError(409, "REQUEST_CONFLICT");
+      return publicHold(prior);
+    }
+    const quote = await getQuote(tx, quoteId);
+    const { plan, cost, coverage } = quote.data;
+    if (quote.creatorId !== actor.id || quote.data.eligible !== eligible)
+      throw new WorkspaceError(409, "QUOTE_CHANGED");
+    if (quote.expiresAt.getTime() <= Date.now())
+      throw new WorkspaceError(409, "QUOTE_EXPIRED");
+    const period = periodOf(new Date());
+    await lockBudget(tx, scope, plan.funding, period);
+    await recheck(tx, quote);
+    const expired = await tx
+      .update(holds)
+      .set({ status: "released" })
+      .where(
+        and(
+          matches(scope, holds),
+          eq(holds.status, "reserved"),
+          lte(holds.expiresAt, new Date()),
         ),
-      );
-      if (
-        cost.total > balance.availableMicros ||
-        eligible > balance.availableUnits
       )
-        throw new WorkspaceError(409, "BUDGET_EXCEEDED");
-      const now = new Date();
-      if (quote.expiresAt <= now || periodOf(now) !== period)
-        throw new WorkspaceError(409, "QUOTE_EXPIRED");
-      const [hold] = await tx
-        .insert(holds)
-        .values({
-          ...scope,
-          quoteId,
-          ownerId: actor.id,
-          requestKey,
-          fingerprint,
-          period,
-          funding: plan.funding,
-          status: "reserved",
-          amountMicros: cost.total,
-          units: eligible,
-          expiresAt: deadline(now, 15),
-        })
-        .onConflictDoNothing()
-        .returning();
-      if (!hold) throw new WorkspaceError(409, "REQUEST_CONFLICT");
-      const batches = coverage
-        .filter((item) => !item.reason)
-        .map((item) => ({
-          ...scope,
-          holdId: hold.id,
-          targetId: item.targetId,
-          market: item.market,
-          quantity: item.count,
-          attemptMicros: (item.cost.total - item.cost.retries) / item.count,
-        }));
-      const jobs = await tx
-        .insert(providerWork)
-        .values(batches)
-        .returning({ workId: providerWork.id });
-      await tx
-        .insert(providerOutbox)
-        .values(jobs.map((job) => ({ ...scope, ...job })));
-      return publicHold(hold);
-    });
+      .returning({ id: holds.id });
+    await clearOutbox(
+      tx,
+      scope,
+      expired.map((row) => row.id),
+    );
+    const balance = required(
+      (await balances(tx, scope, actor.id, period)).find(
+        (b) => b.funding === plan.funding,
+      ),
+    );
+    if (
+      cost.total > balance.availableMicros ||
+      eligible > balance.availableUnits
+    )
+      throw new WorkspaceError(409, "BUDGET_EXCEEDED");
+    const now = new Date();
+    if (quote.expiresAt <= now || periodOf(now) !== period)
+      throw new WorkspaceError(409, "QUOTE_EXPIRED");
+    const [hold] = await tx
+      .insert(holds)
+      .values({
+        ...scope,
+        quoteId,
+        ownerId: actor.id,
+        requestKey,
+        fingerprint,
+        period,
+        funding: plan.funding,
+        status: "reserved",
+        amountMicros: cost.total,
+        units: eligible,
+        expiresAt: deadline(now, 15),
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (!hold) throw new WorkspaceError(409, "REQUEST_CONFLICT");
+    const batches = coverage
+      .filter((item) => !item.reason)
+      .map((item) => ({
+        ...scope,
+        holdId: hold.id,
+        targetId: item.targetId,
+        market: item.market,
+        quantity: item.count,
+        attemptMicros: (item.cost.total - item.cost.retries) / item.count,
+      }));
+    const jobs = await tx
+      .insert(providerWork)
+      .values(batches)
+      .returning({ workId: providerWork.id });
+    await tx
+      .insert(providerOutbox)
+      .values(jobs.map((job) => ({ ...scope, ...job })));
+    return publicHold(hold);
+  }
+
+  function reserve(quoteId: string, input: ReserveInput) {
+    return access("write", (tx) => reserveIn(tx, quoteId, input, false));
   }
 
   function release(id: string) {
@@ -381,6 +388,8 @@ export function spendingService(
     market,
     preview,
     reserve,
+    reserveCheck: (tx: Tx, quoteId: string, requestKey: string) =>
+      reserveIn(tx, quoteId, { requestKey, eligible: 1 }, true),
     release,
     targets: () => access("read", (tx) => targets(tx, scope), true),
     budgets: () =>

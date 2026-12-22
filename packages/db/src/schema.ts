@@ -14,3 +14,4 @@ export * from "./task-schema";
 export * from "./site-schema";
 export * from "./library-schema";
 export * from "./provider-schema";
+export * from "./check-schema";

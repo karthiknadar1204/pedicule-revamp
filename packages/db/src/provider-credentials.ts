@@ -56,7 +56,11 @@ function seal(row: Identity, key: string, vaultKey: string | undefined) {
   };
 }
 
-function open(row: Credential, vaultKey: string | undefined) {
+export type EncryptedKey = Identity & { sealed: string | null };
+export function openCredential(
+  row: EncryptedKey,
+  vaultKey: string | undefined,
+) {
   if (!row.sealed) throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
   const data = Buffer.from(row.sealed, "base64");
   try {
@@ -135,7 +139,7 @@ export async function usableConnection(
   const { connection, granted } = await find(tx, scope, id);
   if (!granted || connection.status !== "verified")
     throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
-  open(connection, vaultKey);
+  openCredential(connection, vaultKey);
   return display(connection);
 }
 
@@ -321,7 +325,7 @@ export function credentialService(
 
   async function verify(id: string, { version }: VersionInput) {
     const row = await manage("read", (tx) => current(tx, id, version, true));
-    const models = await validate(row.supplier, open(row, vaultKey));
+    const models = await validate(row.supplier, openCredential(row, vaultKey));
     const result = await manage("write", async (tx) => {
       const active = await current(tx, id, version, true);
       if (active.updatedAt.getTime() !== row.updatedAt.getTime())

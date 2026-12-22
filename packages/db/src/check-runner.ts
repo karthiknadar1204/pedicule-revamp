@@ -1,0 +1,65 @@
+import type { Answer, Proposals } from "@repo/contracts";
+import { sql } from "drizzle-orm";
+import type { Database } from "./index";
+import { openCredential, type EncryptedKey } from "./provider-credentials";
+import type { FrozenInput } from "./check-schema";
+
+type Claim = {
+  lease: string;
+  input: FrozenInput;
+  receiptId: string | null;
+  raw: string | null;
+  credential: EncryptedKey | null;
+};
+type Submission =
+  | { state: "pending" | "final"; id: string; raw: string }
+  | { state: "rejected" | "unknown"; error: string };
+type Completion = {
+  costMicros: number | null;
+  answer: Omit<Answer, "id"> | null;
+  proposals: Proposals | null;
+  error: string | null;
+};
+
+export function checkRunner({ db }: Database) {
+  async function due() {
+    const { rows } = await db.execute<{ id: string }>(
+      sql`select pedicule.due_checks() as id`,
+    );
+    return rows.map((row) => row.id);
+  }
+  async function claim(id: string) {
+    const { rows } = await db.execute<{ job: Claim | null }>(
+      sql`select pedicule.claim_check(${id}) as job`,
+    );
+    return rows[0]?.job ?? null;
+  }
+  function key(
+    credential: EncryptedKey | null,
+    platformKey: string | undefined,
+    vaultKey: string | undefined,
+  ) {
+    if (!credential) return platformKey || null;
+    try {
+      return openCredential(credential, vaultKey);
+    } catch {
+      return null;
+    }
+  }
+  async function record(id: string, lease: string, result: Submission) {
+    const receipt = "id" in result ? result.id : null;
+    const raw = result.state === "final" ? result.raw : null;
+    const failure = "error" in result ? result.error : null;
+    const { rows } = await db.execute<{ saved: boolean }>(
+      sql`select pedicule.record_response(${id},${lease},${result.state},${receipt},${raw},${failure}) as saved`,
+    );
+    return rows[0]?.saved === true;
+  }
+  async function complete(id: string, lease: string, result: Completion) {
+    const { rows } = await db.execute<{ saved: boolean }>(
+      sql`select pedicule.complete_check(${id},${lease},${result.costMicros},${result.answer ? JSON.stringify(result.answer) : null}::jsonb,${result.proposals ? JSON.stringify(result.proposals) : null}::jsonb,${result.error}) as saved`,
+    );
+    return rows[0]?.saved === true;
+  }
+  return { due, claim, key, record, complete };
+}
