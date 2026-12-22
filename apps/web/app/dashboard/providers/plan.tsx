@@ -10,7 +10,7 @@ import {
   type SpendQuote,
 } from "@repo/contracts";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import {
   observations,
   payers,
@@ -36,10 +36,9 @@ export function Plan(props: PlanProps) {
   const [setup, setSetup] = useState(false);
   return (
     <div className={styles.stack}>
-      <div className={ui.buttons} role="group" aria-label="Request type">
+      <div className={css.mode} role="group" aria-label="Request type">
         <button
           type="button"
-          className={setup ? ui.secondary : ui.primary}
           aria-pressed={!setup}
           onClick={() => setSetup(false)}
         >
@@ -47,7 +46,6 @@ export function Plan(props: PlanProps) {
         </button>
         <button
           type="button"
-          className={setup ? ui.primary : ui.secondary}
           aria-pressed={setup}
           onClick={() => setSetup(true)}
         >
@@ -97,6 +95,28 @@ function Estimate({
           routeSuppliers[target.supplier] +
           " key for this model.";
   }
+  const available: ReactElement[] = [];
+  const blocked: ReactElement[] = [];
+  for (const target of state.targets) {
+    const reason = unavailable(target);
+    const group = reason ? blocked : available;
+    group.push(
+      <label key={target.id} className={styles.check}>
+        <input
+          type="checkbox"
+          name="target"
+          value={target.id}
+          aria-label={target.assistant}
+          disabled={!!reason}
+        />
+        <span>
+          {target.assistant}
+          <small>{route(target)}</small>
+          <small>{reason ?? target.model}</small>
+        </span>
+      </label>,
+    );
+  }
   const setupMarkets = nano?.markets.filter(
     (market) => !nano.disabledMarkets.includes(market),
   );
@@ -107,10 +127,7 @@ function Estimate({
     return (
       <div className={styles.welcome}>
         <h2>Save your website first</h2>
-        <p>
-          Suggestions need a readable heading or excerpt. Open the project to
-          add your website or retry reading the page.
-        </p>
+        <p>Add your website or retry the page scan to get suggestions.</p>
         <Link className={ui.primary} prefetch={false} href={back}>
           Open project
         </Link>
@@ -128,13 +145,21 @@ function Estimate({
       <div className={styles.welcome}>
         <h2>Choose questions first</h2>
         <p>
-          Review the website profile, then create an approved set in Buyer
-          questions to preview costs. You can set spending limits and connect a
-          key now.
+          Finish your website profile and create an approved question set before
+          planning a check.
         </p>
-        <Link className={ui.primary} prefetch={false} href={back}>
-          Open project
-        </Link>
+        <div className={ui.buttons}>
+          <Link
+            className={ui.primary}
+            prefetch={false}
+            href={back + "&view=library"}
+          >
+            Manage questions
+          </Link>
+          <Link className={ui.secondary} prefetch={false} href={back}>
+            Open project
+          </Link>
+        </div>
       </div>
     );
   return (
@@ -187,18 +212,11 @@ function Estimate({
       }}
     >
       <section className={styles.card}>
-        <h2>{setup ? "Suggest buyer questions" : "Estimate a run"}</h2>
-        {setup ? (
+        <h2>{setup ? "Suggest buyer questions" : "Plan a check"}</h2>
+        {setup && (
           <p>
-            Use your saved website content to suggest company details, products,
-            buyers, topics, competitors and questions. You choose what to save.
-            Onboarding stays separate from measurements.
-          </p>
-        ) : (
-          <p>
-            Compare up to four assistants across your approved question set.
-            Each repeat sends a separate request for every question, assistant
-            and market.
+            Get suggestions for your profile and questions based on your saved
+            website. Review them before saving.
           </p>
         )}
         <div className={styles.grid}>
@@ -283,39 +301,29 @@ function Estimate({
         {budget && (
           <p>
             {usd(budget.availableMicros)} and{" "}
-            {observations(budget.availableUnits)} available this month. Manage
-            project limits in Budgets.
+            {observations(budget.availableUnits)} available this month.
           </p>
         )}
         {setup ? (
           <p>GPT-5.4 nano · English · Search off · One request</p>
         ) : (
           <>
-            <fieldset
-              key={funding + connectionId}
-              className={css.choices + " " + css.assistants}
-            >
-              <legend>Assistants</legend>
-              {state.targets.map((target) => {
-                const reason = unavailable(target);
-                return (
-                  <label key={target.id} className={styles.check}>
-                    <input
-                      type="checkbox"
-                      name="target"
-                      value={target.id}
-                      aria-label={target.assistant}
-                      disabled={!!reason}
-                    />
-                    <span>
-                      {target.assistant}
-                      <small>{route(target)}</small>
-                      <small>{reason ?? target.model}</small>
-                    </span>
-                  </label>
-                );
-              })}
-            </fieldset>
+            <div className={styles.stack} key={funding + connectionId}>
+              {available.length > 0 && (
+                <fieldset className={css.choices + " " + css.assistants}>
+                  <legend>Assistants · Choose up to four</legend>
+                  {available}
+                </fieldset>
+              )}
+              {blocked.length > 0 && (
+                <details open={available.length === 0}>
+                  <summary>Unavailable assistants ({blocked.length})</summary>
+                  <div className={css.choices + " " + css.assistants}>
+                    {blocked}
+                  </div>
+                </details>
+              )}
+            </div>
             <fieldset className={css.choices}>
               <legend>Markets</legend>
               {markets.map((market) => (
@@ -325,10 +333,6 @@ function Estimate({
                 </label>
               ))}
             </fieldset>
-            <p>
-              The market sets the intended audience. Check the provider response
-              for any reported location.
-            </p>
             <div className={styles.grid}>
               <label>
                 Language
@@ -348,73 +352,80 @@ function Estimate({
                 />
               </label>
             </div>
-          </>
-        )}
-      </section>
-      <section className={styles.card}>
-        <h2>Usage limits</h2>
-        {setup ? (
-          <p>8,192 input tokens · 1,800 output tokens · No retries</p>
-        ) : (
-          <>
-            <div className={styles.grid}>
-              <label>
-                Input tokens
-                <input
-                  type="number"
-                  name="inputTokens"
-                  min={1024}
-                  max={16384}
-                  defaultValue={4096}
-                  required
-                />
-              </label>
-              <label>
-                Output tokens
-                <input
-                  type="number"
-                  name="outputTokens"
-                  min={128}
-                  max={4096}
-                  defaultValue={1024}
-                  required
-                />
-              </label>
-              <label>
-                Retries
-                <input
-                  type="number"
-                  name="retries"
-                  min={0}
-                  max={2}
-                  defaultValue={0}
-                  required
-                />
-              </label>
-            </div>
-            <div className={styles.grid}>
-              <label className={styles.check}>
-                <input type="checkbox" name="judgment" />
-                Estimate judgment costs
-              </label>
-              <label className={styles.check}>
-                <input type="checkbox" name="rendering" />
-                Include page rendering
-              </label>
-            </div>
             <p>
-              Judgment estimates are for planning only. Approve an assessment
-              separately after opening a saved answer.
+              Each repeat sends one request per question, assistant and market.
             </p>
           </>
         )}
-        <p>Previewing a quote is free. A paid request needs your approval.</p>
+        <details>
+          <summary>Usage limits</summary>
+          {setup ? (
+            <div>
+              <p>8,192 input tokens · 1,800 output tokens · No retries</p>
+            </div>
+          ) : (
+            <div className={styles.stack}>
+              <div className={styles.grid}>
+                <label>
+                  Input tokens
+                  <input
+                    type="number"
+                    name="inputTokens"
+                    min={1024}
+                    max={16384}
+                    defaultValue={4096}
+                    required
+                  />
+                </label>
+                <label>
+                  Output tokens
+                  <input
+                    type="number"
+                    name="outputTokens"
+                    min={128}
+                    max={4096}
+                    defaultValue={1024}
+                    required
+                  />
+                </label>
+                <label>
+                  Retries
+                  <input
+                    type="number"
+                    name="retries"
+                    min={0}
+                    max={2}
+                    defaultValue={0}
+                    required
+                  />
+                </label>
+              </div>
+              <div className={styles.grid}>
+                <label className={styles.check}>
+                  <input type="checkbox" name="judgment" />
+                  Estimate judgment costs
+                </label>
+                <label className={styles.check}>
+                  <input type="checkbox" name="rendering" />
+                  Include page rendering
+                </label>
+              </div>
+              <p>
+                Judgment estimates are for planning only. Approve an assessment
+                separately after opening a saved answer.
+              </p>
+            </div>
+          )}
+        </details>
         {error && <p role="alert">{error}</p>}
-        <div>
+        <div className={ui.row}>
+          <p>Previewing a quote is free. Paid requests need approval.</p>
           <button
             className={ui.primary}
             disabled={
-              !budget?.enabled || (funding === "customer" && !keys.length)
+              !budget?.enabled ||
+              (!setup && !available.length) ||
+              (funding === "customer" && !keys.length)
             }
           >
             Preview quote
@@ -552,14 +563,17 @@ export function Review({
           ))}
         </tbody>
       </table>
-      <dl className={css.fees}>
-        {Object.entries(costs).map(([key, label]) => (
-          <div key={key}>
-            <dt>{label}</dt>
-            <dd>{usd(cost[key as keyof CostBreakdown])}</dd>
-          </div>
-        ))}
-      </dl>
+      <details>
+        <summary>Cost breakdown</summary>
+        <dl className={css.fees}>
+          {Object.entries(costs).map(([key, label]) => (
+            <div key={key}>
+              <dt>{label}</dt>
+              <dd>{usd(cost[key as keyof CostBreakdown])}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
       {(plan.judgment || plan.rendering) && (
         <p>
           Judgment and rendering amounts are internal allowances per attempt.

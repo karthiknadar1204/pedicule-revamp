@@ -1,3 +1,29 @@
+.mode {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-self: start;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--muted);
+}
+
+.mode button {
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+.mode button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.mode button:hover {
+  color: var(--foreground);
+}
+
 .choices,
 .balances {
   display: grid;
@@ -131,6 +157,7 @@ p.reason {
 }
 
 .fees {
+  margin-top: 8px;
   display: grid;
   gap: 4px;
   font-size: 13px;

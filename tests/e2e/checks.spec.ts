@@ -1206,6 +1206,7 @@ if (env.PEDICULE_LIVE_TEST === "1") {
               await page.goto(dashboard + "&view=providers");
               for (const label of ["GPT-5.4 nano", "GPT-5.4 mini", "India"])
                 await checkBox(page, label).check();
+              await page.getByText("Usage limits", { exact: true }).click();
               for (const [name, value] of [
                 ["Repeats", "2"],
                 ["Input tokens", "2048"],

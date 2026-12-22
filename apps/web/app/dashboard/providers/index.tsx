@@ -52,7 +52,7 @@ export type Actions = {
 
 const errors: Record<string, string> = {
   MONITORING_REQUIRED:
-    "Verify your website and enable Scheduled work on the project page.",
+    "Verify your website and enable Scheduled work in Brand settings.",
   APPROVAL_CHANGED:
     "The approved cost or funding changed. Preview the plan again.",
   BUDGET_EXCEEDED:
@@ -217,15 +217,8 @@ export function Providers({
   return (
     <>
       <div className={styles.head}>
-        <h1>Providers and budgets</h1>
-        <p>
-          {project.name} ·{" "}
-          {spend
-            ? "Plan and run checks"
-            : manage
-              ? "Manage provider access"
-              : "Read only"}
-        </p>
+        <h1>AI providers</h1>
+        {!spend && !manage && <p>Read only</p>}
       </div>
       <fieldset className={styles.stack} disabled={pending} aria-busy={pending}>
         <div

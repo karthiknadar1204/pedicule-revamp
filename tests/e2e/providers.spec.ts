@@ -244,10 +244,11 @@ test("a disabled target-market pair removes six observations without substitutin
       suppliers.push(hostname);
   });
   await page.goto(dashboard);
-  await page.getByRole("link", { name: "Providers and budgets" }).click();
+  await page.getByRole("link", { name: "AI providers" }).click();
   await expect(
-    page.getByRole("heading", { name: "Providers and budgets" }),
+    page.getByRole("heading", { name: "AI providers" }),
   ).toBeVisible();
+  await page.getByText(/^Unavailable assistants \(/).click();
   for (const name of [
     "OpenRouter",
     "ChatGPT",

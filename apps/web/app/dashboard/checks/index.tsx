@@ -11,7 +11,10 @@ import {
   type RunProgress,
   type Workspace,
 } from "@repo/contracts";
+import { ArrowUpRight, Plus } from "lucide-react";
 import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useState } from "react";
 import { useRefresh } from "../refresh";
 import { Progress, Cancel } from "./progress";
@@ -27,7 +30,7 @@ import css from "./checks.module.css";
 
 type Scope = { workspace: Workspace; project: Project };
 const messages = {
-  queued: "Waiting for a worker.",
+  queued: "Waiting to start.",
   submitting: "Sending the approved request to the provider.",
   waiting: "Waiting for the provider to return the result.",
   analyzing: "Reading the saved response and collecting evidence.",
@@ -108,51 +111,47 @@ function History({
   back: string;
   name: string;
 }) {
+  if (!checks.length) return null;
   return (
     <section className={styles.card}>
       <h2>
         {name} ({checks.length})
       </h2>
-      {checks.length === 0 ? (
-        <p>No requests yet.</p>
-      ) : (
-        <ul className={styles.questions}>
-          {checks.map((check) => (
-            <li className={styles.record} key={check.id}>
-              <div className={ui.row}>
-                <div className={styles.info}>
-                  <strong>
-                    <Link
-                      className={css.link}
-                      prefetch={false}
-                      href={back + "&view=checks&check=" + check.id}
-                    >
-                      {check.purpose === "measurement"
-                        ? check.question
-                        : check.variation
-                          ? "Topic variations"
-                          : "Onboarding suggestions"}
-                    </Link>
-                  </strong>
-                  <span>
-                    {check.route.assistant} · {route(check.route)}
-                  </span>
-                  <span>
-                    {time(check.createdAt)} · {check.market} ·{" "}
-                    {check.search ? "Search on" : "Search off"}
-                    {check.comparisonId !== check.id &&
-                      " · Repeat " + check.repeat + " · Comparison"}
-                  </span>
-                </div>
-                <div className={ui.buttons}>
-                  <Status check={check} />
-                  <strong>{cost(check)}</strong>
-                </div>
+      <ul className={styles.questions}>
+        {checks.map((check) => (
+          <li className={css.history} key={check.id}>
+            <Link
+              prefetch={false}
+              href={back + "&view=checks&check=" + check.id}
+            >
+              <div className={styles.info}>
+                <strong>
+                  {check.purpose === "measurement"
+                    ? check.question
+                    : check.variation
+                      ? "Topic variations"
+                      : "Onboarding suggestions"}
+                </strong>
+                <span>
+                  {check.route.assistant} · {check.market} ·{" "}
+                  {check.search ? "Search on" : "Search off"}
+                  {check.comparisonId !== check.id &&
+                    " · Repeat " + check.repeat}
+                  {" · "}
+                  <time dateTime={check.createdAt}>
+                    {time(check.createdAt)}
+                  </time>
+                </span>
               </div>
-            </li>
-          ))}
-        </ul>
-      )}
+              <div className={ui.buttons}>
+                <Status check={check} />
+                <span className={css.amount}>{cost(check)}</span>
+                <ArrowUpRight size={14} />
+              </div>
+            </Link>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -163,62 +162,103 @@ export function Checks({
   initial,
 }: Scope & { initial: CheckSummary[] }) {
   const back = portfolio(workspace.id) + "&project=" + project.id;
+  const spend = can(workspace.role, "spend");
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLowerCase();
+  const rows = term
+    ? initial.filter((check) =>
+        [
+          check.question,
+          check.market,
+          check.route.assistant,
+          route(check.route),
+          outcomes[check.outcome],
+        ].some((value) => value.toLowerCase().includes(term)),
+      )
+    : initial;
   useRefresh(initial.some(active), 2500);
   return (
-    <>
-      <div className={styles.stack}>
-        <div className={ui.row}>
-          <h1>Checks</h1>
-          <Link
-            className={ui.primary}
-            prefetch={false}
-            href={back + "&view=providers"}
-          >
-            Plan a check
-          </Link>
-        </div>
-        <p>
-          Open a request to see its answer, cost and evidence. Question
-          generation stays separate from visibility measurements.
-        </p>
-        {can(workspace.role, "spend") && (
-          <AutomaticAssessments
-            key={project.id}
-            path={
-              workspacePath(workspace.id) +
-              "/projects/" +
-              project.id +
-              "/assessments"
-            }
-            back={back}
-            answered={
-              initial.filter(
-                (c) => c.purpose === "measurement" && c.outcome === "answered",
-              ).length
-            }
-          />
-        )}
-        <History
-          name="Measurements"
-          back={back}
-          checks={initial.filter((check) => check.purpose === "measurement")}
-        />
-        {initial.some((check) => check.variation) && (
-          <History
-            name="Topic variations"
-            back={back}
-            checks={initial.filter((check) => check.variation)}
-          />
-        )}
-        <History
-          name="Onboarding"
-          back={back}
-          checks={initial.filter(
-            (check) => check.purpose === "onboarding" && !check.variation,
+    <div className={styles.stack}>
+      <div className={ui.row}>
+        <h1>Checks</h1>
+        <div className={ui.buttons}>
+          {can(workspace.role, "schedules.manage") && (
+            <Link
+              className={buttonVariants({ variant: "outline" })}
+              prefetch={false}
+              href={back + "&view=providers&section=schedules"}
+            >
+              Schedules
+            </Link>
           )}
-        />
+          {spend && (
+            <Link
+              className={buttonVariants()}
+              prefetch={false}
+              href={back + "&view=providers&section=plan"}
+            >
+              <Plus /> Plan a check
+            </Link>
+          )}
+        </div>
       </div>
-    </>
+      {!initial.length && (
+        <div className={styles.welcome}>
+          <h2>No checks yet</h2>
+          <p>
+            {spend
+              ? "Choose an approved question set and preview the cost before running it."
+              : "Answers and their sources will appear here after the first check."}
+          </p>
+        </div>
+      )}
+      {spend && (
+        <AutomaticAssessments
+          key={project.id}
+          path={
+            workspacePath(workspace.id) +
+            "/projects/" +
+            project.id +
+            "/assessments"
+          }
+          back={back}
+          answered={
+            initial.filter(
+              (c) => c.purpose === "measurement" && c.outcome === "answered",
+            ).length
+          }
+        />
+      )}
+      {initial.length > 0 && (
+        <Input
+          type="search"
+          aria-label="Search checks"
+          placeholder="Search questions, assistants or markets"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      )}
+      {!!initial.length && !rows.length && (
+        <p role="status">No matching checks.</p>
+      )}
+      <History
+        name="Measurements"
+        back={back}
+        checks={rows.filter((check) => check.purpose === "measurement")}
+      />
+      <History
+        name="Topic variations"
+        back={back}
+        checks={rows.filter((check) => check.variation)}
+      />
+      <History
+        name="Onboarding"
+        back={back}
+        checks={rows.filter(
+          (check) => check.purpose === "onboarding" && !check.variation,
+        )}
+      />
+    </div>
   );
 }
 
@@ -244,7 +284,7 @@ function Comparison({
     else grouped.set(id, [item]);
   }
   return (
-    <section className={styles.stack}>
+    <section className={styles.stack} id="comparison">
       <div className={ui.row}>
         <h2>Compare answers</h2>
         <p>
@@ -423,7 +463,19 @@ export function Details({
                 ? "Onboarding suggestions"
                 : "Check details"}
           </h1>
-          <CopyLink />
+          <div className={ui.buttons}>
+            {comparison.length > 1 && (
+              <a className={ui.secondary} href="#comparison">
+                Compare answers
+              </a>
+            )}
+            {answer && analysis && (
+              <a className={ui.secondary} href="#answer">
+                View answer
+              </a>
+            )}
+            <CopyLink />
+          </div>
         </div>
         {!setup && (
           <section className={styles.card}>
@@ -441,9 +493,6 @@ export function Details({
             owner && comparison.some((item) => item.status === "queued")
           }
         />
-        {comparison.length > 1 && (
-          <Comparison checks={comparison} selectedId={check.id} back={back} />
-        )}
         <section className={styles.card} id="observation">
           <div>
             <h2>
@@ -470,10 +519,6 @@ export function Details({
               · {cost(check)}
             </strong>
           </div>
-          <p>
-            {payers[check.funding]} · {usd(check.maximumMicros)} maximum
-            {check.finishedAt && " · Finished " + time(check.finishedAt)}
-          </p>
           {note && (
             <div className={styles.inset}>
               <p>
@@ -485,7 +530,7 @@ export function Details({
             </div>
           )}
           <p>
-            Requested · {check.model} ·{" "}
+            {payers[check.funding]} · {usd(check.maximumMicros)} maximum ·{" "}
             {check.search ? "Search on" : "Search off"}
             {setup && " · " + check.market + " · " + check.language}
           </p>
@@ -497,6 +542,10 @@ export function Details({
           <details>
             <summary>Request details</summary>
             <div className={styles.stack}>
+              <p>
+                Requested model · {check.model}
+                {check.finishedAt && " · Finished " + time(check.finishedAt)}
+              </p>
               {setup && (
                 <>
                   <strong>Prompt</strong>
@@ -553,6 +602,9 @@ export function Details({
             owner={owner}
             funding={check.funding}
           />
+        )}
+        {comparison.length > 1 && (
+          <Comparison checks={comparison} selectedId={check.id} back={back} />
         )}
         {(answer || capture || check.receiptId) && (
           <section className={styles.card}>

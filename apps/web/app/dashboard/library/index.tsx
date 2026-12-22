@@ -88,6 +88,11 @@ export function Library({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const manage = can(workspace.role, "prompts.manage");
+  const spend = can(workspace.role, "spend");
+  const ready =
+    state.products.length > 0 &&
+    state.buyers.length > 0 &&
+    state.topics.length > 0;
 
   function open(next: Panel | null) {
     setError("");
@@ -179,8 +184,9 @@ export function Library({
       <div className={styles.head}>
         <h1>Buyer questions</h1>
         <p>
-          {state.company} · {state.hostname}
-          {!manage && " · Read only"}
+          {manage
+            ? "Approve the questions you want to monitor, then save them as a set."
+            : "Read only"}
         </p>
       </div>
       <fieldset className={styles.stack} disabled={pending} aria-busy={pending}>
@@ -202,14 +208,26 @@ export function Library({
             state={state}
             actions={actions}
             setup={() => show("Setup")}
-            generate={can(workspace.role, "spend")}
+            generate={spend}
+            ready={ready}
+            sets={() => show("Approved sets")}
           />
         )}
         {section === "Setup" && (
-          <Setup state={state} actions={actions} back={back} />
+          <Setup
+            state={state}
+            actions={actions}
+            back={back}
+            ready={ready}
+            questions={() => show("Questions")}
+          />
         )}
         {section === "Approved sets" && (
-          <Sets state={state} actions={actions} />
+          <Sets
+            state={state}
+            actions={actions}
+            planHref={spend ? back + "&view=providers&section=plan" : null}
+          />
         )}
       </fieldset>
       {panel && (

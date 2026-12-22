@@ -5,6 +5,8 @@ import type {
   QuestionSet,
   Review,
 } from "@repo/contracts";
+import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
 import type { Actions } from ".";
 import { nameOf, title } from "./fields";
 import { EntryInfo } from "./setup";
@@ -45,39 +47,44 @@ export function QuestionInfo({
   context: LibraryContext;
   full?: boolean;
 }) {
+  const details = (
+    <div className={styles.info}>
+      <p>
+        {nameOf(context.products, q.productId)} ·{" "}
+        {nameOf(context.buyers, q.buyerId)} · {q.language}
+      </p>
+      <p>
+        {title(q.source)} · Revision {q.revision}
+      </p>
+      <p>
+        {title(q.journey)} · {q.intent}
+      </p>
+      <p>{q.targetUrl}</p>
+      {q.constraints && <p>Constraints · {q.constraints}</p>}
+      {q.evidence && <p>Evidence · {q.evidence}</p>}
+    </div>
+  );
   return (
     <div className={styles.info}>
+      <strong>{q.text}</strong>
       <div className={ui.buttons}>
         <span className={q.status === "approved" ? styles.good : styles.badge}>
           {title(q.status)}
         </span>
-        <span
-          className={q.kind === "discovery" ? styles.badge : styles.warning}
-        >
-          {title(q.kind)}
-        </span>
-        {q.specificity && (
-          <span className={styles.badge}>{title(q.specificity)}</span>
-        )}
         <span>
-          {title(q.track)} · {title(q.source)} · Revision {q.revision}
+          {nameOf(context.topics, q.topicId)} · {q.market} · {title(q.kind)}
+          {q.specificity && " · " + title(q.specificity)}
+          {" · "}
+          {title(q.track)}
         </span>
       </div>
-      <strong>{q.text}</strong>
-      <p>
-        {nameOf(context.products, q.productId)} ·{" "}
-        {nameOf(context.buyers, q.buyerId)} ·{" "}
-        {nameOf(context.topics, q.topicId)} · {q.market} · {q.language}
-      </p>
-      <p>{q.targetUrl}</p>
-      {full && (
-        <>
-          <p>
-            {title(q.journey)} · {q.intent}
-          </p>
-          {q.constraints && <p>Constraints · {q.constraints}</p>}
-          {q.evidence && <p>Evidence · {q.evidence}</p>}
-        </>
+      {full ? (
+        details
+      ) : (
+        <details>
+          <summary>Details</summary>
+          {details}
+        </details>
       )}
     </div>
   );
@@ -105,9 +112,11 @@ export function History({
 export function Sets({
   state,
   actions,
+  planHref,
 }: {
   state: LibraryState;
   actions: Actions;
+  planHref: string | null;
 }) {
   const count = state.prompts.filter(
     (q) => q.status === "approved" && q.track === "monitoring",
@@ -119,27 +128,37 @@ export function Sets({
           <h2>
             {count} {count === 1 ? "question" : "questions"} ready
           </h2>
-          {actions.manage && (
-            <button
-              className={ui.primary}
-              disabled={!count}
-              onClick={() =>
-                actions.save(
-                  "/prompt-sets",
-                  "POST",
-                  {},
-                  "Approved set created.",
-                )
-              }
-            >
-              Create set
-            </button>
-          )}
+          <div className={ui.buttons}>
+            {actions.manage && (
+              <button
+                className={state.sets.length ? ui.secondary : ui.primary}
+                disabled={!count}
+                onClick={() =>
+                  actions.save(
+                    "/prompt-sets",
+                    "POST",
+                    {},
+                    "Approved set created.",
+                  )
+                }
+              >
+                Create set
+              </button>
+            )}
+            {planHref && state.sets.length > 0 && (
+              <Link
+                className={buttonVariants()}
+                prefetch={false}
+                href={planHref}
+              >
+                Plan a check
+              </Link>
+            )}
+          </div>
         </div>
         <p>
-          Each version preserves all approved monitoring questions, target
-          pages, aliases and confirmed competitors. Experiments stay in the
-          library.
+          Each set saves your approved monitoring questions, target pages,
+          aliases and confirmed competitors. Experiments stay in the library.
         </p>
       </div>
       {state.sets.length === 0 && <p>No approved sets yet.</p>}

@@ -33,9 +33,11 @@ export function Progress({
         >
           {result.pending
             ? "In progress"
-            : result.partial
-              ? "Partial"
-              : "Complete"}
+            : result.canceled === result.planned
+              ? "Canceled"
+              : result.partial
+                ? "Partial"
+                : "Complete"}
         </span>
       </div>
       <div className={styles.stack}>
@@ -48,13 +50,23 @@ export function Progress({
         <div className={ui.buttons}>
           <span className={styles.badge}>{result.planned} planned</span>
           <span className={styles.badge}>{result.pending} pending</span>
-          <span className={styles.good}>{result.answered} answered</span>
-          <span className={styles.badge}>{result.noOverview} no Overview</span>
-          <span className={result.failed ? styles.warning : styles.badge}>
-            {result.failed} failed
-          </span>
-          <span className={styles.badge}>{result.skipped} skipped</span>
-          <span className={styles.badge}>{result.canceled} canceled</span>
+          {result.answered > 0 && (
+            <span className={styles.good}>{result.answered} answered</span>
+          )}
+          {result.noOverview > 0 && (
+            <span className={styles.badge}>
+              {result.noOverview} no Overview
+            </span>
+          )}
+          {result.failed > 0 && (
+            <span className={styles.warning}>{result.failed} failed</span>
+          )}
+          {result.skipped > 0 && (
+            <span className={styles.badge}>{result.skipped} skipped</span>
+          )}
+          {result.canceled > 0 && (
+            <span className={styles.badge}>{result.canceled} canceled</span>
+          )}
           {result.unknown > 0 && (
             <span className={styles.warning}>{result.unknown} unknown</span>
           )}

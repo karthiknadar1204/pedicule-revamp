@@ -5,6 +5,8 @@ import {
   type QuestionStatus,
 } from "@repo/contracts";
 import { useState } from "react";
+import { Plus, Sparkles, Upload } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { Actions } from ".";
 import { kinds, Options, tracks } from "./fields";
 import { QuestionInfo } from "./records";
@@ -186,7 +188,11 @@ export function Questions({
   actions,
   setup,
   generate,
+  ready,
+  sets,
 }: {
+  ready: boolean;
+  sets: () => void;
   generate: boolean;
   state: LibraryState;
   actions: Actions;
@@ -196,6 +202,7 @@ export function Questions({
   const [selected, setSelected] = useState<string[]>([]);
   const { manage, open, load, save } = actions;
   const drafts = state.prompts.filter((q) => q.status === "draft").length;
+  const approved = state.prompts.filter((q) => q.status === "approved");
   const visible = state.prompts.filter((q) => matches(q, filters));
   const chosen = visible.filter((q) => selected.includes(q.id));
   const all = chosen.length === visible.length;
@@ -209,7 +216,7 @@ export function Questions({
       () => setSelected([]),
     );
   }
-  if (!state.products.length || !state.buyers.length || !state.topics.length)
+  if (!ready)
     return (
       <div className={styles.welcome}>
         <h2>Start with your buyers</h2>
@@ -227,34 +234,42 @@ export function Questions({
       <div className={ui.row}>
         <p>
           {state.prompts.length} total · {drafts}{" "}
-          {drafts === 1 ? "draft" : "drafts"} ·{" "}
-          {state.prompts.filter((q) => q.status === "approved").length} approved
+          {drafts === 1 ? "draft" : "drafts"} · {approved.length} approved
         </p>
         {manage && (
           <div className={ui.buttons}>
             {generate && (
-              <button
-                className={ui.secondary}
+              <Button
+                variant="outline"
                 onClick={() => open({ type: "Generate questions" })}
               >
-                Generate questions
-              </button>
+                <Sparkles /> Generate questions
+              </Button>
             )}
-            <button
-              className={ui.secondary}
+            <Button
+              variant="outline"
               onClick={() => open({ type: "Import CSV" })}
             >
-              Import CSV
-            </button>
-            <button
-              className={ui.primary}
-              onClick={() => open({ type: "New question" })}
-            >
-              <span aria-hidden="true">+</span> New question
-            </button>
+              <Upload /> Import CSV
+            </Button>
+            <Button onClick={() => open({ type: "New question" })}>
+              <Plus /> New question
+            </Button>
           </div>
         )}
       </div>
+      {manage &&
+        !state.sets.length &&
+        approved.some((q) => q.track === "monitoring") && (
+          <div className={styles.inset}>
+            <div className={ui.row}>
+              <span>Your approved questions are ready for a check.</span>
+              <Button variant="outline" onClick={sets}>
+                Review set
+              </Button>
+            </div>
+          </div>
+        )}
       {!state.prompts.length ? (
         <div className={styles.welcome}>
           <h2>No questions yet</h2>

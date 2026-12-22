@@ -60,17 +60,29 @@ export function Setup({
   state,
   actions,
   back,
+  ready,
+  questions,
 }: {
   state: LibraryContext;
   actions: Actions;
   back: string;
+  ready: boolean;
+  questions: () => void;
 }) {
   return (
     <>
-      <p>
-        Each question needs a product, buyer group and topic. Confirm
-        competitors to include them in comparisons and approved sets.
-      </p>
+      <div className={ui.row}>
+        <p>
+          {ready
+            ? "Confirm competitors to include them in comparisons."
+            : "Add a product, buyer group and topic to start writing questions."}
+        </p>
+        {ready && actions.manage && (
+          <button className={ui.primary} onClick={questions}>
+            Continue to questions
+          </button>
+        )}
+      </div>
       {(["products", "buyers", "topics", "competitors"] as const).map(
         (group) => (
           <section className={styles.card} key={group}>
@@ -81,13 +93,21 @@ export function Setup({
                   : group[0]!.toUpperCase() + group.slice(1)}
               </h2>
               {group === "products" ? (
-                <Link className={ui.secondary} href={back} prefetch={false}>
+                <Link
+                  className={state.products.length ? ui.secondary : ui.primary}
+                  href={back}
+                  prefetch={false}
+                >
                   Website profile
                 </Link>
               ) : (
                 actions.manage && (
                   <button
-                    className={ui.secondary}
+                    className={
+                      group !== "competitors" && !state[group].length
+                        ? ui.primary
+                        : ui.secondary
+                    }
                     onClick={() =>
                       actions.open({ type: `Add ${groups[group]}`, group })
                     }
