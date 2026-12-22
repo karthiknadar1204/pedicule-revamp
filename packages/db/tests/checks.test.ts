@@ -252,14 +252,16 @@ test("concurrent starts and claims produce one observation, attempt and budget h
       ).rows,
     ).toHaveLength(0);
   });
-  await expect(checkRunner(api).claim(id)).rejects.toMatchObject({
-    cause: { code: "42501" },
-  });
-  await expect(
-    Promise.resolve(worker.db.execute(sql`select * from checks`)),
-  ).rejects.toMatchObject({
-    cause: { code: "42501" },
-  });
+  const denied = await Promise.allSettled([
+    checkRunner(api).claim(id),
+    worker.db.execute(sql`select * from checks`),
+  ]);
+  for (const result of denied) {
+    expect(result).toMatchObject({
+      status: "rejected",
+      reason: { cause: { code: "42501" } },
+    });
+  }
   expect(await runner.due()).toContain(id);
   const claims = await Promise.all([runner.claim(id), runner.claim(id)]);
   expect(claims).toContain(null);

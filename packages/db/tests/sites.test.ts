@@ -114,8 +114,12 @@ test("only managers can read drafts and only a current proof enables its exact h
       reviewed: false,
     };
     await manager.save(profile);
-    const pending = await manager.issue({ hostname, method: "dns" });
+    const [pending, repeated] = await Promise.all([
+      manager.issue({ hostname, method: "dns" }),
+      manager.issue({ hostname: hostname.toUpperCase(), method: "dns" }),
+    ]);
     const proof = pending.domains[0]!.challenge!;
+    expect(repeated.domains[0]!.challenge).toEqual(proof);
     expect(pending.read?.name).toBe("Studio");
     expect(await reader.get()).toBeNull();
     await expect(reader.request(proof.id)).rejects.toMatchObject({
@@ -158,6 +162,11 @@ test("only managers can read drafts and only a current proof enables its exact h
     const grant = { workspaceId: w, projectId: p, grantId: entry!.id };
     expect(await monitoringAllowed(worker, grant, hostname)).toBe(false);
     await check("valid");
+    const verified = await manager.issue({ hostname, method: "dns" });
+    expect(verified.domains[0]).toMatchObject({
+      status: "verified",
+      challenge: { id: proof.id, value: proof.value },
+    });
     expect(await monitoringAllowed(worker, grant, hostname)).toBe(true);
     expect(await monitoringAllowed(worker, grant, "docs." + hostname)).toBe(
       false,
@@ -208,6 +217,20 @@ test("only managers can read drafts and only a current proof enables its exact h
     });
     expect((await reader.get())?.monitoringAllowed).toBe(false);
     expect(await monitoringAllowed(worker, grant, hostname)).toBe(false);
+    const renewed = await manager.issue({ hostname, method: "dns" });
+    const replacement = renewed.domains[0]!.challenge!;
+    expect(replacement.id).not.toBe(proof.id);
+    expect(replacement.value).not.toBe(proof.value);
+    const switched = await manager.issue({ hostname, method: "file" });
+    const file = switched.domains[0]!.challenge!;
+    expect(file.method).toBe("file");
+    expect(file.id).not.toBe(replacement.id);
+    expect(file.value).not.toBe(replacement.value);
+    const retried = await manager.issue({ hostname, method: "file" });
+    expect(retried.domains[0]!.challenge).toEqual(file);
+    await expect(manager.request(replacement.id)).rejects.toMatchObject({
+      status: 404,
+    });
     for (let i = 1; i < 5; i++) {
       await manager.request(null);
       await preview();

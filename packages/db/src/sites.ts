@@ -281,19 +281,29 @@ export function siteService(
     const hostname = host.toLowerCase();
     return access("write", async (tx) => {
       const [domain] = await tx
-        .select()
+        .select({ activeId: challenges.id })
         .from(projectDomains)
+        .leftJoin(
+          challenges,
+          and(
+            matches(challenges),
+            eq(challenges.hostname, projectDomains.hostname),
+            eq(challenges.method, method),
+            sql`${challenges.expiresAt} > clock_timestamp()`,
+          ),
+        )
         .where(
           and(matches(projectDomains), eq(projectDomains.hostname, hostname)),
         );
-      required(domain);
-      const value =
-        "pedicule-verification=" + randomBytes(32).toString("base64url");
-      await tx
-        .delete(challenges)
-        .where(and(matches(challenges), eq(challenges.hostname, hostname)));
-      await tx.execute(sql`insert into verification_challenges(workspace_id,project_id,hostname,method,value)
-        values(${workspaceId},${projectId},${hostname},${method},${value})`);
+      if (!required(domain).activeId) {
+        const value =
+          "pedicule-verification=" + randomBytes(32).toString("base64url");
+        await tx
+          .delete(challenges)
+          .where(and(matches(challenges), eq(challenges.hostname, hostname)));
+        await tx.execute(sql`insert into verification_challenges(workspace_id,project_id,hostname,method,value)
+          values(${workspaceId},${projectId},${hostname},${method},${value})`);
+      }
       return required(await state(tx, true));
     });
   }
