@@ -88,7 +88,7 @@ export const questionInput = z.strictObject({
       (url) => /^https?:\/\//i.test(url) && normalizeWebsite(url) !== null,
     ),
   ),
-  source: z.enum(["manual", "csv", "template", "variant"]),
+  source: z.enum(["manual", "csv", "template", "variant", "onboarding"]),
   track,
   evidence,
 });

@@ -93,7 +93,8 @@ function distinct(values: string[]) {
 export const marketInput = z.strictObject({ market, enabled: z.boolean() });
 export const quoteInput = z
   .strictObject({
-    setId: resourceId,
+    setId: z.optional(resourceId),
+    purpose: z.optional(z.literal("onboarding")),
     targetIds: z
       .array(targetId)
       .check(z.minLength(1), z.maxLength(4), z.refine(distinct)),
@@ -111,6 +112,21 @@ export const quoteInput = z
     connectionId: z.optional(resourceId),
   })
   .check(
+    z.refine((plan) =>
+      plan.purpose === "onboarding"
+        ? !plan.setId &&
+          plan.targetIds.length === 1 &&
+          plan.targetIds[0] === "nano" &&
+          plan.markets.length === 1 &&
+          plan.repeats === 1 &&
+          plan.retries === 0 &&
+          !plan.judgment &&
+          !plan.rendering &&
+          plan.language === "en" &&
+          plan.inputTokens === 8192 &&
+          plan.outputTokens === 1800
+        : !!plan.setId,
+    ),
     z.refine(
       (plan) =>
         (plan.funding === "customer") === (plan.connectionId !== undefined),
@@ -133,7 +149,7 @@ export const spendQuote = z.object({
   id: resourceId,
   plan: quoteInput,
   products: z.array(item(120)),
-  setVersion: positive,
+  setVersion: z.nullable(positive),
   targets: z.array(providerTarget),
   connectionVersion: z.nullable(positive),
   connectionMask: z.nullable(item(120)),
