@@ -9,3 +9,4 @@ export const apiBuilds = pgTable("api_builds", {
 });
 
 export * from "./auth-schema";
+export * from "./workspace-schema";
