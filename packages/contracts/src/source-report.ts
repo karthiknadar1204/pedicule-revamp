@@ -10,7 +10,7 @@ const observedPage = z.object({
   page: z.string(),
   answerId: resourceId,
   market: z.string(),
-  createdAt: reportRecord.shape.createdAt,
+  createdAt: z.iso.datetime(),
 });
 const sourceCitation = z.object({
   ...observedPage.shape,
@@ -175,9 +175,10 @@ export function sourceEvidenceRows(
 ): Pick<SourceReport, "citations" | "ownedPages"> {
   const citations: SourceCitation[] = [];
   const ownedPages: SourceReport["ownedPages"] = [];
-  const { answerId, analysisRevision, createdAt, market } = row;
+  const { answerId, analysisRevision, market } = row;
   if (!row.answered || !answerId || !analysisRevision)
     return { citations, ownedPages };
+  const createdAt = new Date(row.createdAt).toISOString();
   const seen = new Set<string>();
   for (const { page, originalUrl, title, role, firstCitation } of sources) {
     if (!page || !originalUrl || canonicalPage(originalUrl) !== page) continue;

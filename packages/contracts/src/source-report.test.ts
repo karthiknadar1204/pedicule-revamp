@@ -25,7 +25,7 @@ function observation() {
     company: "Acme",
     market: "India",
     day: "2026-01-02",
-    createdAt: "2026-01-02T10:24:00Z",
+    createdAt: "2026-01-02T15:54:00.345678+05:30",
     channel: "api" as const,
     assistant: "ChatGPT",
     answered: true,
@@ -78,6 +78,7 @@ test("16A counts one publisher and two distinct articles in one answer, excludin
   expect(citations.map((c) => c.page)).toEqual([first, second]);
   expect(citations[0]).toMatchObject({
     originalUrl: original,
+    createdAt: "2026-01-02T10:24:00.345Z",
     domain: "techradar.com",
     answerId: row.answerId,
     observationId: row.observationId,
