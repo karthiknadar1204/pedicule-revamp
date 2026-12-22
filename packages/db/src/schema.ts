@@ -15,3 +15,4 @@ export * from "./site-schema";
 export * from "./library-schema";
 export * from "./provider-schema";
 export * from "./check-schema";
+export * from "./schedule-schema";

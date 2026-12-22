@@ -64,6 +64,7 @@ export const checks = pgTable(
     quoteId: uuid("quote_id").notNull(),
     holdId: uuid("hold_id").notNull(),
     comparisonId: uuid("comparison_id").notNull(),
+    throttles: integer("throttles").notNull().default(0),
     ordinal: integer("ordinal").notNull(),
     outcome: text("outcome").$type<Outcome>().notNull().default("pending"),
     capture: jsonb("capture").$type<Capture>(),
@@ -89,7 +90,7 @@ export const checks = pgTable(
     index("check_hold").on(t.holdId),
     check(
       "check_outcome",
-      sql`${t.outcome} in ('pending','answered','refused','no_overview','failed','unknown_submission','unsupported')`,
+      sql`${t.outcome} in ('pending','answered','refused','no_overview','failed','unknown_submission','unsupported','skipped','canceled')`,
     ),
     unique("check_scope").on(t.workspaceId, t.projectId, t.id),
     unique("check_request").on(t.workspaceId, t.projectId, t.requestKey),
@@ -103,7 +104,7 @@ export const checks = pgTable(
     }).onDelete("cascade"),
     check(
       "check_state",
-      sql`${t.status} in ('queued','submitting','waiting','analyzing','completed','failed','unresolved')`,
+      sql`${t.status} in ('queued','submitting','waiting','analyzing','completed','failed','unresolved','canceled')`,
     ),
     index("check_due")
       .on(t.dueAt)

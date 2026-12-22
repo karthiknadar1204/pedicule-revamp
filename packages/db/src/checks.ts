@@ -1,13 +1,23 @@
 import {
+  scheduleAccess,
+  scheduleList,
+  saveSchedule,
+  changeSchedule,
+} from "./schedules";
+import type { PlannedQuestion } from "./schedule-schema";
+import {
   checkDetail,
   canRunQuote,
   observationRoute,
+  type ScheduleInput,
+  type ScheduleAction,
+  runProgress,
   checkSummary,
   type CurrentUser,
   type CheckInput,
   type Decision,
 } from "@repo/contracts";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
 import { projects } from "./workspace-schema";
@@ -18,7 +28,7 @@ import {
   observations,
   type FrozenInput,
 } from "./check-schema";
-import { quotes, billableAttempts, providerWork } from "./provider-schema";
+import { quotes } from "./provider-schema";
 import { promptSets, revisions, setMembers } from "./library-schema";
 import {
   matches,
@@ -45,11 +55,18 @@ function summary(row: Check) {
   });
 }
 
-async function question(tx: Tx, scope: ProviderScope, quote: Quote) {
+async function questions(tx: Tx, scope: ProviderScope, quote: Quote) {
   const { plan, website } = quote.data;
   if (plan.purpose === "onboarding")
-    return { question: required(website), entities: [], revision: null };
-  const [member] = await tx
+    return [
+      {
+        question: required(website),
+        entities: [],
+        revision: null,
+        promptId: null,
+      },
+    ];
+  const members = await tx
     .select({
       text: revisions.data,
       revision: setMembers.revision,
@@ -74,14 +91,63 @@ async function question(tx: Tx, scope: ProviderScope, quote: Quote) {
         matches(scope, setMembers),
         eq(setMembers.setId, required(plan.setId)),
       ),
-    );
-  const { text, revision, promptId, context } = required(member);
+    )
+    .orderBy(setMembers.promptId);
+  const { context } = required(members[0]);
   const entities = [
     { name: context.company, aliases: [], exclusions: [] },
     ...context.products,
     ...context.competitors.filter((item) => item.confirmed),
   ].map(({ name, aliases, exclusions }) => ({ name, aliases, exclusions }));
-  return { question: text.text, entities, revision: { promptId, revision } };
+  return members.map(({ text, revision, promptId }) => ({
+    question: text.text,
+    entities,
+    revision,
+    promptId,
+  }));
+}
+
+async function planQuestions(
+  tx: Tx,
+  scope: ProviderScope,
+  quote: Quote,
+): Promise<PlannedQuestion[]> {
+  const { plan, targets, coverage, setVersion } = quote.data;
+  const prompts = await questions(tx, scope, quote);
+  if (
+    prompts.length * targets.length * plan.markets.length * plan.repeats !==
+    quote.data.planned
+  )
+    throw new WorkspaceError(409, "QUOTE_CHANGED");
+  const purpose = plan.purpose ?? "measurement";
+  return coverage.flatMap(({ targetId, market, cost, count }) => {
+    const target = required(targets.find((t) => t.id === targetId));
+    const route = observationRoute.parse(target);
+    return prompts.map(({ question, revision, promptId, entities }) => ({
+      revision,
+      input: {
+        purpose,
+        question,
+        entities,
+        market,
+        route,
+        promptId,
+        instructions:
+          route.channel === "app"
+            ? ""
+            : instructions(purpose, market, target.search),
+        model: target.model,
+        search: target.search,
+        funding: plan.funding,
+        maximumMicros: cost.total / count,
+        setVersion,
+        language: plan.language,
+        inputTokens: plan.inputTokens,
+        outputTokens: plan.outputTokens,
+        price: required(target.price),
+      },
+    }));
+  });
 }
 
 function instructions(
@@ -156,7 +222,10 @@ export function checkService(
       const platformTargets = (await catalog(tx, scope))
         .filter((t) => !t.unavailable && suppliers.includes(t.supplier))
         .map((t) => t.id);
+      const site = await scheduleAccess(tx, scope);
       return {
+        scheduleReady: !!site?.permission && site.verified,
+        timeZone: site?.timeZone || null,
         platformReady: platformTargets.length > 0,
         platformTargets,
         customerReady: !!vaultKey,
@@ -179,125 +248,74 @@ export function checkService(
           throw new WorkspaceError(409, "REQUEST_CONFLICT");
         return { id: prior.id };
       }
-      const [row] = await tx
-        .select()
-        .from(quotes)
-        .where(and(matches(scope, quotes), eq(quotes.id, quoteId)));
-      const quote = required(row);
-      const { plan, targets, eligible } = quote.data;
-      if (quote.creatorId !== actor.id || setVersion !== quote.data.setVersion)
-        throw new WorkspaceError(409, "QUOTE_CHANGED");
-      if (!canRunQuote(quote.data))
-        throw new WorkspaceError(409, "UNSUPPORTED_PLAN");
-      if (
-        plan.funding === "customer"
-          ? !vaultKey
-          : targets.some((target) => !suppliers.includes(target.supplier))
-      )
-        throw new WorkspaceError(409, "PROVIDER_UNAVAILABLE");
+      const quote = await approved(tx, quoteId, setVersion);
+      const { eligible } = quote.data;
       const hold = await spending.reserveCheck(
         tx,
         quoteId,
         requestKey,
         eligible,
       );
-      const work = await tx
-        .select()
-        .from(providerWork)
-        .where(
-          and(matches(scope, providerWork), eq(providerWork.holdId, hold.id)),
-        );
-      const {
-        revision,
-        question: prompt,
-        entities,
-      } = await question(tx, scope, quote);
-      const purpose = plan.purpose ?? "measurement";
-      const market = required(plan.markets[0]);
-      const id = crypto.randomUUID();
-      const comparisonId = eligible === 1 ? id : crypto.randomUUID();
-      const jobs = targets
-        .flatMap((target) => {
-          const batch = required(
-            work.find((w) => w.targetId === target.id && w.market === market),
-          );
-          return Array.from({ length: plan.repeats }, (_, slot) => ({
-            target,
-            batch,
-            slot,
-          }));
-        })
-        .map(({ target, batch, slot }, ordinal) => {
-          const checkId = ordinal === 0 ? id : crypto.randomUUID();
-          const attemptId = crypto.randomUUID();
-          const route = observationRoute.parse(target);
-          const input: FrozenInput = {
-            attemptId,
-            purpose,
-            question: prompt,
-            entities,
-            market,
-            route,
-            repeat: slot + 1,
-            promptId: revision?.promptId ?? null,
-            instructions:
-              route.channel === "app"
-                ? ""
-                : instructions(purpose, market, target.search),
-            model: target.model,
-            search: target.search,
-            funding: plan.funding,
-            maximumMicros: batch.attemptMicros,
-            setVersion,
-            language: plan.language,
-            inputTokens: plan.inputTokens,
-            outputTokens: plan.outputTokens,
-            price: required(target.price),
-          };
-          const account = plan.connectionId
-            ? "connection:" + plan.connectionId
-            : route.supplier === "openai"
-              ? "platform"
-              : "platform:" + route.supplier;
-          return {
-            attempt: {
-              ...scope,
-              id: attemptId,
-              holdId: hold.id,
-              workId: batch.id,
-              slot,
-              attempt: 1,
-            },
-            check: {
-              ...scope,
-              id: checkId,
-              ownerId: actor.id,
-              requestKey: ordinal === 0 ? requestKey : crypto.randomUUID(),
-              quoteId,
-              holdId: hold.id,
-              input,
-              ordinal,
-              comparisonId,
-            },
-            link: { ...scope, checkId, attemptId, account },
-            observation: {
-              ...scope,
-              checkId,
-              target: target.id,
-              capabilityVersion: target.capabilityVersion,
-              market,
-              repeat: input.repeat,
-            },
-          };
-        });
-      await tx.insert(billableAttempts).values(jobs.map((j) => j.attempt));
-      await tx.insert(checks).values(jobs.map((j) => j.check));
-      await tx.insert(checkAttempts).values(jobs.map((j) => j.link));
-      if (revision)
-        await tx
-          .insert(observations)
-          .values(jobs.map((j) => ({ ...j.observation, ...revision })));
-      return { id };
+      const template = await planQuestions(tx, scope, quote);
+      const { rows } = await tx.execute<{ id: string }>(
+        sql`select pedicule.expand_run(${hold.id},${JSON.stringify(template)}::jsonb) as id`,
+      );
+      return required(rows[0]);
+    });
+  }
+  async function approved(tx: Tx, quoteId: string, setVersion: number | null) {
+    const [row] = await tx
+      .select()
+      .from(quotes)
+      .where(and(matches(scope, quotes), eq(quotes.id, quoteId)));
+    const quote = required(row);
+    const { plan, targets } = quote.data;
+    if (quote.creatorId !== actor.id || setVersion !== quote.data.setVersion)
+      throw new WorkspaceError(409, "QUOTE_CHANGED");
+    if (!canRunQuote(quote.data))
+      throw new WorkspaceError(409, "UNSUPPORTED_PLAN");
+    if (
+      plan.funding === "customer"
+        ? !vaultKey
+        : targets.some((target) => !suppliers.includes(target.supplier))
+    )
+      throw new WorkspaceError(409, "PROVIDER_UNAVAILABLE");
+    return quote;
+  }
+  function schedules() {
+    return access("owner", (tx) => scheduleList(tx, scope));
+  }
+  function createSchedule(input: ScheduleInput) {
+    return access("write", async (tx) => {
+      const quote = await approved(tx, input.quoteId, input.setVersion);
+      return saveSchedule(tx, scope, actor.id, quote, input, async () => {
+        await spending.recheck(tx, quote);
+        return planQuestions(tx, scope, quote);
+      });
+    });
+  }
+  function updateSchedule(id: string, input: ScheduleAction) {
+    return access("write", (tx) =>
+      changeSchedule(tx, scope, actor.id, id, input, async (quote) => {
+        await approved(tx, quote.id, quote.data.setVersion);
+        await spending.recheck(tx, quote);
+      }),
+    );
+  }
+  function progress(id: string) {
+    return access("read", async (tx) => {
+      const { rows } = await tx.execute(
+        sql`select pedicule.run_progress(comparison_id) as info from checks where workspace_id=${workspaceId} and project_id=${projectId} and id=${id}`,
+      );
+      return runProgress.parse(required(rows[0]).info);
+    });
+  }
+  function cancel(id: string, slot: boolean) {
+    return access("write", async (tx) => {
+      const { rows } = await tx.execute(
+        sql`select pedicule.cancel_check(${workspaceId},${projectId},${id},${slot}) as info`,
+      );
+      return runProgress.parse(required(rows[0]?.info));
     });
   }
   function list() {
@@ -407,5 +425,19 @@ export function checkService(
       return result;
     });
   }
-  return { settings, start, list, detail, comparison, receipt, answer, review };
+  return {
+    settings,
+    start,
+    list,
+    detail,
+    comparison,
+    receipt,
+    answer,
+    review,
+    schedules,
+    createSchedule,
+    updateSchedule,
+    progress,
+    cancel,
+  };
 }

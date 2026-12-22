@@ -1,3 +1,4 @@
+import { schedules } from "./schedule-schema";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -282,6 +283,11 @@ export function spendingService(
         throw new WorkspaceError(409, "REQUEST_CONFLICT");
       return publicHold(prior);
     }
+    const [scheduled] = await tx
+      .select({ id: schedules.id })
+      .from(schedules)
+      .where(and(matches(scope, schedules), eq(schedules.quoteId, quoteId)));
+    if (scheduled) throw new WorkspaceError(409, "REQUEST_CONFLICT");
     const quote = await getQuote(tx, quoteId);
     const { plan, cost, coverage } = quote.data;
     if (quote.creatorId !== actor.id || quote.data.eligible !== eligible)
@@ -388,6 +394,7 @@ export function spendingService(
     market,
     preview,
     reserve,
+    recheck,
     reserveCheck: (
       tx: Tx,
       quoteId: string,

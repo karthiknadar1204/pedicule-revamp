@@ -8,12 +8,13 @@ import {
 } from "@repo/config";
 import {
   authSchema,
+  checkRunner,
   openDatabase,
   taskRunner,
   taskService,
   workspaceService,
 } from "@repo/db";
-import { Queue, Worker } from "bullmq";
+import { Queue, QueueEvents, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { startConsumer, startDispatcher, summaryProcessor } from "../src/queue";
 import { isolatedRedis, until } from "./redis";
@@ -269,6 +270,48 @@ test("a full noeviction store defers delivery until capacity returns", async () 
     client.disconnect();
     await dispatcher?.close();
     await consumer?.close();
+    await redis.close();
+  }
+}, 30_000);
+
+test("two dispatchers share one schedule trigger and restore it after Redis loss", async () => {
+  const redis = await isolatedRedis();
+  const dispatchers: ReturnType<typeof startDispatcher>[] = [];
+  const options = {
+    connection: redis.connection,
+    prefix: redis.config.QUEUE_PREFIX,
+  };
+  async function verifyScan() {
+    const events = new QueueEvents("schedules", {
+      ...options,
+      lastEventId: "0-0",
+    });
+    const queue = new Queue("schedules", options);
+    try {
+      const [event] = await once(events, "completed", {
+        signal: AbortSignal.timeout(10_000),
+      });
+      expect(event.jobId).toStartWith("repeat:scan-schedules-v1:");
+      expect(await queue.getJobSchedulersCount()).toBe(1);
+      expect(await queue.getJobScheduler("scan-schedules-v1")).toMatchObject({
+        name: "scan-schedules-v1",
+        every: 15_000,
+      });
+    } finally {
+      await Promise.all([events.close(), queue.close()]);
+    }
+  }
+  try {
+    await redis.start();
+    dispatchers.push(
+      startDispatcher(runner, redis.config, checkRunner(worker)),
+      startDispatcher(runner, redis.config, checkRunner(worker)),
+    );
+    await verifyScan();
+    await redis.restartEmpty();
+    await verifyScan();
+  } finally {
+    await Promise.all(dispatchers.map((dispatcher) => dispatcher.close()));
     await redis.close();
   }
 }, 30_000);

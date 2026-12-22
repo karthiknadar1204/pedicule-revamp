@@ -166,6 +166,8 @@ test("unsupported plans, stale versions and missing authorization create no hold
     platformTargets: [],
     customerReady: true,
     onboardingReady: false,
+    scheduleReady: false,
+    timeZone: "UTC",
   });
   await expect(reader.settings()).rejects.toMatchObject({ status: 403 });
   await expect(reader.start(input)).rejects.toMatchObject({ status: 403 });
@@ -507,4 +509,159 @@ test("a charge above its individual limit stops remaining paid submissions", asy
   expect(await runner.claim(second!.id)).toBeNull();
   expect((await checks.detail(second!.id)).error).toBe("BUDGET_EXCEEDED");
   expect((await hold(input.quoteId)).status).toBe("running");
+});
+
+async function authorizeMonitoring() {
+  const { w, p } = fixture;
+  await agency.updateProject(w, p, { scheduled: true });
+  const profile = await siteService(api, owner, w, p).issue({
+    hostname: p + ".invalid",
+    method: "dns",
+  });
+  const challenge = profile.domains[0]!.challenge!;
+  await db`update verification_challenges set verified_at=now(),checked_at=now() where id=${challenge.id}`;
+}
+
+async function approveSchedule(missed: "fresh" | "skip") {
+  const { plan } = fixture;
+  const { input, quote } = await request({
+    ...plan,
+    targetIds: ["nano", "mini"],
+    repeats: 2,
+  });
+  return {
+    ...input,
+    setVersion: quote.setVersion!,
+    timing: {
+      time: "09:30",
+      timeZone: "Asia/Kolkata",
+      weekday: null,
+      cadence: "daily" as const,
+    },
+    missed,
+    capMicros: quote.cost.total,
+  };
+}
+
+async function due(id: string, minutes: number) {
+  await db`update schedules set next_due_at=date_trunc('second',now())-${minutes}*interval '1 minute' where id=${id}`;
+}
+test("two scanners race for one window, preserve missed dates and resume with a fresh budget", async () => {
+  const { checks, reader, secondary, spending } = fixture;
+  const input = await approveSchedule("fresh");
+  await expect(checks.createSchedule(input)).rejects.toMatchObject({
+    code: "MONITORING_REQUIRED",
+  });
+  await authorizeMonitoring();
+  await expect(reader.createSchedule(input)).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(
+    checks.createSchedule({ ...input, capMicros: 1 }),
+  ).rejects.toMatchObject({ code: "APPROVAL_CHANGED" });
+  const created = await checks.createSchedule(input);
+  expect(created).toMatchObject({
+    status: "active",
+    planned: 4,
+    occurrences: [],
+  });
+  expect(created.nextDueAt).toContain("T04:00:00");
+  expect(await checks.createSchedule(input)).toEqual(created);
+  await expect(
+    checks.start({
+      quoteId: input.quoteId,
+      setVersion: input.setVersion,
+      requestKey: crypto.randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "REQUEST_CONFLICT" });
+  await expect(
+    secondary.updateSchedule(created.id, { action: "cancel" }),
+  ).rejects.toMatchObject({ status: 404 });
+  const count = (await spending.get()).holds.length;
+  await due(created.id, 0);
+  const results = await Promise.all([
+    runner.scanSchedules(),
+    runner.scanSchedules(),
+  ]);
+  expect(results.sort()).toEqual([0, 1]);
+  const current = (await checks.schedules())[0]!;
+  expect(current.occurrences).toHaveLength(1);
+  const first = current.occurrences[0]!;
+  expect(first).toMatchObject({
+    status: "started",
+    progress: { planned: 4, pending: 4 },
+  });
+  expect((await spending.get()).holds.length).toBe(count + 1);
+  await expect(reader.cancel(first.checkId!, false)).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(secondary.progress(first.checkId!)).rejects.toMatchObject({
+    status: 404,
+  });
+  const job = await runner.claim(first.checkId!);
+  expect(job).not.toBeNull();
+  expect(await checks.cancel(first.checkId!, false)).toMatchObject({
+    planned: 4,
+    canceled: 3,
+    pending: 1,
+    partial: true,
+    finishedAt: null,
+  });
+  await runner.record(first.checkId!, job!.lease, {
+    state: "rejected",
+    error: "OPENAI_429",
+  });
+  expect(await checks.progress(first.checkId!)).toMatchObject({
+    planned: 4,
+    canceled: 4,
+    pending: 0,
+    spentMicros: 0,
+    finishedAt: expect.any(String),
+  });
+  const paused = await checks.updateSchedule(created.id, { action: "pause" });
+  expect(paused.nextDueAt).toBeNull();
+  expect(await runner.scanSchedules()).toBe(0);
+  const resumed = await checks.updateSchedule(created.id, { action: "resume" });
+  expect(resumed.nextDueAt).toBe(created.nextDueAt);
+  await due(created.id, 3);
+  expect(await runner.scanSchedules()).toBe(1);
+  const late = (await checks.schedules())[0]!.occurrences.find(
+    (o) => o.checkId !== first.checkId,
+  )!;
+  expect(late.status).toBe("late");
+  expect(late.startedAt! > late.dueAt).toBe(true);
+  expect(late.checkId).not.toBe(first.checkId);
+  await checks.cancel(late.checkId!, false);
+  const closed = await checks.updateSchedule(created.id, { action: "cancel" });
+  expect(closed.status).toBe("canceled");
+  expect(closed.occurrences).toHaveLength(2);
+  await expect(
+    checks.updateSchedule(created.id, { action: "resume" }),
+  ).rejects.toMatchObject({ code: "SCHEDULE_CANCELED" });
+  expect((await reader.comparison(first.checkId!)).length).toBe(4);
+});
+
+test("skipped windows and revoked monitoring create no new hold", async () => {
+  const { checks, w, p, spending } = fixture;
+  await authorizeMonitoring();
+  const s = await checks.createSchedule(await approveSchedule("skip"));
+  const before = (await spending.get()).holds.length;
+  await due(s.id, 5);
+  expect(await runner.scanSchedules()).toBe(1);
+  expect((await checks.schedules())[0]!.occurrences[0]).toMatchObject({
+    status: "missed",
+    checkId: null,
+  });
+  await agency.updateProject(w, p, { scheduled: false });
+  await due(s.id, 0);
+  expect(await runner.scanSchedules()).toBe(1);
+  expect((await checks.schedules())[0]).toMatchObject({
+    status: "paused",
+    reason: "MONITORING_REQUIRED",
+  });
+  expect((await spending.get()).holds.length).toBe(before);
+  await expect(
+    checks.updateSchedule(s.id, { action: "resume" }),
+  ).rejects.toMatchObject({ code: "MONITORING_REQUIRED" });
+  await checks.updateSchedule(s.id, { action: "cancel" });
 });

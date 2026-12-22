@@ -142,6 +142,35 @@ function receipt(input: RequestSpec, data: ObjectFields) {
   }
 }
 
+function retryDelay(headers: Headers) {
+  const ms = headers.get("retry-after-ms");
+  if (ms !== null) return Number(ms);
+  const value = headers.get("retry-after");
+  if (value === null) return 0;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return seconds * 1000;
+  return Date.parse(value) - Date.now();
+}
+
+function rejection(input: RequestSpec, response: Response, code: unknown) {
+  const { supplier } = input.route;
+  if (supplier !== "openai")
+    return supplier.toUpperCase() + "_" + response.status;
+  if (code === "credit_balance_exhausted" || code === "insufficient_quota")
+    return "OPENAI_QUOTA_EXHAUSTED";
+  if (response.status !== 429) return "OPENAI_" + response.status;
+  if (typeof code === "string" && /_(spend|usage)_limit_exceeded$/.test(code))
+    return "OPENAI_SPEND_LIMIT";
+  const transient = code === "rate_limit_exceeded" || code === "slow_down";
+  if (
+    transient &&
+    response.headers.get("x-should-retry") !== "false" &&
+    retryDelay(response.headers) <= 30_000
+  )
+    return "OPENAI_429";
+  return "OPENAI_RATE_LIMIT";
+}
+
 async function request(
   input: RequestSpec,
   key: string,
@@ -192,11 +221,7 @@ async function request(
       )
         return {
           state: "rejected",
-          error:
-            input.route.supplier === "openai" &&
-            data.error.code === "credit_balance_exhausted"
-              ? "OPENAI_QUOTA_EXHAUSTED"
-              : input.route.supplier.toUpperCase() + "_" + response.status,
+          error: rejection(input, response, data.error.code),
         };
       return unknown;
     }

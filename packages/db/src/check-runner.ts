@@ -1,3 +1,4 @@
+import { nextDates, timing } from "@repo/contracts";
 import type { Answer, Capture, Outcome, Proposals } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import type { Database } from "./index";
@@ -25,6 +26,20 @@ type Completion = {
 };
 
 export function checkRunner({ db }: Database) {
+  async function scanSchedules() {
+    const { rows } = await db.execute<{ id: string; due: Date; rule: unknown }>(
+      sql`select * from pedicule.due_schedules()`,
+    );
+    let claimed = 0;
+    for (const { id, due, rule } of rows) {
+      const next = nextDates(timing.parse(rule), new Date(due), 1)[0]!;
+      const result = await db.execute<{ taken: boolean }>(
+        sql`select pedicule.take_window(${id},${new Date(due).toISOString()},${next}) as taken`,
+      );
+      if (result.rows[0]?.taken) claimed++;
+    }
+    return claimed;
+  }
   async function due() {
     const { rows } = await db.execute<{ id: string }>(
       sql`select pedicule.due_checks() as id`,
@@ -64,7 +79,7 @@ export function checkRunner({ db }: Database) {
     );
     return rows[0]?.saved === true;
   }
-  return { due, claim, key, record, complete };
+  return { scanSchedules, due, claim, key, record, complete };
 }
 
 export async function recordCallback(

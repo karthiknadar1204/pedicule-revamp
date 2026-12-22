@@ -78,6 +78,13 @@
       "when": 1797947920781,
       "tag": "0010_assistant_routes",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797949307004,
+      "tag": "0011_scheduled_checks",
+      "breakpoints": true
     }
   ]
 }

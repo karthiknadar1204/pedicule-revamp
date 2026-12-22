@@ -1,6 +1,8 @@
 import {
   budgetInput,
   checkInput,
+  scheduleInput,
+  scheduleAction,
   decision,
   connectionInput,
   marketInput,
@@ -112,6 +114,32 @@ export function providerRoutes(
   api.get("/check-settings", async (c) =>
     c.json(await c.var.checks.settings()),
   );
+  api.get("/schedules", async (c) => c.json(await c.var.checks.schedules()));
+  api.post("/schedules", json(scheduleInput), async (c) =>
+    c.json(await c.var.checks.createSchedule(c.req.valid("json")), 201),
+  );
+  api.patch("/schedules/:id", json(scheduleAction), async (c) =>
+    c.json(
+      await c.var.checks.updateSchedule(
+        id(c.req.param("id"), resourceId),
+        c.req.valid("json"),
+      ),
+    ),
+  );
+  api.get("/checks/:id/progress", async (c) =>
+    c.json(await c.var.checks.progress(id(c.req.param("id"), resourceId))),
+  );
+  api.post("/checks/:id/cancel", async (c) => {
+    const scope = c.req.query("scope");
+    if (scope !== undefined && scope !== "slot")
+      return c.json({ code: "INVALID_INPUT" }, 400);
+    return c.json(
+      await c.var.checks.cancel(
+        id(c.req.param("id"), resourceId),
+        scope === "slot",
+      ),
+    );
+  });
   api.post("/checks", json(checkInput), async (c) =>
     c.json(await c.var.checks.start(c.req.valid("json")), 202),
   );

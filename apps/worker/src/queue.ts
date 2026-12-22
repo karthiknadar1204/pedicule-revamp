@@ -20,9 +20,10 @@ const jobNames = {
   analysis: "project-summary-v1",
   website: "website-v1",
   checks: "check-v1",
+  schedules: "scan-schedules-v1",
 } as const;
 type QueueName = keyof typeof jobNames;
-type TaskQueue = Exclude<QueueName, "checks">;
+type TaskQueue = Exclude<QueueName, "checks" | "schedules">;
 type Delivery = Awaited<ReturnType<Runner["leaseDeliveries"]>>[number];
 
 function warn(event: string) {
@@ -40,6 +41,53 @@ async function checkRedis(redis: Redis) {
   const limit = Number(stats.maxmemory);
   if (limit > 0 && Number(stats.used_memory) >= limit * 0.9)
     warn("redis_capacity_low");
+}
+
+function startSchedules(
+  checks: CheckRunner,
+  queue: Queue,
+  redis: Redis,
+  config: Config,
+) {
+  const scheduler = jobNames.schedules;
+  let scanning: Promise<number> | undefined;
+  function scan() {
+    scanning ??= checks.scanSchedules().finally(() => {
+      scanning = undefined;
+    });
+    return scanning;
+  }
+
+  const consumer = consume(
+    "schedules",
+    async (job) => {
+      if (job.name !== scheduler || job.repeatJobKey !== scheduler)
+        throw new Error("Invalid schedule trigger");
+      await scan();
+    },
+    config,
+  );
+
+  function reconcile() {
+    void scan().catch(() => warn("schedule_scan_failed"));
+    if (redis.status === "ready")
+      void queue
+        .upsertJobScheduler(scheduler, { every: 15_000 })
+        .catch(() => warn("schedule_registration_failed"));
+  }
+
+  redis.on("ready", reconcile);
+  const timer = setInterval(reconcile, 60_000);
+  reconcile();
+  return {
+    async close() {
+      clearInterval(timer);
+      redis.off("ready", reconcile);
+      await consumer.close();
+      await scanning?.catch(() => warn("schedule_scan_failed"));
+      await queue.close();
+    },
+  };
 }
 
 export function startDispatcher(
@@ -69,6 +117,10 @@ export function startDispatcher(
     website: producer("website"),
     checks: producer("checks"),
   };
+
+  const schedules = checks
+    ? startSchedules(checks, producer("schedules"), redis, config)
+    : null;
 
   function monitor() {
     if (redis.status === "ready")
@@ -106,12 +158,11 @@ export function startDispatcher(
     if (!checks) return;
     const ids = await checks.due();
     if (!ids.length) return;
-    const bucket = Math.floor(Date.now() / 10_000);
     await queues.checks.addBulk(
       ids.map((checkId) => ({
         name: jobNames.checks,
         data: { checkId },
-        opts: { jobId: `check-${checkId}-${bucket}` },
+        opts: { jobId: `check-${checkId}` },
       })),
     );
   }
@@ -133,7 +184,7 @@ export function startDispatcher(
     async close() {
       clearInterval(timer);
       clearInterval(health);
-      await pending;
+      await Promise.all([pending, schedules?.close()]);
       await Promise.all(Object.values(queues).map((queue) => queue.close()));
       redis.disconnect();
     },
@@ -185,6 +236,7 @@ function consume(
   config: Config,
 ) {
   const consumer = new Worker(queueName, processor, {
+    concurrency: queueName === "checks" ? 4 : 1,
     prefix: config.QUEUE_PREFIX,
     connection: {
       url: config.REDIS_URL,
