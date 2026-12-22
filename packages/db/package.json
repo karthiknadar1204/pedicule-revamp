@@ -1,0 +1,27 @@
+{
+  "name": "@repo/db",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "db:generate": "drizzle-kit generate",
+    "db:check": "drizzle-kit check",
+    "db:migrate": "bun src/migrate.ts",
+    "lint": "eslint --max-warnings 0",
+    "check-types": "tsc --noEmit",
+    "db:provision": "bun src/provision.ts",
+    "test:migrations": "bun test tests/migrations.test.ts"
+  },
+  "dependencies": {
+    "@repo/config": "workspace:*",
+    "drizzle-orm": "0.45.4"
+  },
+  "devDependencies": {
+    "@repo/eslint-config": "workspace:*",
+    "@repo/typescript-config": "workspace:*",
+    "@types/bun": "1.3.3",
+    "drizzle-kit": "0.31.11",
+    "eslint": "10.9.1",
+    "typescript": "7.0.2"
+  }
+}

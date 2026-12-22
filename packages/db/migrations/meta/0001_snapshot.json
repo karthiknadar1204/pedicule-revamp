@@ -1,0 +1,51 @@
+{
+  "id": "c0edf380-d090-4334-bc84-77d56f42f787",
+  "prevId": "1052c8b9-88cc-4ea0-8acc-4acd8ffeb245",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.api_builds": {
+      "name": "api_builds",
+      "schema": "",
+      "columns": {
+        "revision": {
+          "name": "revision",
+          "type": "varchar(128)",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "registered_at": {
+          "name": "registered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

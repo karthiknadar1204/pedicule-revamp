@@ -1,3 +1,4 @@
+import { database, migration } from "./database";
 import { z } from "zod";
 
 type Environment = Record<string, string | undefined>;
@@ -37,3 +38,6 @@ function read<T>(schema: z.ZodType<T>, env: Environment): T {
 export const readApiConfig = (env: Environment) => read(api, env);
 export const readWorkerConfig = (env: Environment) => read(runtime, env);
 export const readWebConfig = (env: Environment) => read(web, env);
+export type { DatabaseConfig } from "./database";
+export const readDatabaseConfig = (env: Environment) => read(database, env);
+export const readMigrationConfig = (env: Environment) => read(migration, env);

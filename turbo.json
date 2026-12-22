@@ -8,6 +8,20 @@
       "env": ["API_ORIGIN"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"]
     },
+    "test:migrations": {
+      "cache": false,
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "DATABASE_URL_UNPOOLED",
+        "UPGRADE_DATABASE_URL",
+        "UPGRADE_DATABASE_URL_UNPOOLED"
+      ]
+    },
+    "db:check": { "cache": false },
+    "db:migrate": {
+      "cache": false,
+      "passThroughEnv": ["DATABASE_URL_UNPOOLED"]
+    },
     "lint": { "dependsOn": ["^lint"] },
     "check-types": { "dependsOn": ["^check-types"] },
     "test": { "dependsOn": ["^test"] },

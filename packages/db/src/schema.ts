@@ -1,0 +1,9 @@
+import { pgTable, timestamp, varchar } from "drizzle-orm/pg-core";
+
+export const apiBuilds = pgTable("api_builds", {
+  revision: varchar("revision", { length: 128 }).primaryKey(),
+  registeredAt: timestamp("registered_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  observedAt: timestamp("observed_at", { withTimezone: true }),
+});

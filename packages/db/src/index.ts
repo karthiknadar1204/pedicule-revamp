@@ -1,0 +1,78 @@
+import type { DatabaseConfig } from "@repo/config";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/bun-sql";
+import { connect, type Endpoint } from "./connection";
+import { apiBuilds } from "./schema";
+
+async function measure<T>(operation: string, query: PromiseLike<T>) {
+  const start = performance.now();
+  try {
+    return await query;
+  } finally {
+    const durationMs = Math.round(performance.now() - start);
+    if (durationMs >= 500) {
+      console.warn(
+        JSON.stringify({
+          event: "slow_database_operation",
+          operation,
+          durationMs,
+        }),
+      );
+    }
+  }
+}
+
+export function openDatabase(config: DatabaseConfig, endpoint?: Endpoint) {
+  const client = connect(
+    config.DATABASE_URL,
+    config.DATABASE_POOL_MAX,
+    endpoint,
+  );
+  const db = drizzle({ client });
+
+  function findBuild(revision: string) {
+    return measure(
+      "find_build",
+      db
+        .select()
+        .from(apiBuilds)
+        .where(eq(apiBuilds.revision, revision))
+        .limit(1),
+    );
+  }
+
+  async function registerBuild(revision: string) {
+    const [build] = await findBuild(revision);
+    if (build) return;
+    await measure(
+      "register_build",
+      db.execute(
+        sql`insert into ${apiBuilds} (revision) values (${revision}) on conflict do nothing`,
+      ),
+    );
+  }
+
+  async function observeBuild(revision: string) {
+    const [build] = await findBuild(revision);
+    if (!build || build.observedAt) return build;
+    const [updated] = await measure(
+      "observe_build",
+      db
+        .update(apiBuilds)
+        .set({ observedAt: sql`now()` })
+        .where(
+          and(eq(apiBuilds.revision, revision), isNull(apiBuilds.observedAt)),
+        )
+        .returning(),
+    );
+    return updated ?? (await findBuild(revision))[0];
+  }
+
+  return {
+    registerBuild,
+    observeBuild,
+    close: () => client.close({ timeout: 2 }),
+  };
+}
+
+export type Database = ReturnType<typeof openDatabase>;

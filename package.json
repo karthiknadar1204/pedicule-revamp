@@ -9,7 +9,11 @@
     "check-types": "turbo run check-types",
     "test": "turbo run test",
     "test:integration": "turbo run test:integration",
-    "test:e2e": "turbo run test:e2e"
+    "test:e2e": "turbo run test:e2e",
+    "db:generate": "bun run --cwd packages/db db:generate",
+    "db:check": "turbo run db:check",
+    "db:migrate": "turbo run db:migrate",
+    "test:migrations": "turbo run test:migrations"
   },
   "devDependencies": {
     "prettier": "3.9.6",
