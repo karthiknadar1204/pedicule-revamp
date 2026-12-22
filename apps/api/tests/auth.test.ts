@@ -10,9 +10,8 @@ const origin = "https://app.example.org";
 const startPath = "/api/auth/sign-in/social";
 const signIn = { provider: "google", callbackURL: "/dashboard" };
 
-test("Google sign-in requests only identity and handles cancellation without a session", async () => {
-  const database = openDatabase(readDatabaseConfig(process.env));
-  const auth = createAuth(
+function testAuth(database: ReturnType<typeof openDatabase>) {
+  return createAuth(
     {
       BETTER_AUTH_URL: origin,
       BETTER_AUTH_SECRET: crypto.randomUUID(),
@@ -21,6 +20,11 @@ test("Google sign-in requests only identity and handles cancellation without a s
     },
     database,
   );
+}
+
+test("Google sign-in requests only identity and handles cancellation without a session", async () => {
+  const database = openDatabase(readDatabaseConfig(process.env));
+  const auth = testAuth(database);
   const app = createApp("auth-test", database).route("/", authRoutes(auth));
   const post = (path: string, source: string, body: object) =>
     app.request(origin + path, {
@@ -84,3 +88,49 @@ test("Google sign-in requests only identity and handles cancellation without a s
     await database.close();
   }
 }, 20_000);
+
+test("account creation and repeat sign-in keep the identity without provider tokens", async () => {
+  const database = openDatabase(readDatabaseConfig(process.env));
+  try {
+    const auth = testAuth(database);
+    const { internalAdapter } = await auth.$context;
+    const identity = { providerId: "google", accountId: crypto.randomUUID() };
+    const tokens = {
+      accessToken: crypto.randomUUID(),
+      refreshToken: crypto.randomUUID(),
+      idToken: crypto.randomUUID(),
+      accessTokenExpiresAt: new Date(),
+      refreshTokenExpiresAt: new Date(),
+    };
+    const { user, account } = await internalAdapter.createOAuthUser(
+      {
+        email: crypto.randomUUID() + "@example.org",
+        emailVerified: true,
+        name: "Integration test",
+      },
+      { ...identity, ...tokens },
+    );
+    try {
+      const expected = {
+        ...identity,
+        userId: user.id,
+        accessToken: null,
+        refreshToken: null,
+        idToken: null,
+        accessTokenExpiresAt: null,
+        refreshTokenExpiresAt: null,
+      };
+      expect(await internalAdapter.findAccountByKey(identity)).toMatchObject(
+        expected,
+      );
+      await internalAdapter.updateAccount(account.id, tokens);
+      expect(await internalAdapter.findAccountByKey(identity)).toMatchObject(
+        expected,
+      );
+    } finally {
+      await internalAdapter.deleteUser(user.id);
+    }
+  } finally {
+    await database.close();
+  }
+});

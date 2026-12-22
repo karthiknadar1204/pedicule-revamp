@@ -4,6 +4,18 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 
+async function discardProviderTokens() {
+  return {
+    data: {
+      accessToken: null,
+      refreshToken: null,
+      idToken: null,
+      accessTokenExpiresAt: null,
+      refreshTokenExpiresAt: null,
+    },
+  };
+}
+
 export function createAuth(
   config: ReturnType<typeof readAuthConfig>,
   database: Database,
@@ -28,6 +40,12 @@ export function createAuth(
     advanced: { useSecureCookies: config.BETTER_AUTH_URL.startsWith("https:") },
     session: { cookieCache: { enabled: false } },
     account: { encryptOAuthTokens: true },
+    databaseHooks: {
+      account: {
+        create: { before: discardProviderTokens },
+        update: { before: discardProviderTokens },
+      },
+    },
     onAPIError: { errorURL: config.BETTER_AUTH_URL + "/sign-in/error" },
     hooks: {
       before: createAuthMiddleware(async ({ path, body }) => {
