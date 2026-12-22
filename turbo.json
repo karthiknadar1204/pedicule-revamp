@@ -41,7 +41,14 @@
       "cache": false
     },
     "api#dev": {
-      "passThroughEnv": ["DATABASE_URL", "DATABASE_POOL_MAX"],
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "DATABASE_POOL_MAX",
+        "BETTER_AUTH_URL",
+        "BETTER_AUTH_SECRET",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET"
+      ],
       "env": ["API_PORT", "BUILD_REVISION"],
       "cache": false,
       "persistent": true

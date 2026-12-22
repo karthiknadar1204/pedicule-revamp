@@ -1,8 +1,8 @@
 import { defineConfig } from "@playwright/test";
-
-const baseURL = "http://127.0.0.1:3200";
+import { baseURL } from "./api.js";
 
 export default defineConfig({
+  workers: 1,
   use: { baseURL, trace: "retain-on-failure" },
   expect: { timeout: 10_000 },
   webServer: {

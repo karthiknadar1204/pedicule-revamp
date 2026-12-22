@@ -1,0 +1,32 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { env } from "node:process";
+import { URL } from "node:url";
+
+export const baseURL = "http://127.0.0.1:3200";
+export const apiDirectory = new URL("../../apps/api/", import.meta.url);
+export const apiEnv = {
+  ...env,
+  BETTER_AUTH_URL: baseURL,
+  BETTER_AUTH_SECRET: randomBytes(48).toString("base64url"),
+  GOOGLE_CLIENT_ID: "e2e.apps.googleusercontent.com",
+  GOOGLE_CLIENT_SECRET: "e2e",
+};
+
+export async function startApi(revision: string) {
+  const port = 4000;
+  const probe = createServer().listen(port, "127.0.0.1");
+  await once(probe, "listening");
+  await once(probe.close(), "close");
+
+  const api = spawn("bun", ["--no-env-file", "dist/index.js"], {
+    cwd: apiDirectory,
+    env: { ...apiEnv, API_PORT: String(port), BUILD_REVISION: revision },
+    stdio: "inherit",
+  });
+  return async () => {
+    if (api.kill("SIGKILL")) await once(api, "exit");
+  };
+}

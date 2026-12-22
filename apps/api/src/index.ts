@@ -1,7 +1,13 @@
-import { readApiConfig } from "@repo/config";
+import { readApiConfig, readAuthConfig } from "@repo/config";
 import { openDatabase } from "@repo/db";
 import { createApp } from "./app";
+import { authRoutes } from "./auth-routes";
+import { createAuth } from "./auth";
 
 export const config = readApiConfig(process.env);
 export const database = openDatabase(config);
-export default createApp(config.BUILD_REVISION, database);
+export const auth = createAuth(readAuthConfig(process.env), database);
+export default createApp(config.BUILD_REVISION, database).route(
+  "/",
+  authRoutes(auth),
+);

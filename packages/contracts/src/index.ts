@@ -22,3 +22,13 @@ export const apiReadiness = z.discriminatedUnion("status", [
 ]);
 
 export type ApiReadiness = z.infer<typeof apiReadiness>;
+
+export const mePath = "/api/v1/me";
+
+export const currentUser = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.string(),
+});
+
+export type CurrentUser = z.infer<typeof currentUser>;

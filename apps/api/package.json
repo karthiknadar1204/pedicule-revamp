@@ -9,13 +9,14 @@
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
     "test": "bun test tests/app.test.ts",
-    "test:integration": "bun test tests/server.test.ts tests/readiness.test.ts"
+    "test:integration": "bun test tests/server.test.ts tests/readiness.test.ts tests/auth.test.ts"
   },
   "dependencies": {
     "@repo/config": "workspace:*",
     "@repo/contracts": "workspace:*",
-    "hono": "5.0.4",
-    "@repo/db": "workspace:*"
+    "@repo/db": "workspace:*",
+    "better-auth": "1.7.31",
+    "hono": "5.0.4"
   },
   "devDependencies": {
     "@hono/cli": "1.0.1",

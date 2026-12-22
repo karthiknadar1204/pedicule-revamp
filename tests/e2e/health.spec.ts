@@ -1,26 +1,10 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { createServer } from "node:net";
 import { env } from "node:process";
 import { URL } from "node:url";
 import { expect, test } from "@playwright/test";
-
-async function startApi(revision: string) {
-  const port = 4000;
-  const probe = createServer().listen(port, "127.0.0.1");
-  await once(probe, "listening");
-  await once(probe.close(), "close");
-
-  const api = spawn("bun", ["dist/index.js"], {
-    cwd: new URL("../../apps/api/", import.meta.url),
-    env: { ...env, API_PORT: String(port), BUILD_REVISION: revision },
-    stdio: "inherit",
-  });
-  return async () => {
-    if (api.kill("SIGKILL")) await once(api, "exit");
-  };
-}
+import { startApi } from "./api.js";
 
 async function verifyWorker(revision: string) {
   const worker = spawn("bun", ["dist/index.js"], {

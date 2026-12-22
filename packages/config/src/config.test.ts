@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { readApiConfig, readWebConfig, readWorkerConfig } from "./index";
+import {
+  readApiConfig,
+  readAuthConfig,
+  readWebConfig,
+  readWorkerConfig,
+} from "./index";
 
 const db = {
   DATABASE_URL:
@@ -46,4 +51,39 @@ test("invalid settings report only the field names", () => {
       /^Invalid configuration: API_ORIGIN$/,
     );
   }
+});
+
+test("auth requires a secure public origin and private credentials", () => {
+  const config = {
+    BETTER_AUTH_URL: "http://localhost:3100",
+    BETTER_AUTH_SECRET: crypto.randomUUID(),
+    GOOGLE_CLIENT_ID: "test",
+    GOOGLE_CLIENT_SECRET: "private",
+  };
+  expect(readAuthConfig(config)).toEqual(config);
+  expect(readWebConfig(config)).toEqual({
+    API_ORIGIN: "http://127.0.0.1:4000",
+  });
+  expect(
+    readAuthConfig({ ...config, BETTER_AUTH_URL: "https://app.example.org/" })
+      .BETTER_AUTH_URL,
+  ).toBe("https://app.example.org");
+  for (const BETTER_AUTH_URL of [
+    "http://example.org",
+    "https://app.example.org/callback",
+    "https://app.example.org/?private",
+  ]) {
+    expect(() => readAuthConfig({ ...config, BETTER_AUTH_URL })).toThrow(
+      /^Invalid configuration: BETTER_AUTH_URL$/,
+    );
+  }
+  expect(() =>
+    readAuthConfig({
+      ...config,
+      BETTER_AUTH_SECRET: "private",
+      GOOGLE_CLIENT_SECRET: "",
+    }),
+  ).toThrow(
+    /^Invalid configuration: BETTER_AUTH_SECRET, GOOGLE_CLIENT_SECRET$/,
+  );
 });
