@@ -38,6 +38,7 @@ test("the status page recovers when the API restarts", async ({ page }) => {
   let stopApi = await startApi(build);
 
   try {
+    await page.goto("/");
     const [response, ready] = await Promise.all([
       page.waitForResponse(
         (response) =>
@@ -45,7 +46,7 @@ test("the status page recovers when the API restarts", async ({ page }) => {
           response.ok(),
       ),
       page.waitForResponse("**/api/health/ready"),
-      page.goto("/status"),
+      page.getByRole("link", { name: "System status" }).click(),
     ]);
     expect(new URL(response.url()).origin).toBe(new URL(page.url()).origin);
     expect(response.headers()["x-request-id"]).toBeTruthy();

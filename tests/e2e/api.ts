@@ -1,3 +1,4 @@
+import { expect } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -26,7 +27,21 @@ export async function startApi(revision: string) {
     env: { ...apiEnv, API_PORT: String(port), BUILD_REVISION: revision },
     stdio: "inherit",
   });
-  return async () => {
+  async function stop() {
     if (api.kill("SIGKILL")) await once(api, "exit");
-  };
+  }
+  try {
+    await expect
+      .poll(async () => {
+        const response = await fetch(
+          `http://127.0.0.1:${port}/api/health/live`,
+        ).catch(() => null);
+        return response?.ok;
+      })
+      .toBe(true);
+    return stop;
+  } catch (error) {
+    await stop();
+    throw error;
+  }
 }

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { URL } from "node:url";
 import { createInterface } from "node:readline";
 import { expect, test as base, type BrowserContext } from "@playwright/test";
 import { apiDirectory, apiEnv, baseURL, startApi } from "./api.js";
@@ -44,15 +45,14 @@ test("the dashboard requires a current session and sign-out revokes it", async (
   const stopApi = await startApi("e2e-auth");
   const me = () => page.request.get("/api/v1/me");
   try {
-    await expect
-      .poll(async () => (await request.get("/api/v1/me")).status())
-      .toBe(401);
+    expect((await request.get("/api/v1/me")).status()).toBe(401);
     const current = await me();
     expect(current.status()).toBe(200);
     expect(current.headers()["cache-control"]).toContain("no-store");
     expect(await current.json()).toEqual(sessions.user);
 
-    await page.goto("/dashboard");
+    const dashboard = await page.goto("/dashboard");
+    expect(dashboard?.headers()["cache-control"]).toContain("no-store");
     await expect(page.getByText(sessions.user.email)).toBeVisible();
     await page.reload();
     await expect(page.getByText(sessions.user.name)).toBeVisible();
@@ -77,6 +77,39 @@ test("the dashboard requires a current session and sign-out revokes it", async (
 
     await context.addCookies(sessions.expired);
     expect((await me()).status()).toBe(401);
+  } finally {
+    await stopApi();
+  }
+});
+
+test("the public callback handles denied consent and allows retry", async ({
+  page,
+}) => {
+  const stopApi = await startApi("e2e-cancel");
+  try {
+    const start = await page.request.post("/api/auth/sign-in/social", {
+      headers: { Origin: baseURL },
+      data: { provider: "google", callbackURL: "/dashboard" },
+    });
+    expect(start.status()).toBe(200);
+    const google = new URL((await start.json()).url);
+    expect(google.searchParams.get("redirect_uri")).toBe(
+      baseURL + "/api/auth/callback/google",
+    );
+    const callback = new URL("/api/auth/callback/google", baseURL);
+    callback.searchParams.set("state", google.searchParams.get("state")!);
+    callback.searchParams.set("error", "access_denied");
+    await page.goto(callback.href);
+    await expect(page).toHaveURL("/sign-in/error?error=access_denied");
+    await expect(
+      page.getByRole("heading", { name: "Sign-in cancelled" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Continue with Google" }),
+    ).toBeEnabled();
+    expect((await page.request.get("/api/v1/me")).status()).toBe(401);
+    await page.getByRole("link", { name: "Back to home" }).click();
+    await expect(page).toHaveURL("/");
   } finally {
     await stopApi();
   }
