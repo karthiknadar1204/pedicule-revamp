@@ -113,6 +113,13 @@
       "when": 1797961774198,
       "tag": "0015_company_aliases",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797967135816,
+      "tag": "0016_competitor_evidence",
+      "breakpoints": true
     }
   ]
 }
