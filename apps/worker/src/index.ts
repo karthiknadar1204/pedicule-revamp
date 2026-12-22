@@ -11,6 +11,7 @@ const heartbeat = setInterval(() => report("heartbeat"), 60_000);
 function stop() {
   clearInterval(heartbeat);
   report("stopped");
+  process.exit(0);
 }
 
 process.once("SIGINT", stop);

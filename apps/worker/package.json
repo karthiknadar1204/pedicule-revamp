@@ -7,7 +7,8 @@
     "build": "bun build src/index.ts --target bun --outdir dist",
     "start": "bun dist/index.js",
     "lint": "eslint --max-warnings 0",
-    "check-types": "tsc --noEmit"
+    "check-types": "tsc --noEmit",
+    "test:integration": "bun test tests/lifecycle.test.ts"
   },
   "dependencies": {
     "@repo/config": "workspace:*"
