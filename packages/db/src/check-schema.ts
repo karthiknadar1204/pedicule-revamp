@@ -3,6 +3,7 @@ import type {
   Capture,
   Outcome,
   ObservationRoute,
+  MentionEntity,
   ProviderTarget,
   CheckStatus,
   Decision,
@@ -43,7 +44,7 @@ export type FrozenInput = {
   setVersion: number | null;
   language: string;
   attemptId: string;
-  purpose: "measurement" | "onboarding";
+  purpose: "measurement" | "onboarding" | "assessment";
   question: string;
   instructions: string;
   model: string;
@@ -51,7 +52,7 @@ export type FrozenInput = {
   market: string;
   inputTokens: number;
   outputTokens: number;
-  entities: { name: string; aliases: string[]; exclusions: string[] }[];
+  entities: MentionEntity[];
   price: PriceVersion;
 };
 export const checks = pgTable(
@@ -186,7 +187,7 @@ export const answers = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     data: jsonb("data").$type<Omit<Answer, "id">>().notNull(),
   },
-  (t) => [link(t)],
+  (t) => [link(t), unique("answer_scope").on(t.workspaceId, t.projectId, t.id)],
 ).enableRLS();
 
 export const providerCapabilities = pgTable("provider_capabilities", {

@@ -1,4 +1,8 @@
-import type { ObservationRoute, PriceVersion } from "@repo/contracts";
+import {
+  judgment,
+  type ObservationRoute,
+  type PriceVersion,
+} from "@repo/contracts";
 import type { checkRunner } from "@repo/db";
 
 type Runner = ReturnType<typeof checkRunner>;
@@ -10,7 +14,7 @@ export type RequestSpec = {
   repeat: number;
   language: string;
   attemptId: string;
-  purpose: "measurement" | "onboarding";
+  purpose: "measurement" | "onboarding" | "assessment";
   question: string;
   instructions: string;
   model: string;
@@ -68,8 +72,29 @@ const proposalFormat = {
   }),
 };
 
+const assessmentFormat = {
+  type: "json_schema",
+  name: "company_assessment",
+  strict: true,
+  schema: object({
+    items: {
+      type: "array",
+      minItems: 1,
+      maxItems: 8,
+      items: object({
+        name: field(1, 160),
+        tone: { type: "string", enum: judgment.shape.tone.options },
+        recommended: { type: ["boolean", "null"] },
+        excerpt: { type: ["string", "null"] },
+      }),
+    },
+  }),
+};
+
 const sources = "web_search_call.action.sources";
 export function openAIOptions(input: RequestSpec) {
+  if (input.purpose === "assessment")
+    return input.search ? null : { text: { format: assessmentFormat } };
   const location = country.get(input.market);
   const onboarding = input.purpose === "onboarding";
   if (input.search && (!location || onboarding)) {

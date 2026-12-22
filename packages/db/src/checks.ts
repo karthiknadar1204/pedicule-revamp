@@ -1,3 +1,4 @@
+import { catalogEntities, analysisService } from "./analysis";
 import {
   scheduleAccess,
   scheduleList,
@@ -94,11 +95,7 @@ async function questions(tx: Tx, scope: ProviderScope, quote: Quote) {
     )
     .orderBy(setMembers.promptId);
   const { context } = required(members[0]);
-  const entities = [
-    { name: context.company, aliases: [], exclusions: [] },
-    ...context.products,
-    ...context.competitors.filter((item) => item.confirmed),
-  ].map(({ name, aliases, exclusions }) => ({ name, aliases, exclusions }));
+  const entities = catalogEntities(context);
   return members.map(({ text, revision, promptId }) => ({
     question: text.text,
     entities,
@@ -193,6 +190,19 @@ export function checkService(
     vaultKey,
   );
   const library = libraryService(database, actor, workspaceId, projectId);
+  const analysis = analysisService(
+    database,
+    actor,
+    scope,
+    library,
+    spending,
+    suppliers,
+    !!vaultKey,
+  );
+  const visible = and(
+    matches(scope, checks),
+    sql`${checks.input}->>'purpose'<>'assessment'`,
+  );
   function access<T>(
     mode: "read" | "write" | "owner",
     action: (tx: Tx) => Promise<T>,
@@ -272,7 +282,7 @@ export function checkService(
     const { plan, targets } = quote.data;
     if (quote.creatorId !== actor.id || setVersion !== quote.data.setVersion)
       throw new WorkspaceError(409, "QUOTE_CHANGED");
-    if (!canRunQuote(quote.data))
+    if (quote.data.assessmentId || !canRunQuote(quote.data))
       throw new WorkspaceError(409, "UNSUPPORTED_PLAN");
     if (
       plan.funding === "customer"
@@ -324,7 +334,7 @@ export function checkService(
         await tx
           .select()
           .from(checks)
-          .where(matches(scope, checks))
+          .where(visible)
           .orderBy(desc(checks.createdAt), checks.ordinal)
       ).map(summary),
     );
@@ -342,7 +352,7 @@ export function checkService(
       .leftJoin(observations, eq(observations.checkId, checks.id))
       .leftJoin(checkAttempts, eq(checkAttempts.checkId, checks.id))
       .leftJoin(answers, eq(answers.checkId, checks.id))
-      .where(and(matches(scope, checks), where))
+      .where(and(visible, where))
       .orderBy(checks.ordinal);
     return rows.map(({ check, observationId, revision, receiptId, answer }) => {
       const { input, quoteId, error, decision, proposals } = check;
@@ -374,7 +384,7 @@ export function checkService(
       const [entry] = await tx
         .select({ group: checks.comparisonId })
         .from(checks)
-        .where(and(matches(scope, checks), eq(checks.id, id)));
+        .where(and(visible, eq(checks.id, id)));
       return details(tx, eq(checks.comparisonId, required(entry).group));
     });
   }
@@ -402,7 +412,7 @@ export function checkService(
   }
   function review(id: string, decision: Decision) {
     return access("write", async (tx) => {
-      const filter = and(matches(scope, checks), eq(checks.id, id));
+      const filter = and(visible, eq(checks.id, id));
       const [row] = await tx.select().from(checks).where(filter);
       const check = required(row);
       if (check.decision) throw new WorkspaceError(409, "ALREADY_REVIEWED");
@@ -426,6 +436,7 @@ export function checkService(
     });
   }
   return {
+    analysis,
     settings,
     start,
     list,

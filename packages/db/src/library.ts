@@ -407,13 +407,11 @@ export function libraryService(
           evidence,
         };
         catalog.products.push(offering);
-        await tx
-          .insert(productAliases)
-          .values({
-            ...scope,
-            productId: offering.id,
-            data: { aliases: [], exclusions: [], evidence },
-          });
+        await tx.insert(productAliases).values({
+          ...scope,
+          productId: offering.id,
+          data: { aliases: [], exclusions: [], evidence },
+        });
       }
       if (competitor && !find(catalog.competitors, competitor)) {
         catalog.competitors.push(
@@ -653,8 +651,16 @@ export function libraryService(
       };
     });
   }
+  async function currentCatalog(tx: Tx) {
+    const [site] = await tx
+      .select()
+      .from(siteProfiles)
+      .where(matches(siteProfiles));
+    return context(tx, required(site));
+  }
   return {
     get,
+    currentCatalog,
     products: () => access("read", offerings),
     buyers: () => access("read", (tx) => entries(tx, buyers)),
     topics: () => access("read", (tx) => entries(tx, topics)),

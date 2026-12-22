@@ -221,7 +221,11 @@ export function spendingService(
     return required(quote);
   }
 
-  async function calculate(tx: Tx, plan: QuoteInput) {
+  async function calculate(
+    tx: Tx,
+    plan: QuoteInput,
+    assessmentId: string | undefined,
+  ) {
     if ((plan.funding === "customer") !== !!plan.connectionId)
       throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
     const connection = plan.connectionId
@@ -237,11 +241,15 @@ export function spendingService(
         ),
       );
     if (!grant?.enabled) throw new WorkspaceError(409, "FUNDING_UNAVAILABLE");
-    return estimate(tx, scope, plan, connection);
+    return estimate(tx, scope, plan, connection, assessmentId);
   }
 
   async function recheck(tx: Tx, quote: Quote) {
-    const current = await calculate(tx, quote.data.plan);
+    const current = await calculate(
+      tx,
+      quote.data.plan,
+      quote.data.assessmentId,
+    );
     if (current.connectionVersion !== quote.data.connectionVersion)
       throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
     if (!isDeepStrictEqual(current, quote.data))
@@ -250,7 +258,7 @@ export function spendingService(
 
   function preview(plan: QuoteInput) {
     return access("write", async (tx) => {
-      const data = await calculate(tx, plan);
+      const data = await calculate(tx, plan, undefined);
       const [quote] = await tx
         .insert(quotes)
         .values({
@@ -364,6 +372,27 @@ export function spendingService(
     return publicHold(hold);
   }
 
+  async function assessmentQuote(
+    tx: Tx,
+    plan: QuoteInput,
+    assessmentId: string,
+  ) {
+    const data = await calculate(tx, plan, assessmentId);
+    if (data.eligible !== 1)
+      throw new WorkspaceError(409, "PROVIDER_UNAVAILABLE");
+    const [result] = await tx
+      .insert(quotes)
+      .values({
+        ...scope,
+        creatorId: actor.id,
+        setId: plan.setId,
+        data,
+        expiresAt: deadline(new Date(), 10),
+      })
+      .returning();
+    return required(result);
+  }
+
   function reserve(quoteId: string, input: ReserveInput) {
     return access("write", (tx) => reserveIn(tx, quoteId, input, false));
   }
@@ -395,6 +424,7 @@ export function spendingService(
     preview,
     reserve,
     recheck,
+    assessmentQuote,
     reserveCheck: (
       tx: Tx,
       quoteId: string,

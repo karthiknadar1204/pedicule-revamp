@@ -132,7 +132,9 @@ export const quotes = pgTable(
     id: id(),
     setId: uuid("set_id"),
     creatorId: text("creator_id").notNull(),
-    data: jsonb("data").$type<Omit<SpendQuote, "id" | "expiresAt">>().notNull(),
+    data: jsonb("data")
+      .$type<Omit<SpendQuote, "id" | "expiresAt"> & { assessmentId?: string }>()
+      .notNull(),
     createdAt: created(),
     expiresAt: time("expires_at"),
   },

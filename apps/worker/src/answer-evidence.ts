@@ -1,4 +1,4 @@
-import { questionKey } from "@repo/contracts";
+import { extractMentions } from "@repo/contracts";
 import type { RequestSpec } from "./openai";
 
 export type ObjectFields = Record<string, unknown>;
@@ -42,25 +42,12 @@ export function nonblank(text: unknown): text is string {
   return typeof text === "string" && !!text.trim();
 }
 
-function phrase(text: string) {
-  const normalized = questionKey(text);
-  return normalized && " " + normalized + " ";
-}
-
 export function matched(text: string, entities: RequestSpec["entities"]) {
-  const detected = new Set<string>();
-  const normalized = phrase(text);
-  for (const { name, aliases, exclusions } of entities) {
-    let candidate = normalized;
-    for (const phraseToSkip of exclusions.map(phrase)) {
-      if (phraseToSkip) candidate = candidate.replaceAll(phraseToSkip, " ");
-    }
-    if (
-      [name, ...aliases]
-        .map(phrase)
-        .some((value) => value && candidate.includes(value))
-    )
-      detected.add(name);
-  }
-  return [...detected];
+  return [
+    ...new Set(
+      extractMentions(text, entities)
+        .filter((hit) => !hit.review && hit.kind !== "domain")
+        .map((hit) => hit.name),
+    ),
+  ];
 }

@@ -1,6 +1,8 @@
 import {
   budgetInput,
   checkInput,
+  assessmentInput,
+  reanalysisInput,
   scheduleInput,
   scheduleAction,
   decision,
@@ -162,6 +164,29 @@ export function providerRoutes(
         id(c.req.param("id"), resourceId),
         c.req.valid("json"),
       ),
+    ),
+  );
+  api.get("/answers/:id/analysis", async (c) =>
+    c.json(
+      await c.var.checks.analysis.history(id(c.req.param("id"), resourceId)),
+    ),
+  );
+  api.post("/answers/:id/reanalyze", json(reanalysisInput), async (c) =>
+    c.json(
+      await c.var.checks.analysis.reanalyze(
+        id(c.req.param("id"), resourceId),
+        c.req.valid("json"),
+      ),
+      202,
+    ),
+  );
+  api.post("/answers/:id/assess", json(assessmentInput), async (c) =>
+    c.json(
+      await c.var.checks.analysis.assess(
+        id(c.req.param("id"), resourceId),
+        c.req.valid("json"),
+      ),
+      202,
     ),
   );
   api.get("/answers/:id", async (c) =>

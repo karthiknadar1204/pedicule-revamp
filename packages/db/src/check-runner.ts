@@ -1,5 +1,19 @@
-import { nextDates, timing } from "@repo/contracts";
-import type { Answer, Capture, Outcome, Proposals } from "@repo/contracts";
+import {
+  extractMentions,
+  extractSources,
+  MENTION_RULE,
+  nextDates,
+  timing,
+} from "@repo/contracts";
+import type {
+  Answer,
+  Capture,
+  Judgment,
+  MentionEntity,
+  MentionReview,
+  Outcome,
+  Proposals,
+} from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { openCredential, type EncryptedKey } from "./provider-credentials";
@@ -20,12 +34,49 @@ type Completion = {
   outcome: Outcome;
   capture: Capture | null;
   costMicros: number | null;
-  answer: Omit<Answer, "id"> | null;
+  answer: (Omit<Answer, "id"> & { judgments?: Judgment[] }) | null;
   proposals: Proposals | null;
   error: string | null;
 };
 
 export function checkRunner({ db }: Database) {
+  async function dueAnalyses() {
+    const { rows } = await db.execute<{ id: string }>(
+      sql`select pedicule.due_analyses() as id`,
+    );
+    return rows.map((r) => r.id);
+  }
+  async function analyze(id: string) {
+    type Job = {
+      answer: Omit<Answer, "id">;
+      capture: Capture | null;
+      entities: MentionEntity[];
+      reviews: MentionReview[];
+    };
+    const { rows } = await db.execute<{ job: Job | null }>(
+      sql`select pedicule.analysis_input(${id}) as job`,
+    );
+    const job = rows[0]?.job;
+    if (!job) return false;
+    let result: string | null;
+    try {
+      const mentions = extractMentions(
+        job.answer.text,
+        job.entities,
+        job.reviews,
+      );
+      result = JSON.stringify({
+        mentions,
+        ...extractSources(job.answer, job.capture),
+      });
+    } catch {
+      result = null;
+    }
+    const saved = await db.execute<{ saved: boolean }>(
+      sql`select pedicule.save_analysis(${id},${result}::jsonb,${MENTION_RULE}) as saved`,
+    );
+    return saved.rows[0]?.saved === true;
+  }
   async function scanSchedules() {
     const { rows } = await db.execute<{ id: string; due: Date; rule: unknown }>(
       sql`select * from pedicule.due_schedules()`,
@@ -79,7 +130,16 @@ export function checkRunner({ db }: Database) {
     );
     return rows[0]?.saved === true;
   }
-  return { scanSchedules, due, claim, key, record, complete };
+  return {
+    dueAnalyses,
+    analyze,
+    scanSchedules,
+    due,
+    claim,
+    key,
+    record,
+    complete,
+  };
 }
 
 export async function recordCallback(

@@ -16,6 +16,7 @@ type Config = {
   DISPATCH_INTERVAL_MS: number;
 };
 
+const analysisJob = "answer-analysis-v1";
 const jobNames = {
   analysis: "project-summary-v1",
   website: "website-v1",
@@ -156,7 +157,18 @@ export function startDispatcher(
 
   async function dispatchChecks() {
     if (!checks) return;
-    const ids = await checks.due();
+    const [ids, analyses] = await Promise.all([
+      checks.due(),
+      checks.dueAnalyses(),
+    ]);
+    if (analyses.length)
+      await queues.checks.addBulk(
+        analyses.map((analysisId) => ({
+          name: analysisJob,
+          data: { analysisId },
+          opts: { jobId: "analysis-" + analysisId },
+        })),
+      );
     if (!ids.length) return;
     await queues.checks.addBulk(
       ids.map((checkId) => ({
@@ -271,6 +283,13 @@ export function startCheckConsumer(
   return consume(
     "checks",
     async (job) => {
+      if (job.name === analysisJob) {
+        const id = resourceId.safeParse(job.data?.analysisId);
+        if (!id.success || Object.keys(job.data).length !== 1)
+          throw new Error("Invalid analysis message");
+        await runner.analyze(id.data);
+        return;
+      }
       const id = resourceId.safeParse(job.data?.checkId);
       if (
         job.name !== jobNames.checks ||

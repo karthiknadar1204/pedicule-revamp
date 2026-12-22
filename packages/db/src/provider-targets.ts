@@ -181,6 +181,7 @@ export async function estimate(
   scope: ProviderScope,
   plan: QuoteInput,
   connection: ProviderConnection | null,
+  assessmentId: string | undefined,
 ): Promise<Estimate> {
   const { questions, products, version, website } = await questionSource(
     tx,
@@ -191,7 +192,7 @@ export async function estimate(
   const selected = plan.targetIds.map((id) =>
     required(catalog.find((t) => t.id === id)),
   );
-  const count = questions.length * plan.repeats;
+  const count = assessmentId ? 1 : questions.length * plan.repeats;
   const languageMismatch = questions.some(
     (q) => q.language.split("-")[0]?.toLowerCase() !== plan.language,
   );
@@ -241,5 +242,6 @@ export async function estimate(
     connectionMask: connection?.masked ?? null,
     planned: count * coverage.length,
     eligible,
+    ...(assessmentId ? { assessmentId } : {}),
   };
 }

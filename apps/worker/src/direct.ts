@@ -1,4 +1,5 @@
-import { proposals, type Capture } from "@repo/contracts";
+import { assessmentModel, proposals, type Capture } from "@repo/contracts";
+import { assessmentEvidence, parseAssessment } from "./assessment";
 import {
   bodyLinks,
   matched,
@@ -49,6 +50,17 @@ function create(input: RequestSpec, key: string): Request | null {
     route.model !== model ||
     route.search !== search ||
     input.language !== "en"
+  )
+    return null;
+  if (
+    purpose === "assessment" &&
+    (route.supplier !== "openai" ||
+      route.id !== "nano" ||
+      model !== assessmentModel ||
+      search ||
+      input.inputTokens !== 8192 ||
+      outputTokens !== 1024 ||
+      !assessmentEvidence(question).length)
   )
     return null;
   if (
@@ -163,6 +175,7 @@ function rejection(input: RequestSpec, response: Response, code: unknown) {
     return "OPENAI_SPEND_LIMIT";
   const transient = code === "rate_limit_exceeded" || code === "slow_down";
   if (
+    input.purpose !== "assessment" &&
     transient &&
     response.headers.get("x-should-retry") !== "false" &&
     retryDelay(response.headers) <= 30_000
@@ -337,6 +350,9 @@ function finish(
   if (!nonblank(text) || !nonblank(model) || !observedAt)
     return rejectedAnswer("INCOMPLETE_ANSWER", costMicros);
   const onboarding = input.purpose === "onboarding";
+  const assessment = input.purpose === "assessment";
+  if (assessment && (model !== assessmentModel || searchRan))
+    return rejectedAnswer("UNEXPECTED_ASSESSMENT", costMicros);
   return {
     outcome: "answered",
     error: null,
@@ -351,7 +367,11 @@ function finish(
       searches,
       citations: output.citations ?? [],
       bodyLinks: bodyLinks(text),
-      entities: onboarding ? [] : matched(text, input.entities),
+      entities:
+        input.purpose === "measurement" ? matched(text, input.entities) : [],
+      ...(assessment && {
+        judgments: parseAssessment(text, input.question, model),
+      }),
     },
     proposals: onboarding ? proposals.parse(JSON.parse(text)) : null,
   };
