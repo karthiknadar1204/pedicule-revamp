@@ -60,6 +60,73 @@ function productName(raw: string) {
     : null;
 }
 
+export function competitorListPositions(
+  text: string,
+  mentions: Mention[],
+): Mention[] {
+  if (
+    mentions.some((m) => m.rank !== null) ||
+    /\b(?:unranked|no (?:(?:particular|specific) )?order|alphabetical(?:ly)?|not (?:a ranking|in order|(?:a )?ranked)|random order)\b/i.test(
+      text,
+    )
+  )
+    return mentions;
+  const heads = new Map(mentions.map((m) => [m.start, m]));
+  const positions = new Map<Mention, number>();
+  let numberedHeadings = false;
+  const names = new Set<string>();
+  const rows =
+    /^[ \t]{0,3}(#{1,6}[ \t]+)?(\d{1,2})[.)][ \t]+(\*\*|__)?([^\r\n]+)/gm;
+  for (const row of text.matchAll(rows)) {
+    const [, heading, number, bold, body] = row;
+    const rank = Number(number);
+    if (rank === 1) {
+      if (numberedHeadings && !heading) break;
+      numberedHeadings = !!heading;
+      const intro = text
+        .slice(Math.max(0, row.index - 250), row.index)
+        .trimEnd()
+        .split("\n")
+        .at(-1)!;
+      if (
+        /\b(?:steps?|instructions?|procedure|how to|tutorial)\b|\bworkflows?\s*[:#*]*$/i.test(
+          intro,
+        )
+      )
+        break;
+    }
+    if (!body || (!heading && !bold) || rank !== names.size + 1)
+      return mentions;
+    const end = bold ? body.indexOf(bold) : body.length;
+    if (end < 1) return mentions;
+    const title = body
+      .slice(0, end)
+      .split(/[(:]|\s+[/–—-]\s+|\s+\+\s+(?:an?|the)\s+/i, 1)[0]!
+      .trim();
+    const start = row.index + row[0].length - body.length;
+    const hit = heads.get(start);
+    if (
+      !hit &&
+      mentions.some((m) => m.start > start && m.start < start + title.length)
+    )
+      return mentions;
+    if (
+      hit &&
+      (hit.review || hit.quote !== title || hit.end !== start + title.length)
+    )
+      return mentions;
+    const name = hit?.name ?? productName(title.replaceAll("’", "'"));
+    if (!name || names.has(key(name))) return mentions;
+    names.add(key(name));
+    if (hit && hit.kind !== "domain") positions.set(hit, rank);
+  }
+  if (names.size < 2) return mentions;
+  return mentions.map((hit) => {
+    const rank = positions.get(hit);
+    return rank ? { ...hit, rank, topThree: rank <= 3 } : hit;
+  });
+}
+
 export function discoverCompetitors(
   text: string,
   citedUrls: string[],

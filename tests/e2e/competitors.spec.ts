@@ -134,6 +134,21 @@ test("competitors and dated claims use saved answers without changing the origin
         const loss = link("Beacon · Losses · 1");
         await expect(loss).toBeVisible();
         await post("/candidates", { action: "exclude", id: beacon.id }, 409);
+        const roster = async () => (await current()).answers[0].results;
+        const tracked = expect.objectContaining({ name: "Beacon" });
+        expect(await roster()).toContainEqual(tracked);
+        await post("/candidates", { action: "undo", id: beacon.id }, 200);
+        expect(await roster()).not.toContainEqual(tracked);
+        await post(
+          "/candidates",
+          {
+            action: "accept",
+            id: beacon.id,
+            domains: ["beacon.invalid"],
+          },
+          200,
+        );
+        expect(await roster()).toContainEqual(tracked);
         await link("Original set").click();
         await expect(link("Original set")).toHaveAttribute(
           "aria-current",
@@ -154,20 +169,27 @@ test("competitors and dated claims use saved answers without changing the origin
         const missed = link("What software can reconcile transactions?");
         await expect(missed).toBeVisible();
         await expect(link("Losses")).toContainText("Was 1");
+        const heading = page.getByRole("heading", { name: "Original answer" });
+        const answer = page.getByRole("article").filter({ has: heading });
+        const expenses = link("How should I track expenses?");
+        await page
+          .locator("summary")
+          .filter({ hasText: "Previous period" })
+          .click();
+        await expenses.click();
+        await expect(answer).toContainText("**Beacon** supports payroll.");
+        await expect(answer.locator("mark")).toHaveText("Beacon");
+        await link("Back to competitors").click();
+        await expect(link("Losses")).toHaveAttribute("aria-current", "page");
+        await expect(expenses).toBeVisible();
         await link("Co-mentions").click();
         await expect(
           link("Which accounting tools suit freelancers?"),
         ).toBeVisible();
         await expect(missed).toHaveCount(0);
         await link("Citation only").click();
-        const cited = link("How should I track expenses?");
-        await expect(cited).toBeVisible();
-        await cited.click();
-        const heading = page.getByRole("heading", { name: "Original answer" });
-        await expect(heading).toBeVisible();
-        await expect(
-          page.getByRole("article").filter({ has: heading }),
-        ).toContainText("Orbit handles receipts.");
+        await expenses.click();
+        await expect(answer).toContainText("Orbit handles receipts.");
       });
 
       await test.step("15B. Group paraphrases by distinct answer, plan and market, and apply each fact on the evidence date", async () => {
@@ -304,17 +326,59 @@ test("competitors and dated claims use saved answers without changing the origin
           { action: "exclude" },
         ]);
         const claim = report.claims.find(pro);
+        const { answerId, excerpt } = claim.evidence[0];
+        await post(
+          "/claims",
+          { ...price, answerId, excerpt, plan: "Basic" },
+          400,
+        );
         await post(
           "/claims",
           {
             ...price,
-            answerId: claim.evidence[0].answerId,
+            answerId,
             excerpt: "Acme Pro costs $800/month.",
             value: "USD 800/month",
           },
           400,
         );
         await page.goto(url + "&mode=current&tab=claims");
+        const receipt = report.answers.find(
+          (r: { day: string }) => r.day === "2026-01-06",
+        );
+        await button("Record excerpt").click();
+        const dialog = page.getByRole("dialog");
+        const field = (name: string) =>
+          dialog.getByLabel(name, { exact: true });
+        await dialog
+          .getByRole("combobox", { name: "Answer" })
+          .selectOption(receipt.answerId);
+        await expect(
+          dialog.getByRole("textbox", {
+            name: "Select text in the saved answer",
+            exact: true,
+          }),
+        ).toHaveValue("Orbit handles receipts.");
+        await field("Exact excerpt").fill("Orbit handles receipts.");
+        await dialog
+          .getByRole("combobox", { name: "Company" })
+          .selectOption("Orbit");
+        await field("Attribute").fill("handles");
+        await field("Value").fill("receipts");
+        await button("Save excerpt").click();
+        await expect(
+          page.getByText("Orbit · handles", { exact: true }),
+        ).toBeVisible();
+        const manual = (await current()).claims.find(
+          (c: { company: string }) => c.company === "Orbit",
+        );
+        expect(manual.evidence).toMatchObject([
+          {
+            answerId: receipt.answerId,
+            excerpt: "Orbit handles receipts.",
+            day: receipt.day,
+          },
+        ]);
         await page.locator("summary").filter({ hasText: price.value }).click();
         const dispute = "Please confirm the effective date.";
         const resolution = "The January price list confirms the change.";
@@ -326,6 +390,12 @@ test("competitors and dated claims use saved answers without changing the origin
           await page.getByLabel("Reason").fill(reason);
           await button("Save decision").click();
           await expect(page.getByText(reason, { exact: true })).toBeVisible();
+          if (reason === dispute)
+            await post(
+              "/reviews",
+              { action: "dispute", claimId: claim.id, reason },
+              409,
+            );
         }
         await expect(page.getByText(dispute, { exact: true })).toBeVisible();
         expect((await current()).claims.find(pro).reviews).toMatchObject([

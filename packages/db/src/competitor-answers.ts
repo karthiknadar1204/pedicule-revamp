@@ -1,4 +1,5 @@
 import {
+  competitorListPositions,
   extractMentions,
   type CompetitorAnswer,
   type CompetitorMode,
@@ -110,6 +111,14 @@ export function nameKey(value: string) {
     .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
+function passage(text: string, hit: Mention) {
+  const line = text.lastIndexOf("\n", hit.start) + 1;
+  const start = hit.start - line <= 85 ? line : hit.start - 85;
+  const next = text.indexOf("\n", hit.end);
+  const end = Math.min(next === -1 ? text.length : next, hit.end + 215);
+  return text.slice(start, end).trim();
+}
+
 function compare(
   sample: Retained,
   scope: ComparisonScope,
@@ -127,12 +136,13 @@ function compare(
   const names = new Set(roster.map((r) => r.name));
   const detected = original
     ? hits
-    : extractMentions(
-        text.replace(/^#{1,2}(?= \d{1,2}[.)] )/gm, (part) =>
-          " ".repeat(part.length),
+    : competitorListPositions(
+        text,
+        extractMentions(
+          text,
+          [...brands, ...scope.rivals.filter((r) => r.confirmed)],
+          reviews,
         ),
-        [...brands, ...scope.rivals.filter((r) => r.confirmed)],
-        reviews,
       );
   const mentions = detected.filter(
     (m) =>
@@ -144,16 +154,14 @@ function compare(
     const matches = mentions.filter((m) => m.name === name);
     const owned = new Set(domains.map(host));
     const url = pages.find((p) => owned.has(host(new URL(p).hostname))) ?? null;
-    const first = matches[0];
+    const first = matches.find((m) => m.rank !== null) ?? matches[0];
     return {
       name,
       mentioned: !!first,
       cited: !!url,
       hasDomains: !!owned.size,
-      rank: matches.find((m) => m.rank !== null)?.rank ?? null,
-      excerpt: first
-        ? text.slice(Math.max(0, first.start - 70), first.end + 140)
-        : null,
+      rank: first?.rank ?? null,
+      excerpt: first ? passage(text, first) : null,
       url,
     };
   });

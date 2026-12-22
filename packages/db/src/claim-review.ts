@@ -64,9 +64,11 @@ function status(
   register: ApprovedFact[],
   company: string,
 ) {
-  const replaced = new Set(
-    register.filter((f) => f.validFrom <= day).map((f) => f.insteadOf),
-  );
+  const replaced = new Set<string>();
+  for (const fact of register) {
+    if (fact.insteadOf && (fact.validFrom <= day || replaced.has(fact.id)))
+      replaced.add(fact.insteadOf);
+  }
   return compareFact(
     claim,
     day,
@@ -164,21 +166,32 @@ export async function claimGroups(
     }
   }
   const active = new Set(extracted.map((e) => identity(e) + e.answerId));
-  await persist(tx, scope, extracted, false);
-  const rows = await tx
-    .select({ statement: claims, span: claimEvidence })
-    .from(claimEvidence)
-    .innerJoin(
-      claims,
-      and(matches(scope, claims), eq(claims.id, claimEvidence.claimId)),
-    )
-    .where(
-      and(
-        matches(scope, claimEvidence),
-        inArray(claimEvidence.answerId, [...selected.keys()]),
-      ),
-    )
-    .orderBy(desc(claimEvidence.observedAt), claims.key);
+  const evidence = () =>
+    tx
+      .select({ statement: claims, span: claimEvidence })
+      .from(claimEvidence)
+      .innerJoin(
+        claims,
+        and(matches(scope, claims), eq(claims.id, claimEvidence.claimId)),
+      )
+      .where(
+        and(
+          matches(scope, claimEvidence),
+          inArray(claimEvidence.answerId, [...selected.keys()]),
+        ),
+      )
+      .orderBy(desc(claimEvidence.observedAt), claims.key);
+  let rows = await evidence();
+  const stored = new Set(
+    rows.map(({ statement, span }) => statement.key + span.answerId),
+  );
+  const missing = extracted.filter(
+    (e) => !stored.has(identity(e) + e.answerId),
+  );
+  if (missing.length) {
+    await persist(tx, scope, missing, false);
+    rows = await evidence();
+  }
   const groups = new Map<string, Claim>();
   for (const { statement, span } of rows) {
     const { answerId, excerpt, start, end, manual } = span;
@@ -217,14 +230,12 @@ export async function claimGroups(
     )
     .orderBy(desc(claimReviews.createdAt));
   for (const { claimId, actorName, createdAt, reason, action } of reviews) {
-    groups
-      .get(claimId)
-      ?.reviews.push({
-        actorName,
-        createdAt: createdAt.toISOString(),
-        reason,
-        action,
-      });
+    groups.get(claimId)?.reviews.push({
+      actorName,
+      createdAt: createdAt.toISOString(),
+      reason,
+      action,
+    });
   }
   return [...groups.values()].sort(
     (a, b) =>
@@ -252,6 +263,7 @@ export async function approveFact(
   required(scope.products.find((p) => p.id === input.productId));
   const source = host(new URL(input.source).hostname);
   const domains = [
+    ...scope.known.flatMap((c) => c.domains ?? []),
     ...(rival?.domains ?? []),
     ...scope.samples.flatMap((s) =>
       s.entities
@@ -324,20 +336,18 @@ export async function recordClaim(
   input: ClaimInput,
 ) {
   const { answerId, company, excerpt, attribute, value, plan } = input;
-  const find = (item: Compared) =>
-    item.answer.period === "current" &&
-    item.answer.answerId === answerId &&
-    attributed(
-      item,
-      company,
-      item.text.indexOf(excerpt),
-      item.text.indexOf(excerpt) + excerpt.length,
+  const find = (item: Compared) => {
+    if (item.answer.period !== "current" || item.answer.answerId !== answerId)
+      return false;
+    const start = item.text.indexOf(excerpt);
+    return (
+      start >= 0 && attributed(item, company, start, start + excerpt.length)
     );
+  };
   const row =
     compareAnswers(scope, "current").find(find) ??
     compareAnswers(scope, "original").find(find);
-  if (!row || !row.text.includes(excerpt))
-    throw new WorkspaceError(400, "MISSING_EXCERPT");
+  if (!row) throw new WorkspaceError(400, "MISSING_EXCERPT");
   const { productId, market } = row.answer;
   const start = row.text.indexOf(excerpt);
   const end = start + excerpt.length;
@@ -352,7 +362,17 @@ export async function recordClaim(
   );
   const words = normalized(excerpt);
   const literal =
-    [attribute, value, plan].every((s) => words.includes(normalized(s))) &&
+    [attribute, value, plan].every(
+      (s) =>
+        !s ||
+        new RegExp(
+          "(?<![\\p{L}\\p{N}])" +
+            RegExp.escape(normalized(s)) +
+            "(?![\\p{L}\\p{N}])",
+          "u",
+        ).test(words),
+    ) &&
+    !/\b(?:not|cannot|never|without|doesn['’]t)\b/.test(words) &&
     !row.mentions.some(
       (m) => m.name !== company && m.start >= start && m.end <= end,
     );

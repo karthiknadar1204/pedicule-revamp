@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "../../dashboard/modal";
 import { useMutation } from "../../dashboard/mutation";
 import { channels } from "../links";
+import { displayExcerpt } from "./excerpt";
 import { Reviewer } from "./facts";
 import ui from "../insights.module.css";
 import css from "./competitors.module.css";
@@ -226,7 +227,9 @@ export function Candidates({
               ))}
           </div>
         </div>
-        <blockquote className={css.excerpt}>{c.excerpt}</blockquote>
+        <blockquote className={css.excerpt}>
+          {displayExcerpt(c.excerpt)}
+        </blockquote>
         <div className={ui.spread}>
           {source && (
             <Link
@@ -348,7 +351,7 @@ export function Candidates({
               <div className="grid gap-2">
                 <strong>{edit.candidate.name}</strong>
                 <blockquote className={css.excerpt}>
-                  {edit.candidate.excerpt}
+                  {displayExcerpt(edit.candidate.excerpt)}
                 </blockquote>
               </div>
             )}

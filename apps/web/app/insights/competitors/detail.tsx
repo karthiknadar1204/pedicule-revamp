@@ -8,6 +8,7 @@ import {
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { carry, channels, periodName, type Query } from "../links";
+import { displayExcerpt } from "./excerpt";
 import ui from "../insights.module.css";
 import css from "./competitors.module.css";
 
@@ -18,6 +19,14 @@ export type Comparison = {
   current: Entry[];
   previous: Entry[];
 };
+
+function hasCitationData(entry: Entry) {
+  return entry.hasDomains && entry.answer.citations;
+}
+
+function hasCitation(entry: Entry) {
+  return hasCitationData(entry) && entry.cited;
+}
 
 export const outcomes = {
   losses: {
@@ -30,10 +39,10 @@ export const outcomes = {
   },
   citationOnly: {
     label: "Citation only",
-    match: (e: Entry) => e.cited && !e.mentioned,
+    match: (e: Entry) => hasCitation(e) && !e.mentioned,
   },
   mentions: { label: "All mentions", match: (e: Entry) => e.mentioned },
-  cited: { label: "Owned citations", match: (e: Entry) => e.cited },
+  cited: { label: "Owned citations", match: hasCitation },
   ranked: {
     label: "Ranked",
     match: (e: Entry) => e.rank !== null && e.mentioned,
@@ -47,17 +56,15 @@ export const outcomes = {
 type Outcome = keyof typeof outcomes;
 const items = Object.keys(outcomes) as Outcome[];
 
+function isCitation(key: Outcome) {
+  return key === "citationOnly" || key === "cited";
+}
+
 export function outcomeCount(entries: Entry[], key: Outcome) {
   if (!entries.length) return null;
   if (key === "top" && !entries.some(outcomes.ranked.match)) return null;
-  const count = entries.filter(outcomes[key].match).length;
-  if (
-    (key === "citationOnly" || key === "cited") &&
-    !count &&
-    !entries.some((e) => e.hasDomains && e.answer.citations)
-  )
-    return null;
-  return count;
+  if (isCitation(key) && !entries.some(hasCitationData)) return null;
+  return entries.filter(outcomes[key].match).length;
 }
 
 export function comparisons(answers: CompetitorAnswer[]) {
@@ -125,7 +132,13 @@ export function Detail({ row, base, home, query, company, filters }: Props) {
   const clips = current.filter(view.match);
   const oldClips = previous.filter(view.match);
   const questions = new Set(clips.map((e) => e.answer.promptId)).size;
-  const citation = active === "citationOnly" || active === "cited";
+  const citation = isCitation(active);
+  const eligible = citation
+    ? current.filter(hasCitationData).length
+    : current.length;
+  const previousEligible = citation
+    ? previous.filter(hasCitationData).length
+    : previous.length;
   const compareMarket = (market: string | null) =>
     carry(
       market ? root + "&comparisonMarket=" + encodeURIComponent(market) : root,
@@ -150,8 +163,8 @@ export function Detail({ row, base, home, query, company, filters }: Props) {
         <div>
           <h2 className={css.title}>{name}</h2>
           <p className={ui.muted}>
-            {channels[channel]} · {current.length} eligible{" "}
-            {current.length === 1 ? "answer" : "answers"}
+            {channels[channel]} · {eligible} eligible{" "}
+            {eligible === 1 ? "answer" : "answers"}
           </p>
         </div>
         {markets.length > 1 ? (
@@ -208,8 +221,9 @@ export function Detail({ row, base, home, query, company, filters }: Props) {
             <p className={ui.muted}>
               {outcomeCount(current, active) !== null ? (
                 <>
-                  {clips.length} of {current.length} answers · {questions}{" "}
-                  distinct {questions === 1 ? "question" : "questions"}
+                  {clips.length} of {eligible}{" "}
+                  {eligible === 1 ? "answer" : "answers"} · {questions} distinct{" "}
+                  {questions === 1 ? "question" : "questions"}
                 </>
               ) : current.length ? (
                 "No comparable data"
@@ -227,19 +241,21 @@ export function Detail({ row, base, home, query, company, filters }: Props) {
             Answers naming {name} without mentioning {company}.
           </p>
         )}
-        {citation && current.length > 0 && (
+        {citation && eligible < current.length && (
           <p className={ui.detail + " " + ui.muted}>
             {current.some((e) => e.hasDomains)
-              ? "Complete citation data for " +
-                current.filter((e) => e.hasDomains && e.answer.citations)
-                  .length +
-                " of " +
-                current.length +
-                " answers. Confirmed links from partial data are included."
+              ? `Only ${eligible} of ${current.length} answers have both a tracked domain and complete citation data.`
               : "No tracked domain for this competitor in the selected answers."}
           </p>
         )}
         <Evidence rows={clips} location={location} />
+        {citation && (
+          <IncompleteCitations
+            rows={current}
+            location={location}
+            only={active === "citationOnly"}
+          />
+        )}
       </section>
       {comparison && (
         <details className={ui.card} open={query.period === "previous"}>
@@ -247,7 +263,10 @@ export function Detail({ row, base, home, query, company, filters }: Props) {
             <strong className={ui.row}>
               <ChevronDown size={14} aria-hidden /> Previous period ·{" "}
               {outcomeCount(previous, active) !== null
-                ? oldClips.length + " of " + previous.length + " answers"
+                ? oldClips.length +
+                  " of " +
+                  previousEligible +
+                  (previousEligible === 1 ? " answer" : " answers")
                 : previous.length
                   ? "No comparable data"
                   : "No eligible answers"}
@@ -255,9 +274,48 @@ export function Detail({ row, base, home, query, company, filters }: Props) {
             <span className={ui.muted}>{comparison}</span>
           </summary>
           <Evidence rows={oldClips} location={location} />
+          {citation && (
+            <IncompleteCitations
+              rows={previous}
+              location={location}
+              only={active === "citationOnly"}
+            />
+          )}
         </details>
       )}
     </section>
+  );
+}
+
+function IncompleteCitations({
+  rows,
+  location,
+  only,
+}: {
+  rows: Entry[];
+  location: string;
+  only: boolean;
+}) {
+  const partial = rows.filter(
+    (entry) =>
+      entry.hasDomains &&
+      !entry.answer.citations &&
+      entry.cited &&
+      entry.url &&
+      (!only || !entry.mentioned),
+  );
+  if (!partial.length) return null;
+  return (
+    <details>
+      <summary className={ui.bar}>
+        <strong className={ui.row}>
+          <ChevronDown size={14} aria-hidden /> Incomplete citations ·{" "}
+          {partial.length}
+        </strong>
+        <span className={ui.muted}>Excluded from citation counts</span>
+      </summary>
+      <Evidence rows={partial} location={location} />
+    </details>
   );
 }
 
@@ -300,7 +358,9 @@ function Evidence({ rows, location }: { rows: Entry[]; location: string }) {
               </div>
             </div>
             {excerpt && (
-              <blockquote className={css.excerpt}>{excerpt}</blockquote>
+              <blockquote className={css.excerpt}>
+                {displayExcerpt(excerpt)}
+              </blockquote>
             )}
             <div className={css.meta}>
               <span>
@@ -318,7 +378,9 @@ function Evidence({ rows, location }: { rows: Entry[]; location: string }) {
                     rel="noopener noreferrer nofollow"
                     target="_blank"
                   >
-                    {link.hostname} <ExternalLink size={12} aria-hidden />
+                    {link.hostname}
+                    {!answer.citations && " · Incomplete citations"}{" "}
+                    <ExternalLink size={12} aria-hidden />
                   </a>
                 )}
             </div>

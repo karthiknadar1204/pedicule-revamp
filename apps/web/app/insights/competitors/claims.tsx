@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "../../dashboard/modal";
 import { useMutation } from "../../dashboard/mutation";
 import { carry, channels, periodName, type Query } from "../links";
+import { displayExcerpt } from "./excerpt";
 import { Context, FactFields, Facts, Reviewer, SubjectFields } from "./facts";
 import ui from "../insights.module.css";
 import css from "./claims.module.css";
@@ -192,7 +193,7 @@ function ClaimRow({
                 )}
               </div>
               {row && <h3>{row.question}</h3>}
-              <blockquote>{entry.excerpt}</blockquote>
+              <blockquote>{displayExcerpt(entry.excerpt)}</blockquote>
             </article>
           );
         })}

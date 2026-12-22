@@ -4,6 +4,7 @@ import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { read } from "../../dashboard/api";
 import { carry, channels, percent, periodName, type Query } from "../links";
+import { MissedQuestions } from "./missed";
 import { Claims } from "./claims";
 import { Candidates } from "./candidates";
 import {
@@ -40,7 +41,7 @@ export async function Competitors({
   canManage,
 }: Props) {
   const tab = query.tab ?? "overview";
-  const mode = query.mode ?? "original";
+  const mode = query.mode;
   const endpoint = path + "/reports/" + report.snapshotId + "/competitors";
   const data = await read(endpoint + "?mode=" + mode, competitorReport);
   const page = query.snapshotId ? base : live;
@@ -182,6 +183,7 @@ export async function Competitors({
               />
             ) : null;
           })}
+          <MissedQuestions data={data} base={frozen} />
         </>
       ) : (
         <>
@@ -315,6 +317,13 @@ function Standings({
               value: string | number | null,
             ) => {
               const title = outcomes[key].label;
+              const eligible =
+                key === "cited" || key === "citationOnly"
+                  ? current.filter((e) => e.hasDomains && e.answer.citations)
+                      .length
+                  : key === "ranked" || key === "top"
+                    ? ranked.length
+                    : null;
               return (
                 <td data-label={title}>
                   {value === null ? (
@@ -331,6 +340,13 @@ function Standings({
                       }
                     >
                       {value}
+                      {eligible !== null && (
+                        <small>
+                          {key === "ranked"
+                            ? eligible + (eligible === 1 ? " list" : " lists")
+                            : "of " + eligible}
+                        </small>
+                      )}
                     </Link>
                   )}
                 </td>
@@ -395,8 +411,9 @@ function Standings({
         </tbody>
       </table>
       <p className={ui.detail + " " + ui.muted}>
-        Owned citations count answers linking to tracked competitor domains.
-        Citation only excludes name mentions.
+        Rank uses numbered lists. Citation counts use complete answers with a
+        tracked domain. Citation only means the answer linked to the competitor
+        without naming it.
       </p>
     </section>
   );

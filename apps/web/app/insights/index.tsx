@@ -112,6 +112,8 @@ export async function Dashboard({
     if (Array.isArray(value)) notFound();
     query[key] = value;
   }
+  if (page === "competitors" && !query.mode)
+    query.mode = query.snapshotId ? "original" : "current";
   const comparison = competitorView.safeParse(
     page === "competitors" ? query : {},
   );

@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { compareFact, discoverCompetitors, extractClaims } from "./claim-rules";
+import {
+  compareFact,
+  competitorListPositions,
+  discoverCompetitors,
+  extractClaims,
+} from "./claim-rules";
 import { extractMentions, type MentionEntity } from "./mentions";
 
 const customer: MentionEntity = {
@@ -9,6 +14,107 @@ const customer: MentionEntity = {
   exclusions: [],
 };
 const rival: MentionEntity = { name: "Orbit", aliases: [], exclusions: [] };
+
+const editors: MentionEntity[] = [
+  "Adobe Photoshop",
+  "Canva",
+  "Designkit",
+  "Pixelcut",
+  "PhotoRoom",
+].map((name) => ({ name, aliases: [], exclusions: [] }));
+
+test("numbered brand headings retain source offsets and stop before workflow instructions", () => {
+  const text = [
+    "📷 PhotoRoom is one option.",
+    "## 1) Canva (AI + bulk workflow)",
+    "**Best for:** comparing images with Pixelcut.",
+    "## 2) Adobe Photoshop (Generative Fill)",
+    "## 3) UnknownBrand",
+    "## 4) Pixelcut",
+    "## 5) PhotoRoom (photo)",
+    "## Suggested workflow",
+    "1. Open Canva.",
+    "2. Export to PhotoRoom.",
+  ].join("\r\n");
+  const original = extractMentions(text, editors);
+  const result = competitorListPositions(text, original);
+  expect(result.map((m) => m.rank)).toEqual([
+    null,
+    1,
+    null,
+    2,
+    4,
+    5,
+    null,
+    null,
+  ]);
+  expect(result.map((m) => m.topThree)).toEqual([
+    null,
+    true,
+    null,
+    true,
+    false,
+    false,
+    null,
+    null,
+  ]);
+  for (const hit of result) {
+    expect(text.slice(hit.start, hit.end)).toBe(hit.quote);
+    expect(hit.recommended).toBeNull();
+  }
+  expect(original.every((m) => m.rank === null)).toBe(true);
+});
+
+test("numbered bold titles allow product descriptions and keep domain hits out", () => {
+  const text =
+    "1. **Adobe Photoshop (Generative Fill)**\n2. **Canva (AI)**\n3. **remove.bg + a background**";
+  const hits = extractMentions(text, [
+    ...editors,
+    { name: "Remove.bg", aliases: [], exclusions: [], domains: ["remove.bg"] },
+  ]);
+  expect(competitorListPositions(text, hits).map((m) => m.rank)).toEqual([
+    1,
+    2,
+    null,
+  ]);
+  const second = "1) **Photoroom (Edit with AI)**\n2) **Designkit (AI)**";
+  expect(
+    competitorListPositions(second, extractMentions(second, editors)).map(
+      (m) => m.rank,
+    ),
+  ).toEqual([1, 2]);
+});
+
+test("ambiguous lists, instructions and incidental mentions never gain positions", () => {
+  const entities = [
+    customer,
+    rival,
+    { name: "OtherBrand", aliases: ["Shared"], exclusions: [] },
+    { name: "AnotherBrand", aliases: ["Shared"], exclusions: [] },
+  ];
+  const list = "## 1) Acme (AI)\n## 2) Orbit (photo)";
+  for (const text of [
+    "In no particular order:\n" + list,
+    "Alphabetical list:\n" + list,
+    "Unranked:\n" + list,
+    "Workflow steps:\n" + list,
+    "Instructions:\n" + list,
+    list + "\n## 3) ACM",
+    list + "\n## 3) Shared",
+    list + "\n## 4) OtherBrand",
+    list + "\n" + list,
+    "## 1) Acme + Orbit\n## 2) OtherBrand",
+    "- **Acme (AI)**\n- **Orbit (AI)**",
+    "1. **Open Acme**\n2. **Select Orbit**",
+    "1. **Open Acme**\n2. **Orbit (AI)**",
+    "No specific order:\n" + list,
+    "1. Acme works with images.\n2. Orbit has templates.",
+    "Top choices:\n1. Acme\n2. Orbit",
+  ]) {
+    const mentions = extractMentions(text, entities);
+    expect(competitorListPositions(text, mentions)).toEqual(mentions);
+  }
+});
 
 function claims(text: string) {
   const found = extractClaims(text, extractMentions(text, [customer, rival]));
@@ -222,4 +328,21 @@ test("product section headings distinguish brand labels, editing features and th
     attribute: "background removal",
     value: "yes",
   });
+});
+
+test("list positions survive slash labels and a separate numbered set of questions", () => {
+  const text = [
+    "Here are the best tools for batch workflow, speed and quality.",
+    "## 1) Canva (AI + bulk workflow)",
+    "## 2) Adobe Express / Photoshop",
+    "## 3) remove.bg (Background removal)",
+    "## 4) Let’s Enhance (upscaling)",
+    "## 5) PhotoRoom (photo)",
+    "1) How many photos?",
+    "2) Which marketplace?",
+  ].join("\n");
+  const hits = extractMentions(text, editors);
+  expect(competitorListPositions(text, hits).map((m) => m.rank)).toEqual([
+    1, 5,
+  ]);
 });

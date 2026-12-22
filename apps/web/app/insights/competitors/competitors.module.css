@@ -291,3 +291,60 @@
     gap: 4px 12px;
   }
 }
+.score small {
+  display: block;
+  color: var(--muted-foreground);
+  font-weight: 400;
+  font-size: 11px;
+}
+.opportunities li {
+  border-top: 1px solid var(--border);
+  padding: 15px 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(325px, 47%);
+  align-items: center;
+  gap: 24px;
+}
+.opportunities h3 {
+  font-weight: 500;
+  line-height: 1.5;
+  text-wrap: pretty;
+  font-size: 14px;
+}
+.answers {
+  display: grid;
+  gap: 6px;
+}
+.answer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 7px 11px;
+  background: var(--secondary);
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.answer small {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 400;
+}
+.answer svg {
+  grid-row: 1/3;
+  grid-column: 2;
+  color: var(--muted-foreground);
+}
+.answer:hover {
+  background: var(--accent);
+  color: var(--highlight);
+}
+@media (max-width: 840px) {
+  .opportunities li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 14px;
+  }
+}

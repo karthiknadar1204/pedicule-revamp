@@ -21,7 +21,7 @@ export function Context({
   return (
     <span className={ui.muted}>
       {[
-        product?.name ?? "Archived product",
+        product ? "Tracked product · " + product.name : "Archived product",
         item.market,
         item.plan || "Plan unspecified",
       ].join(" · ")}
