@@ -88,6 +88,7 @@ export const checks = pgTable(
       t.comparisonId,
       t.ordinal,
     ),
+    index("check_report_period").on(t.workspaceId, t.projectId, t.createdAt),
     index("check_hold").on(t.holdId),
     check(
       "check_outcome",

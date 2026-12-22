@@ -68,7 +68,10 @@ export const projects = pgTable(
     name: name(),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.workspaceId, t.id] })],
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.id] }),
+    index("project_report_lookup").on(t.id),
+  ],
 ).enableRLS();
 
 const projectKey = () => ({
