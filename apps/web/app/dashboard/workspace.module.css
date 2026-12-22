@@ -179,6 +179,7 @@
 }
 
 .primary,
+.shell a.primary,
 .danger {
   background: #0b392c;
   color: white;
@@ -433,6 +434,10 @@
   padding: 26px;
   border-radius: 18px;
   box-shadow: 0 14px 72px #09231329;
+}
+
+.modal[data-wide="true"] {
+  width: min(92vw, 720px);
 }
 
 .modal::backdrop {

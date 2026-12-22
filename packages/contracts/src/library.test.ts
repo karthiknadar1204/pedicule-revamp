@@ -157,6 +157,7 @@ test("brand classification respects phrase boundaries, exclusions and rival conf
   }
   for (const text of [
     "Is Acme Ledger worth buying?",
+    "Does Acme Sheets support multiple currencies?",
     "Does beacon work?",
     "Is NORTH.EXAMPLE supported?",
     "Is North better for me?",
@@ -168,6 +169,7 @@ test("brand classification respects phrase boundaries, exclusions and rival conf
     "Alternatives to Acme?",
     "Beacon vs. others?",
     "North or Sheets?",
+    "Should we choose Acme Ledger or Sheets?",
     "How does Beacon compare with Harbor?",
     "Is Acme Ledger better than the other tools?",
   ]) {

@@ -237,7 +237,7 @@ export function ProjectDetails({
         ← All projects
       </Link>
       <h1>{saved.name}</h1>
-      <Website path={path} workspace={workspace} />
+      <Website path={path} workspace={workspace} projectId={selected.id} />
       <ProjectSummary path={path + "/summaries"} />
       {can(workspace.role, "projects.edit") && (
         <form

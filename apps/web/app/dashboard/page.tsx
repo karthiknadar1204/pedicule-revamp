@@ -2,6 +2,7 @@ import {
   can,
   activities,
   invitations,
+  libraryState,
   members,
   project,
   projects,
@@ -14,6 +15,7 @@ import { notFound, redirect } from "next/navigation";
 import { Brand } from "../brand";
 import { SignOut } from "../google-sign-in";
 import { account, read } from "./api";
+import { Library } from "./library";
 import { Members } from "./members";
 import { portfolio, workspacesPath, workspacePath } from "./paths";
 import { ProjectDetails, ProjectList, WorkspacePicker } from "./projects";
@@ -112,18 +114,29 @@ export default async function Dashboard({
   if (query.project !== undefined) {
     if (
       !query.workspace ||
-      view !== "projects" ||
+      (view !== "projects" && view !== "library") ||
       !resourceId.safeParse(query.project).success
     )
       notFound();
     const selected = await read(`${api}/projects/${query.project}`, project);
-    content = (
-      <ProjectDetails
-        key={selected.id}
-        workspace={workspace}
-        project={selected}
-      />
-    );
+    content =
+      view === "library" ? (
+        <Library
+          key={selected.id}
+          project={selected}
+          workspace={workspace}
+          state={await read(
+            `${api}/projects/${selected.id}/library`,
+            libraryState,
+          )}
+        />
+      ) : (
+        <ProjectDetails
+          key={selected.id}
+          workspace={workspace}
+          project={selected}
+        />
+      );
   } else if (view === "projects") {
     content = (
       <ProjectList
@@ -174,7 +187,9 @@ export default async function Dashboard({
             <Link
               prefetch={false}
               href={base}
-              aria-current={view === "projects" ? "page" : undefined}
+              aria-current={
+                view === "projects" || view === "library" ? "page" : undefined
+              }
             >
               <svg viewBox="0 0 20 20" aria-hidden="true">
                 <path d="M2 6V4a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 8h16" />

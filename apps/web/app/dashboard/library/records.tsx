@@ -1,0 +1,193 @@
+import type {
+  LibraryContext,
+  LibraryState,
+  Question,
+  QuestionSet,
+  Review,
+} from "@repo/contracts";
+import type { Actions } from ".";
+import { nameOf, title } from "./fields";
+import { EntryInfo } from "./setup";
+import ui from "../workspace.module.css";
+import styles from "./library.module.css";
+
+const timestamp = new Intl.DateTimeFormat("en", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZone: "UTC",
+  timeZoneName: "short",
+});
+
+function Attribution({
+  record,
+}: {
+  record: { actorName: string; createdAt: string };
+}) {
+  return (
+    <p>
+      {record.actorName} ·{" "}
+      <time dateTime={record.createdAt}>
+        {timestamp.format(new Date(record.createdAt))}
+      </time>
+    </p>
+  );
+}
+
+export function QuestionInfo({
+  question: q,
+  context,
+  full,
+}: {
+  question: Question;
+  context: LibraryContext;
+  full?: boolean;
+}) {
+  return (
+    <div className={styles.info}>
+      <div className={ui.buttons}>
+        <span className={q.status === "approved" ? styles.good : styles.badge}>
+          {title(q.status)}
+        </span>
+        <span
+          className={q.kind === "discovery" ? styles.badge : styles.warning}
+        >
+          {title(q.kind)}
+        </span>
+        <span>
+          {title(q.track)} · {title(q.source)} · Revision {q.revision}
+        </span>
+      </div>
+      <strong>{q.text}</strong>
+      <p>
+        {nameOf(context.products, q.productId)} ·{" "}
+        {nameOf(context.buyers, q.buyerId)} ·{" "}
+        {nameOf(context.topics, q.topicId)} · {q.market} · {q.language}
+      </p>
+      <p>{q.targetUrl}</p>
+      {full && (
+        <>
+          <p>
+            {title(q.journey)} · {q.intent}
+          </p>
+          {q.constraints && <p>Constraints · {q.constraints}</p>}
+          {q.evidence && <p>Evidence · {q.evidence}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function History({
+  entries,
+  context,
+}: {
+  entries: Review[];
+  context: LibraryContext;
+}) {
+  return (
+    <ol className={styles.questions}>
+      {entries.map((entry, index) => (
+        <li key={index} className={styles.record}>
+          <QuestionInfo question={entry.question} context={context} full />
+          <Attribution record={entry} />
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function Sets({
+  state,
+  actions,
+}: {
+  state: LibraryState;
+  actions: Actions;
+}) {
+  const count = state.prompts.filter(
+    (q) => q.status === "approved" && q.track === "monitoring",
+  ).length;
+  return (
+    <>
+      <div className={styles.card}>
+        <div className={ui.row}>
+          <h2>
+            {count} {count === 1 ? "question" : "questions"} ready
+          </h2>
+          {actions.manage && (
+            <button
+              className={ui.primary}
+              disabled={!count}
+              onClick={() =>
+                actions.save(
+                  "/prompt-sets",
+                  "POST",
+                  {},
+                  "Approved set created.",
+                )
+              }
+            >
+              Create set
+            </button>
+          )}
+        </div>
+        <p>
+          Each version preserves all approved monitoring questions, target
+          pages, aliases and confirmed competitors. Experiments stay in the
+          library.
+        </p>
+      </div>
+      {state.sets.length === 0 && <p>No approved sets yet.</p>}
+      {state.sets.map((set) => (
+        <div className={styles.entry} key={set.id}>
+          <div>
+            <button
+              className={styles.action}
+              onClick={() => actions.load("/prompt-sets/" + set.id)}
+            >
+              Version {set.version}
+            </button>
+            <Attribution record={set} />
+          </div>
+          <p>
+            {set.count} {set.count === 1 ? "question" : "questions"}
+          </p>
+        </div>
+      ))}
+    </>
+  );
+}
+
+export function Snapshot({ set }: { set: QuestionSet }) {
+  const { context } = set;
+  return (
+    <div className={styles.stack}>
+      <div>
+        <strong>
+          Version {set.version} · {context.company} · {context.hostname}
+        </strong>
+        <Attribution record={set} />
+      </div>
+      <ol className={styles.questions}>
+        {set.questions.map((q) => (
+          <li key={q.id} className={styles.record}>
+            <QuestionInfo question={q} context={context} full />
+          </li>
+        ))}
+      </ol>
+      <h2>Products</h2>
+      {context.products.map((item) => (
+        <EntryInfo key={item.id} entry={item} />
+      ))}
+      <h2>Confirmed competitors</h2>
+      {context.competitors.length === 0 && (
+        <p>No confirmed competitors in this version.</p>
+      )}
+      {context.competitors.map((item) => (
+        <EntryInfo key={item.id} entry={item} />
+      ))}
+    </div>
+  );
+}

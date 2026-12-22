@@ -43,12 +43,14 @@ export function classifyQuestion(
 ): QuestionKind {
   const words = phrase(text);
   const names = new Set<string>();
-  names.add(mention(words, [context.company, context.hostname], []));
   for (const product of context.products) {
     names.add(
       mention(words, [product.name, ...product.aliases], product.exclusions),
     );
   }
+  names.delete("");
+  if (!names.size)
+    names.add(mention(words, [context.company, context.hostname], []));
   for (const rival of context.competitors) {
     if (rival.confirmed)
       names.add(

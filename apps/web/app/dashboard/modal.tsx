@@ -6,11 +6,13 @@ export function Modal({
   children,
   close,
   pending,
+  wide,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   pending: boolean;
+  wide?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
@@ -24,6 +26,7 @@ export function Modal({
       ref={dialog}
       aria-labelledby={heading}
       className={styles.modal}
+      data-wide={wide}
       onCancel={(event) => {
         event.preventDefault();
         if (!pending) close();

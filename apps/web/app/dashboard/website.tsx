@@ -210,9 +210,11 @@ function resume(site: SiteState | null | undefined): Step {
 export function Website({
   path,
   workspace,
+  projectId,
 }: {
   path: string;
   workspace: Workspace;
+  projectId: string;
 }) {
   const manage = can(workspace.role, "sites.manage");
   const [site, setSite] = useState<SiteState | null>();
@@ -291,6 +293,10 @@ export function Website({
         setDuplicate(project.success ? project.data : null);
         return;
       }
+      if (response.status === 409 && body.code === "PRODUCT_IN_USE")
+        return setError(
+          "Reassign buyer questions before renaming or removing a product they use.",
+        );
       if (response.status === 409)
         return setError(
           "Website settings changed. Refresh the page to see the latest details.",
@@ -454,22 +460,36 @@ export function Website({
             {site && current === "profile" && (
               <>
                 <Profile site={site} />
-                {manage && (
-                  <div className={ui.buttons}>
-                    <button
-                      className={ui.secondary}
-                      onClick={() => show("review")}
-                    >
-                      Edit profile
-                    </button>
-                    <button
-                      className={ui.secondary}
-                      onClick={() => show("verify")}
-                    >
-                      Manage verification
-                    </button>
-                  </div>
-                )}
+                <div className={ui.buttons}>
+                  <Link
+                    prefetch={false}
+                    className={ui.primary}
+                    href={
+                      portfolio(workspace.id) +
+                      "&project=" +
+                      projectId +
+                      "&view=library"
+                    }
+                  >
+                    Buyer questions
+                  </Link>
+                  {manage && (
+                    <>
+                      <button
+                        className={ui.secondary}
+                        onClick={() => show("review")}
+                      >
+                        Edit profile
+                      </button>
+                      <button
+                        className={ui.secondary}
+                        onClick={() => show("verify")}
+                      >
+                        Manage verification
+                      </button>
+                    </>
+                  )}
+                </div>
               </>
             )}
             {error && <p role="alert">{error}</p>}
