@@ -32,7 +32,7 @@ import {
 import type { Database } from "./index";
 import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
 import { projects } from "./workspace-schema";
-import { products, siteProfiles } from "./site-schema";
+import { products, siteProfiles, projectDomains } from "./site-schema";
 import {
   buyers,
   competitors,
@@ -49,7 +49,7 @@ import {
 
 type Site = Pick<
   LibraryContext,
-  "company" | "hostname" | "url" | "language" | "market"
+  "company" | "hostname" | "url" | "language" | "market" | "exclusions"
 >;
 
 function fingerprint(input: QuestionInput) {
@@ -124,8 +124,15 @@ export function libraryService(
       const { site } = required(row);
       if (mode === "write") authorize(role, "prompts.manage");
       if (!site?.reviewed) throw new WorkspaceError(409, "PROFILE_REQUIRED");
-      const { company, hostname, url, language, market } = site;
-      return action(tx, { company, hostname, url, language, market });
+      const { company, hostname, url, language, market, exclusions } = site;
+      return action(tx, {
+        company,
+        hostname,
+        url,
+        language,
+        market,
+        exclusions,
+      });
     });
   }
 
@@ -160,8 +167,21 @@ export function libraryService(
   }
 
   async function context(tx: Tx, site: Site): Promise<LibraryContext> {
+    const hosts = await tx
+      .select({ name: projectDomains.hostname })
+      .from(projectDomains)
+      .where(matches(projectDomains))
+      .orderBy(projectDomains.hostname);
     return {
-      ...site,
+      company: site.company,
+      hostname: site.hostname,
+      url: site.url,
+      language: site.language,
+      market: site.market,
+      exclusions: site.exclusions,
+      subdomains: hosts
+        .map((h) => h.name)
+        .filter((host) => host !== site.hostname),
       products: await offerings(tx),
       buyers: await entries(tx, buyers),
       topics: await entries(tx, topics),

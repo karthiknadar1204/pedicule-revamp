@@ -16,6 +16,7 @@ export const mentionEntity = z.object({
   aliases: z.array(z.string()),
   exclusions: z.array(z.string()),
   domains: z.optional(z.array(z.string())),
+  excludedPages: z.optional(z.array(z.string())),
 });
 export const mention = z.object({
   ...span,

@@ -65,6 +65,12 @@ function pageKey(target: URL) {
   return url.href;
 }
 
+export function canonicalPage(value: string) {
+  const url = parseUrl(value);
+  const destination = url && resolve(url, 2);
+  return destination && pageKey(destination);
+}
+
 function collectQueries(answer: Evidence, capture: Capture | null) {
   const queries: string[] = [];
   let missing = false;

@@ -33,7 +33,8 @@ export function catalogEntities(context: LibraryContext): MentionEntity[] {
       name: context.company,
       aliases: [],
       exclusions: [],
-      domains: [context.hostname],
+      domains: [context.hostname, ...(context.subdomains ?? [])],
+      excludedPages: context.exclusions ?? [],
     },
     ...context.products.map(({ name, aliases, exclusions }) => ({
       name,

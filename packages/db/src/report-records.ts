@@ -1,0 +1,246 @@
+import { createHash } from "node:crypto";
+import {
+  canonicalPage,
+  metricVersion,
+  reportRecord,
+  type Metrics,
+  type Capture,
+  type Judgment,
+  type Mention,
+  type MentionEntity,
+  type ObservationRoute,
+  type ReportFilters,
+  type ReportRecord,
+} from "@repo/contracts";
+import { sql } from "drizzle-orm";
+import type { ProviderScope } from "./provider-targets";
+import type { Tx } from "./tenant";
+
+type Period = Pick<ReportFilters, "from" | "to" | "timeZone">;
+type Raw = Pick<
+  ReportRecord,
+  | "observationId"
+  | "promptId"
+  | "checkId"
+  | "answerId"
+  | "topicId"
+  | "createdAt"
+  | "productId"
+  | "question"
+  | "kind"
+  | "track"
+  | "revision"
+  | "analysisRevision"
+  | "rule"
+  | "market"
+  | "language"
+  | "journey"
+  | "targetUrl"
+  | "repeat"
+  | "outcome"
+  | "target"
+  | "capabilityVersion"
+> & {
+  route: ObservationRoute;
+  status: string;
+  analysisStatus: string | null;
+  capture: Capture | null;
+  observedModel: string | null;
+  hostname: string;
+  company: string;
+  rivals: string[];
+  entities: MentionEntity[];
+  hits: Mention[];
+  pages: string[];
+  judgments: Judgment[];
+};
+type Day = {
+  day: string;
+  stamp: string;
+  records: ReportRecord[];
+  metrics: Metrics | null;
+};
+type Result = {
+  day: string;
+  stamp: string;
+  cached: ReportRecord[] | null;
+  metrics: Metrics | null;
+  raw: Raw[] | null;
+};
+
+function owns(page: string, domains: Set<string>, exclusions: string[]) {
+  const url = URL.parse(page);
+  if (!url || !domains.has(url.hostname.replace(/^www\./, ""))) return false;
+  return !exclusions.some((entry) => {
+    const excluded = URL.parse(entry, url.origin);
+    if (!excluded || excluded.hostname !== url.hostname) return false;
+    const path = excluded.pathname.replace(/\/$/, "");
+    return url.pathname === path || url.pathname.startsWith(path + "/");
+  });
+}
+
+function exclusion(row: Raw) {
+  if (row.outcome !== "answered") return row.outcome;
+  if (row.status !== "completed" || !row.answerId) return "missing_answer";
+  if (row.analysisStatus !== "ready")
+    return row.analysisStatus === "failed"
+      ? "analysis_failed"
+      : "analysis_pending";
+  return null;
+}
+
+function record(day: string, raw: Raw): ReportRecord {
+  const {
+    entities,
+    company: original,
+    hostname,
+    rivals: frozen,
+    hits,
+    judgments,
+    pages,
+    route,
+    capture,
+    observedModel,
+    status,
+    analysisStatus,
+    ...fields
+  } = raw;
+  const [entity, ...others] = entities;
+  const company = entity?.name ?? original;
+  const domains = new Set(
+    (entity?.domains ?? [hostname]).map((d) =>
+      d.toLowerCase().replace(/^www\./, ""),
+    ),
+  );
+  const excludedPages = [...(entity?.excludedPages ?? [])].sort();
+  const rivals = (
+    entity?.domains
+      ? others.filter((e) => e.domains).map((e) => e.name)
+      : frozen
+  ).sort();
+  const tracked = new Set([company, ...rivals]);
+  const confirmed = hits.filter(
+    (m) => !m.review && m.kind !== "domain" && tracked.has(m.name),
+  );
+  const mentions = confirmed.filter((m) => m.name === company);
+  const judgment = mentions.length
+    ? judgments.find((j) => j.name === company)
+    : undefined;
+  const excluded = exclusion(raw);
+  const answered = excluded === null;
+  const citations =
+    answered &&
+    capture?.citationsComplete === true &&
+    (!route.search || capture.searchRan === true);
+  const target = fields.targetUrl && canonicalPage(fields.targetUrl);
+  const owned = citations
+    ? pages.filter((page) => owns(page, domains, excludedPages))
+    : [];
+  return reportRecord.parse({
+    ...fields,
+    day,
+    company,
+    rivals,
+    excluded,
+    answered,
+    channel: route.channel,
+    assistant: route.assistant,
+    supplier: route.supplier,
+    model: observedModel || route.model,
+    login: capture?.observedLogin ?? route.login,
+    search: route.search,
+    observed:
+      status === "completed" &&
+      ["answered", "no_overview", "refused"].includes(fields.outcome),
+    citations,
+    owned: owned.length > 0,
+    exact: !!target && owned.includes(target),
+    mentions: mentions.length,
+    occurrences: confirmed.length,
+    rank: mentions.find((m) => m.rank !== null)?.rank ?? null,
+    recommended: judgment?.recommended ?? null,
+    tone: judgment?.tone ?? "unknown",
+    ownership: JSON.stringify([[...domains].sort(), excludedPages]),
+    catalog: createHash("sha256")
+      .update(
+        JSON.stringify(
+          entities
+            .map((e) => [
+              e.name,
+              [...e.aliases].sort(),
+              [...e.exclusions].sort(),
+              [...(e.domains ?? [])].sort(),
+            ])
+            .sort(),
+        ),
+      )
+      .digest("hex"),
+  });
+}
+
+export async function reportDays(
+  tx: Tx,
+  scope: ProviderScope,
+  period: Period,
+  useDaily: boolean,
+): Promise<Day[]> {
+  const { workspaceId, projectId } = scope;
+  const { from, to, timeZone } = period;
+  const { rows } = await tx.execute<Result>(sql`
+ with samples as materialized (
+   select o.id as "observationId", o.prompt_id as "promptId", o.revision, o.check_id as "checkId", o.repeat,
+     o.target, o.market, o.capability_version as "capabilityVersion",
+     c.created_at as "createdAt", (c.created_at at time zone ${timeZone})::date as day,
+     c.outcome,c.status,c.capture,a.id as "answerId",v.revision as "analysisRevision",v.status as "analysisStatus",
+     v.id as analysis,assessment.status as assessment,
+     (c.input->>'setVersion')::integer as version,c.input->>'question' as question,
+     c.input->>'language' as language,c.input->'route' as route,
+     a.data->>'observedModel' as "observedModel",coalesce(v.rule,'pending') as rule,
+     coalesce(v.entities,c.input->'entities') as entities
+   from checks c join observations o on o.check_id=c.id
+   left join answers a on a.check_id=c.id
+   left join lateral (
+     select id,revision,status,assessment_id,rule,entities from analysis_versions where answer_id=a.id
+     order by (status='ready') desc,revision desc limit 1
+   ) v on true
+   left join checks assessment on assessment.id=v.assessment_id
+   where c.workspace_id=${workspaceId} and c.project_id=${projectId}
+     and c.created_at >= (${from}::date::timestamp at time zone ${timeZone})
+     and c.created_at < ((${to}::date+1)::timestamp at time zone ${timeZone})
+     and c.input->>'purpose'='measurement'
+ ), stamps as (
+   select day,md5(string_agg(jsonb_build_array("observationId",status,outcome,capture,"answerId",analysis,"analysisStatus",assessment)::text,',' order by "observationId")) as stamp
+   from samples s group by day
+ ), days as materialized (
+   select s.day,s.stamp,d.records,d.metrics
+   from stamps s left join report_daily d on ${useDaily}
+     and d.workspace_id=${workspaceId} and d.project_id=${projectId}
+     and d.time_zone=${timeZone} and d.version=${metricVersion} and d.day=s.day and d.stamp=s.stamp
+ ), questions as materialized (
+   select ps.version,m.prompt_id,m.revision,m.kind,r.topic_id, r.data,ps.context->>'company' as company,
+    ps.context->>'hostname' as hostname,
+    array(select rival->>'name' from jsonb_array_elements(ps.context->'competitors') rival where rival->>'confirmed'='true') as rivals
+   from prompt_sets ps
+    join prompt_set_members m on (m.workspace_id,m.project_id,m.set_id)=(ps.workspace_id,ps.project_id,ps.id)
+    join prompt_revisions r on (r.workspace_id,r.project_id,r.prompt_id,r.revision)=(m.workspace_id,m.project_id,m.prompt_id,m.revision)
+   where ps.workspace_id=${workspaceId} and ps.project_id=${projectId} and ps.version in (select version from samples)
+ ), facts as (
+   select s.*,q.topic_id as "topicId",q.data->>'productId' as "productId",q.data->>'journey' as journey,
+    q.data->>'targetUrl' as "targetUrl",q.data->>'track' as track,q.kind,q.company,q.hostname,q.rivals,
+    array(select h.data from entity_mentions h where h.answer_id=s."answerId" and h.revision=s."analysisRevision" order by h.position) as hits,
+    array(select j.data from judgments j where j.answer_id=s."answerId" and j.revision=s."analysisRevision") as judgments,
+    array(select p.data->>'page' from answer_sources p where p.answer_id=s."answerId" and p.revision=s."analysisRevision" and p.data->>'role'='cited' and p.data->>'firstCitation'='true' and p.data->>'page' is not null) as pages
+   from samples s join days d on d.day=s.day and d.records is null
+    join questions q on (q.version,q.prompt_id,q.revision)=(s.version,s."promptId",s.revision)
+ ), grouped as (
+    select day,jsonb_agg(f order by "createdAt","observationId") as raw from facts f group by day
+ )
+ select d.day::text,d.stamp,d.records as cached,d.metrics,g.raw
+ from days d left join grouped g on g.day=d.day order by d.day`);
+  return rows.map(({ day, stamp, cached, metrics, raw }) => ({
+    day,
+    stamp,
+    metrics,
+    records: cached ?? raw!.map((row) => record(day, row)),
+  }));
+}

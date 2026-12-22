@@ -93,3 +93,4 @@ export { libraryService } from "./library";
 export { spendingService } from "./spending";
 export { checkRunner, recordCallback } from "./check-runner";
 export { checkService } from "./checks";
+export { reportService, reportWorkspace } from "./reports";

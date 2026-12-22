@@ -25,6 +25,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { id, json } from "./validation";
+import { reportRoutes } from "./report-routes";
 import { providerRoutes } from "./provider-routes";
 import { libraryRoutes } from "./library-routes";
 
@@ -86,6 +87,8 @@ export function workspaceRoutes(
     c.json(await c.var.summaries.cancel(id(c.req.param("id"), resourceId))),
   );
 
+  const reports = reportRoutes(database);
+  api.route("/projects/:projectId/reports", reports);
   const workspace = api.basePath("/workspaces/:workspaceId");
   workspace.use(async (c, next) => {
     c.set("workspaceId", id(c.req.param("workspaceId"), resourceId));
@@ -242,6 +245,7 @@ export function workspaceRoutes(
     c.json(await c.var.service.activity(c.var.workspaceId)),
   );
 
+  workspace.route("/projects/:projectId/reports", reports);
   workspace.route("/projects/:projectId", libraryRoutes(database));
   workspace.route(
     "/projects/:projectId",

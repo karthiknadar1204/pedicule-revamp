@@ -56,6 +56,8 @@ const language = item(35).check(
 export const libraryContext = z.object({
   company: item(160),
   hostname,
+  subdomains: z.optional(z.array(hostname)),
+  exclusions: z.optional(z.array(z.string())),
   url: item(2048),
   language,
   market,
