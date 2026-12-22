@@ -22,3 +22,50 @@ a.link:hover {
   margin-top: 8px;
   font-size: 14px;
 }
+
+.comparison {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+}
+
+.comparison article {
+  align-content: start;
+  gap: 10px;
+  padding: 18px;
+}
+
+.comparison article[data-selected="true"] {
+  border-color: #82b29a;
+  background: #f6fcf7;
+}
+
+.comparison h3 {
+  font-size: 17px;
+  font-weight: 580;
+  letter-spacing: -0.02em;
+}
+
+.comparison a {
+  justify-self: start;
+  font-size: 14px;
+  font-weight: 550;
+}
+
+.excerpt {
+  max-height: 12em;
+  white-space: pre-wrap;
+  overflow: auto;
+  font-size: 15px;
+}
+
+.report dt {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.report dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 550;
+}

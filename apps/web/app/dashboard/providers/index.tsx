@@ -2,6 +2,7 @@
 
 import {
   can,
+  canRunQuote,
   spendQuote,
   questionSet,
   resourceId,
@@ -62,7 +63,7 @@ const errors: Record<string, string> = {
   REQUEST_CONFLICT: "The reservation changed. Review it in Budgets.",
   NO_ELIGIBLE_TARGETS: "No selected targets are available for this plan.",
   UNSUPPORTED_PLAN:
-    "Select one approved question, assistant, market and repeat. Turn off judgments, rendering and retries.",
+    "Choose one approved question and one market. Use up to four assistants and three repeats per assistant. Turn off judgments, rendering and retries.",
   PROVIDER_UNAVAILABLE: "Live checks are unavailable for this funding source.",
   PROFILE_REQUIRED:
     "Save a website with readable content before requesting suggestions.",
@@ -150,7 +151,7 @@ export function Providers({
         if (resource === "/quotes") {
           const quote = spendQuote.parse(data);
           let question: string | null = null;
-          if (quote.plan.setId && quote.planned === 1) {
+          if (quote.plan.setId && canRunQuote(quote)) {
             const result = await fetch(
               path + "/prompt-sets/" + quote.plan.setId,
               {
@@ -269,6 +270,7 @@ export function Providers({
           <fieldset className={styles.dialog} disabled={pending}>
             {"quote" in panel ? (
               <Review
+                key={panel.quote.id}
                 quote={panel.quote}
                 settings={settings}
                 question={panel.type === "Review quote" ? panel.question : null}

@@ -1,11 +1,10 @@
 import type { ProviderTarget } from "@repo/contracts";
 import type { Actions } from ".";
-import { suppliers, usd } from "./format";
+import { route, usd } from "./format";
 import ui from "../workspace.module.css";
 import styles from "../library/library.module.css";
 import css from "./providers.module.css";
 
-const channels = { api: "Direct API", router: "Router", app: "App" };
 const capabilities = {
   text: "Answer text",
   inlineCitations: "Inline citations",
@@ -52,13 +51,9 @@ export function Targets({
                     : "Available for quotes"}
                 </span>
               </div>
+              <p>{route(target)}</p>
               <p>
-                {suppliers[target.supplier]} · {channels[target.channel]} ·{" "}
-                {target.model}
-              </p>
-              <p>
-                {target.login === "api-key" ? "API key" : "Signed out"} ·{" "}
-                {target.search ? "Search on" : "Search off"}
+                {target.model} · {target.search ? "Search on" : "Search off"}
                 {target.languages.length
                   ? " · " + target.languages.join(", ")
                   : ""}
@@ -112,7 +107,7 @@ export function Targets({
                       {usd(target.price.output)} output per million tokens
                     </p>
                     <p>
-                      Per call · Search {usd(target.price.search)} · App
+                      Maximum per call · Search {usd(target.price.search)} · App
                       observation {usd(target.price.observation)} · Judgment{" "}
                       {usd(target.price.judgment)} · Rendering{" "}
                       {usd(target.price.rendering)}

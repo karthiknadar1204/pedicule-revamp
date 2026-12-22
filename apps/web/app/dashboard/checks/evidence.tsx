@@ -1,7 +1,60 @@
-import type { Answer } from "@repo/contracts";
+import type { Answer, CheckDetail } from "@repo/contracts";
 import type { ReactNode } from "react";
+import { logins, time } from "../providers/format";
 import styles from "../library/library.module.css";
 import css from "./checks.module.css";
+
+function reported(value: boolean | null | undefined) {
+  if (value == null) return "Unknown";
+  return value ? "Yes" : "No";
+}
+
+export function CaptureDetails({ check }: { check: CheckDetail }) {
+  const { capture, answer } = check;
+  const details = [
+    ["Reported market", capture?.observedMarket],
+    ["Reported login", capture?.observedLogin && logins[capture.observedLogin]],
+    ["Reported model", answer?.observedModel],
+    ["Search ran", reported(capture?.searchRan)],
+    ["Query text captured", reported(capture?.queriesCaptured)],
+    ["Citation capture complete", reported(capture?.citationsComplete)],
+    ["Provider region", answer?.region],
+    ["Observed", answer && time(answer.observedAt)],
+  ];
+  return (
+    <>
+      <dl className={styles.grid + " " + css.report}>
+        {details.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value ?? "Unknown"}</dd>
+          </div>
+        ))}
+      </dl>
+      {answer && (
+        <p>
+          {answer.inputTokens ?? "Unknown"} input tokens ·{" "}
+          {answer.cachedTokens ?? "Unknown"} cached ·{" "}
+          {answer.outputTokens ?? "Unknown"} output tokens
+          {check.route.channel === "api" &&
+            " · " +
+              (answer.searchCalls ?? "Unknown") +
+              (answer.searchCalls === 1 ? " search call" : " search calls")}
+        </p>
+      )}
+      {capture && capture.domains.length > 0 && (
+        <div>
+          <strong>Domains with no page URL</strong>
+          <ul className={css.sources}>
+            {capture.domains.map((domain) => (
+              <li key={domain}>{domain}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
 
 function Source({ url, label }: { url: string; label: string }) {
   let target: URL;
@@ -72,7 +125,7 @@ export function Evidence({ answer }: { answer: Answer }) {
       </section>
       <section className={styles.card}>
         <h2>Sources and evidence</h2>
-        <strong>Citations ({citations.length})</strong>
+        <strong>Captured citations ({citations.length})</strong>
         {citations.length ? (
           <ol className={css.sources}>
             {citations.map(({ url, title }, index) => (
@@ -83,7 +136,7 @@ export function Evidence({ answer }: { answer: Answer }) {
             ))}
           </ol>
         ) : (
-          <p>No citations returned.</p>
+          <p>No citations captured.</p>
         )}
         <strong>Search actions ({searches.length})</strong>
         {searches.length ? (
@@ -101,7 +154,7 @@ export function Evidence({ answer }: { answer: Answer }) {
                   <Links urls={urls} />
                 </details>
               ) : (
-                <p>No URLs returned.</p>
+                <p>No URLs captured.</p>
               )}
             </div>
           ))

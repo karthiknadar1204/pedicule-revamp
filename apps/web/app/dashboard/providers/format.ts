@@ -1,4 +1,9 @@
-import type { Funding, Supplier } from "@repo/contracts";
+import type {
+  Funding,
+  Supplier,
+  RouteSupplier,
+  ObservationRoute,
+} from "@repo/contracts";
 
 export const payers = {
   trial: "Trial credits",
@@ -10,6 +15,30 @@ export const suppliers = {
   openai: "OpenAI",
   openrouter: "OpenRouter",
 } satisfies Record<Supplier, string>;
+
+export const routeSuppliers = {
+  ...suppliers,
+  anthropic: "Anthropic",
+  google: "Google",
+  perplexity: "Perplexity",
+  dataforseo: "DataForSEO",
+} satisfies Record<RouteSupplier, string>;
+
+export const logins = {
+  "api-key": "API key",
+  "signed-in": "Signed in",
+  "signed-out": "Signed out",
+};
+
+const channels = { api: "Direct API", router: "Router", app: "App" };
+
+export function route(target: ObservationRoute) {
+  return [
+    routeSuppliers[target.supplier],
+    channels[target.channel],
+    logins[target.login],
+  ].join(" · ");
+}
 
 export function decimal(micros: number) {
   const digits = String(micros).padStart(7, "0");

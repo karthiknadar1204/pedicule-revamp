@@ -5,6 +5,7 @@ import {
   type CheckDetail,
   type CheckStatus,
   type CheckSummary,
+  type Outcome,
   type Project,
   type Workspace,
 } from "@repo/contracts";
@@ -12,8 +13,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { portfolio, workspacePath } from "../paths";
-import { payers, time, usd } from "../providers/format";
-import { Evidence } from "./evidence";
+import { payers, route, routeSuppliers, time, usd } from "../providers/format";
+import { Evidence, CaptureDetails } from "./evidence";
 import { Suggestions } from "./suggestions";
 import ui from "../workspace.module.css";
 import styles from "../library/library.module.css";
@@ -22,8 +23,8 @@ import css from "./checks.module.css";
 type Scope = { workspace: Workspace; project: Project };
 const messages = {
   queued: "Waiting for a worker.",
-  submitting: "Sending the approved request to OpenAI.",
-  waiting: "Waiting for OpenAI to return the answer.",
+  submitting: "Sending the approved request to the provider.",
+  waiting: "Waiting for the provider to return the result.",
   analyzing: "Reading the saved response and collecting evidence.",
   failed:
     "The request failed. Check the cost before deciding whether to try again.",
@@ -31,6 +32,28 @@ const messages = {
     "We could not confirm the provider outcome. The budget stays on hold. Starting a new check may charge you twice.",
   completed: "",
 } satisfies Record<CheckStatus, string>;
+
+const outcomes = {
+  answered: "Answered",
+  no_overview: "No AI Overview",
+  unsupported: "Unsupported",
+  refused: "Refused",
+  failed: "Failed",
+  pending: "Pending",
+  unknown_submission: "Submission unknown",
+} satisfies Record<Outcome, string>;
+
+function message(check: CheckDetail) {
+  if (check.error === "OPENAI_QUOTA_EXHAUSTED")
+    return "The OpenAI account is out of API credits. The budget hold was released. Add credits to that account before approving another request.";
+  if (check.outcome === "no_overview")
+    return "The provider confirmed the Google results page had no AI Overview.";
+  if (check.outcome === "refused")
+    return "The assistant declined to answer this question.";
+  if (check.outcome === "unsupported")
+    return "The provider does not support the requested settings.";
+  return messages[check.status];
+}
 
 function active(check: CheckSummary) {
   return ["queued", "submitting", "waiting", "analyzing"].includes(
@@ -51,18 +74,18 @@ function useRefresh(active: boolean) {
 }
 
 function Status({ check }: { check: CheckSummary }) {
-  const label = check.status;
+  if (active(check))
+    return (
+      <span className={styles.badge}>
+        {check.status[0]!.toUpperCase() + check.status.slice(1)}
+      </span>
+    );
+  const completed =
+    check.outcome === "answered" || check.outcome === "no_overview";
   return (
-    <span
-      className={
-        label === "completed"
-          ? styles.good
-          : active(check)
-            ? styles.badge
-            : styles.warning
-      }
-    >
-      {label[0]!.toUpperCase() + label.slice(1)}
+    <span className={completed ? styles.good : styles.warning}>
+      {completed && "Completed · "}
+      {outcomes[check.outcome]}
     </span>
   );
 }
@@ -108,8 +131,13 @@ function History({
                     </Link>
                   </strong>
                   <span>
-                    {time(check.createdAt)} · {check.model} · {check.market} ·{" "}
+                    {check.route.assistant} · {route(check.route)}
+                  </span>
+                  <span>
+                    {time(check.createdAt)} · {check.market} ·{" "}
                     {check.search ? "Search on" : "Search off"}
+                    {check.comparisonId !== check.id &&
+                      " · Repeat " + check.repeat + " · Comparison"}
                   </span>
                 </div>
                 <div className={ui.buttons}>
@@ -167,6 +195,85 @@ export function Checks({
   );
 }
 
+function Comparison({
+  checks,
+  selectedId,
+  back,
+}: {
+  checks: CheckDetail[];
+  selectedId: string;
+  back: string;
+}) {
+  const recorded = checks.reduce(
+    (sum, check) => sum + (check.costMicros ?? 0),
+    0,
+  );
+  const maximum = checks.reduce((sum, check) => sum + check.maximumMicros, 0);
+  const pending = checks.filter(active).length;
+  return (
+    <section className={styles.stack}>
+      <div className={ui.row}>
+        <h2>Compare answers</h2>
+        <p>
+          {checks.length} requests · {usd(recorded)} recorded · {usd(maximum)}{" "}
+          maximum
+        </p>
+      </div>
+      {pending > 0 && (
+        <p>{pending} pending. This page updates automatically.</p>
+      )}
+      <div className={css.comparison}>
+        {checks.map((item) => {
+          const current = item.id === selectedId;
+          const label = item.route.assistant + " · Repeat " + item.repeat;
+          return (
+            <article
+              key={item.id}
+              className={styles.card}
+              data-selected={current}
+            >
+              <div>
+                <div className={ui.row}>
+                  <h3>{item.route.assistant}</h3>
+                  <span className={styles.badge}>Repeat {item.repeat}</span>
+                </div>
+                <p>{route(item.route)}</p>
+                <p>
+                  {item.model} · {item.search ? "Search on" : "Search off"}
+                </p>
+              </div>
+              <div className={ui.row}>
+                <Status check={item} />
+                <strong>{cost(item)}</strong>
+              </div>
+              {item.answer ? (
+                <>
+                  <div className={css.excerpt}>{item.answer.text}</div>
+                  <p>
+                    {item.answer.citations.length} citations captured ·{" "}
+                    {item.answer.entities.length} names matched
+                  </p>
+                </>
+              ) : (
+                <p>{message(item)}</p>
+              )}
+              <Link
+                aria-current={current ? "true" : undefined}
+                aria-label={"Open " + label}
+                prefetch={false}
+                className={css.link}
+                href={back + "&view=checks&check=" + item.id + "#observation"}
+              >
+                {current ? "Selected check" : "Open check"} →
+              </Link>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 function CopyLink() {
   const [message, setMessage] = useState("");
   return (
@@ -193,8 +300,13 @@ export function Details({
   workspace,
   project,
   initial: check,
+  comparison,
   reviewed,
-}: Scope & { initial: CheckDetail; reviewed: boolean }) {
+}: Scope & {
+  initial: CheckDetail;
+  comparison: CheckDetail[];
+  reviewed: boolean;
+}) {
   const back = portfolio(workspace.id) + "&project=" + project.id;
   const path =
     workspacePath(workspace.id) +
@@ -204,8 +316,9 @@ export function Details({
     check.id;
   const owner = can(workspace.role, "spend");
   const setup = check.purpose === "onboarding";
-  const { answer } = check;
-  useRefresh(active(check));
+  const { answer, capture } = check;
+  const note = message(check);
+  useRefresh(comparison.some(active));
   return (
     <>
       <Link
@@ -221,7 +334,26 @@ export function Details({
           <h1>{setup ? "Onboarding suggestions" : "Check details"}</h1>
           <CopyLink />
         </div>
-        <section className={styles.card}>
+        {!setup && (
+          <section className={styles.card}>
+            <h2>Question</h2>
+            <div className={css.text}>{check.question}</div>
+            <p>
+              Requested market · {check.market} · Language · {check.language}
+            </p>
+          </section>
+        )}
+        {comparison.length > 1 && (
+          <Comparison checks={comparison} selectedId={check.id} back={back} />
+        )}
+        <section className={styles.card} id="observation">
+          <div>
+            <h2>
+              {check.route.assistant}
+              {comparison.length > 1 && " · Repeat " + check.repeat}
+            </h2>
+            <p>{route(check.route)}</p>
+          </div>
           <div className={ui.row}>
             <div className={ui.buttons}>
               <span role="status">
@@ -239,27 +371,20 @@ export function Details({
             {payers[check.funding]} · {usd(check.maximumMicros)} maximum
             {check.finishedAt && " · Finished " + time(check.finishedAt)}
           </p>
-          {messages[check.status] && (
+          {note && (
             <div className={styles.inset}>
               <p>
-                {check.error === "OPENAI_QUOTA_EXHAUSTED"
-                  ? "The OpenAI account is out of API credits. The budget hold was released. Add credits to that account before approving another request."
-                  : messages[check.status]}{" "}
+                {note}{" "}
                 {active(check) &&
                   "This page updates automatically. You can close it and return from Checks."}
               </p>
               {check.error && <p>{check.error}</p>}
             </div>
           )}
-          {!setup && (
-            <>
-              <h2>Question</h2>
-              <div className={css.text}>{check.question}</div>
-            </>
-          )}
           <p>
-            {check.model} · {check.market} · {check.language} ·{" "}
+            Requested · {check.model} ·{" "}
             {check.search ? "Search on" : "Search off"}
+            {setup && " · " + check.market + " · " + check.language}
           </p>
           <details>
             <summary>Request details</summary>
@@ -270,13 +395,24 @@ export function Details({
                   <div className={css.text}>{check.question}</div>
                 </>
               )}
-              <strong>System instructions</strong>
-              <div className={css.text}>{check.instructions}</div>
+              {check.instructions && (
+                <>
+                  <strong>System instructions</strong>
+                  <div className={css.text}>{check.instructions}</div>
+                </>
+              )}
               {check.setVersion !== null && (
                 <p>
                   Set version {check.setVersion} · Question revision{" "}
                   {check.revision}
                 </p>
+              )}
+              <p>
+                Capabilities v{check.route.capabilityVersion} · Repeat{" "}
+                {check.repeat}
+              </p>
+              {comparison.length > 1 && (
+                <p>Comparison ID · {check.comparisonId}</p>
               )}
               <p>Check ID · {check.id}</p>
               <p>Quote ID · {check.quoteId}</p>
@@ -297,39 +433,22 @@ export function Details({
           />
         )}
         {answer && !setup && <Evidence answer={answer} />}
-        {(answer || check.receiptId) && (
+        {(answer || capture || check.receiptId) && (
           <section className={styles.card}>
             <h2>Provider response</h2>
-            {answer && (
-              <>
-                <div className={styles.grid}>
-                  <div>
-                    <strong>Model</strong>
-                    <p>{answer.observedModel}</p>
-                  </div>
-                  <div>
-                    <strong>Region</strong>
-                    <p>{answer.region ?? "Unknown"}</p>
-                  </div>
-                  <div>
-                    <strong>Observed</strong>
-                    <p>{time(answer.observedAt)}</p>
-                  </div>
-                </div>
-                <p>
-                  {answer.inputTokens} input tokens · {answer.cachedTokens}{" "}
-                  cached · {answer.outputTokens} output tokens ·{" "}
-                  {answer.searchCalls} search calls
-                </p>
-                {setup && (
-                  <details>
-                    <summary>Original output</summary>
-                    <div className={css.text}>{answer.text}</div>
-                  </details>
-                )}
-              </>
+            <CaptureDetails check={check} />
+            {answer && setup && (
+              <details>
+                <summary>Original output</summary>
+                <div className={css.text}>{answer.text}</div>
+              </details>
             )}
-            {check.receiptId && <p>OpenAI response ID · {check.receiptId}</p>}
+            {check.receiptId && (
+              <p>
+                {routeSuppliers[check.route.supplier]} response ID ·{" "}
+                {check.receiptId}
+              </p>
+            )}
             {owner && check.finishedAt && check.receiptId && (
               <div>
                 <a

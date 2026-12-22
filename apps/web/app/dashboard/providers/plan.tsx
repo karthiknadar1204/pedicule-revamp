@@ -1,4 +1,5 @@
 import {
+  canRunQuote,
   quoteInput,
   type BudgetBalance,
   type CheckSettings,
@@ -10,7 +11,15 @@ import {
 } from "@repo/contracts";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { observations, payers, suppliers, time, usd } from "./format";
+import {
+  observations,
+  payers,
+  route,
+  routeSuppliers,
+  suppliers,
+  time,
+  usd,
+} from "./format";
 import ui from "../workspace.module.css";
 import styles from "../library/library.module.css";
 import css from "./providers.module.css";
@@ -64,8 +73,7 @@ function Estimate({
   const [error, setError] = useState("");
   const budget = state.budgets.find((item) => item.funding === funding);
   const keys = state.connections.filter(
-    (item) =>
-      item.status === "verified" && (!setup || item.supplier === "openai"),
+    (item) => item.status === "verified" && item.supplier === "openai",
   );
   const nano = state.targets.find((target) => target.id === "nano");
   const setupMarkets = nano?.markets.filter(
@@ -150,7 +158,7 @@ function Estimate({
           setError(
             setup
               ? "Select an available market and funding source."
-              : "Select a question set, at least one assistant and a market. Check the funding and limits.",
+              : "Select a question set, one to four assistants and a market. Check the funding and limits.",
           );
           return;
         }
@@ -167,9 +175,10 @@ function Estimate({
           </p>
         ) : (
           <p>
-            To run a paid check, choose a set with one question, one assistant,
-            one market and one repeat. Leave retries, judgments and rendering
-            off. You can still reserve a budget for larger plans.
+            Compare up to four assistants using one approved question and one
+            market. Choose up to three repeats per assistant. Leave retries,
+            judgments and rendering off. You can still reserve a budget for
+            larger plans.
           </p>
         )}
         <div className={styles.grid}>
@@ -253,7 +262,7 @@ function Estimate({
           <p>GPT-5.4 nano · English · Search off · One request</p>
         ) : (
           <>
-            <fieldset className={css.choices}>
+            <fieldset className={css.choices + " " + css.assistants}>
               <legend>Assistants</legend>
               {state.targets.map((target) => (
                 <label key={target.id} className={styles.check}>
@@ -266,6 +275,7 @@ function Estimate({
                   />
                   <span>
                     {target.assistant}
+                    <small>{route(target)}</small>
                     <small>{target.unavailable ?? target.model}</small>
                   </span>
                 </label>
@@ -281,8 +291,8 @@ function Estimate({
               ))}
             </fieldset>
             <p>
-              Markets describe the intended audience. Provider location is
-              unverified.
+              The market sets the intended audience. Check the provider response
+              for any reported location.
             </p>
             <div className={styles.grid}>
               <label>
@@ -412,19 +422,16 @@ export function Review({
   }, [quote.expiresAt]);
   const { plan, cost, eligible, planned } = quote;
   const setup = plan.purpose === "onboarding";
-  const ready =
+  const missing = quote.targets.filter((target) =>
     plan.funding === "customer"
-      ? settings?.customerReady
-      : settings?.platformReady;
-  const live =
-    run &&
-    planned === 1 &&
-    eligible === 1 &&
-    (setup || question) &&
-    !plan.judgment &&
-    !plan.rendering &&
-    !plan.retries &&
-    ["nano", "mini", "nano-search"].includes(plan.targetIds[0]!);
+      ? target.supplier !== "openai" || !settings?.customerReady
+      : !settings?.platformTargets.includes(target.id),
+  );
+  const ready = !missing.length;
+  const live = run && (setup || question) && canRunQuote(quote);
+  const recipients = new Set(
+    quote.targets.map((target) => routeSuppliers[target.supplier]),
+  );
   const affordable =
     budget?.enabled &&
     budget.availableMicros >= cost.total &&
@@ -510,8 +517,10 @@ export function Review({
       )}
       {quote.targets.map((target) => (
         <p key={target.id}>
-          {target.model} · {target.search ? "Search on" : "Search off"} · Price
-          version {target.price?.id}
+          <strong>{target.assistant}</strong> · {route(target)}
+          <br />
+          {target.model} · {target.search ? "Search on" : "Search off"}
+          {target.price && " · Price version " + target.price.id}
         </p>
       ))}
       {reserve && (
@@ -534,22 +543,31 @@ export function Review({
               <strong>
                 {setup
                   ? "Generate onboarding suggestions"
-                  : "Run one paid check"}
+                  : planned === 1
+                    ? "Run one paid check"
+                    : "Approve " + planned + " paid requests"}
               </strong>
               {question && <div className={css.prompt}>{question}</div>}
               <p>
                 {setup
                   ? "This sends the website excerpt above"
                   : "This sends the question above"}{" "}
-                to OpenAI. OpenAI stores the request and response for background
-                processing and retrieval.
-                {quote.targets.some((t) => t.search) &&
+                to {Array.from(recipients).join(", ")}.
+                {recipients.has("OpenAI") &&
+                  " OpenAI stores the request and response for background processing and retrieval."}
+                {plan.repeats > 1 &&
+                  " Each repeat makes a separate request and may incur a charge."}
+                {cost.search > 0 &&
                   " The maximum includes " +
                     usd(cost.search) +
-                    " for one web search and search context."}
+                    " for search tools and context."}
               </p>
               {!ready && (
-                <p>Live requests are unavailable for this funding source.</p>
+                <p>
+                  This funding source cannot run{" "}
+                  {missing.map((target) => target.assistant).join(", ")}. Select
+                  an available assistant or change the funding source.
+                </p>
               )}
               <label className={styles.check}>
                 <input
@@ -574,6 +592,13 @@ export function Review({
                 {setup ? "Generate paid suggestions" : "Run paid check"}
               </button>
             </div>
+          )}
+          {!live && (
+            <p>
+              This plan is available for reservation only. To run it now, select
+              one approved question, one market and up to three repeats. Remove
+              excluded routes, retries, judgments and rendering.
+            </p>
           )}
           <p>
             Reserving only holds the budget for eligible observations. No

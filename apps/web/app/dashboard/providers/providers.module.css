@@ -9,6 +9,18 @@
   border: 0;
 }
 
+.choices.assistants {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+
+.choices.assistants label {
+  align-items: flex-start;
+}
+
+.assistants input {
+  margin-top: 3px;
+}
+
 .choices legend {
   padding: 0 0 10px;
   font-size: 14px;

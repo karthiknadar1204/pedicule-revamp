@@ -1,6 +1,7 @@
 import {
   activities,
   can,
+  checkComparison,
   checkDetail,
   checkList,
   checkSettings,
@@ -141,6 +142,13 @@ export default async function Dashboard({
     if (view === "checks") {
       if (query.check) {
         const check = await read(path + "/checks/" + query.check, checkDetail);
+        const comparison =
+          check.comparisonId === check.id
+            ? [check]
+            : await read(
+                path + "/checks/" + check.id + "/comparison",
+                checkComparison,
+              );
         const reviewed = check.decision
           ? (await read(path + "/site-profile", siteState)).profile.reviewed
           : false;
@@ -148,7 +156,8 @@ export default async function Dashboard({
           <Details
             key={check.id}
             {...details}
-            initial={check}
+            initial={comparison.find((item) => item.id === check.id) ?? check}
+            comparison={comparison}
             reviewed={reviewed}
           />
         );
