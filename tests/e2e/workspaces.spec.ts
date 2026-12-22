@@ -126,10 +126,10 @@ test("workspace and project access follows the current grant in three browser pr
     expect((await other.page.request.get(north.api)).status()).toBe(404);
     expect((await other.page.goto(north.url))?.status()).toBe(404);
 
-    await link(page, "Members").click();
+    await link(page, "Team").click();
     const invitation = await invite(page, editor, "editor", "North Studio");
     await expect(link(editor.page, "South Studio")).toHaveCount(0);
-    await expect(link(editor.page, "Members")).toHaveCount(0);
+    await expect(link(editor.page, "Team")).toHaveCount(0);
     await redeem(editor.page, invitation);
     await expect(
       editor.page.getByRole("main").getByRole("alert"),
@@ -195,7 +195,7 @@ test("workspace and project access follows the current grant in three browser pr
       invitation.hash.slice(1),
     );
 
-    await link(page, "Members").click();
+    await link(page, "Team").click();
     await manage(page, editor);
     await page.getByRole("combobox", { name: "Role" }).selectOption("viewer");
     await page.getByRole("checkbox", { name: "North Media" }).uncheck();
@@ -224,9 +224,9 @@ test("workspace and project access follows the current grant in three browser pr
     await button(page, "Transfer ownership").click();
     await button(page, "Confirm transfer").click();
     await expect(link(page, "South Studio")).toBeVisible();
-    await expect(link(page, "Members")).toHaveCount(0);
+    await expect(link(page, "Team")).toHaveCount(0);
     await other.page.reload();
-    await expect(link(other.page, "Members")).toBeVisible();
+    await expect(link(other.page, "Team")).toBeVisible();
     await expect(link(other.page, "South Studio")).toBeVisible();
     expect(
       (await page.request.get(north.workspace + "/members")).status(),

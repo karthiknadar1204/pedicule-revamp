@@ -7,12 +7,9 @@ import {
   unmeasuredPrompts,
   type VisibilityReport,
 } from "@repo/contracts";
-import { Plus } from "lucide-react";
 import Link from "next/link";
-import { buttonVariants } from "@/components/ui/button";
 import { notFound } from "next/navigation";
 import { read } from "../../dashboard/api";
-import { portfolio } from "../../dashboard/paths";
 import { Icon } from "../glyph";
 import { carry, channels, type Query } from "../links";
 import { OriginalAnswer, Repeats } from "./question";
@@ -329,11 +326,6 @@ export async function Prompts(props: Props) {
       {firstRun && <p className={css.hint}>{text.hint}</p>}
     </div>
   );
-  const library =
-    portfolio(report.workspaceId) +
-    "&project=" +
-    report.projectId +
-    "&view=library";
   return (
     <div className={ui.stack}>
       <section className={css.prompts}>
@@ -354,9 +346,6 @@ export async function Prompts(props: Props) {
               Generated variants
             </Link>
           </nav>
-          <Link prefetch={false} href={library} className={buttonVariants()}>
-            <Plus aria-hidden /> Manage questions
-          </Link>
         </div>
         {page.rows.length ? (
           <Questions

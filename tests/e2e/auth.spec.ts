@@ -34,6 +34,7 @@ test("the dashboard requires a current session and sign-out revokes it", async (
     await expect(visitor.getByText(sessions.user.email)).toHaveCount(0);
     await visitor.close();
 
+    await page.getByRole("button", { name: "Account menu" }).click();
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL("/");
     await expect(

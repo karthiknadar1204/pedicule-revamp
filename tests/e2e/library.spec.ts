@@ -103,29 +103,28 @@ test("unfinished projects lead to website setup before opening buyer questions",
   await expect(link("Question library")).toHaveCount(0);
   await link("Prompts").click();
   await expect(page.getByRole("heading", { name: "Prompts" })).toBeVisible();
-  await expect(link("Manage questions")).toHaveCount(0);
+  await expect(link("Question library")).toHaveCount(0);
   await link("Set up website").click();
   await expect(textbox(page, "Website URL")).toBeVisible();
-  await link("Providers and budgets").click();
+  await link("AI providers").click();
   await expect(
     page.getByRole("heading", { name: "Choose questions first" }),
   ).toBeVisible();
   await link("Open project").click();
   await textbox(page, "Website URL").fill("https://new-company.invalid/");
   await button(page, "Add website").click();
-  await expect(button(page, "Review profile")).toBeVisible();
+  await expect(textbox(page, "Company name")).toBeVisible();
   await page.goto(project + "&view=library");
   await link("Set up website").click();
-  await button(page, "Review profile").click();
+  await expect(textbox(page, "Company name")).toBeVisible();
   await textbox(page, "Company name").fill("New company");
   await textbox(page, "Market").fill("India");
   await textbox(page, "Language").fill("en");
-  await button(page, "Add product").click();
   await textbox(page, "Product 1").fill("Studio");
   await button(page, "Finish setup").click();
   await expect(link("Buyer questions")).toBeVisible();
   await page.goto(prompts);
-  await link("Manage questions").click();
+  await link("Question library").click();
   await expect(
     page.getByRole("heading", { name: "Buyer questions" }),
   ).toBeVisible();

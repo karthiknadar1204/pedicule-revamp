@@ -1,132 +1,36 @@
 "use client";
 
-import { can, type Project, type Workspace } from "@repo/contracts";
+import type { Project, Workspace } from "@repo/contracts";
 import {
-  Activity,
-  Gauge,
-  Globe,
-  BookOpen,
-  ChartNoAxesCombined,
+  ArrowUpRight,
+  Building2,
+  Check,
   ChevronRight,
   ChevronsUpDown,
-  ClipboardCheck,
-  Files,
   FolderKanban,
-  House,
-  MessagesSquare,
   LoaderCircle,
   PanelLeft,
   Search,
-  Settings2,
-  Swords,
-  Users,
-  Wallet,
-  type LucideIcon,
 } from "lucide-react";
 import Image from "next/image";
 import Link, { useLinkStatus } from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { portfolio } from "./dashboard/paths";
 import { SignOut } from "./google-sign-in";
-import { pages, type Page } from "./insights/links";
+import { destinations, type Destination, type Navigation } from "./navigation";
 import s from "./shell.module.css";
 
-type Item = { name: string; icon: LucideIcon; href: string; active: boolean };
-type Props = {
-  user: { name: string; email: string; operator?: true };
-  workspace: Workspace;
-  project: Project | null;
-  view: string;
+type Props = Navigation & {
+  choices: Project[];
+  workspaces: Workspace[];
   picker: ReactNode;
-  dashboard?: { page: Page; base: string; reviewed: boolean };
   children: ReactNode;
 };
-
-function destinations({ workspace, project, view, dashboard, user }: Props) {
-  const root = portfolio(workspace.id);
-  const groups: { label: string; items: Item[] }[] = [];
-  if (project) {
-    const scope = root + "&project=" + project.id;
-    const target = (page: Page, icon: LucideIcon) => ({
-      name: pages[page],
-      icon,
-      active: page === dashboard?.page,
-      href: dashboard
-        ? dashboard.base.replace("/" + dashboard.page + "?", "/" + page + "?")
-        : "/" + page + scope.slice(scope.indexOf("?")),
-    });
-    const manage = (key: string, name: string, icon: LucideIcon) => ({
-      name,
-      icon,
-      href: scope + "&view=" + key,
-      active: !dashboard && key === view,
-    });
-    groups.push(
-      {
-        label: "Dashboards",
-        items: [
-          target("home", House),
-          target("visibility", ChartNoAxesCombined),
-          target("prompts", MessagesSquare),
-          target("competitors", Swords),
-          target("sources", Globe),
-        ],
-      },
-      {
-        label: "Management",
-        items: [
-          ...(dashboard?.reviewed === false
-            ? []
-            : [manage("library", "Question library", BookOpen)]),
-          manage("checks", "Checks", ClipboardCheck),
-          manage("providers", "Providers and budgets", Wallet),
-          manage("reports", "Reports", Files),
-          manage("projects", "Project settings", Settings2),
-        ],
-      },
-    );
-  }
-  const items: Item[] = [
-    {
-      name: "Projects",
-      icon: FolderKanban,
-      href: root,
-      active: !project && view === "projects",
-    },
-  ];
-  if (can(workspace.role, "members.manage"))
-    items.push({
-      name: "Members",
-      icon: Users,
-      active: view === "members",
-      href: root + "&view=members",
-    });
-  if (can(workspace.role, "activity.read"))
-    items.push({
-      name: "Activity",
-      icon: Activity,
-      active: view === "activity",
-      href: root + "&view=activity",
-    });
-  groups.push({ label: "Workspace", items });
-  if (user.operator)
-    groups.push({
-      label: "Administration",
-      items: [
-        {
-          name: "Operations",
-          icon: Gauge,
-          href: root + "&view=operations",
-          active: view === "operations",
-        },
-      ],
-    });
-  return groups;
-}
+type Panel = "Search" | "Switch project" | "Account";
 
 function LinkProgress() {
   const { pending } = useLinkStatus();
@@ -139,16 +43,64 @@ function LinkProgress() {
   ) : null;
 }
 
-export function AppShell(props: Props) {
-  const { workspace, project, user, picker, children } = props;
-  const [toggled, setToggled] = useState(false);
-  const [search, setSearch] = useState(false);
-  const [query, setQuery] = useState("");
-  const groups = destinations(props);
-  const links = groups.flatMap((group) => group.items);
-  const results = links.filter((item) =>
-    item.name.toLowerCase().includes(query.trim().toLowerCase()),
+function NavLink({
+  link,
+  first,
+  active,
+  close,
+}: {
+  link: Destination;
+  first?: React.RefObject<HTMLAnchorElement | null>;
+  active: boolean;
+  close: () => void;
+}) {
+  const Icon = link.icon;
+  return (
+    <Link
+      prefetch={false}
+      href={link.href}
+      ref={first}
+      onClick={close}
+      aria-current={active ? "page" : undefined}
+    >
+      <Icon size={16} aria-hidden />
+      {link.name}
+      <LinkProgress />
+    </Link>
   );
+}
+
+export function AppShell(props: Props) {
+  const { workspace, project, user, choices, workspaces, picker, children } =
+    props;
+  const [toggled, setToggled] = useState(false);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [query, setQuery] = useState("");
+  const firstResult = useRef<HTMLAnchorElement>(null);
+  const { primary, active, settings, operations, tabs, search } =
+    destinations(props);
+  const term = query.trim().toLowerCase();
+  const results = [...search, ...(operations ? [operations] : [])].filter(
+    (link) =>
+      [link.name, link.keywords].some((value) =>
+        value?.toLowerCase().includes(term),
+      ),
+  );
+  const selected = choices.filter((item) =>
+    item.name.toLowerCase().includes(term),
+  );
+  const root = portfolio(workspace.id);
+  const home = project
+    ? "/home?workspace=" + workspace.id + "&project=" + project.id
+    : root;
+  function close() {
+    setPanel(null);
+    if (window.matchMedia("(max-width: 800px)").matches) setToggled(false);
+  }
+  function open(next: Panel) {
+    setQuery("");
+    setPanel(next);
+  }
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
       if (
@@ -163,77 +115,81 @@ export function AppShell(props: Props) {
       )
         return;
       event.preventDefault();
-      setQuery("");
-      setSearch(true);
+      open("Search");
     }
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, []);
-  function close() {
-    setSearch(false);
-    if (window.matchMedia("(max-width: 800px)").matches) setToggled(false);
-  }
-  const find = () => {
-    setQuery("");
-    setSearch(true);
-  };
+
   return (
     <div className={s.shell} data-toggle={toggled}>
       <aside id="navigation" className={s.sidebar}>
-        <Link
-          href={portfolio(workspace.id)}
-          className={s.brand}
-          prefetch={false}
-        >
-          <Image src="/icon.svg" width={22} height={22} alt="" unoptimized />
+        <Link prefetch={false} className={s.brand} href={home} onClick={close}>
+          <Image src="/icon.svg" width={21} height={21} alt="" unoptimized />
           Pedicule
         </Link>
         {project ? (
-          <Link
-            prefetch={false}
+          <button
+            type="button"
             className={s.project}
-            href={portfolio(workspace.id)}
-            title="Switch project"
+            aria-label={"Switch project, " + project.name}
+            aria-haspopup="dialog"
+            onClick={() => open("Switch project")}
           >
-            <span>
-              <small>{workspace.name}</small>
-              <strong>{project.name}</strong>
+            <span className={s.monogram} aria-hidden>
+              {Array.from(project.name)[0]}
             </span>
-            <ChevronsUpDown size={15} />
-          </Link>
+            <strong>{project.name}</strong>
+            <ChevronsUpDown size={15} aria-hidden />
+          </button>
         ) : (
           picker
         )}
-        <Button className={s.find} variant="outline" onClick={find}>
-          <Search /> Search <kbd>⌘ K</kbd>
+        <Button
+          className={s.find}
+          variant="ghost"
+          aria-label="Search pages"
+          onClick={() => open("Search")}
+        >
+          <Search size={16} /> Search <kbd>⌘ K</kbd>
         </Button>
-        <div className={s.navigation}>
-          {groups.map(({ label, items }) => (
-            <nav aria-label={label} key={label}>
-              {label !== "Dashboards" && <div className={s.label}>{label}</div>}
-              {items.map(({ name, href, active, icon: Icon }) => (
-                <Link
-                  prefetch={false}
-                  key={name}
-                  href={href}
-                  onClick={close}
-                  aria-current={active ? "page" : undefined}
-                >
-                  <Icon size={16} />
-                  {name}
-                  <LinkProgress />
-                </Link>
-              ))}
-            </nav>
+        <nav
+          className={s.navigation}
+          aria-label={project ? "Primary" : "Workspace"}
+        >
+          {primary.map((link) => (
+            <NavLink
+              key={link.name}
+              link={link}
+              active={link.name === active}
+              close={close}
+            />
           ))}
-        </div>
-        <div className={s.account}>
-          <span aria-hidden="true">{Array.from(user.name)[0]}</span>
-          <div>
-            <strong>{user.name}</strong>
-            <small>{user.email}</small>
-          </div>
-          <SignOut />
+        </nav>
+        <div className={s.bottom}>
+          {settings && (
+            <nav aria-label="Preferences">
+              <NavLink
+                link={settings}
+                active={active === "Settings"}
+                close={close}
+              />
+            </nav>
+          )}
+          <button
+            className={s.account}
+            type="button"
+            aria-label="Account menu"
+            aria-haspopup="dialog"
+            onClick={() => open("Account")}
+          >
+            <span aria-hidden>{Array.from(user.name)[0]}</span>
+            <div>
+              <strong>{user.name}</strong>
+              <small>{user.email}</small>
+            </div>
+            <ChevronsUpDown size={14} aria-hidden />
+          </button>
         </div>
       </aside>
       {toggled && (
@@ -257,50 +213,157 @@ export function AppShell(props: Props) {
           <Separator orientation="vertical" className="h-4! self-center!" />
           <Link
             prefetch={false}
-            href={
-              project
-                ? portfolio(workspace.id) + "&project=" + project.id
-                : portfolio(workspace.id)
-            }
-            aria-label={project ? "Edit project" : "Workspace overview"}
+            href={home}
+            aria-label={project ? "Project overview" : "Workspace overview"}
           >
             {project?.name ?? workspace.name}
           </Link>
           <ChevronRight size={13} />
-          <span>{links.find((item) => item.active)?.name}</span>
+          <span>{active}</span>
           <Button
             className="ml-auto min-[801px]:hidden"
             variant="ghost"
             size="icon-sm"
             aria-label="Find page"
-            onClick={find}
+            onClick={() => open("Search")}
           >
             <Search />
           </Button>
+          {tabs.length > 0 && (
+            <nav className={s.tabs} aria-label={active + " sections"}>
+              {tabs.map((tab) => (
+                <Link
+                  key={tab.key}
+                  prefetch={false}
+                  href={tab.href}
+                  aria-current={tab.current ? "page" : undefined}
+                  onClick={close}
+                >
+                  {tab.name}
+                  <LinkProgress />
+                </Link>
+              ))}
+            </nav>
+          )}
         </header>
         <main className={s.content}>{children}</main>
       </div>
-      <Dialog open={search} onOpenChange={setSearch}>
-        <DialogContent className="sm:max-w-md">
-          <DialogTitle>Go to a page</DialogTitle>
-          <Input
-            aria-label="Search pages"
-            placeholder="Search pages…"
-            value={query}
-            onChange={(e) => setQuery(e.currentTarget.value)}
-            autoFocus
-          />
-          <div className={s.matches}>
-            {results.map(({ name, href, icon: Icon }) => (
-              <Link key={name} prefetch={false} href={href} onClick={close}>
-                <Icon size={16} />
-                {name}
-              </Link>
-            ))}
-            {!results.length && (
-              <p className="text-muted-foreground p-2">No matching pages</p>
-            )}
-          </div>
+      <Dialog
+        open={!!panel}
+        onOpenChange={(value) => {
+          if (!value) setPanel(null);
+        }}
+      >
+        <DialogContent
+          className="sm:max-w-md gap-3"
+          initialFocus={panel === "Account" ? false : undefined}
+        >
+          <DialogTitle>{panel}</DialogTitle>
+          {panel === "Account" ? (
+            <>
+              <div className={s.profile}>
+                <div>
+                  <strong>{user.name}</strong>
+                  <p>{user.email}</p>
+                </div>
+                <SignOut />
+              </div>
+              <div className={s.matches}>
+                <Link href={root} prefetch={false} onClick={close}>
+                  <Building2 size={16} />
+                  {workspace.name}
+                  <small>{workspace.role}</small>
+                </Link>
+                {operations && (
+                  <NavLink link={operations} active={false} close={close} />
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <Input
+                aria-label={
+                  panel === "Search" ? "Search pages" : "Search projects"
+                }
+                placeholder={
+                  panel === "Search"
+                    ? "Find a page or setting…"
+                    : "Find a project…"
+                }
+                value={query}
+                onChange={(event) => setQuery(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing)
+                    firstResult.current?.click();
+                }}
+                autoFocus
+              />
+              {panel === "Search" ? (
+                <div className={s.matches}>
+                  {results.map((item, index) => (
+                    <NavLink
+                      key={item.name}
+                      first={index === 0 ? firstResult : undefined}
+                      link={item}
+                      active={false}
+                      close={close}
+                    />
+                  ))}
+                  {!results.length && <p>No matching pages</p>}
+                </div>
+              ) : (
+                <div className={s.matches}>
+                  <p>{workspace.name}</p>
+                  {selected.map((item, index) => (
+                    <Link
+                      key={item.id}
+                      ref={index === 0 ? firstResult : undefined}
+                      prefetch={false}
+                      href={
+                        "/home?workspace=" +
+                        workspace.id +
+                        "&project=" +
+                        item.id
+                      }
+                      onClick={close}
+                    >
+                      <span className={s.monogram} aria-hidden>
+                        {Array.from(item.name)[0]}
+                      </span>
+                      {item.name}
+                      {item.id === project?.id && (
+                        <Check
+                          size={15}
+                          className="ml-auto"
+                          aria-label="Current project"
+                        />
+                      )}
+                    </Link>
+                  ))}
+                  {!selected.length && <p>No matching projects</p>}
+                  <Separator className="my-2" />
+                  <Link prefetch={false} href={root} onClick={close}>
+                    <FolderKanban size={16} />
+                    Manage projects
+                  </Link>
+                  {workspaces
+                    .filter((w) => w.id !== workspace.id)
+                    .map((w) => (
+                      <Link
+                        key={w.id}
+                        prefetch={false}
+                        href={portfolio(w.id)}
+                        onClick={close}
+                      >
+                        <Building2 size={16} />
+                        {w.name}
+                        <ArrowUpRight size={14} className="ml-auto" />
+                      </Link>
+                    ))}
+                </div>
+              )}
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </div>

@@ -277,7 +277,7 @@ export function Members({
   return (
     <>
       <div className={styles.row}>
-        <h1>Members</h1>
+        <h1>Team</h1>
         {projects.length > 0 && (
           <button className={styles.primary} onClick={() => setEditing(null)}>
             Invite member

@@ -10,7 +10,7 @@ import {
   invitations,
   providerState,
   members,
-  project,
+  reportQuery,
   projects,
   resourceId,
   siteState,
@@ -28,7 +28,12 @@ import { Library } from "./library";
 import { Providers } from "./providers";
 import { Reports } from "./reports";
 import { Members } from "./members";
-import { portfolio, workspacesPath, workspacePath } from "./paths";
+import {
+  distinguishNames,
+  portfolio,
+  workspacesPath,
+  workspacePath,
+} from "./paths";
 import {
   ProfileSetup,
   ProjectDetails,
@@ -42,22 +47,10 @@ export const metadata = {
   robots: { index: false },
 };
 
-function distinguishNames<T extends { id: string; name: string }>(items: T[]) {
-  const counts = new Map<string, number>();
-  for (const { name } of items) counts.set(name, (counts.get(name) ?? 0) + 1);
-  return items.map((item) =>
-    counts.get(item.name) === 1
-      ? item
-      : {
-          ...item,
-          name: `${item.name} (${item.id.slice(0, 8)})`,
-        },
-  );
-}
-
 type Query = {
   workspace?: string;
   project?: string;
+  context?: string;
   view?: string;
   check?: string;
   revision?: string;
@@ -92,8 +85,21 @@ export default async function Dashboard({
     (view !== "checks" || !resourceId.safeParse(query.check).success)
   )
     notFound();
+  if (
+    query.context !== undefined &&
+    (query.project !== undefined ||
+      !["members", "activity", "operations"].includes(view) ||
+      !resourceId.safeParse(query.context).success)
+  )
+    notFound();
+  const accessible = await read(api + "/projects", projects);
+  const choices = distinguishNames(accessible);
+  const requested = query.project ?? query.context;
+  const selected: Project | null =
+    accessible.find((item) => item.id === requested) ?? null;
+  if (requested !== undefined && !selected) notFound();
+  let reviewed = true;
   let content;
-  let selected: Project | null = null;
   if (query.project !== undefined) {
     if (
       !query.workspace ||
@@ -103,7 +109,7 @@ export default async function Dashboard({
       !resourceId.safeParse(query.project).success
     )
       notFound();
-    selected = await read(`${api}/projects/${query.project}`, project);
+    if (!selected) notFound();
     const path = `${api}/projects/${selected.id}`;
     const details = { workspace, project: selected };
     if (view === "reports") {
@@ -187,6 +193,7 @@ export default async function Dashboard({
       );
     } else if (view === "library") {
       const state = await readLibrary(path);
+      reviewed = !!state;
       content = state ? (
         <Library
           key={selected.id + (query.section === "setup" ? "-setup" : "")}
@@ -217,14 +224,13 @@ export default async function Dashboard({
       <ProjectList
         key={workspace.id}
         workspace={workspace}
-        projects={distinguishNames(await read(api + "/projects", projects))}
+        projects={choices}
       />
     );
   } else if (manageMembers && view === "members") {
-    const [people, pending, assigned] = await Promise.all([
+    const [people, pending] = await Promise.all([
       read(api + "/members", members),
       read(api + "/invitations", invitations),
-      read(api + "/projects", projects),
     ]);
     content = (
       <Members
@@ -232,29 +238,55 @@ export default async function Dashboard({
         workspace={workspace}
         people={people}
         invitations={pending}
-        projects={distinguishNames(assigned)}
+        projects={choices}
       />
     );
   } else if (viewHistory && view === "activity") {
     content = <History workspaceId={workspace.id} query={query} />;
   } else if (view === "operations" && user.operator) {
-    content = (
-      <OperatorDashboard
-        base={base + "&view=operations"}
-        section={query.section ?? "health"}
-        days={query.days ?? "7"}
-      />
+    const context = selected ? "&context=" + selected.id : "";
+    return (
+      <main className="mx-auto max-w-6xl px-5 py-9">
+        <Link
+          prefetch={false}
+          href={
+            selected
+              ? "/home?workspace=" + workspace.id + "&project=" + selected.id
+              : base
+          }
+          className={styles.back}
+        >
+          ← Back to {selected?.name ?? workspace.name}
+        </Link>
+        <OperatorDashboard
+          base={base + "&view=operations" + context}
+          section={query.section ?? "health"}
+          days={query.days ?? "7"}
+        />
+      </main>
     );
   } else {
     notFound();
   }
 
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (
+      typeof value === "string" &&
+      (Object.hasOwn(reportQuery.shape, key) || key === "snapshotId")
+    )
+      params.set(key, value);
+  }
   return (
     <AppShell
       user={user}
       workspace={workspace}
       project={selected}
       view={view}
+      choices={choices}
+      workspaces={distinguishNames(available)}
+      filters={params.size ? "&" + params : ""}
+      reviewed={reviewed}
       picker={
         <WorkspacePicker
           key={workspace.id}

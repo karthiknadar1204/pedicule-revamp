@@ -5,7 +5,6 @@ import {
   dashboardStatus,
   dashboardViews,
   libraryState,
-  project,
   projects,
   reportQuery,
   resourceId,
@@ -20,7 +19,12 @@ import { notFound, redirect } from "next/navigation";
 import { AppShell } from "../app-shell";
 import { account, read } from "../dashboard/api";
 import { ProfileSetup } from "../dashboard/projects";
-import { portfolio, workspacePath, workspacesPath } from "../dashboard/paths";
+import {
+  distinguishNames,
+  portfolio,
+  workspacePath,
+  workspacesPath,
+} from "../dashboard/paths";
 import { Icon } from "./glyph";
 import { carry, pages, route, percent, type Page, type Query } from "./links";
 import { Toolbar } from "./toolbar";
@@ -83,10 +87,12 @@ async function dashboardContext(query: Query) {
     query.workspace && query.project
       ? workspacePath(query.workspace) + "/projects/" + query.project
       : null;
-  const [user, available, requested, overview] = await Promise.all([
+  const [user, available, list, overview] = await Promise.all([
     account(),
     read(workspacesPath, workspaces),
-    target ? read(target, project) : null,
+    query.workspace
+      ? read(workspacePath(query.workspace) + "/projects", projects)
+      : null,
     target ? read(target + "/reports/status", dashboardStatus) : null,
   ]);
   if (!user) redirect("/");
@@ -97,12 +103,24 @@ async function dashboardContext(query: Query) {
   );
   if (!workspace) notFound();
   const projectPath = workspacePath(workspace.id) + "/projects";
-  const selected = requested ?? (await read(projectPath, projects))[0];
+  const choices = list ?? (await read(projectPath, projects));
+  const selected = query.project
+    ? choices.find((p) => p.id === query.project)
+    : choices[0];
+  if (query.project && !selected) notFound();
   if (!selected) redirect(portfolio(workspace.id));
   const path = projectPath + "/" + selected.id;
   const status =
     overview ?? (await read(path + "/reports/status", dashboardStatus));
-  return { user, workspace, selected, path, status };
+  return {
+    user,
+    workspace,
+    selected,
+    path,
+    status,
+    choices: distinguishNames(choices),
+    available: distinguishNames(available),
+  };
 }
 
 export async function Dashboard({
@@ -121,7 +139,7 @@ export async function Dashboard({
   );
   const sources = sourceFilters.safeParse(page === "sources" ? query : {});
   if (!comparison.success || !sources.success) notFound();
-  const { user, workspace, selected, path, status } =
+  const { user, workspace, selected, path, status, choices, available } =
     await dashboardContext(query);
   const settings = portfolio(workspace.id) + "&project=" + selected.id;
   const params = reportParams(query, status);
@@ -184,11 +202,10 @@ export async function Dashboard({
       project={selected}
       view={page}
       picker={null}
-      dashboard={{
-        page,
-        base: liveView ? live : base,
-        reviewed: status.reviewed,
-      }}
+      choices={choices}
+      workspaces={available}
+      reviewed={status.reviewed}
+      filters={(liveView ? live : base).slice(reset.length)}
     >
       <div className={ui.main}>
         <Toolbar
@@ -260,7 +277,7 @@ export async function Dashboard({
                     <Link
                       prefetch={false}
                       className={buttonVariants({ variant: "outline" })}
-                      href={settings + "&view=providers"}
+                      href={settings + "&view=providers&section=plan"}
                     >
                       Plan a check
                     </Link>
@@ -280,6 +297,15 @@ export async function Dashboard({
             workspace={workspace}
             project={selected}
             settings={settings}
+            activityHref={
+              can(workspace.role, "activity.read")
+                ? portfolio(workspace.id) +
+                  "&view=activity&context=" +
+                  selected.id +
+                  "&projectId=" +
+                  selected.id
+                : null
+            }
           />
         )}
         <footer className={ui.spread}>

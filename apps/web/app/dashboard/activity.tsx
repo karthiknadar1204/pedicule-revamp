@@ -27,7 +27,10 @@ export async function History({
   workspaceId: string;
   query: Record<string, string | undefined>;
 }) {
-  const base = portfolio(workspaceId) + "&view=activity";
+  const base =
+    portfolio(workspaceId) +
+    "&view=activity" +
+    (query.context ? "&context=" + query.context : "");
   const path = workspacePath(workspaceId);
   const params = new URLSearchParams();
   for (const key of Object.keys(activitySearch.shape)) {
@@ -58,6 +61,9 @@ export async function History({
       >
         <input type="hidden" name="workspace" value={workspaceId} />
         <input type="hidden" name="view" value="activity" />
+        {query.context && (
+          <input type="hidden" name="context" value={query.context} />
+        )}
         <label className={styles.search}>
           Search activity
           <input
