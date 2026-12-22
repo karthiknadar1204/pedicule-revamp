@@ -307,6 +307,51 @@
   font-size: 14px;
 }
 
+.summary {
+  display: grid;
+  gap: 12px;
+  margin-top: 28px;
+  padding: clamp(16px, 3vw, 26px);
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+
+.summary .buttons {
+  margin-top: 6px;
+  gap: 10px;
+}
+
+.summary .buttons select {
+  width: auto;
+  padding-block: 9px;
+}
+
+.summary > button {
+  justify-self: start;
+}
+
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px clamp(24px, 5vw, 62px);
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.counts dt {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.counts dd {
+  font-size: 28px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+
 .form,
 .schedule {
   display: grid;

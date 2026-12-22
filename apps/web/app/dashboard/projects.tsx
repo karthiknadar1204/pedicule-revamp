@@ -12,6 +12,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Modal } from "./modal";
+import { ProjectSummary } from "./summary";
 import { useMutation } from "./mutation";
 import { portfolio, workspacePath, workspacesPath } from "./paths";
 import styles from "./workspace.module.css";
@@ -213,14 +214,11 @@ export function ProjectDetails({
   const [name, setName] = useState(selected.name);
   const [scheduled, setScheduled] = useState(selected.scheduled);
   const [message, setMessage] = useState("");
+  const path = `${workspacePath(workspace.id)}/projects/${selected.id}`;
   function update(changes: ProjectUpdate) {
     setMessage("");
     run(async (write) => {
-      const result = await write(
-        `${workspacePath(workspace.id)}/projects/${selected.id}`,
-        "PATCH",
-        changes,
-      );
+      const result = await write(path, "PATCH", changes);
       const value = project.parse(await result.json());
       setSaved(value);
       if ("name" in changes) setName(value.name);
@@ -238,6 +236,7 @@ export function ProjectDetails({
         ← All projects
       </Link>
       <h1>{saved.name}</h1>
+      <ProjectSummary path={path + "/summaries"} />
       {can(workspace.role, "projects.edit") && (
         <form
           className={styles.form}
@@ -287,7 +286,7 @@ export function ProjectDetails({
             />
             Scheduled work
           </label>
-          <p>Allow background jobs to read this project when they run.</p>
+          <p>Allow scheduled jobs to read this project when they run.</p>
           <button
             className={styles.secondary}
             disabled={pending || scheduled === saved.scheduled}
