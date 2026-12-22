@@ -1,13 +1,7 @@
 import { z } from "zod/mini";
 import { resourceId } from "./workspaces";
+import { bounded, item } from "./text";
 
-const bounded = (max: number) =>
-  z.string().check(
-    z.trim(),
-    z.maxLength(max),
-    z.refine((value) => !value.includes("\0")),
-  );
-const item = (max: number) => bounded(max).check(z.minLength(1));
 const list = (max: number, length: number) =>
   z.array(item(length)).check(
     z.maxLength(max),
@@ -52,7 +46,7 @@ export function normalizeWebsite(input: string) {
   return url.href.length <= 2048 ? url : null;
 }
 
-const hostname = item(253).check(
+export const hostname = item(253).check(
   z.refine(
     (value) => normalizeWebsite(value)?.hostname === value.toLowerCase(),
   ),
