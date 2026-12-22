@@ -1,6 +1,12 @@
 "use client";
 
-import { apiHealth, healthPath, type ApiHealth } from "@repo/contracts";
+import {
+  apiHealth,
+  healthPath,
+  apiReadiness,
+  readyPath,
+  type ApiHealth,
+} from "@repo/contracts";
 import { useEffect, useState, type ReactNode } from "react";
 import styles from "./page.module.css";
 
@@ -25,6 +31,36 @@ async function checkHealth(signal: AbortSignal) {
     requestId: response.headers.get("x-request-id"),
     duration: Math.round(performance.now() - start),
   };
+}
+
+function DatabaseCheck() {
+  const [status, setStatus] = useState("Checking");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([
+      controller.signal,
+      AbortSignal.timeout(9000),
+    ]);
+
+    async function check() {
+      const response = await fetch(readyPath, { cache: "no-store", signal });
+      const result = apiReadiness.parse(await response.json());
+      if (!response.ok || result.status !== "ready") return "Unavailable";
+      return "Ready";
+    }
+
+    void check()
+      .catch(() => "Unavailable")
+      .then((state) => {
+        if (!controller.signal.aborted) {
+          setStatus(`${state} at ${new Date().toLocaleTimeString()}`);
+        }
+      });
+    return () => controller.abort();
+  }, []);
+
+  return <span data-testid="database-status">{status}</span>;
 }
 
 export function ServiceStatus({ children }: { children: ReactNode }) {
@@ -129,7 +165,7 @@ export function ServiceStatus({ children }: { children: ReactNode }) {
       <section className={styles.details}>
         <div className={styles.top}>
           <h2>API details</h2>
-          <span>Checks every {refreshSeconds}s</span>
+          <span>API checked every {refreshSeconds}s</span>
         </div>
         <dl>
           <div>
@@ -142,6 +178,16 @@ export function ServiceStatus({ children }: { children: ReactNode }) {
           <div>
             <dt>Build revision</dt>
             <dd data-testid="api-revision">{result?.health.revision ?? "—"}</dd>
+          </div>
+          <div>
+            <dt>Database on refresh</dt>
+            <dd>
+              {result ? (
+                <DatabaseCheck key={`${result.health.revision}-${refresh}`} />
+              ) : (
+                "—"
+              )}
+            </dd>
           </div>
           <div>
             <dt>Response time</dt>
