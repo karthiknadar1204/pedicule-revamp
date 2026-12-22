@@ -33,6 +33,12 @@ type Props = {
 
 const listKeys = ["by", "variants", "misses", "unmeasured", "promptCursor"];
 const originKeys = [
+  "mode",
+  "tab",
+  "rival",
+  "comparisonMarket",
+  "outcomeView",
+  "period",
   "metric",
   "result",
   "group",
@@ -43,7 +49,7 @@ const originKeys = [
 
 function backLink(base: string, query: Query) {
   const { origin } = query;
-  if (origin === "home" || origin === "visibility")
+  if (origin === "competitors" || origin === "home" || origin === "visibility")
     return {
       href: carry(base.replace("/prompts?", "/" + origin + "?"), query, [
         "by",
@@ -103,6 +109,7 @@ async function Detail({ report, query, path, base }: Props) {
     notFound();
 
   const params = new URLSearchParams({ promptId, limit: "25" });
+  if (query.period === "previous") params.set("period", "previous");
   if (promptChannel) params.set("channel", promptChannel);
   if (!query.origin) params.set("variants", String(query.variants === "true"));
   if (observationId) params.set("observationId", observationId);
@@ -144,7 +151,15 @@ async function Detail({ report, query, path, base }: Props) {
         </Link>
       </nav>
       {observationId ? (
-        <OriginalAnswer path={path} row={row} />
+        <OriginalAnswer
+          path={path}
+          row={row}
+          compareId={
+            query.origin === "competitors" && query.mode === "current"
+              ? report.snapshotId
+              : null
+          }
+        />
       ) : (
         <>
           <Repeats records={records} question={question} />

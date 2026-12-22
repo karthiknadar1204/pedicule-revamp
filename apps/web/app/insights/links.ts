@@ -5,6 +5,7 @@ export const pages = {
   home: "Home",
   visibility: "Visibility",
   prompts: "Prompts",
+  competitors: "Competitors",
 };
 export type Page = keyof typeof pages;
 export const channels = { app: "App", api: "Direct API", router: "Router" };

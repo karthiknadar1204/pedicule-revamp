@@ -1,0 +1,217 @@
+.filter {
+  max-width: min(240px, 100%);
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--input);
+  border-radius: 7px;
+  font-size: 13px;
+  background: var(--muted);
+}
+.claim,
+.record,
+.empty {
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.claim > summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1.6fr) minmax(0, 1fr) auto minmax(
+      110px,
+      0.8fr
+    );
+  align-items: center;
+  gap: 16px;
+  padding: 15px 20px;
+  list-style: none;
+}
+.claim > summary::-webkit-details-marker {
+  display: none;
+}
+.claim > summary > svg {
+  color: var(--muted-foreground);
+}
+.claim[open] > summary,
+.claim > summary:hover {
+  background: var(--muted);
+}
+.claim[open] > summary > svg {
+  color: var(--foreground);
+  transform: rotate(90deg);
+}
+.label {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.count {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.states,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.status {
+  width: fit-content;
+  background: var(--secondary);
+  border-radius: 5px;
+  color: var(--secondary-foreground);
+  font-size: 12px;
+  font-weight: 490;
+  padding: 3px 8px;
+}
+.status[data-status="supported"] {
+  color: var(--chart-3);
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+.status[data-status="stale"],
+.status[data-status="disputed"] {
+  color: var(--chart-4);
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+.status[data-status="contradicted"] {
+  color: var(--destructive);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.evidence,
+.record,
+.editor,
+.reviews,
+.excerpt,
+.grid,
+.empty {
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.evidence,
+.record {
+  padding: 16px 22px 20px;
+}
+.evidence a,
+.fact a {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: 3px;
+  font-size: 13px;
+}
+.excerpt,
+.reviews {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  gap: 10px;
+}
+.reviews {
+  font-size: 13px;
+}
+.excerpt blockquote {
+  border-left: 2px solid var(--input);
+  padding-left: 14px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--secondary-foreground);
+  white-space: pre-wrap;
+}
+.fact,
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.fact > div {
+  display: flex;
+  gap: 4px 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.fact p,
+.fact span:last-child {
+  width: 100%;
+}
+.tag {
+  color: var(--chart-3);
+  font-size: 12px;
+}
+.previous summary {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.previous .fact {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+.editor label {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  font-size: 13px;
+}
+.editor :is(select, input, textarea) {
+  min-width: 0;
+  max-width: 100%;
+}
+.editor input:read-only,
+.editor select:disabled {
+  color: var(--muted-foreground);
+}
+.editor label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.editor textarea {
+  resize: vertical;
+}
+.empty {
+  justify-items: center;
+  text-align: center;
+  padding: 42px 20px;
+  color: var(--muted-foreground);
+  gap: 6px;
+  font-size: 13px;
+}
+.empty strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+@media (max-width: 920px) {
+  .claim > summary {
+    padding: 14px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 6px 10px;
+  }
+  .claim .label {
+    grid-column: 2/-1;
+  }
+  .claim > summary > strong {
+    grid-column: 2;
+  }
+  .states {
+    grid-column: 2/-1;
+    justify-content: flex-start;
+  }
+  .evidence,
+  .record {
+    padding: 14px;
+  }
+}
+@media (max-width: 620px) {
+  .fact,
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .filter {
+    max-width: min(200px, 100%);
+  }
+  .editor textarea {
+    font-size: 16px;
+  }
+}

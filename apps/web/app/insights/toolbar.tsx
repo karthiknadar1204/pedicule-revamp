@@ -1,6 +1,8 @@
 "use client";
 import {
+  competitorView,
   groupBy,
+  type CompetitorView,
   reportQuery,
   type DashboardViews,
   type ReportFilters,
@@ -24,7 +26,7 @@ import { channels, pages, periodName, route, type Page } from "./links";
 import ui from "./insights.module.css";
 
 type Labels = { id: string; name: string }[];
-type Props = {
+type Props = CompetitorView & {
   title: string;
   refreshing: boolean;
   workspace: string;
@@ -79,8 +81,11 @@ function tabParams({
   misses,
   unmeasured,
   page,
-}: Pick<Props, "page"> &
+  ...comparison
+}: CompetitorView &
+  Pick<Props, "page"> &
   Partial<Pick<Props, "by" | "variants" | "misses" | "unmeasured">>) {
+  if (page === "competitors") return competitorView.parse(comparison);
   const grouping = groupBy.safeParse(by);
   if (page === "visibility" && grouping.success) return { by: grouping.data };
   if (page === "prompts")
@@ -93,7 +98,9 @@ function tabParams({
 }
 function tabSuffix(input: Parameters<typeof tabParams>[0]) {
   return Object.entries(tabParams(input))
-    .map(([name, value]) => "&" + name + "=" + value)
+    .map(
+      ([name, value]) => "&" + name + "=" + encodeURIComponent(String(value)),
+    )
     .join("");
 }
 

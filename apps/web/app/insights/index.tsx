@@ -1,5 +1,6 @@
 import {
   can,
+  competitorView,
   dashboardStatus,
   dashboardViews,
   libraryState,
@@ -22,6 +23,7 @@ import { portfolio, workspacePath, workspacesPath } from "../dashboard/paths";
 import { Icon } from "./glyph";
 import { carry, pages, route, percent, type Page, type Query } from "./links";
 import { Toolbar } from "./toolbar";
+import { Competitors } from "./competitors";
 import { Prompts } from "./prompts";
 import { Home } from "./home";
 import { Visibility, Evidence } from "./visibility";
@@ -110,6 +112,10 @@ export async function Dashboard({
     if (Array.isArray(value)) notFound();
     query[key] = value;
   }
+  const comparison = competitorView.safeParse(
+    page === "competitors" ? query : {},
+  );
+  if (!comparison.success) notFound();
   const { user, workspace, selected, path, status } =
     await dashboardContext(query);
   const settings = portfolio(workspace.id) + "&project=" + selected.id;
@@ -156,7 +162,11 @@ export async function Dashboard({
   const beforeFirstCheck = !status.latest && !report.metrics.scheduled;
   const props = { path, report, query, base, live, canManage };
   const context =
-    page === "prompts" ? ["misses", "variants", "unmeasured"] : ["by"];
+    page === "competitors"
+      ? Object.keys(competitorView.shape)
+      : page === "prompts"
+        ? ["misses", "variants", "unmeasured"]
+        : ["by"];
   const active = carry(query.snapshotId ? live : base, query, context);
   const current = pages[page];
   const label = ({ id, name }: { id: string; name: string }) => ({ id, name });
@@ -176,6 +186,7 @@ export async function Dashboard({
       <div className={ui.main}>
         <Toolbar
           {...{ page, path, views, canManage, reset }}
+          {...comparison.data}
           title={title}
           refreshing={liveView && waiting}
           filters={report.filters}
@@ -209,6 +220,8 @@ export async function Dashboard({
             topics={topics}
             beforeFirstCheck={beforeFirstCheck}
           />
+        ) : page === "competitors" ? (
+          <Competitors {...props} />
         ) : detail ? (
           <Evidence {...props} page={page} />
         ) : page === "visibility" && beforeFirstCheck ? (

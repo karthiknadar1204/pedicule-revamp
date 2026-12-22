@@ -467,6 +467,49 @@ async function catalog(
   return library.freeze();
 }
 
+async function initializeCompetitors(actor: CurrentUser) {
+  const agency = workspaceService(api, actor);
+  const workspaceId = (await agency.createWorkspace("Competitor test")).id;
+  const projectId = (await agency.createProject(workspaceId, "Accounting")).id;
+  const scope = { workspaceId, projectId };
+  const set = await catalog(
+    actor,
+    scope,
+    "Acme",
+    "Books",
+    targetUrl,
+    questions.slice(0, 3),
+  );
+  const { productId } = required(set.questions[0]);
+  const day = (date: string) => "2026-01-" + date + "T12:00:00Z";
+  await store(actor, scope, set, "nano-search", market, [
+    { date: day("01"), prompt: 2, text: "**Beacon** supports payroll." },
+    {
+      date: day("04"),
+      prompt: 0,
+      text: "Top two:\n1. **Beacon**\n2. Acme\nAcme Pro costs $19 per month. Acme’s Pro plan is $19/month.",
+      returned: ["https://beacon.invalid/guide"],
+    },
+    {
+      date: day("05"),
+      prompt: 1,
+      text: "**Beacon**\nBeacon Pro costs $21/month.",
+    },
+    {
+      date: day("06"),
+      prompt: 2,
+      text: "Orbit handles receipts.",
+      citations: ["https://beacon.invalid/pricing"],
+    },
+    { date: day("07"), prompt: 2, text: "**Quartz** handles payroll." },
+    { date: day("08"), prompt: 2, text: "Acme Basic costs $9/month." },
+    { date: day("15"), prompt: 0, text: "Acme’s Pro plan is $19/month." },
+    { date: day("25"), prompt: 0, text: "Acme Pro costs $19/month." },
+    { date: day("26"), prompt: 1, text: "", outcome: "failed" },
+  ]);
+  return { ...scope, productId };
+}
+
 async function initialize(actor: CurrentUser, dashboards: boolean) {
   const agency = workspaceService(api, actor);
   const workspaceId = (await agency.createWorkspace("Report test")).id;
@@ -648,7 +691,9 @@ try {
     const scope = { workspaceId, projectId };
     if (action === "late") await lateAnswer(actor, scope);
     else await extend(actor, scope);
-  } else
+  } else if (workspaceId === "competitors")
+    console.log(JSON.stringify(await initializeCompetitors(actor)));
+  else
     console.log(
       JSON.stringify(await initialize(actor, workspaceId === "insights")),
     );

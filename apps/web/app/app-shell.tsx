@@ -16,6 +16,7 @@ import {
   PanelLeft,
   Search,
   Settings2,
+  Swords,
   Users,
   Wallet,
   type LucideIcon,
@@ -69,6 +70,7 @@ function destinations({ workspace, project, view, dashboard }: Props) {
           target("home", House),
           target("visibility", ChartNoAxesCombined),
           target("prompts", MessagesSquare),
+          target("competitors", Swords),
         ],
       },
       {

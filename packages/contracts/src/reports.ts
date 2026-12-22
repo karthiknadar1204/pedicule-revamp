@@ -288,12 +288,32 @@ export const unmeasuredPromptsQuery = z.strictObject(page);
 export type UnmeasuredPromptsQuery = z.infer<typeof unmeasuredPromptsQuery>;
 export const unmeasuredPrompts = z.object({ rows: z.array(question), next });
 export type UnmeasuredPrompts = z.infer<typeof unmeasuredPrompts>;
+export const competitorView = z.object({
+  mode: z.optional(z.enum(["original", "current"])),
+  tab: z.optional(z.enum(["overview", "discover", "claims", "facts"])),
+  rival: z.optional(item(120)),
+  groupChannel: z.optional(channel),
+  comparisonMarket: dimensions.market,
+  outcomeView: z.optional(
+    z.enum([
+      "losses",
+      "both",
+      "citationOnly",
+      "mentions",
+      "cited",
+      "ranked",
+      "top",
+    ]),
+  ),
+});
+export type CompetitorView = z.infer<typeof competitorView>;
 export const dashboardViewInput = z.strictObject({
+  ...competitorView.shape,
   name: item(80),
   filters: reportFilters.check(
     z.refine((v) => reportQuery.safeParse(v).success),
   ),
-  page: z.enum(["home", "visibility", "prompts"]),
+  page: z.enum(["home", "visibility", "prompts", "competitors"]),
   by: z.optional(groupBy),
   variants: z.optional(z.boolean()),
   misses: z.optional(z.boolean()),

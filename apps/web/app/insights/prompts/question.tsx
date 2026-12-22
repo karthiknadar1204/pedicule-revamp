@@ -1,5 +1,6 @@
 import {
   analysisHistory,
+  competitorReport,
   answer,
   type DashboardRecords,
   type ReportRecord,
@@ -114,7 +115,9 @@ export function Repeats({
 export async function OriginalAnswer({
   row,
   path,
+  compareId,
 }: {
+  compareId: string | null;
   row: ReportRecord;
   path: string;
 }) {
@@ -133,7 +136,13 @@ export async function OriginalAnswer({
       </section>
     );
   const resource = path + "/answers/" + row.answerId;
-  const [original, history] = await Promise.all([
+  const [comparison, original, history] = await Promise.all([
+    compareId
+      ? read(
+          path + "/reports/" + compareId + "/competitors?mode=current",
+          competitorReport,
+        )
+      : null,
     read(resource, answer),
     row.answered && row.analysisRevision !== null
       ? read(resource + "/analysis", analysisHistory)
@@ -143,13 +152,18 @@ export async function OriginalAnswer({
     (v) => v.revision === row.analysisRevision,
   );
   if (original.id !== row.answerId || (row.answered && !version)) notFound();
+  const recalculated = comparison?.answers.find(
+    (a) => a.answerId === row.answerId,
+  );
   const mentions =
+    recalculated?.mentions ??
     version?.mentions.filter(
       (m) =>
         !m.review &&
         m.kind !== "domain" &&
         (m.name === row.company || row.rivals.includes(m.name)),
-    ) ?? [];
+    ) ??
+    [];
   const rivals = [
     ...new Set(
       mentions.filter((m) => m.name !== row.company).map((m) => m.name),
@@ -177,10 +191,14 @@ export async function OriginalAnswer({
               {row.mentions === 1 ? "mention" : "mentions"}
             </span>
             <span>
-              {row.rivals.length ? (
+              {(recalculated?.results.length ?? row.rivals.length) ? (
                 <>
-                  <strong>Tracked rivals mentioned</strong> ·{" "}
-                  {rivals.length ? rivals.join(", ") : "None"}
+                  <strong>
+                    {recalculated
+                      ? "Recalculated rivals"
+                      : "Tracked rivals mentioned"}
+                  </strong>{" "}
+                  · {rivals.length ? rivals.join(", ") : "None"}
                 </>
               ) : (
                 "No rivals tracked"
