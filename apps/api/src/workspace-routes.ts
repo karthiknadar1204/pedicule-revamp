@@ -2,6 +2,8 @@ import {
   acceptInput,
   activitySearch,
   challengeInput,
+  keywordCountry,
+  keywordRequest,
   domainInput,
   profileInput,
   invitationInput,
@@ -17,6 +19,7 @@ import {
 import {
   WorkspaceError,
   DuplicateDomain,
+  keywordResearchService,
   siteService,
   crawlService,
   taskService,
@@ -281,6 +284,35 @@ export function workspaceRoutes(
   });
   workspace.get("/activity", async (c) =>
     c.json(await c.var.service.activity(c.var.workspaceId)),
+  );
+
+  function research({ actor, workspaceId }: Variables, projectId: string) {
+    return keywordResearchService(
+      database,
+      actor,
+      { workspaceId, projectId: id(projectId, resourceId) },
+      vaultKey,
+    );
+  }
+  workspace.get("/projects/:projectId/keywords", async (c) => {
+    const country = keywordCountry.safeParse(c.req.query("country") ?? "US");
+    if (!country.success) return c.json({ code: "INVALID_INPUT" }, 400);
+    return c.json(
+      await research(c.var, c.req.param("projectId")).report(country.data),
+    );
+  });
+  workspace.post(
+    "/projects/:projectId/keywords",
+    json(keywordRequest),
+    async (c) => {
+      const request = c.req.valid("json");
+      return c.json(
+        await research(c.var, c.req.param("projectId")).report(
+          request.country,
+          request,
+        ),
+      );
+    },
   );
 
   workspace.route(

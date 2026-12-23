@@ -1,0 +1,192 @@
+import { expect, test } from "bun:test";
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  readDatabaseConfig,
+  readMigrationConfig,
+  readWorkerDatabaseConfig,
+} from "@repo/config";
+import {
+  authSchema,
+  keywordResearchService,
+  keywordRunner,
+  openDatabase,
+  siteService,
+  spendingService,
+  workspaceService,
+} from "../src";
+import { connect } from "../src/connection";
+
+test("keyword reservations, checkpoints, cache, history and account limits survive restarts", async () => {
+  const config = readDatabaseConfig(process.env);
+  const background = readWorkerDatabaseConfig(process.env);
+  const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
+  for (const url of [
+    config.DATABASE_URL,
+    DATABASE_URL_UNPOOLED,
+    background.DATABASE_URL,
+  ]) {
+    if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname))
+      throw new Error("Research tests require local PostgreSQL");
+  }
+  const api = openDatabase(config);
+  const db = connect(DATABASE_URL_UNPOOLED, 1);
+  let worker = openDatabase(background);
+  const id = randomUUID();
+  const user = {
+    id,
+    name: "Owner",
+    email: id + "@example.org",
+    emailVerified: true,
+    createdAt: new Date(),
+  };
+  const key = randomBytes(32).toString("base64");
+  try {
+    await api.db.insert(authSchema.user).values(user);
+    const workspace = workspaceService(api, user);
+    const { id: w } = await workspace.createWorkspace("Research");
+    const { id: p } = await workspace.createProject(w, "Editor");
+    const site = siteService(api, user, w, p);
+    await site.add({ url: "https://studio.invalid/" });
+    await site.save({
+      company: "Studio",
+      market: "India",
+      language: "en",
+      timeZone: "UTC",
+      reviewed: true,
+      products: ["Studio AI photo editor"],
+      description: "AI photo editing for product photos",
+      exclusions: [],
+      subdomains: [],
+    });
+    const spending = spendingService(api, user, w, p, key);
+    const service = keywordResearchService(
+      api,
+      user,
+      { workspaceId: w, projectId: p },
+      key,
+    );
+    const report = () => service.report("US");
+    const submit = (quote: string) =>
+      service.report("US", { country: "US", quote });
+    expect((await report()).blocked).toBe("connection");
+    const connection = await spending.credentials.add({
+      supplier: "dataforseo",
+      key: "user:" + randomUUID(),
+    });
+    await db`update provider_connections set status='verified' where id=${connection.id}`;
+    await db`update funding_entitlements set enabled=true,limit_micros=1000000,limit_units=100 where funding='customer' and workspace_id=${w}`;
+    const quote = await report();
+    expect(quote.blocked).toBe("budget");
+    await expect(submit(quote.quote)).rejects.toMatchObject({
+      code: "BUDGET_EXCEEDED",
+    });
+    const budget = {
+      funding: "customer" as const,
+      limitMicros: quote.estimateMicros,
+      limitUnits: quote.tasks,
+    };
+    await spending.budget(budget);
+    await expect(submit("stale")).rejects.toMatchObject({
+      code: "QUOTE_CHANGED",
+    });
+    const [first, duplicate] = await Promise.all([
+      submit(quote.quote),
+      submit(quote.quote),
+    ]);
+    const run = first.run!.id;
+    expect(duplicate.run?.id).toBe(run);
+    const balance = async () =>
+      (await spending.budgets()).find((b) => b.funding === "customer")!;
+    expect(await balance()).toMatchObject({
+      availableMicros: 0,
+      heldMicros: quote.estimateMicros,
+      heldUnits: quote.tasks,
+    });
+    expect((await service.report("IN")).blocked).toBe("budget");
+    let runner = keywordRunner(worker, key);
+    expect(await runner.due()).toContain(run);
+    const job = (await runner.claim(run))!;
+    expect(job.credential.startsWith("user:")).toBe(true);
+    expect(await runner.claim(run)).toBeNull();
+    const seed = quote.seeds[0]!.keyword;
+    for (const step of job.steps)
+      step.receipts = [
+        {
+          id: randomUUID(),
+          costMicros: 100,
+          code: 20000,
+          status: "complete",
+          metrics:
+            step.operation === "overview"
+              ? [{ keyword: seed, volume: 0, difficulty: null, intent: null }]
+              : [],
+        },
+      ];
+    const taskId = randomUUID();
+    job.steps.push({
+      operation: "rank",
+      estimate: 600,
+      keywords: [seed],
+      receipts: [
+        { id: taskId, costMicros: 600, code: 20100, status: "pending" },
+      ],
+    });
+    expect(await runner.save(job)).toBe(true);
+    expect(await runner.save(job)).toBe(false);
+    await worker.close();
+    worker = openDatabase(background);
+    runner = keywordRunner(worker, key);
+    expect(await runner.claim(run)).toBeNull();
+    await db`update keyword_runs set next_at=now() where id=${run}`;
+    const resumed = (await runner.claim(run))!;
+    const receipt = resumed.steps.at(-1)!.receipts[0]!;
+    expect(receipt.id).toBe(taskId);
+    receipt.status = "complete";
+    receipt.code = 20000;
+    receipt.results = [
+      {
+        domain: "studio.invalid",
+        position: 4,
+        title: "Studio",
+        url: "https://studio.invalid/",
+      },
+    ];
+    expect(await runner.save(resumed)).toBe(true);
+    const cached = await report();
+    expect(cached).toMatchObject({
+      estimateMicros: 0,
+      tasks: 0,
+      run: {
+        id: run,
+        status: "complete",
+        spentMicros: 1000,
+        reservedMicros: 0,
+      },
+    });
+    expect(cached.keywords.find((k) => k.keyword === seed)).toMatchObject({
+      volume: 0,
+      difficulty: null,
+      intent: null,
+      position: 4,
+      history: [{ position: 4, date: expect.any(String) }],
+    });
+    expect((await submit(cached.quote)).run?.id).toBe(run);
+    expect(await balance()).toMatchObject({ spentMicros: 1000, heldMicros: 0 });
+    expect((await service.report("IN")).keywords).toHaveLength(0);
+    await db`update keyword_runs set created_at=now()-interval '31 days' where id=${run}`;
+    expect((await report()).tasks).toBe(quote.tasks);
+    await spending.budget({ ...budget, limitUnits: 100, limitMicros: 1000000 });
+    const restarted = (await submit((await report()).quote)).run!.id;
+    expect(await runner.claim(restarted)).toBeTruthy();
+    await db`update keyword_runs set next_at=now() where id=${restarted}`;
+    expect(await runner.claim(restarted)).toBeNull();
+    expect((await report()).blocked).toBe("uncertain");
+    expect((await balance()).heldUnits).toBe(1);
+    await expect(submit((await report()).quote)).rejects.toMatchObject({
+      code: "RESEARCH_UNCERTAIN",
+    });
+  } finally {
+    await db`delete from "user" where id=${id}`;
+    await Promise.all([api.close(), db.close(), worker.close()]);
+  }
+}, 30000);

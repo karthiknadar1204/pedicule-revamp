@@ -141,3 +141,5 @@ export { deliveryConfig, dispatchNotifications } from "./notification-dispatch";
 export { agentStore } from "./agents";
 export { crawlService } from "./crawls";
 export { contentService, invalidateGithub } from "./content";
+export { keywordResearchService } from "./keyword-research";
+export { keywordRunner, type KeywordJob } from "./keyword-runner";

@@ -13,6 +13,7 @@ import {
   type CheckKeys,
   type CheckRunner,
 } from "./check-processor";
+import { processKeywords, type KeywordRunner } from "./keyword-processor";
 import { importGoogle, type GoogleImport } from "./google";
 import { auditPage, checkProof, readWebsite, crawlWebsite } from "./website";
 
@@ -31,6 +32,7 @@ const jobNames = {
   checks: "check-v1",
   schedules: "scan-schedules-v1",
   google: "google-report-v1",
+  keywords: "keyword-research-v1",
 } as const;
 type QueueName = keyof typeof jobNames;
 type Delivery = Awaited<ReturnType<Runner["leaseDeliveries"]>>[number];
@@ -105,6 +107,7 @@ export function startDispatcher(
   config: Config,
   checks?: CheckRunner,
   google?: GoogleImport,
+  keywords?: KeywordRunner,
 ) {
   const redis = new Redis(config.REDIS_URL, {
     maxRetriesPerRequest: 1,
@@ -129,6 +132,7 @@ export function startDispatcher(
     checks: producer("checks"),
   };
 
+  const keywordQueue = keywords ? producer("keywords") : null;
   const googleQueue = google ? producer("google") : null;
   const schedules = checks
     ? startSchedules(checks, producer("schedules"), redis, config)
@@ -202,6 +206,19 @@ export function startDispatcher(
     );
   }
 
+  async function dispatchKeywords() {
+    if (!keywords || !keywordQueue) return;
+    const ids = await keywords.due();
+    if (ids.length)
+      await keywordQueue.addBulk(
+        ids.map((id) => ({
+          name: jobNames.keywords,
+          data: { id },
+          opts: { jobId: "keywords-" + id },
+        })),
+      );
+  }
+
   async function dispatchGoogle() {
     if (!google || !googleQueue) return;
     const ids = await google.runner.due(20);
@@ -219,6 +236,7 @@ export function startDispatcher(
   function scan() {
     if (pending) return;
     pending = Promise.all([
+      dispatchKeywords().catch(() => warn("keyword_dispatch_failed")),
       dispatchGoogle().catch(() => warn("google_dispatch_failed")),
       dispatchTasks().catch(() => warn("dispatch_scan_failed")),
       dispatchChecks().catch(() => warn("check_dispatch_failed")),
@@ -236,7 +254,9 @@ export function startDispatcher(
       clearInterval(health);
       await Promise.all([pending, schedules?.close()]);
       await Promise.all(
-        [...Object.values(queues), googleQueue].map((queue) => queue?.close()),
+        [...Object.values(queues), googleQueue, keywordQueue].map((queue) =>
+          queue?.close(),
+        ),
       );
       redis.disconnect();
     },
@@ -389,6 +409,23 @@ export function startCheckConsumer(
       } catch {
         throw new Error("Check processing failed");
       }
+    },
+    config,
+  );
+}
+
+export function startKeywordConsumer(runner: KeywordRunner, config: Config) {
+  return consume(
+    "keywords",
+    async (job) => {
+      const id = resourceId.safeParse(job.data?.id);
+      if (
+        job.name !== jobNames.keywords ||
+        !id.success ||
+        Object.keys(job.data).length !== 1
+      )
+        throw new Error("Invalid keyword message");
+      await processKeywords(runner, id.data);
     },
     config,
   );

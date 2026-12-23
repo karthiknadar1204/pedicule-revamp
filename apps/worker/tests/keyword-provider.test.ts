@@ -1,0 +1,224 @@
+import { expect, test } from "bun:test";
+import {
+  keywordPlan,
+  keywordReceipts,
+  rankPlan,
+} from "../src/keyword-provider";
+
+const market = {
+  domain: "example.com",
+  locationCode: 2840,
+  keywords: ["photo editor"],
+};
+const id = "11151456-0696-0066-0000-002a5915da37";
+
+function receipt(
+  plan: ReturnType<typeof keywordPlan>,
+  code: number,
+  cost: number,
+  result: object[],
+) {
+  return {
+    status_code: 20000,
+    cost,
+    tasks_count: 1,
+    tasks: [
+      {
+        id,
+        status_code: code,
+        cost,
+        path: ["v3", ...plan.path.split("/")],
+        data: plan.tasks[0],
+        result_count: result.length,
+        result,
+      },
+    ],
+  };
+}
+
+test("Keyword discovery applies market, language and volume filters before billing", () => {
+  const ideas = keywordPlan({ ...market, operation: "ideas" });
+  const related = keywordPlan({ ...market, operation: "related" });
+  expect(ideas.path).toBe("dataforseo_labs/google/keyword_suggestions/live");
+  expect(ideas.tasks[0]).toMatchObject({
+    location_code: 2840,
+    language_code: "en",
+    limit: 20,
+    include_seed_keyword: false,
+    order_by: ["keyword_info.search_volume,desc"],
+  });
+  expect(related.tasks[0]).toMatchObject({
+    depth: 1,
+    limit: 10,
+    include_seed_keyword: false,
+    order_by: ["keyword_data.keyword_info.search_volume,desc"],
+  });
+  const data = {
+    keyword: "Photo Editor",
+    keyword_info: { search_volume: 2500 },
+    keyword_properties: { keyword_difficulty: 0 },
+    search_intent_info: { main_intent: "informational" },
+  };
+  const first = keywordReceipts(
+    ideas,
+    receipt(ideas, 20000, 0.01212, [{ items: [data] }]),
+  );
+  const second = keywordReceipts(
+    related,
+    receipt(related, 20000, 0.01212, [{ items: [{ keyword_data: data }] }]),
+  );
+  expect(first).toEqual(second);
+  expect(first[0]).toMatchObject({
+    costMicros: 12120,
+    metrics: [
+      {
+        keyword: "photo editor",
+        volume: 2500,
+        difficulty: 0,
+        intent: "informational",
+      },
+    ],
+  });
+});
+
+test("Batch overview preserves unknown and zero separately", () => {
+  const keywords = ["editor", "editing", "absent"];
+  const plan = keywordPlan({ ...market, keywords, operation: "overview" });
+  expect(plan.tasks).toHaveLength(1);
+  expect(plan.tasks[0]?.keywords).toEqual(keywords);
+  const response = receipt(plan, 20000, 0.01224, [
+    {
+      items: [
+        { keyword: "editor", keyword_info: { search_volume: 0 } },
+        {
+          keyword: "editing",
+          keyword_info: null,
+          keyword_properties: { keyword_difficulty: 50 },
+        },
+      ],
+    },
+  ]);
+  expect(keywordReceipts(plan, response)[0]?.metrics).toEqual([
+    { keyword: "editor", volume: 0, difficulty: null, intent: null },
+    { keyword: "editing", volume: null, difficulty: 50, intent: null },
+  ]);
+  expect(() => keywordReceipts(plan, { ...response, cost: 0.012 })).toThrow();
+  expect(() => keywordReceipts(plan, { ...response, tasks: [] })).toThrow();
+});
+
+test("Domain strength uses rank on a 100-point scale and preserves unavailable data", () => {
+  const plan = keywordPlan({ ...market, operation: "domain" });
+  expect(
+    keywordReceipts(
+      plan,
+      receipt(plan, 20000, 0.024036, [
+        { rank: 227, referring_domains: 31, backlinks: 305 },
+      ]),
+    )[0],
+  ).toMatchObject({
+    costMicros: 24036,
+    strength: { rating: 23, backlinks: 305, referringDomains: 31 },
+  });
+  expect(
+    keywordReceipts(plan, receipt(plan, 20000, 0.024, []))[0]?.strength,
+  ).toEqual({ rating: null, backlinks: null, referringDomains: null });
+  expect(
+    keywordReceipts(plan, { cost: 0, tasks_count: 0, status_code: 40210 }),
+  ).toEqual([{ status: "failed", id: null, costMicros: 0, code: 40210 }]);
+});
+
+test("Ranking requests reject higher-priced operators and preserve submission order", () => {
+  const rank = (keywords: string[]) =>
+    keywordPlan({ ...market, operation: "rank", keywords });
+  for (const word of [
+    "site:example.com",
+    "site%3Aexample.com",
+    "filetype：pdf",
+  ])
+    expect(() => rank([word])).toThrow();
+  expect(() => rank(["a", "b", "c", "d"])).toThrow();
+  const plan = rank(["photo editor", "image editor"]);
+  expect(plan.tasks[0]).toMatchObject({
+    priority: 1,
+    depth: 10,
+    max_crawl_pages: 1,
+    resolve_poisoned_results: false,
+  });
+  const rows = plan.tasks.map((data, i) => ({
+    data,
+    id: crypto.randomUUID(),
+    cost: i === 0 ? 0.0006 : 0,
+    status_code: i === 0 ? 20100 : 40501,
+    path: ["v3", "serp", "google", "organic", "task_post"],
+  }));
+  const response = {
+    cost: 0.0006,
+    status_code: 20000,
+    tasks_count: 2,
+    tasks: [rows[1], rows[0]],
+  };
+  expect(keywordReceipts(plan, response)).toEqual([
+    {
+      id: rows[0]?.id ?? null,
+      status: "pending",
+      costMicros: 600,
+      code: 20100,
+    },
+    { id: rows[1]?.id ?? null, status: "failed", costMicros: 0, code: 40501 },
+  ]);
+  expect(() =>
+    keywordReceipts(plan, { ...response, tasks: [rows[0], rows[0]] }),
+  ).toThrow();
+});
+
+test("Rank collection only accepts the saved task, never bills twice and keeps organic positions", () => {
+  const get = rankPlan(id);
+  expect(() => rankPlan("../task_post")).toThrow();
+  for (const code of [40601, 40602])
+    expect(keywordReceipts(get, receipt(get, code, 0, []))[0]).toEqual({
+      id,
+      status: "pending",
+      costMicros: 0,
+      code,
+    });
+  const item = {
+    type: "organic",
+    rank_absolute: 3,
+    rank_group: 1,
+    title: "Editor",
+    url: "https://www.example.com/edit",
+  };
+  const result = {
+    items: [
+      { ...item, type: "paid", rank_absolute: 1 },
+      { ...item, url: "javascript:alert(0)" },
+      {
+        ...item,
+        url: "https://www.google.com/goto?url=x",
+        rank_absolute: 5,
+        breadcrumb: "https://sub.example.com › Products",
+      },
+      item,
+    ],
+  };
+  expect(
+    keywordReceipts(get, receipt(get, 20000, 0, [result]))[0]?.results,
+  ).toEqual([
+    { domain: "example.com", title: "Editor", position: 3, url: item.url },
+    {
+      domain: "sub.example.com",
+      title: "Editor",
+      position: 5,
+      url: "https://www.google.com/goto?url=x",
+    },
+  ]);
+  expect(() =>
+    keywordReceipts(get, receipt(get, 20000, 0.0006, [result])),
+  ).toThrow();
+  expect(() =>
+    keywordReceipts(
+      rankPlan(crypto.randomUUID()),
+      receipt(get, 20000, 0, [result]),
+    ),
+  ).toThrow();
+});
