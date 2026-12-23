@@ -12,6 +12,7 @@ import {
   type CheckKeys,
   type CheckRunner,
 } from "./check-processor";
+import { importGoogle, type GoogleImport } from "./google";
 import { auditPage, checkProof, readWebsite } from "./website";
 
 type Runner = ReturnType<typeof taskRunner>;
@@ -27,6 +28,7 @@ const jobNames = {
   website: "website-v1",
   checks: "check-v1",
   schedules: "scan-schedules-v1",
+  google: "google-report-v1",
 } as const;
 type QueueName = keyof typeof jobNames;
 type Delivery = Awaited<ReturnType<Runner["leaseDeliveries"]>>[number];
@@ -100,6 +102,7 @@ export function startDispatcher(
   runner: Runner,
   config: Config,
   checks?: CheckRunner,
+  google?: GoogleImport,
 ) {
   const redis = new Redis(config.REDIS_URL, {
     maxRetriesPerRequest: 1,
@@ -124,6 +127,7 @@ export function startDispatcher(
     checks: producer("checks"),
   };
 
+  const googleQueue = google ? producer("google") : null;
   const schedules = checks
     ? startSchedules(checks, producer("schedules"), redis, config)
     : null;
@@ -183,10 +187,24 @@ export function startDispatcher(
     );
   }
 
+  async function dispatchGoogle() {
+    if (!google || !googleQueue) return;
+    const ids = await google.runner.due(20);
+    if (ids.length)
+      await googleQueue.addBulk(
+        ids.map((linkId) => ({
+          name: jobNames.google,
+          data: { linkId },
+          opts: { jobId: "google-" + linkId },
+        })),
+      );
+  }
+
   let pending: Promise<void> | undefined;
   function scan() {
     if (pending) return;
     pending = Promise.all([
+      dispatchGoogle().catch(() => warn("google_dispatch_failed")),
       dispatchTasks().catch(() => warn("dispatch_scan_failed")),
       dispatchChecks().catch(() => warn("check_dispatch_failed")),
     ]).then(() => {
@@ -201,7 +219,9 @@ export function startDispatcher(
       clearInterval(timer);
       clearInterval(health);
       await Promise.all([pending, schedules?.close()]);
-      await Promise.all(Object.values(queues).map((queue) => queue.close()));
+      await Promise.all(
+        [...Object.values(queues), googleQueue].map((queue) => queue?.close()),
+      );
       redis.disconnect();
     },
   };
@@ -282,6 +302,23 @@ export function startConsumer(
 
 export function startWebsiteConsumer(runner: Runner, config: Config) {
   return consume("website", processorFor(runner, "website"), config);
+}
+
+export function startGoogleConsumer(google: GoogleImport, config: Config) {
+  return consume(
+    "google",
+    async (job) => {
+      const link = resourceId.safeParse(job.data?.linkId);
+      if (
+        job.name !== jobNames.google ||
+        !link.success ||
+        Object.keys(job.data).length !== 1
+      )
+        throw new Error("Invalid Google message");
+      await importGoogle(google, link.data);
+    },
+    config,
+  );
 }
 
 export function startCheckConsumer(

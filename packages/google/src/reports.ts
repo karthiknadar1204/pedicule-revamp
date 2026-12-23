@@ -92,7 +92,7 @@ export function searchBatch(
   return {
     rows,
     next: rows.length === batchSize ? offset : null,
-    limited: offset >= 50_000,
+    limited: query.from === query.to && offset >= 50_000,
   };
 }
 
@@ -127,6 +127,23 @@ export function analyticsQuery(
       },
     },
   };
+  const filters: analyticsdata_v1beta.Schema$FilterExpression[] = [stream];
+  if (property.siteUrl) {
+    const uri = URL.parse(property.siteUrl);
+    if (!uri || !["http:", "https:"].includes(uri.protocol))
+      throw new GoogleError("invalid");
+    filters.push({
+      filter: {
+        fieldName: "hostName",
+        stringFilter: {
+          matchType: "EXACT",
+          value: uri.hostname,
+          caseSensitive: false,
+        },
+      },
+    });
+  }
+  if (events) filters.push(selected);
   const fields = ["date", "landingPage", "sessionSource"];
   if (events) fields.push("eventName");
   return {
@@ -135,9 +152,8 @@ export function analyticsQuery(
     metrics: (events ? ["eventCount"] : ["sessions", "keyEvents"]).map(
       (name) => ({ name }),
     ),
-    dimensionFilter: events
-      ? { andGroup: { expressions: [stream, selected] } }
-      : stream,
+    dimensionFilter:
+      filters.length === 1 ? stream : { andGroup: { expressions: filters } },
     orderBys: fields.map((dimensionName) => ({ dimension: { dimensionName } })),
     offset: String(query.offset),
     limit: String(events ? batchSize + 1 : batchSize),

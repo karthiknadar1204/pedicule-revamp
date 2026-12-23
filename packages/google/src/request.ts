@@ -7,6 +7,12 @@ export class GoogleError extends Error {
   }
 }
 
+export class InvalidGoogleToken extends GoogleError {
+  constructor() {
+    super("reconnect");
+  }
+}
+
 export const transport = {
   timeout: 15_000,
   retry: false,
@@ -20,6 +26,7 @@ export function authorized(accessToken: string) {
 }
 
 export function failure(status: number, code: string): GoogleFailure {
+  if (code === "invalid_client") return "invalid";
   if (status === 401 || ["invalid_grant", "invalid_token"].includes(code))
     return "reconnect";
   if (
@@ -31,6 +38,12 @@ export function failure(status: number, code: string): GoogleFailure {
     return "forbidden";
   if (status >= 500 || status === 0 || status === 408) return "retry";
   return "invalid";
+}
+
+export function googleFailure(status: number, code: string) {
+  if (status === 400 && code === "invalid_token")
+    return new InvalidGoogleToken();
+  return new GoogleError(failure(status, code));
 }
 
 export async function request<T>(run: () => Promise<T>): Promise<T> {
@@ -46,6 +59,6 @@ export async function request<T>(run: () => Promise<T>): Promise<T> {
       typeof reason === "string"
         ? reason
         : (reason?.errors?.[0]?.reason ?? reason?.status ?? "");
-    throw new GoogleError(failure(response?.status ?? 0, code));
+    throw googleFailure(response?.status ?? 0, code);
   }
 }

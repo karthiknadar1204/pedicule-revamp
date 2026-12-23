@@ -1,4 +1,4 @@
-import { readApiConfig, readAuthConfig } from "@repo/config";
+import { readApiConfig, readAuthConfig, readGoogleConfig } from "@repo/config";
 import { openDatabase } from "@repo/db";
 import { providerWebhooks } from "./provider-webhooks";
 import { createApp } from "./app";
@@ -19,5 +19,11 @@ export default createApp(config.BUILD_REVISION, database)
   )
   .route(
     "/",
-    authRoutes(auth, database, config.PROVIDER_VAULT_KEY, checkSuppliers),
+    authRoutes(
+      auth,
+      database,
+      config.PROVIDER_VAULT_KEY,
+      checkSuppliers,
+      readGoogleConfig(process.env),
+    ),
   );

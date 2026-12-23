@@ -9,7 +9,7 @@ import {
   OAuth2Client,
   type Credentials,
 } from "google-auth-library";
-import { GoogleError, request, transport } from "./request";
+import { GoogleError, InvalidGoogleToken, request, transport } from "./request";
 
 export type GoogleConfig = {
   clientId: string;
@@ -123,6 +123,27 @@ export function refreshGoogle(
   });
 }
 
+export async function withGoogleAccess<T>(
+  config: Pick<GoogleConfig, "clientId" | "clientSecret">,
+  tokens: GoogleRefresh,
+  renew: boolean,
+  save: (updated: GoogleRefresh) => Promise<boolean | void>,
+  run: (accessToken: string) => Promise<T>,
+): Promise<T> {
+  if (!tokens.refreshToken) throw new GoogleError("reconnect");
+  if (!renew && tokens.expiresAt.getTime() > Date.now() + 60_000) {
+    try {
+      return await run(tokens.accessToken);
+    } catch (error) {
+      if (!(error instanceof GoogleError && error.kind === "reconnect"))
+        throw error;
+    }
+  }
+  const updated = await refreshGoogle(config, tokens.refreshToken);
+  if ((await save(updated)) === false) throw new GoogleError("retry");
+  return run(updated.accessToken);
+}
+
 export async function revokeGoogle(refreshToken: string): Promise<void> {
   try {
     await request(() =>
@@ -131,7 +152,6 @@ export async function revokeGoogle(refreshToken: string): Promise<void> {
       ),
     );
   } catch (error) {
-    if (!(error instanceof GoogleError && error.kind === "reconnect"))
-      throw error;
+    if (!(error instanceof InvalidGoogleToken)) throw error;
   }
 }

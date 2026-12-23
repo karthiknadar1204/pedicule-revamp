@@ -1,9 +1,22 @@
 import { createHash } from "node:crypto";
 import { describe, expect, test } from "bun:test";
-import { googleMatch, type GoogleRequest } from "@repo/contracts";
-import { beginGoogle, GoogleError } from "./index";
-import { analyticsProperties, searchProperties } from "./properties";
-import { failure } from "./request";
+import {
+  googleMatch,
+  type GoogleRequest,
+  type GoogleRefresh,
+} from "@repo/contracts";
+import { beginGoogle, GoogleError, withGoogleAccess } from "./index";
+import {
+  analyticsProperties,
+  availableStreams,
+  searchProperties,
+} from "./properties";
+import {
+  authorized,
+  failure,
+  googleFailure,
+  InvalidGoogleToken,
+} from "./request";
 import {
   analyticsBatch,
   analyticsQuery,
@@ -44,6 +57,47 @@ test("Google's authorization URL asks only for the chosen read scopes and binds 
   await expect(beginGoogle(config, [], "attempt")).rejects.toThrow(GoogleError);
 });
 
+test("a valid access token is usable offline, while missing renewal credentials require reconnection", async () => {
+  const config = {
+    clientId: "local-client",
+    clientSecret: "local-client-secret",
+  };
+  const credentials: GoogleRefresh = {
+    accessToken: "local-access",
+    refreshToken: "local-renew",
+    expiresAt: new Date(Date.now() + 300_000),
+  };
+  async function save(next: GoogleRefresh) {
+    Object.assign(credentials, next);
+  }
+  const headers = (token: string) => authorized(token).auth.getRequestHeaders();
+  const result = await withGoogleAccess(
+    config,
+    credentials,
+    false,
+    save,
+    headers,
+  );
+  expect(result.get("authorization")).toBe("Bearer local-access");
+  credentials.refreshToken = null;
+  await expect(
+    withGoogleAccess(config, credentials, true, save, headers),
+  ).rejects.toThrow("reconnect");
+});
+
+test("only an explicit already-invalid token counts as a completed revocation", () => {
+  expect(googleFailure(400, "invalid_token")).toBeInstanceOf(
+    InvalidGoogleToken,
+  );
+  expect(googleFailure(400, "invalid_grant")).not.toBeInstanceOf(
+    InvalidGoogleToken,
+  );
+  expect(googleFailure(401, "UNAUTHENTICATED")).not.toBeInstanceOf(
+    InvalidGoogleToken,
+  );
+  expect(googleFailure(401, "invalid_client").kind).toBe("invalid");
+});
+
 const siteUrl = "https://shop.example.com/";
 const [domain, prefix] = searchProperties([
   { siteUrl: "sc-domain:example.com", permissionLevel: "siteOwner" },
@@ -78,6 +132,33 @@ test("unverified Search Console sites and mobile streams are excluded and subdom
     siteUrl,
     timeZone: "Asia/Kolkata",
   });
+});
+
+test("property discovery skips stale account entries but stops on a quota or access token error", () => {
+  const accepted = { status: "fulfilled", value: webStreams } as const;
+  expect(
+    availableStreams([
+      accepted,
+      { status: "rejected", reason: googleFailure(404, "NOT_FOUND") },
+    ]),
+  ).toEqual([webStreams]);
+  expect(
+    availableStreams([
+      { status: "rejected", reason: googleFailure(403, "PERMISSION_DENIED") },
+    ]),
+  ).toEqual([]);
+  expect(() =>
+    availableStreams([
+      accepted,
+      { status: "rejected", reason: googleFailure(429, "") },
+    ]),
+  ).toThrow("quota");
+  expect(() =>
+    availableStreams([
+      accepted,
+      { status: "rejected", reason: googleFailure(401, "") },
+    ]),
+  ).toThrow("reconnect");
 });
 
 const day = "2026-01-01";
@@ -140,6 +221,9 @@ describe("Search Console", () => {
       limited: true,
     });
     expect(searchBatch({ ...query, offset: 50_000 }, {}).next).toBeNull();
+    expect(searchBatch({ ...query, to: "2026-01-02" }, { rows }).limited).toBe(
+      false,
+    );
     expect(() =>
       searchBatch(search, {
         rows: [{ keys: ["2025-12-31"], clicks: 1, impressions: 1 }],
@@ -162,7 +246,32 @@ describe("Google Analytics", () => {
 
   test("sessions and key events are scoped to one web stream and independent of event counts", () => {
     const sessions = analyticsQuery(analytics);
-    expect(sessions.dimensionFilter?.filter?.stringFilter?.value).toBe("100");
+    const stream = {
+      filter: {
+        fieldName: "streamId",
+        stringFilter: { matchType: "EXACT", value: "100" },
+      },
+    };
+    const host = {
+      filter: {
+        fieldName: "hostName",
+        stringFilter: {
+          matchType: "EXACT",
+          value: "shop.example.com",
+          caseSensitive: false,
+        },
+      },
+    };
+    expect(sessions.dimensionFilter?.andGroup?.expressions).toEqual([
+      stream,
+      host,
+    ]);
+    expect(
+      analyticsQuery({
+        ...analytics,
+        property: { ...analytics.property, siteUrl: null },
+      }).dimensionFilter,
+    ).toEqual(stream);
     expect(sessions.metrics).toEqual([
       { name: "sessions" },
       { name: "keyEvents" },
@@ -174,7 +283,8 @@ describe("Google Analytics", () => {
     ]);
     const selected = analyticsQuery(events);
     expect(selected.dimensionFilter?.andGroup?.expressions).toEqual([
-      sessions.dimensionFilter!,
+      stream,
+      host,
       {
         filter: {
           fieldName: "eventName",

@@ -1,6 +1,7 @@
-import { mePath, operationWindow, type CurrentUser } from "@repo/contracts";
+import { mePath, operationWindow } from "@repo/contracts";
 import { operatorService, WorkspaceError, type Database } from "@repo/db";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
+import { googleConsent, type Identity, type Reporting } from "./google-routes";
 import type { createAuth } from "./auth";
 import { workspaceRoutes } from "./workspace-routes";
 
@@ -9,8 +10,9 @@ export function authRoutes(
   database: Database,
   vaultKey?: string,
   suppliers?: readonly string[],
+  credentials?: Reporting,
 ) {
-  const routes = new Hono<{ Variables: { actor: CurrentUser } }>();
+  const routes = new Hono<{ Variables: Identity }>();
 
   routes.use(async (c, next) => {
     await next();
@@ -35,7 +37,10 @@ export function authRoutes(
     return auth.handler(raw);
   });
 
-  routes.use("/api/v1/*", async (c, next) => {
+  const protect: MiddlewareHandler<{ Variables: Identity }> = async (
+    c,
+    next,
+  ) => {
     const session = await auth.api.getSession({
       headers: c.req.raw.headers,
       query: { disableRefresh: true },
@@ -58,8 +63,20 @@ export function authRoutes(
     }
     const { id, name, email } = session.user;
     c.set("actor", { id, name, email });
+    c.set("sessionId", session.session.id);
     return next();
-  });
+  };
+  routes.use("/api/v1/*", protect);
+  routes.use("/api/integrations/google/*", protect);
+  routes.route(
+    "/api/integrations/google",
+    googleConsent(
+      database,
+      vaultKey,
+      credentials ?? null,
+      auth.options.baseURL,
+    ),
+  );
 
   routes.get(mePath, async (c) => {
     const operator = await operatorService(database, c.var.actor).allowed();
@@ -82,6 +99,6 @@ export function authRoutes(
   });
   return routes.route(
     "/api/v1",
-    workspaceRoutes(database, vaultKey, suppliers ?? []),
+    workspaceRoutes(database, vaultKey, suppliers ?? [], credentials ?? null),
   );
 }

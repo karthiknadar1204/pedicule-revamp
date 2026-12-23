@@ -82,6 +82,20 @@ async function streamsFor(
   return analyticsProperties(property.data, streams);
 }
 
+export function availableStreams(
+  results: PromiseSettledResult<GoogleProperty[]>[],
+) {
+  return results.flatMap((result) => {
+    if (result.status === "fulfilled") return [result.value];
+    if (
+      result.reason instanceof GoogleError &&
+      result.reason.kind === "forbidden"
+    )
+      return [];
+    throw result.reason;
+  });
+}
+
 export function googleProperties(
   accessToken: string,
   service: GoogleService,
@@ -111,16 +125,17 @@ export function googleProperties(
             names.add(property);
       pageToken = data.nextPageToken ?? undefined;
     } while (pageToken);
-    const result: GoogleProperty[] = [];
+    const result: GoogleProperty[][] = [];
     const properties = Array.from(names);
     for (let index = 0; index < properties.length; index += 3) {
-      const streams = await Promise.all(
+      const streams = await Promise.allSettled(
         properties
           .slice(index, index + 3)
-          .map((name) => streamsFor(admin, name)),
+          .map((name) => request(() => streamsFor(admin, name))),
       );
-      result.push(...streams.flat());
+      result.push(...availableStreams(streams));
     }
-    return result;
+    if (properties.length && !result.length) throw new GoogleError("forbidden");
+    return result.flat();
   });
 }

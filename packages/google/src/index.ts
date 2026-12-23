@@ -4,6 +4,7 @@ export {
   beginGoogle,
   exchangeGoogle,
   refreshGoogle,
+  withGoogleAccess,
   revokeGoogle,
 } from "./oauth";
 export { googleProperties } from "./properties";

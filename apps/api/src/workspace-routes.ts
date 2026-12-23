@@ -26,6 +26,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { id, json } from "./validation";
+import { googleRoutes, type Reporting } from "./google-routes";
 import { reportRoutes } from "./report-routes";
 import { providerRoutes } from "./provider-routes";
 import { libraryRoutes } from "./library-routes";
@@ -41,6 +42,7 @@ export function workspaceRoutes(
   database: Database,
   vaultKey: string | undefined,
   suppliers: readonly string[],
+  credentials: Reporting,
 ) {
   const api = new Hono<{ Variables: Variables }>();
 
@@ -253,6 +255,10 @@ export function workspaceRoutes(
     c.json(await c.var.service.activity(c.var.workspaceId)),
   );
 
+  workspace.route(
+    "/projects/:projectId",
+    googleRoutes(database, vaultKey, credentials),
+  );
   workspace.route("/projects/:projectId/reports", reports);
   workspace.route("/projects/:projectId", libraryRoutes(database));
   workspace.route(

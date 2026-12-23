@@ -1,10 +1,11 @@
-import { readWorkerConfig } from "@repo/config";
-import { checkRunner, openDatabase, taskRunner } from "@repo/db";
+import { readGoogleConfig, readWorkerConfig } from "@repo/config";
+import { googleRunner, checkRunner, openDatabase, taskRunner } from "@repo/db";
 import { shutdownTimeoutMs } from "./timeouts";
 import {
   startCheckConsumer,
   startConsumer,
   startDispatcher,
+  startGoogleConsumer,
   startWebsiteConsumer,
   summaryProcessor,
 } from "./queue";
@@ -14,7 +15,13 @@ const revision = config.BUILD_REVISION;
 const database = openDatabase(config);
 const runner = taskRunner(database);
 const checks = checkRunner(database);
-const dispatcher = startDispatcher(runner, config, checks);
+const credentials = readGoogleConfig(process.env);
+const google =
+  credentials && config.CHECK_VAULT_KEY
+    ? { credentials, runner: googleRunner(database, config.CHECK_VAULT_KEY) }
+    : undefined;
+const dispatcher = startDispatcher(runner, config, checks, google);
+const googleConsumer = google && startGoogleConsumer(google, config);
 const consumer = startConsumer(summaryProcessor(runner), config);
 const websites = startWebsiteConsumer(runner, config);
 const checkConsumer = startCheckConsumer(checks, config);
@@ -57,6 +64,7 @@ async function stop() {
       dispatcher.close(),
       consumer.close(),
       websites.close(),
+      googleConsumer?.close(),
       checkConsumer.close(),
     ]);
     await database.close();
