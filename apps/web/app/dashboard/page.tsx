@@ -1,5 +1,6 @@
 import {
   analysisHistory,
+  analysisReport,
   can,
   checkComparison,
   checkDetail,
@@ -221,7 +222,8 @@ export default async function Dashboard({
       );
     } else if (view === "queue") {
       const endpoint = path + "/content";
-      const [queue, writing] = await Promise.all([
+      const [analysis, queue, writing] = await Promise.all([
+        read(endpoint + "/intelligence", analysisReport),
         read(endpoint + "/queue", contentQueue),
         read(endpoint + "/writing", writingReport),
       ]);
@@ -233,6 +235,7 @@ export default async function Dashboard({
             workspace: workspace.id,
             project: selected.id,
           }).toString()}
+          analysis={analysis}
           data={queue}
           writing={writing}
         />

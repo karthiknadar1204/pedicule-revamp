@@ -5,6 +5,7 @@ import {
   prepareRevision,
   writingTask,
   type ArticleBody,
+  type EditorialEvidence,
   type ArticleRevision,
   type WritingTask,
 } from "@repo/contracts";
@@ -46,7 +47,15 @@ export function editorialRunner({ db }: Database) {
   async function finish(
     { id, lease, task, draft }: EditorialJob,
     canonical: string,
-    { article, passes }: { article: ArticleBody; passes: string[][] },
+    {
+      article,
+      passes,
+      evidence,
+    }: {
+      article: ArticleBody;
+      passes: string[][];
+      evidence?: EditorialEvidence;
+    },
   ) {
     const research = task.brief.research;
     if (!research || !passes.length || passes.length > 3) return false;
@@ -62,6 +71,7 @@ export function editorialRunner({ db }: Database) {
       checkedAt: new Date().toISOString(),
       canonical,
       passes,
+      evidence,
     });
     const { rows } = await saveReceipt(() =>
       db.execute<{ ok: boolean }>(

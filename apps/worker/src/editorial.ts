@@ -1,56 +1,47 @@
 import {
+  insideWebsite,
   ownsSourcePage,
   sourceDomain,
   verifyArticle,
+  planArticle,
+  type ArticleBody,
+  type EditorialEvidence,
   type ResearchTarget,
 } from "@repo/contracts";
 import type { editorialRunner } from "@repo/db";
+import { z } from "zod";
 import { readResearchPage } from "./website";
 import { retryableRead } from "./website/research";
+import type { IntelligenceFor, Intelligence } from "./intelligence";
+import { judgeArticle, repairArticle } from "./editorial-judge";
 
 export type EditorialRunner = ReturnType<typeof editorialRunner>;
 type Job = NonNullable<Awaited<ReturnType<EditorialRunner["claim"]>>>;
-
-function canonicalUrl({ task, site, draft }: Job) {
-  const { brief } = task;
-  if (brief.topic.action !== "create") return brief.destination ?? "";
-  const guide = brief.recentGuides[0];
-  const path = guide
-    ? new URL(guide.url).pathname.replace(/[^/]+\/?$/, "")
-    : "/blog/";
-  return new URL(path + draft.article.slug, site).href;
+type Decision = {
+  canonical: string;
+  article: ArticleBody;
+  passes: string[][];
+  evidence?: EditorialEvidence;
+};
+function canonicalUrl({ task, site, draft }: Job, ai: Intelligence | null) {
+  if (task.brief.topic.action !== "create") return task.brief.destination ?? "";
+  const schema = z.object({ publishing: z.object({ pattern: z.string() }) });
+  const profile = schema.safeParse(ai?.profile);
+  if (!profile.success || !profile.data.publishing.pattern.includes("{slug}"))
+    return "";
+  return new URL(
+    profile.data.publishing.pattern.replace("{slug}", draft.article.slug),
+    site,
+  ).href;
 }
-
-export async function checkDraft(job: Job) {
-  const { task, draft, site, exclusions, others, pages } = job;
-  const { brief } = task;
-  const { research } = brief;
-  const canonical = canonicalUrl(job);
-  const article = structuredClone(draft.article);
-  const blocked = (reason: string) => ({
-    canonical,
-    article: draft.article,
-    passes: [[reason]],
-  });
-  const domains = new Set([sourceDomain(new URL(site).hostname)]);
-  if (!research || !ownsSourcePage(canonical, domains, exclusions))
-    return blocked(
-      "Check the destination against the verified website and its exclusions.",
-    );
-  const targets = new Map<string, ResearchTarget>();
-  function internal(url: string, title: string) {
-    targets.set(url, { url, title, kind: "owned", position: null });
-  }
-  if (brief.destination) internal(brief.destination, article.title);
-  const quotes = new Map<string, Set<string>>();
+function alignSources(job: Job) {
+  const article = structuredClone(job.draft.article);
+  const research = job.task.brief.research!;
+  if (research.createdAt === job.draft.researchAt) return article;
   for (const section of article.sections) {
-    for (const id of section.linkIds) {
-      const link = brief.internalLinks[id - 1];
-      if (link) internal(link.url, link.title);
-    }
-    if (research.createdAt !== draft.researchAt) {
-      section.factIds = section.factIds.map((id) => {
-        const original = draft.sources[id - 1];
+    section.factIds = section.factIds
+      .map((id) => {
+        const original = job.draft.sources[id - 1];
         return (
           research.facts.findIndex((f) => {
             const page = research.sources.find((p) => p.url === f.url);
@@ -60,11 +51,31 @@ export async function checkDraft(job: Job) {
             );
           }) + 1
         );
-      });
-      if (section.factIds.includes(0))
-        return blocked(
-          "The research changed. Replace missing evidence in the editor.",
-        );
+      })
+      .filter(Boolean);
+  }
+  return article;
+}
+async function verifySources(
+  { task, site, exclusions }: Job,
+  article: ArticleBody,
+  checked: Map<string, string>,
+) {
+  const { brief } = task;
+  const research = brief.research!;
+  const targets = new Map<string, ResearchTarget>();
+  const domains = new Set([sourceDomain(new URL(site).hostname)]);
+  const owned = (url: string) =>
+    insideWebsite(site, url) && ownsSourcePage(url, domains, exclusions);
+  function internal(url: string, title: string) {
+    targets.set(url, { url, title, kind: "owned", position: null });
+  }
+  if (brief.destination) internal(brief.destination, article.title);
+  const quotes = new Map<string, Set<string>>();
+  for (const section of article.sections) {
+    for (const id of section.linkIds) {
+      const link = brief.internalLinks[id - 1];
+      if (link) internal(link.url, link.title);
     }
     for (const id of section.factIds) {
       const fact = research.facts[id - 1];
@@ -81,61 +92,149 @@ export async function checkDraft(job: Job) {
   const unavailable: string[] = [];
   const pending = [...targets.values()];
   while (pending.length) {
-    const results = await Promise.all(
+    await Promise.all(
       pending.splice(0, 3).map(async (target) => {
-        const owned = target.kind === "owned";
-        if (owned && !ownsSourcePage(target.url, domains, exclusions))
-          return target.url;
-        const read = () => readResearchPage(target, owned ? exclusions : []);
-        let current = await read();
-        if (current.error && retryableRead(current.error))
-          current = await read();
-        if (current.error && !/HTTP (?:404|410)\./.test(current.error)) {
-          unavailable.push(
-            new URL(target.url).hostname + " · " + current.error,
-          );
-          return null;
+        const internal = target.kind === "owned";
+        if (internal && !owned(target.url)) {
+          invalidUrls.push(target.url);
+          return;
         }
-        const expected =
-          research.sources.find((s) => s.url === target.url)?.finalUrl ??
-          target.url;
-        if (current.error || current.finalUrl !== expected) return target.url;
-        for (const quote of quotes.get(target.url) ?? [])
-          if (!current.text.includes(quote)) return target.url;
-        return null;
+        if (!checked.has(target.url)) {
+          const read = () =>
+            readResearchPage(
+              target,
+              internal ? exclusions : [],
+              internal ? site : undefined,
+            );
+          let current = await read();
+          if (current.error && retryableRead(current.error))
+            current = await read();
+          if (current.error && !/HTTP (?:404|410)\./.test(current.error)) {
+            unavailable.push(
+              new URL(target.url).hostname + " · " + current.error,
+            );
+            return;
+          }
+          const expected =
+            research.sources.find((s) => s.url === target.url)?.finalUrl ??
+            target.url;
+          if (current.error || current.finalUrl !== expected) {
+            invalidUrls.push(target.url);
+            return;
+          }
+          checked.set(target.url, current.text);
+        }
+        const text = checked.get(target.url)!;
+        if ([...(quotes.get(target.url) ?? [])].some((q) => !text.includes(q)))
+          invalidUrls.push(target.url);
       }),
     );
-    for (const url of results) if (url) invalidUrls.push(url);
   }
-  if (unavailable.length)
-    return blocked(
-      "Recheck when the sources are accessible. " +
-        [...new Set(unavailable)].sort().join(" "),
-    );
-  const result = verifyArticle({
-    task,
-    article,
-    others,
-    pages,
-    canonical,
-    invalidUrls,
-  });
-  if (
-    research.createdAt !== draft.researchAt &&
-    article.sections.some((s, i) =>
-      s.factIds.some((f, j) => f !== draft.article.sections[i]?.factIds[j]),
-    )
-  ) {
-    const note = "Update the source numbers to match the refreshed research.";
-    if (result.passes.length === 1) result.passes.unshift([note]);
-    else result.passes[0]?.unshift(note);
+  const passage = research.details?.plan?.passage;
+  if (passage && brief.destination) {
+    const current = checked.get(brief.destination);
+    if (!current || current.split(passage).length !== 2)
+      unavailable.push(
+        "The selected passage changed or is ambiguous. Refresh the page research.",
+      );
   }
-  return { canonical, ...result };
+  return { invalidUrls, unavailable };
 }
 
-export async function processEditorial(runner: EditorialRunner, id: string) {
+export async function checkDraft(
+  job: Job,
+  ai: Intelligence | null,
+): Promise<Decision> {
+  const { task, draft, site, exclusions, others, pages } = job;
+  const { brief } = task;
+  const canonical = canonicalUrl(job, ai);
+  const blocked = (reason: string) => ({
+    canonical,
+    article: draft.article,
+    passes: [[reason]],
+  });
+  if (!ai)
+    return blocked(
+      "Run AI analysis from the content queue to verify this draft against its sources.",
+    );
+  if (
+    !insideWebsite(site, canonical) ||
+    !ownsSourcePage(
+      canonical,
+      new Set([sourceDomain(new URL(site).hostname)]),
+      exclusions,
+    )
+  )
+    return blocked(
+      "Confirm the article route against the connected repository and website.",
+    );
+  const currentPlan = planArticle(brief);
+  if (!currentPlan || !currentPlan.strategy)
+    return blocked("Refresh research and complete an independent plan review.");
+  const context = { ...task, plan: currentPlan };
+  let article = alignSources(job);
+  const changed = JSON.stringify(article) !== JSON.stringify(draft.article);
+  const checked = new Map<string, string>();
+  const passes: string[][] = [];
+  let evidence: EditorialEvidence | undefined;
+  for (let i = 0; i < 3; i++) {
+    const { invalidUrls, unavailable } = await verifySources(
+      job,
+      article,
+      checked,
+    );
+    if (unavailable.length) return blocked([...new Set(unavailable)].join(" "));
+    const technical = verifyArticle({
+      task: context,
+      article,
+      others,
+      pages,
+      canonical,
+      invalidUrls,
+      semantic: true,
+    }).passes[0]!;
+    evidence = await judgeArticle(ai, context, article);
+    const findings = [...new Set([...technical, ...evidence.findings])];
+    if (!i && changed) {
+      const note = "Update citations to match the new evidence.";
+      if (findings.length) findings.unshift(note);
+      else passes.push([note]);
+    }
+    passes.push(findings);
+    if (!findings.length || i === 2) break;
+    const patch = await repairArticle(ai, context, article, findings);
+    if (!patch) break;
+    article = patch;
+  }
+  return { canonical, article, passes, evidence };
+}
+export async function processEditorial(
+  runner: EditorialRunner,
+  id: string,
+  intelligence?: IntelligenceFor,
+) {
   const job = await runner.claim(id);
   if (!job) return;
-  const result = await checkDraft(job);
+  let result: Decision;
+  try {
+    const ai = await intelligence?.(job.task.brief.policy.grantId);
+    result = await checkDraft(job, ai ?? null);
+  } catch (error) {
+    if (error instanceof Error && error.message === "Analysis is pending.")
+      return;
+    const budget =
+      error instanceof Error && error.message === "Analysis budget reached.";
+    result = {
+      canonical: "",
+      article: job.draft.article,
+      passes: [
+        [
+          budget
+            ? "Analysis budget reached. Authorize more analysis before rechecking."
+            : "Verification did not finish. Check the analysis requests and recheck this draft.",
+        ],
+      ],
+    };
+  }
   await runner.finish(job, result.canonical, result);
 }

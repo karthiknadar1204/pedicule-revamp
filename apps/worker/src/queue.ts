@@ -1,3 +1,5 @@
+import { processDiscovery, type Analyst } from "./discover";
+import type { IntelligenceFor } from "./intelligence";
 import { appCredentials, checkRepository } from "@repo/github";
 import {
   pageAudit,
@@ -36,6 +38,7 @@ const jobNames = {
   schedules: "scan-schedules-v1",
   google: "google-report-v1",
   keywords: "keyword-research-v1",
+  discovery: "site-discovery-v1",
   research: "brief-research-v1",
   writing: "article-writing-v1",
   editorial: "article-editorial-v1",
@@ -117,6 +120,7 @@ export function startDispatcher(
   research?: ResearchRunner,
   writer?: Writer,
   editorial?: EditorialRunner,
+  analyst?: Analyst,
 ) {
   const redis = new Redis(config.REDIS_URL, {
     maxRetriesPerRequest: 1,
@@ -141,6 +145,7 @@ export function startDispatcher(
     checks: producer("checks"),
   };
 
+  const discoverQueue = analyst ? producer("discovery") : null;
   const writingQueue = writer ? producer("writing") : null;
   const editorialQueue = editorial ? producer("editorial") : null;
   const researchQueue = research ? producer("research") : null;
@@ -232,7 +237,7 @@ export function startDispatcher(
   }
 
   async function dispatchBriefs(
-    name: "writing" | "research" | "editorial",
+    name: "writing" | "research" | "editorial" | "discovery",
     runner: Pick<ResearchRunner, "due"> | undefined,
     queue: Queue | null,
   ) {
@@ -265,6 +270,9 @@ export function startDispatcher(
   function scan() {
     if (pending) return;
     pending = Promise.all([
+      dispatchBriefs("discovery", analyst?.runner, discoverQueue).catch(() =>
+        warn("discovery_dispatch_failed"),
+      ),
       dispatchBriefs("editorial", editorial, editorialQueue).catch(() =>
         warn("editorial_dispatch_failed"),
       ),
@@ -299,6 +307,7 @@ export function startDispatcher(
           researchQueue,
           writingQueue,
           editorialQueue,
+          discoverQueue,
         ].map((queue) => queue?.close()),
       );
       redis.disconnect();
@@ -477,6 +486,7 @@ export function startKeywordConsumer(runner: KeywordRunner, config: Config) {
 export function startEditorialConsumer(
   runner: EditorialRunner,
   config: Config,
+  ai?: IntelligenceFor,
 ) {
   return consume(
     "editorial",
@@ -488,13 +498,17 @@ export function startEditorialConsumer(
         Object.keys(job.data).length !== 1
       )
         throw new Error("Invalid editorial message");
-      await processEditorial(runner, id.data);
+      await processEditorial(runner, id.data, ai);
     },
     config,
   );
 }
 
-export function startResearchConsumer(runner: ResearchRunner, config: Config) {
+export function startResearchConsumer(
+  runner: ResearchRunner,
+  config: Config,
+  ai?: IntelligenceFor,
+) {
   return consume(
     "research",
     async (job) => {
@@ -505,7 +519,7 @@ export function startResearchConsumer(runner: ResearchRunner, config: Config) {
         Object.keys(job.data).length !== 1
       )
         throw new Error("Invalid research message");
-      await processResearch(runner, id.data);
+      await processResearch(runner, id.data, ai);
     },
     config,
   );
@@ -523,6 +537,18 @@ export function startWritingConsumer(writer: Writer, config: Config) {
       )
         throw new Error("Invalid writing message");
       await processWriting(writer, id.data);
+    },
+    config,
+  );
+}
+
+export function startDiscoveryConsumer(analyst: Analyst, config: Config) {
+  return consume(
+    "discovery",
+    async (job) => {
+      if (job.name !== jobNames.discovery || Object.keys(job.data).length !== 1)
+        throw new Error("Invalid analysis message");
+      await processDiscovery(analyst, resourceId.parse(job.data.id));
     },
     config,
   );

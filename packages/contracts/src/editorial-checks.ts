@@ -13,6 +13,7 @@ type Input = {
   pages: { url: string; title: string; text: string }[];
   canonical: string;
   invalidUrls: string[];
+  semantic?: boolean;
 };
 
 function matches(text: string, target: string) {
@@ -37,7 +38,7 @@ function sitePage(url: string, domain: string | null) {
 }
 
 function contentChecks(
-  { task, article, canonical, pages, others }: Input,
+  { task, article, canonical, pages, others, semantic }: Input,
   problems: Set<string>,
 ) {
   const { brief, plan } = task;
@@ -72,36 +73,36 @@ function contentChecks(
     title === description ||
     title.length > 90 ||
     description.length > 180 ||
-    !matches(body, title) ||
-    !matches(body, description)
+    (!semantic && (!matches(body, title) || !matches(body, description)))
   )
     problems.add(
       "Make the title and search description concise, distinct and specific to this article.",
     );
-  if (
-    !matches([title, introduction].join(" "), brief.topic.title) ||
-    !matches(body, brief.topic.title) ||
-    (brief.topic.questions.length &&
-      !matches(
-        [introduction, ...sections[0]!.paragraphs].join(" "),
-        plan.intent,
-      ))
-  )
-    problems.add(
-      "Answer the brief’s question in the opening and keep the article on topic.",
-    );
-  if (
-    !/\b(?:compare|check|confirm|verify|review|inspect|measure|test|look for|make sure|choose|decide)\b/i.test(
-      body,
-    ) ||
-    !/\b(?:if|when|example|instead|suppose|imagine|before|after|unless|otherwise|avoid)\b/i.test(
-      body,
+  if (!semantic) {
+    if (
+      !matches([title, introduction].join(" "), brief.topic.title) ||
+      !matches(body, brief.topic.title) ||
+      (brief.topic.questions.length &&
+        !matches(
+          [introduction, ...sections[0]!.paragraphs].join(" "),
+          plan.intent,
+        ))
     )
-  )
-    problems.add(
-      "Show a concrete example or decision and how to check the result.",
-    );
-
+      problems.add(
+        "Answer the brief’s question in the opening and keep the article on topic.",
+      );
+    if (
+      !/\b(?:compare|check|confirm|verify|review|inspect|measure|test|look for|make sure|choose|decide)\b/i.test(
+        body,
+      ) ||
+      !/\b(?:if|when|example|instead|suppose|imagine|before|after|unless|otherwise|avoid)\b/i.test(
+        body,
+      )
+    )
+      problems.add(
+        "Show a concrete example or decision and how to check the result.",
+      );
+  }
   const { copies, sameStructure, sameTitle } = compareDraft(article);
   if (
     others.some(
@@ -218,6 +219,23 @@ function review(input: Input) {
       owned,
       ids.flatMap((id) => facts[id - 1] ?? []),
     );
+  if (input.semantic) {
+    for (const [i, section] of article.sections.entries()) {
+      if (section.factIds.some((id) => !facts[id - 1]))
+        issues.add("Section " + (i + 1) + " has a missing or invalid source.");
+      for (const id of section.linkIds) {
+        const url = brief.internalLinks[id - 1]?.url;
+        const destination = url && sitePage(url, context.domain);
+        if (!url || !destination || failed.has(url) || destination === path)
+          issues.add(
+            "Section " +
+              (i + 1) +
+              " contains a broken or self-referencing link.",
+          );
+      }
+    }
+    return { issues, next };
+  }
   const opening = checks(article.sections.flatMap((s) => s.factIds));
   const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
   const seen = new Set<string>();

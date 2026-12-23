@@ -111,7 +111,30 @@ export const articleReceipt = z.object({
   costMicros: amount,
 });
 const page = z.object({ url: z.httpUrl(), title: z.string() });
+export const editorialEvidence = z.object({
+  model: z.string(),
+  summary: z.string(),
+  claims: z.array(
+    z.object({
+      location: z.string(),
+      statement: z.string(),
+      verdict: z.enum([
+        "supported",
+        "advice",
+        "unsupported",
+        "contradicted",
+        "uncertain",
+      ]),
+      reason: z.string(),
+      confidence: z.number(),
+      sources: z.array(z.object({ url: z.httpUrl(), quote: z.string() })),
+    }),
+  ),
+  findings: z.array(z.string()),
+});
+export type EditorialEvidence = z.infer<typeof editorialEvidence>;
 export const editorialReview = z.object({
+  evidence: z.optional(editorialEvidence),
   status: z.enum(["checking", "blocked", "ready", "approval", "approved"]),
   canonical: z.string(),
   checkedAt: z.nullable(when),

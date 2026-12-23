@@ -1,8 +1,10 @@
+import { resolveIntelligence } from "./intelligence";
 import { readGoogleConfig, readWorkerConfig } from "@repo/config";
 import {
   googleRunner,
   keywordRunner,
   researchRunner,
+  intelligenceRunner,
   editorialRunner,
   writingRunner,
   checkRunner,
@@ -20,6 +22,7 @@ import {
   startKeywordConsumer,
   startResearchConsumer,
   startEditorialConsumer,
+  startDiscoveryConsumer,
   startWritingConsumer,
   startWebsiteConsumer,
   summaryProcessor,
@@ -43,6 +46,11 @@ const writer = config.CHECK_OPENAI_KEY
   : undefined;
 const research = researchRunner(database);
 const editorial = editorialRunner(database);
+const analyst = writer
+  ? { key: writer.key, runner: intelligenceRunner(database) }
+  : undefined;
+const ai = analyst && resolveIntelligence(analyst.runner, analyst.key);
+const discoveryConsumer = analyst && startDiscoveryConsumer(analyst, config);
 const dispatcher = startDispatcher(
   runner,
   config,
@@ -52,10 +60,11 @@ const dispatcher = startDispatcher(
   research,
   writer,
   editorial,
+  analyst,
 );
-const editorialConsumer = startEditorialConsumer(editorial, config);
+const editorialConsumer = startEditorialConsumer(editorial, config, ai);
 const writingConsumer = writer && startWritingConsumer(writer, config);
-const researchConsumer = startResearchConsumer(research, config);
+const researchConsumer = startResearchConsumer(research, config, ai);
 const keywordConsumer = keywords && startKeywordConsumer(keywords, config);
 const googleConsumer = google && startGoogleConsumer(google, config);
 const consumer = startConsumer(summaryProcessor(runner), config);
@@ -122,6 +131,7 @@ async function stop() {
       websites.close(),
       googleConsumer?.close(),
       keywordConsumer?.close(),
+      discoveryConsumer?.close(),
       researchConsumer.close(),
       editorialConsumer.close(),
       writingConsumer?.close(),

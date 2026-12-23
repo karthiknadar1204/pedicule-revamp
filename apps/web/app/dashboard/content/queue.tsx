@@ -2,6 +2,7 @@
 
 import {
   contentQueue,
+  type AnalysisReport,
   type ContentQueue,
   type QueueItem,
   type QueueUpdate,
@@ -18,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
+import { AnalysisSettings } from "./intelligence";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -110,11 +112,13 @@ export function ContentQueueView({
   endpoint,
   data,
   writing: initialWriting,
+  analysis,
 }: {
   scope: string;
   endpoint: string;
   data: ContentQueue;
   writing: WritingReport;
+  analysis: AnalysisReport;
 }) {
   const [updated, setUpdated] = useState<{
     initial: WritingReport;
@@ -210,6 +214,14 @@ export function ContentQueueView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {grantId && (active || analysis.active) && (
+            <AnalysisSettings
+              data={analysis}
+              grantId={grantId}
+              endpoint={endpoint}
+              manage={writing.manage}
+            />
+          )}
           {writing.manage && grantId && (active || watching) && (
             <WritingSettings
               {...connection}

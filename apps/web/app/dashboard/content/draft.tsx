@@ -362,6 +362,37 @@ function Review({
       {issues.map((issue, i) => (
         <p key={i}>{issue}</p>
       ))}
+      {review?.evidence && (
+        <details className="group border-t pt-3">
+          <summary className="cursor-pointer font-medium">
+            Evidence review · {review.evidence.claims.length} statements
+          </summary>
+          <p className="mt-3">{review.evidence.summary}</p>
+          <p className="mb-3 mt-1 text-xs text-muted-foreground">
+            {review.evidence.model}
+          </p>
+          {review.evidence.claims.map((claim, i) => (
+            <div className="grid gap-1.5 border-t py-3" key={i}>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <Badge variant="secondary">
+                  {claim.verdict === "advice" ? "Guidance" : claim.verdict}
+                </Badge>
+                {claim.location}
+              </div>
+              <p className="font-medium">{claim.statement}</p>
+              <p className="text-muted-foreground">{claim.reason}</p>
+              {claim.sources.map((source, j) => (
+                <blockquote key={j} className="border-l-2 pl-3">
+                  {source.quote}
+                  <div>
+                    <Outside href={source.url} />
+                  </div>
+                </blockquote>
+              ))}
+            </div>
+          ))}
+        </details>
+      )}
       {!!previous.length && (
         <details className="text-muted-foreground">
           <summary className="cursor-pointer">
