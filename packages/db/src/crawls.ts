@@ -85,12 +85,9 @@ export function crawlService(
     if (!latest?.current) return empty;
     const status = latest.status === "review" ? "failed" : latest.status;
     if (writing && status !== "completed") return empty;
-    const [complete, prior] =
-      status === "failed" || status === "cancelled"
-        ? []
-        : await history()
-            .where(and(scope, current, eq(tasks.status, "completed")))
-            .limit(2);
+    const [complete, prior] = await history()
+      .where(and(scope, current, eq(tasks.status, "completed")))
+      .limit(2);
     const snapshot = complete ?? latest;
     const filter = (id: string) =>
       and(

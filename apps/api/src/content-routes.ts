@@ -100,11 +100,7 @@ export function contentRoutes(db: Database, github: GithubFlow) {
     };
     async function inspect(repo: RepositoryOption, login: string | null) {
       const [website, report] = await Promise.all([site.get(), crawls.get()]);
-      if (
-        !website?.monitoringAllowed ||
-        report.status !== "completed" ||
-        !report.pages.length
-      )
+      if (!website?.monitoringAllowed)
         throw new WorkspaceError(409, "SETUP_INCOMPLETE");
       const result = await inspectRepository(ready(), repo, login, {
         hostname: website.hostname,

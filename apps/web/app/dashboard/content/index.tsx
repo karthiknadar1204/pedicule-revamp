@@ -140,7 +140,7 @@ export function ContentSetupView({
     pages,
   } = setup;
   const website = setup.url && normalizeWebsite(setup.url);
-  const scanned = crawl === "completed" && pages > 0;
+  const scanned = pages > 0;
   const siteReady = !!website && verified && discovered && scanned;
   const compatible =
     repo?.report.status === "ready" || repo?.report.status === "blog_required";
@@ -369,7 +369,7 @@ export function ContentSetupView({
               website &&
               verified && (
                 <div className="flex flex-wrap items-center gap-2">
-                  {scanned && options.length > 0 && (
+                  {options.length > 0 && (
                     <ChooseRepository
                       connected={!!repo}
                       options={options}
@@ -382,7 +382,7 @@ export function ContentSetupView({
                       }
                     />
                   )}
-                  {scanned && repo && (
+                  {repo && (
                     <Button
                       size="sm"
                       variant="outline"

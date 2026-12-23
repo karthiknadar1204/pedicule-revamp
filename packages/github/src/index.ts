@@ -1,5 +1,6 @@
 import { createHmac, sign, timingSafeEqual } from "node:crypto";
 import { z } from "zod/mini";
+import { articleFiles, discoverStore, livePosts } from "./article-storage";
 import {
   analyzeRepository,
   connectedRepository,
@@ -317,21 +318,23 @@ export async function inspectRepository(
       .map((b) => [b.path, b]),
   );
   const paths = [...blobs.keys()];
-  const candidates = repositoryFiles(paths);
   const files: Record<string, string> = {};
-  for (let i = 0; i < candidates.length; i += 6) {
-    await Promise.all(
-      candidates.slice(i, i + 6).map(async (path) => {
-        const blob = blobs.get(path);
-        if (!blob?.size || blob.size > 192_000) return;
-        const body = z
-          .object({ content: z.string(), encoding: z.literal("base64") })
-          .parse(await get("/git/blobs/" + blob.sha));
-        files[path] = Buffer.from(body.content, "base64").toString("utf8");
-      }),
-    );
+  async function loadFiles(candidates: string[]) {
+    for (let i = 0; i < candidates.length; i += 6) {
+      await Promise.all(
+        candidates.slice(i, i + 6).map(async (path) => {
+          const blob = blobs.get(path);
+          if (!blob?.size || blob.size > 192_000) return;
+          const body = z
+            .object({ content: z.string(), encoding: z.literal("base64") })
+            .parse(await get("/git/blobs/" + blob.sha));
+          files[path] = Buffer.from(body.content, "base64").toString("utf8");
+        }),
+      );
+    }
   }
-  const report = analyzeRepository({
+  await loadFiles(repositoryFiles(paths));
+  const context = {
     ...site,
     homepage,
     protectedBranch,
@@ -339,7 +342,28 @@ export async function inspectRepository(
     files,
     truncated,
     deploymentUrls,
-  });
+  };
+  const initial = analyzeRepository(context);
+  const posts = livePosts(site.hostname, site.sitePages ?? []);
+  const candidates =
+    initial.status === "unrelated"
+      ? []
+      : articleFiles(paths, initial.root, posts);
+  await loadFiles(candidates.filter((p) => !Object.hasOwn(files, p)));
+  const store = discoverStore(
+    posts,
+    Object.fromEntries(
+      candidates.flatMap((path) => (files[path] ? [[path, files[path]]] : [])),
+    ),
+  );
+  const report = candidates.length
+    ? analyzeRepository({ ...context, store: store ?? undefined })
+    : initial;
+  if (report.status === "ready" && posts.length && !store) {
+    report.status = "attention";
+    report.reason =
+      "The article folder could not be matched to live URLs and titles. Check the collection before publishing.";
+  }
   return connectedRepository.parse({
     installationId: option.installationId,
     repositoryId: option.repositoryId,

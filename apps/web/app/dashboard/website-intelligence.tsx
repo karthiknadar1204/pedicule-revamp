@@ -479,6 +479,7 @@ export function WebsiteIntelligence({
           {report.error && !startError && (
             <p role="alert">
               {errors[report.error] ?? "The crawl could not finish. Try again."}
+              {report.pages.length > 0 && " Showing the last successful crawl."}
             </p>
           )}
           {!!hasResults && <Results scope={scope} report={report} />}

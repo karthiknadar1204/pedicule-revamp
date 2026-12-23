@@ -101,12 +101,27 @@ export function RepositoryDetails({ repo }: { repo: ConnectedRepository }) {
     "Default branch": repo.branch,
     "Last commit": repo.sha.slice(0, 8),
     "Website match": report.identity.join(" · ") || "No match",
+    ...(report.confirmedHeadings?.length && {
+      "Public headings found in code": report.confirmedHeadings
+        .map((h) => h.heading)
+        .join(" · "),
+    }),
     Framework: report.framework,
     "Package manager": report.packageManager,
     Layout: report.layout,
     "Website folder": report.root,
     "Article format": report.format,
     "Article folder": report.directory ?? "None detected",
+    ...(report.store && {
+      "Article source": report.store.path,
+      "Live URL pattern": report.store.pattern,
+      "Matched articles": String(report.store.verifiedSlugs),
+      "Verified fields": [
+        report.store.titleKey,
+        report.store.slugKey,
+        report.store.bodyKey,
+      ].join(" · "),
+    }),
     Styles: report.styling,
     Metadata: report.metadata,
     Media: report.media ?? "None detected",

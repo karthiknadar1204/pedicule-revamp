@@ -20,6 +20,21 @@ export const repositoryReport = z.strictObject({
   protectedBranch: z.boolean(),
   identity: names,
   conflicts: names,
+  confirmedHeadings: z.optional(
+    z
+      .array(z.strictObject({ url: item(2048), heading: item(240) }))
+      .check(z.maxLength(24)),
+  ),
+  store: z.optional(
+    z.strictObject({
+      path: item(300),
+      pattern: item(2048),
+      titleKey: item(80),
+      slugKey: item(80),
+      bodyKey: item(80),
+      verifiedSlugs: z.int().check(z.positive()),
+    }),
+  ),
 });
 export type RepositoryReport = z.infer<typeof repositoryReport>;
 
@@ -33,7 +48,13 @@ type Input = {
   truncated: boolean;
   deploymentUrls: string[];
   siteAssets?: string[];
-  sitePages?: { url: string; title: string | null; headings: string[] }[];
+  sitePages?: {
+    url: string;
+    title: string | null;
+    headings: string[];
+    purpose?: string;
+  }[];
+  store?: RepositoryReport["store"];
 };
 
 const ignore =
@@ -53,7 +74,7 @@ const priority = [
   /(^|\/)(?:package\.json|(?:articles|posts|blog)\.json|(?:blog|posts|articles)\/(?:index|page)\.[jt]sx?)$/,
 ];
 
-function safe(path: string) {
+export function safeRepositoryPath(path: string) {
   return (
     path.length <= 280 &&
     /^[\w.()[\]+@-][\w.()[\]+@/-]*$/.test(path) &&
@@ -66,7 +87,7 @@ function safe(path: string) {
 export function repositoryFiles(paths: string[]): string[] {
   const buckets = priority.map(() => new Set<string>());
   for (const path of paths) {
-    if (!safe(path)) continue;
+    if (!safeRepositoryPath(path)) continue;
     const index = priority.findIndex((rule) => rule.test(path));
     if (index >= 0) buckets[index]!.add(path);
   }
@@ -266,6 +287,7 @@ function articleLayout(
   prefix: string,
   paths: string[],
   files: Record<string, string>,
+  store: RepositoryReport["store"],
 ) {
   const groups = new Map<string, { format: string; count: number }>();
   const conflicts = new Set<string>();
@@ -321,13 +343,28 @@ function articleLayout(
   }
   const [folder, info] =
     [...groups].sort((a, b) => b[1].count - a[1].count)[0] ?? [];
-  const directory = folder ? prefix + folder : null;
+  const directory = store
+    ? store.path.split("/").slice(0, -1).join("/") || "."
+    : folder
+      ? prefix + folder
+      : null;
   const collisions = [...conflicts].filter(
     (p) => !directory || /\/route\.[jt]s$|\[\[?\.\.\./.test(p),
   );
   return {
     directory,
-    format: info?.format ?? "None detected",
+    ...(store && { store }),
+    format: store
+      ? store.path.endsWith(".json")
+        ? "JSON"
+        : store.path.endsWith(".mdx")
+          ? "MDX"
+          : store.path.endsWith(".md") || store.path.endsWith(".markdown")
+            ? "Markdown"
+            : store.path.endsWith(".html")
+              ? "HTML"
+              : "Code collection"
+      : (info?.format ?? "None detected"),
     conflicts: collisions.slice(0, 12),
   };
 }
@@ -371,7 +408,7 @@ function deployment(
 }
 
 export function analyzeRepository(input: Input): RepositoryReport {
-  const tree = [...new Set(input.paths.filter(safe))];
+  const tree = [...new Set(input.paths.filter(safeRepositoryPath))];
   const files = Object.fromEntries(
     repositoryFiles(tree).map((path) => [
       path,
@@ -411,7 +448,31 @@ export function analyzeRepository(input: Input): RepositoryReport {
   const home = domain && host(input.homepage) === domain;
   if (deployed) identity.push("Deployment URL matches the website");
   if (home) identity.push("Repository homepage matches the website");
-  const blog = articleLayout(prefix, paths, files);
+  const store = input.store?.path.startsWith(prefix) ? input.store : undefined;
+  const blog = articleLayout(prefix, paths, files, store);
+  const publicLabels = (input.sitePages ?? []).flatMap(({ url, headings }) => {
+    if (host(url) !== domain) return [];
+    return headings
+      .filter((label) => label.length >= 10 && label.length <= 240)
+      .map((heading) => ({ url, heading }));
+  });
+  const application = words(
+    Object.entries(input.files)
+      .filter(
+        ([path]) =>
+          path.startsWith(prefix) &&
+          safeRepositoryPath(path) &&
+          /\.(?:html|mdx?|[mc]?[jt]sx?|astro|vue|svelte)$/i.test(path),
+      )
+      .map(([, body]) => body)
+      .join("\n"),
+  );
+  const confirmedHeadings = publicLabels
+    .filter(
+      ({ heading }) =>
+        words(heading).length >= 10 && application.includes(words(heading)),
+    )
+    .slice(0, 24);
   const staged = deployment(
     [...paths, ...tree.filter((p) => !p.includes("/"))],
     files,
@@ -485,6 +546,7 @@ export function analyzeRepository(input: Input): RepositoryReport {
           ? "Monorepo"
           : "Single site",
       ...blog,
+      ...(confirmedHeadings.length && { confirmedHeadings }),
       styling: styling.join(", ") || "Unknown",
       metadata,
       media: media ? prefix + media : null,
@@ -499,7 +561,12 @@ export function analyzeRepository(input: Input): RepositoryReport {
       "attention",
       "The repository listing is incomplete. Verify the application directory.",
     );
-  if (!domain || (score < 2 && !deployed && !(home && score === 1)))
+  if (
+    !domain ||
+    (score < 2 &&
+      !deployed &&
+      !(home && score === 1 && input.sitePages?.length))
+  )
     return report(
       "unrelated",
       "Could not match this repository to the verified website. Choose the repository that serves the domain.",
