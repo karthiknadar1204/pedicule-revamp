@@ -13,6 +13,38 @@ if (
 }
 
 const database = openDatabase(config);
+async function removeFixture(id: string) {
+  const client = await database.db.$client.connect();
+  try {
+    await client.query("begin");
+    await client.query(
+      "select set_config('pedicule.actor',$1,true),set_config('pedicule.workspace','directory',true)",
+      [id],
+    );
+    const workspaces = await client.query<{ id: string }>(
+      "select id,pg_advisory_xact_lock(hashtextextended(id::text,0)) from workspaces where owner_id=$1 order by id",
+      [id],
+    );
+    for (const workspace of workspaces.rows) {
+      await client.query(
+        "select set_config('pedicule.workspace',$1,true),set_config('pedicule.project','portfolio',true)",
+        [workspace.id],
+      );
+      await client.query(
+        "select pg_advisory_xact_lock(hashtextextended(id::text,2)) from projects where workspace_id=$1 order by id",
+        [workspace.id],
+      );
+    }
+    await client.query('delete from "user" where id=$1', [id]);
+    await client.query("commit");
+  } catch (error) {
+    await client.query("rollback");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 try {
   const auth = createAuth(readAuthConfig(process.env), database);
   const { test, internalAdapter } = await betterAuth({
@@ -38,7 +70,7 @@ try {
     const command = await Bun.stdin.text();
     preserve = env.PEDICULE_LIVE_TEST === "1" && command === "preserve";
   } finally {
-    if (!preserve) await test.deleteUser(id);
+    if (!preserve) await removeFixture(id);
   }
 } finally {
   await database.close();

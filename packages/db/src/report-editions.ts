@@ -17,41 +17,37 @@ export function snapshot(row: Edition): ReportEdition {
     createdAt: row.createdAt.toISOString(),
   };
 }
-const day = (date: Date) => date.toISOString().slice(0, 10);
 
 export async function finalizeReports(tx: Tx, scope: ProviderScope, now: Date) {
   const { workspaceId, projectId } = scope;
   const { rows: pending } = await tx.execute<{
     groupId: string;
     start: string;
-    end: string;
     stamp: string;
     revision: number;
   }>(sql`
  with batches as (
- select c.comparison_id, min(c.created_at) as start,max(c.created_at) as finish,
+ select c.comparison_id, min(c.created_at) as start,
  md5(string_agg(jsonb_build_array(c.id,c.status,c.outcome,c.capture,v.id,v.status)::text,',' order by c.ordinal)) as stamp
- from checks c left join lateral (select id from answers where (workspace_id,project_id,check_id)=(c.workspace_id,c.project_id,c.id) limit 1) a on true
+ from checks c left join lateral (
+   select workspace_id,project_id,id from answers where check_id=c.id limit 1
+ ) a on (a.workspace_id,a.project_id)=(c.workspace_id,c.project_id)
  left join lateral (select id,status from analysis_versions
  where (workspace_id,project_id,answer_id)=(c.workspace_id,c.project_id,a.id) order by (status='ready') desc,revision desc limit 1) v on true
  where c.workspace_id=${workspaceId} and c.project_id=${projectId} and c.input->>'purpose'='measurement'
  group by c.comparison_id)
- select b.comparison_id as "groupId",b.start,b.finish as "end",b.stamp,coalesce(r.revision,0)+1 as revision
+ select b.comparison_id as "groupId",b.start,b.stamp,coalesce(r.revision,0)+1 as revision
  from batches b left join lateral (select revision,stamp from report_editions
  where workspace_id=${workspaceId} and project_id=${projectId} and group_id=b.comparison_id order by revision desc limit 1) r on true
  where b.stamp is distinct from r.stamp order by b.start desc limit 200`);
   const changed = pending.map((row) => ({
     ...row,
     start: new Date(row.start),
-    end: new Date(row.end),
   }));
   if (!changed.length) return null;
-  const from = day(
-    new Date(Math.min(...changed.map((c) => c.start.getTime()))),
-  );
-  const to = day(new Date(Math.max(...changed.map((c) => c.end.getTime()))));
+  const groupIds = changed.map((row) => row.groupId);
   const records = new Map(
-    (await reportDays(tx, scope, { from, to, timeZone: "UTC" }, true)).flatMap(
+    (await reportDays(tx, scope, { groupIds, timeZone: "UTC" }, false)).flatMap(
       (d) => d.records.map((r) => [r.checkId, r] as const),
     ),
   );
@@ -67,10 +63,7 @@ export async function finalizeReports(tx: Tx, scope: ProviderScope, now: Date) {
     .where(
       and(
         matches(scope, checks),
-        inArray(
-          checks.comparisonId,
-          changed.map((r) => r.groupId),
-        ),
+        inArray(checks.comparisonId, groupIds),
         sql`${checks.input}->>'purpose'='measurement'`,
       ),
     )

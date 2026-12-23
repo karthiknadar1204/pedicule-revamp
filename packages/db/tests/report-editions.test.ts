@@ -6,10 +6,12 @@ import {
   notificationDashboard,
   type ReportEdition,
 } from "@repo/contracts";
-import { authSchema, openDatabase } from "../src";
+import { authSchema, openDatabase, reportService } from "../src";
 import { connect } from "../src/connection";
 import { notificationService } from "../src/notifications";
 import type { ProviderScope } from "../src/provider-targets";
+import { reportDays } from "../src/report-records";
+import { tenant } from "../src/tenant";
 
 const config = readDatabaseConfig(process.env);
 const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
@@ -77,6 +79,17 @@ test("22A · A group finalizes once, preserves its partial CSV after correction 
   const { workspaceId, projectId } = JSON.parse(
     result.stdout.toString(),
   ) as ProviderScope;
+  const reports = reportService(api, actor, workspaceId, projectId);
+  const day = { from: "2026-01-05", to: "2026-01-05", timeZone: "UTC" };
+  await db.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(hashtextextended(${workspaceId},0))`;
+    const rebuilt = await Promise.all([
+      reports.rebuild(day),
+      reports.rebuild(day),
+    ]);
+    expect(rebuilt[0]).toEqual(rebuilt[1]);
+    expect(rebuilt[0]!.observations).toBeGreaterThan(0);
+  });
   const service = notificationService(api, actor, workspaceId, projectId, {
     email: true,
     slack: false,
@@ -153,6 +166,21 @@ test("22A · A group finalizes once, preserves its partial CSV after correction 
     await db`update checks set comparison_id=id,created_at=now(),finished_at=null,
     input=jsonb_set(input,'{purpose}','"measurement"'),status='queued',outcome='pending'
     where project_id=${projectId} and ordinal=3 returning id`;
+  const changed = await tenant(api, actor).scoped(
+    workspaceId,
+    projectId,
+    "read",
+    (tx) =>
+      reportDays(
+        tx,
+        { workspaceId, projectId },
+        { groupIds: [waiting.id], timeZone: "UTC" },
+        false,
+      ),
+  );
+  expect(changed.flatMap((d) => d.records.map((r) => r.checkId))).toEqual([
+    waiting.id,
+  ]);
   expect((await service.refresh()).reports).toEqual(corrected.reports);
   await db`update checks set created_at=now()-interval '61 minutes' where id=${waiting.id}`;
   const overdue = await service.refresh();

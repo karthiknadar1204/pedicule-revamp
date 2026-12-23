@@ -235,7 +235,7 @@ export function reportService(
     return scoped(
       workspaceId,
       projectId,
-      capability === "reports.read" ? "read" : "write",
+      capability === "prompts.manage" ? "write" : "read",
       async (tx, role) => {
         authorize(role, capability);
         const [project] = await tx
@@ -299,6 +299,15 @@ export function reportService(
   }
   function rebuild(period: Window) {
     return access("reports.rebuild", async (tx) => {
+      const cache = [
+        workspaceId,
+        projectId,
+        metricVersion,
+        period.timeZone,
+      ].join(":");
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${cache},1))`,
+      );
       const days = await reportDays(tx, scope, period, false);
       await tx
         .delete(dailyReports)

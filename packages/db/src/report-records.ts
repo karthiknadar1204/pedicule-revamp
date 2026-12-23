@@ -14,7 +14,7 @@ import {
   type ReportFilters,
   type ReportRecord,
 } from "@repo/contracts";
-import { sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import type { ProviderScope } from "./provider-targets";
 import type { Tx } from "./tenant";
 
@@ -181,20 +181,22 @@ function record(day: string, raw: Raw): ReportRecord {
 export async function reportDays(
   tx: Tx,
   scope: ProviderScope,
-  period: Period,
+  period: Period | { groupIds: string[]; timeZone: string },
   useDaily: boolean,
 ): Promise<Day[]> {
   const { workspaceId, projectId } = scope;
-  const { from, to, timeZone, previousFrom, previousTo } = period;
+  const { timeZone } = period;
   const betweenDays = (
     start: string,
     end: string,
   ) => sql`(c.created_at >= (${start}::date::timestamp at time zone ${timeZone})
     and c.created_at < ((${end}::date + 1)::timestamp at time zone ${timeZone}))`;
   const window =
-    previousFrom && previousTo
-      ? sql`(${betweenDays(previousFrom, previousTo)} or ${betweenDays(from, to)})`
-      : betweenDays(from, to);
+    "groupIds" in period
+      ? inArray(sql`c.comparison_id`, period.groupIds)
+      : period.previousFrom && period.previousTo
+        ? sql`(${betweenDays(period.previousFrom, period.previousTo)} or ${betweenDays(period.from, period.to)})`
+        : betweenDays(period.from, period.to);
   const { rows } = await tx.execute<Result>(sql`
  with samples as materialized (
    select o.id as "observationId", o.prompt_id as "promptId", o.revision, o.check_id as "checkId", o.repeat,
@@ -212,9 +214,8 @@ export async function reportDays(
      where (workspace_id,project_id,check_id)=(c.workspace_id,c.project_id,c.id) limit 1
    ) o on true
    left join lateral (
-     select id,data from answers
-     where (workspace_id,project_id,check_id)=(c.workspace_id,c.project_id,c.id) limit 1
-   ) a on true
+     select workspace_id,project_id,id,data from answers where check_id=c.id limit 1
+   ) a on (a.workspace_id,a.project_id)=(c.workspace_id,c.project_id)
    left join lateral (
      select id,revision,status,assessment_id,rule,entities from analysis_versions
      where (workspace_id,project_id,answer_id)=(c.workspace_id,c.project_id,a.id)
