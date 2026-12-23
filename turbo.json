@@ -18,14 +18,22 @@
         "UPGRADE_DATABASE_URL_UNPOOLED"
       ]
     },
-    "db:check": { "cache": false },
+    "db:check": {
+      "cache": false
+    },
     "db:migrate": {
       "cache": false,
       "passThroughEnv": ["DATABASE_URL_UNPOOLED"]
     },
-    "lint": { "dependsOn": ["^lint"] },
-    "check-types": { "dependsOn": ["^check-types"] },
-    "test": { "dependsOn": ["^test"] },
+    "lint": {
+      "dependsOn": ["^lint"]
+    },
+    "check-types": {
+      "dependsOn": ["^check-types"]
+    },
+    "test": {
+      "dependsOn": ["^test"]
+    },
     "api#test:integration": {
       "passThroughEnv": ["DATABASE_URL", "DATABASE_POOL_MAX"],
       "dependsOn": ["build"],
@@ -70,7 +78,14 @@
         "REPORT_FROM_EMAIL",
         "REPORT_INBOX_URL",
         "CHECK_PLATFORM_SUPPLIERS",
-        "CHECK_PLATFORM_ENABLED"
+        "CHECK_PLATFORM_ENABLED",
+        "REDIS_URL",
+        "GITHUB_APP_ID",
+        "GITHUB_APP_SLUG",
+        "GITHUB_APP_CLIENT_ID",
+        "GITHUB_APP_CLIENT_SECRET",
+        "GITHUB_APP_PRIVATE_KEY_BASE64",
+        "GITHUB_APP_WEBHOOK_SECRET"
       ],
       "env": ["API_PORT", "BUILD_REVISION"],
       "cache": false,
@@ -90,7 +105,9 @@
         "CHECK_ANTHROPIC_KEY",
         "CHECK_GEMINI_KEY",
         "CHECK_PERPLEXITY_KEY",
-        "CHECK_DATAFORSEO_KEY"
+        "CHECK_DATAFORSEO_KEY",
+        "GITHUB_APP_ID",
+        "GITHUB_APP_PRIVATE_KEY_BASE64"
       ],
       "env": ["BUILD_REVISION"],
       "cache": false,

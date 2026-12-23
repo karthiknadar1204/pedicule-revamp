@@ -1,3 +1,4 @@
+import { githubHooks } from "./github-routes";
 import { readApiConfig, readAuthConfig, readGoogleConfig } from "@repo/config";
 import { slackInteractions } from "./slack-routes";
 import { mailWebhooks } from "./mail-webhooks";
@@ -37,6 +38,10 @@ export const dispatchers = [
   ),
 ];
 export default createApp(config.BUILD_REVISION, database, ...dispatchers)
+  .route(
+    "/api/webhooks/github",
+    githubHooks(database, process.env.GITHUB_APP_WEBHOOK_SECRET),
+  )
   .route(
     "/api/webhooks/slack",
     slackInteractions(database, slack, config.PROVIDER_VAULT_KEY),

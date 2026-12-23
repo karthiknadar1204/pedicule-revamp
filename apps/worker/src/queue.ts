@@ -1,3 +1,4 @@
+import { appCredentials, checkRepository } from "@repo/github";
 import {
   pageAudit,
   pageAuditInput,
@@ -245,6 +246,12 @@ export function startDispatcher(
 async function processWebsite(runner: Runner, id: string, version: number) {
   const input = await runner.siteInput(id, version);
   if (input === null) return runner.completeSite(id, version, null);
+  if (input.kind === "content_launch") {
+    const app = appCredentials(process.env);
+    if (!app) throw new Error("GitHub App unavailable");
+    const result = await checkRepository(app, input.repository);
+    return runner.completeLaunch(id, version, result);
+  }
   if (input.kind === "site_crawl") {
     let saved = input.state.pages.length;
     const state = await crawlWebsite(

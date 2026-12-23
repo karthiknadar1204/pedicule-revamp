@@ -1,3 +1,5 @@
+import { githubFlow } from "./github-routes";
+import { contentRoutes } from "./content-routes";
 import { agentConsent } from "./agent-consent";
 import { agentOAuth } from "./agent-oauth";
 import { agentAPI } from "./agent-api";
@@ -83,6 +85,9 @@ export function authRoutes(
     agentAPI(database, auth.options.baseURL, vaultKey, suppliers ?? []),
   );
   routes.use("/api/v1/*", protect);
+  const github = githubFlow(database, auth.options.baseURL, process.env);
+  routes.route("/api/v1", github.routes);
+  routes.route("/api/v1", contentRoutes(database, github));
   routes.route("/api/v1/agents", agentConsent(database, vaultKey));
   routes.use("/api/integrations/google/*", protect);
   routes.use("/api/integrations/slack/*", protect);

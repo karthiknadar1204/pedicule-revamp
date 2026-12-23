@@ -52,7 +52,7 @@ export function createAuth(
         if (path !== "/sign-in/social") return;
         if (
           body.provider !== "google" ||
-          (!["/dashboard", "/invite"].includes(body.callbackURL) &&
+          (!["/dashboard", "/invite", "/start"].includes(body.callbackURL) &&
             !/^\/agents\/consent\?request=[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(
               body.callbackURL,
             )) ||
