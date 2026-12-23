@@ -51,6 +51,14 @@ const errors: Record<string, string> = {
     "Allow the GitHub App to write repository contents and pull requests to open a PR.",
   GITHUB_CHANGED:
     "The repository changed. Refresh its connection before rebuilding.",
+  VAULT_UNAVAILABLE:
+    "The saved preview could not be decrypted. Restore the original encryption key and retry.",
+  INTERRUPTED:
+    "The preview was interrupted. Retry when the build service is available.",
+  SANDBOX_UNAVAILABLE:
+    "The preview service could not start Docker. Check the service and retry.",
+  GITHUB_UNSAFE:
+    "The proposed change was outside the allowed public page files. Build a new preview.",
   BUILD_FAILED:
     "The site build failed. Check the build settings and try again.",
   UNSUPPORTED_BUILD: "This repository’s build setup is not supported yet.",
@@ -59,7 +67,7 @@ const errors: Record<string, string> = {
   REVIEW_REQUIRED:
     "Resolve the editorial review before opening a pull request.",
   VISUAL_REVIEW:
-    "The page did not pass visual checks. Review the preview and build details.",
+    "The rendered page failed visual checks. No changes were sent to GitHub.",
   STOPPED: "The build stopped.",
   DESIGN_FAILED:
     "The page could not be matched to the site design. Check the source files and retry.",

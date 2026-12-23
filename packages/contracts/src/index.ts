@@ -23,6 +23,7 @@ export const apiReadiness = z.discriminatedUnion("status", [
       "reports",
       "content",
       "writing",
+      "publication",
     ]),
   }),
 ]);
