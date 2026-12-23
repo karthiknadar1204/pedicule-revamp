@@ -1,5 +1,5 @@
-import { dispatchAssessments } from "@repo/db";
-import app, { config, database, checkSuppliers } from "./index";
+import { dispatchNotifications, dispatchAssessments } from "@repo/db";
+import app, { config, database, checkSuppliers, notifications } from "./index";
 
 const server = Bun.serve({ port: config.API_PORT, fetch: app.fetch });
 console.log(
@@ -27,7 +27,22 @@ const timer = setInterval(() => {
     });
 }, 4000);
 
+let notices: Promise<void> | undefined;
+function dispatchReports() {
+  if (notices) return;
+  notices = dispatchNotifications(database, notifications)
+    .then(() => undefined)
+    .catch(() =>
+      console.error(JSON.stringify({ event: "report_dispatch_failed" })),
+    )
+    .finally(() => {
+      notices = undefined;
+    });
+}
+const reportsTimer = setInterval(dispatchReports, 10000);
 async function stop() {
+  clearInterval(reportsTimer);
+  await notices;
   clearInterval(timer);
   await dispatch;
   await server.stop();

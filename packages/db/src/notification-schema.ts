@@ -88,7 +88,12 @@ export const reportEditions = pgTable(
     startedAt: time("started_at").notNull(),
     createdAt: created(),
     data: jsonb("data")
-      .$type<Omit<ReportEdition, "id" | "groupId" | "revision" | "createdAt">>()
+      .$type<
+        Omit<
+          ReportEdition,
+          "id" | "groupId" | "revision" | "startedAt" | "createdAt"
+        >
+      >()
       .notNull(),
   },
   (t) => [

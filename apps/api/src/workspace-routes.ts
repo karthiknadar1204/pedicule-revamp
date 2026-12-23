@@ -44,6 +44,7 @@ export function workspaceRoutes(
   vaultKey: string | undefined,
   suppliers: readonly string[],
   credentials: Reporting,
+  channels: { email: boolean; slack: boolean },
 ) {
   const api = new Hono<{ Variables: Variables }>();
 
@@ -94,7 +95,7 @@ export function workspaceRoutes(
     c.json(await c.var.summaries.cancel(id(c.req.param("id"), resourceId))),
   );
 
-  const reports = reportRoutes(database);
+  const reports = reportRoutes(database, channels);
   api.route("/projects/:projectId/reports", reports);
   const workspace = api.basePath("/workspaces/:workspaceId");
   workspace.use(async (c, next) => {

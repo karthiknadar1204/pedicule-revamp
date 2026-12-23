@@ -51,6 +51,7 @@ const reportEdition = z.object({
   id: resourceId,
   groupId: resourceId,
   revision: count,
+  startedAt: when,
   createdAt: when,
   partial: z.boolean(),
   total: count,

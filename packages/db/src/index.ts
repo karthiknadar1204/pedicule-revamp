@@ -120,3 +120,5 @@ export async function recordMailReceipt(
     sql`select pedicule.mail_receipt(${message},${delivery},${result})`,
   );
 }
+export { notificationService } from "./notifications";
+export { deliveryConfig, dispatchNotifications } from "./notification-dispatch";

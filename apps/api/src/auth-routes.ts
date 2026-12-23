@@ -18,6 +18,7 @@ export function authRoutes(
   suppliers?: readonly string[],
   credentials?: Reporting,
   slack?: SlackConfig | null,
+  channels?: { email: boolean; slack: boolean },
 ) {
   const routes = new Hono<{ Variables: Identity }>();
 
@@ -111,6 +112,12 @@ export function authRoutes(
   });
   return routes.route(
     "/api/v1",
-    workspaceRoutes(database, vaultKey, suppliers ?? [], credentials ?? null),
+    workspaceRoutes(
+      database,
+      vaultKey,
+      suppliers ?? [],
+      credentials ?? null,
+      channels ?? { email: false, slack: false },
+    ),
   );
 }

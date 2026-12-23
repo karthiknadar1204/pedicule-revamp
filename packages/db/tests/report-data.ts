@@ -476,6 +476,77 @@ async function catalog(
   return library.freeze();
 }
 
+async function alertCase(actor: CurrentUser) {
+  const agency = workspaceService(api, actor);
+  const workspaceId = (await agency.createWorkspace("Alert test")).id;
+  const projectId = (await agency.createProject(workspaceId, "Expenses")).id;
+  const scope = { workspaceId, projectId };
+  const set = await catalog(
+    actor,
+    scope,
+    "Acme",
+    "Ledger",
+    targetUrl,
+    questions,
+  );
+  const discovery = [0, 1, 2, 4, 5];
+  const samples: Sample[] = [];
+  for (let week = 0; week < 3; week++) {
+    const date = new Date(Date.UTC(2025, 9, 1 + week * 7, 12)).toISOString();
+    for (const prompt of discovery) {
+      const repeats = prompt === 0 ? 80 : 5;
+      for (let i = 0; i < repeats; i++)
+        samples.push({
+          date,
+          prompt,
+          text: i < repeats * (week === 2 ? 0.4 : 0.6) ? "Acme" : "Orbit",
+          citations: week === 2 ? [] : [targetUrl],
+          capture: { citationsComplete: week !== 2 || i < 40 },
+        });
+    }
+  }
+  const weeks = [
+    [29, 50],
+    [29, 50],
+    [21, 50],
+    [120, 200],
+    [120, 200],
+    [80, 200],
+  ] as const;
+  for (const [week, [hits, total]] of weeks.entries()) {
+    const date = new Date(Date.UTC(2026, 0, 1 + week * 7, 12)).toISOString();
+    for (let i = 0; i < total; i++) {
+      const named = i < hits;
+      samples.push({
+        date,
+        prompt: discovery[i % discovery.length]!,
+        text: named ? "Acme" : "Orbit",
+        citations: named ? [targetUrl] : [],
+      });
+    }
+    for (let i = 0; i < 10; i++) {
+      samples.push({ date, prompt: 3, text: week === 5 ? "Acme" : "Orbit" });
+      if (week === 5)
+        samples.push({ date, prompt: 0, text: "Acme", changedSupplier: true });
+    }
+  }
+  const date = "2026-02-11T23:45:00.000Z";
+  samples.push(
+    { date, prompt: 0, text: "Orbit", capture: { citationsComplete: false } },
+    { date, prompt: 1, text: "", outcome: "failed" },
+  );
+  await store(actor, scope, set, "nano-search", market, samples);
+  await store(actor, scope, set, "nano", market, [
+    {
+      date: "2026-02-06T12:00:00Z",
+      prompt: 1,
+      text: "Acme",
+      capture: { searchRan: false, citationsComplete: false },
+    },
+  ]);
+  return scope;
+}
+
 async function outcomeCase(actor: CurrentUser) {
   const agency = workspaceService(api, actor);
   const workspaceId = (await agency.createWorkspace("Comparison test")).id;
@@ -951,7 +1022,9 @@ try {
     .from(authSchema.user)
     .where(eq(authSchema.user.id, required(actorId)));
   const actor = required(user);
-  if (workspaceId === "stage21") {
+  if (workspaceId === "stage22") {
+    console.log(JSON.stringify(await alertCase(actor)));
+  } else if (workspaceId === "stage21") {
     console.log(JSON.stringify(await outcomeCase(actor)));
   } else if (workspaceId === "stage20") {
     console.log(JSON.stringify(await insightCase(actor, required(projectId))));

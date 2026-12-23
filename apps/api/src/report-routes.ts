@@ -1,4 +1,5 @@
 import {
+  subscriptionInput,
   candidateAction,
   acceptAction,
   actionUpdate,
@@ -20,6 +21,7 @@ import {
   type CurrentUser,
 } from "@repo/contracts";
 import {
+  notificationService,
   competitorService,
   actionService,
   insightService,
@@ -31,9 +33,13 @@ import {
 import { Hono } from "hono";
 import { id, json } from "./validation";
 
-export function reportRoutes(database: Database) {
+export function reportRoutes(
+  database: Database,
+  channels: { email: boolean; slack: boolean },
+) {
   type Variables = {
     actor: CurrentUser;
+    notifications: ReturnType<typeof notificationService>;
     actions: ReturnType<typeof actionService>;
     competitors: ReturnType<typeof competitorService>;
     insights: ReturnType<typeof insightService>;
@@ -67,6 +73,16 @@ export function reportRoutes(database: Database) {
       "actions",
       actionService(database, c.var.actor, workspaceId, projectId),
     );
+    c.set(
+      "notifications",
+      notificationService(
+        database,
+        c.var.actor,
+        workspaceId,
+        projectId,
+        channels,
+      ),
+    );
     c.header("Cache-Control", "private, no-store");
     await next();
   });
@@ -77,6 +93,40 @@ export function reportRoutes(database: Database) {
     const result = reportQuery.safeParse(params);
     if (!result.success) return c.json({ code: "INVALID_INPUT" }, 400);
     return c.json(await c.var.reports.report(result.data));
+  });
+  function optional(value: string | undefined) {
+    return value === undefined ? undefined : id(value, resourceId);
+  }
+  api.get("/notifications", async (c) =>
+    c.json(
+      await c.var.notifications.get(
+        optional(c.req.query("report")),
+        optional(c.req.query("delivery")),
+      ),
+    ),
+  );
+  api.post("/notifications/settings", json(subscriptionInput), async (c) =>
+    c.json(await c.var.notifications.save(c.req.valid("json"))),
+  );
+  api.post("/notifications/refresh", async (c) =>
+    c.json(await c.var.notifications.refresh()),
+  );
+  api.post("/notifications/:id/send", async (c) =>
+    c.json(await c.var.notifications.send(id(c.req.param("id"), resourceId))),
+  );
+  api.get("/notifications/:id/csv", async (c) => {
+    const key = id(c.req.param("id"), resourceId);
+    const file = await c.var.notifications.csv(
+      key,
+      optional(c.req.query("delivery")),
+    );
+    c.header(
+      "Content-Disposition",
+      'attachment; filename="pedicule-' + key + '.csv"',
+    );
+    c.header("Content-Type", "text/csv; charset=utf-8");
+    c.header("X-Content-Type-Options", "nosniff");
+    return c.body(file);
   });
   api.get("/actions", async (c) => c.json(await c.var.actions.report()));
   api.post("/actions/:id/accept", json(acceptAction), async (c) =>
