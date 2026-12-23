@@ -477,7 +477,7 @@ test("withdrawing live verification prevents a queued supplier call", async () =
   const { input } = await request(plan);
   const { id } = await checks.start(input);
   const [old] =
-    await db`select verified_at from provider_capabilities where id='nano'`;
+    await db`select verified_at::text from provider_capabilities where id='nano'`;
   await db`update provider_capabilities set verified_at=null where id='nano'`;
   try {
     expect(await runner.claim(id)).toBeNull();
