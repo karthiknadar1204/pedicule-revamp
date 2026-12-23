@@ -300,10 +300,23 @@ export function libraryService(
     catalog: LibraryContext,
     ids?: string[],
   ): Promise<Question[]> {
+    const revision = tx
+      .select(revisionFields)
+      .from(revisions)
+      .where(joinRevision(prompts))
+      .limit(1)
+      .as("current_revision");
     const rows = await tx
-      .select({ ...revisionFields, status: prompts.status })
+      .select({
+        id: prompts.id,
+        revision: prompts.revision,
+        status: prompts.status,
+        buyerId: revision.buyerId,
+        topicId: revision.topicId,
+        data: revision.data,
+      })
       .from(prompts)
-      .innerJoin(revisions, joinRevision(prompts))
+      .innerJoinLateral(revision, sql`true`)
       .where(and(matches(prompts), ids ? inArray(prompts.id, ids) : undefined))
       .orderBy(desc(prompts.createdAt), prompts.id);
     return rows.map((row) => ({

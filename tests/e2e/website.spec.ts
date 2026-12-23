@@ -231,7 +231,9 @@ if (env.LIVE_SITE_TEST === "1") {
     await expect(site.getByText("Website redirected")).toBeVisible();
     await site.getByText("Page details", { exact: true }).click();
     await expect(
-      site.getByText(first.read.description, { exact: true }),
+      site
+        .locator("details")
+        .getByText(first.read.description, { exact: true }),
     ).toBeVisible();
     const company = site.getByLabel("Company name");
     await expect(company).toHaveValue(first.read.name);
