@@ -1,8 +1,8 @@
 import type { NotificationSettings } from "@repo/contracts";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { user } from "./auth-schema";
 import type { Database } from "./index";
-import { proposals } from "./insight-schema";
+import { currentInsights } from "./insights";
 import { planNotifications, preferences } from "./notification-planner";
 import { alertEvents, deliveries, reportQueue } from "./notification-schema";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -145,23 +145,23 @@ async function claim(tx: Tx, scope: ProviderScope, id: string, config: Config) {
   }
   let review = null;
   if (row.channel === "slack" && row.reportId) {
-    const [item] = await tx
-      .select({
-        id: proposals.id,
-        revision: proposals.revision,
-        data: proposals.data,
-      })
-      .from(proposals)
-      .where(
-        and(
-          matches(scope, proposals),
-          inArray(proposals.status, ["open", "reopened"]),
+    const { rows } = await tx.execute<{ id: string }>(sql`
+   select o.id from report_editions r join checks c on (c.workspace_id,c.project_id,c.comparison_id)=(r.workspace_id,r.project_id,r.group_id)
+   join observations o on (o.workspace_id,o.project_id,o.check_id)=(c.workspace_id,c.project_id,c.id)
+   where r.workspace_id=${scope.workspaceId} and r.project_id=${scope.projectId} and r.id=${row.reportId}`);
+    const observations = new Set(rows.map((r) => r.id));
+    const report = await currentInsights(tx, scope);
+    const item = report.proposals.find(
+      (p) =>
+        ["open", "reopened"].includes(p.status) &&
+        p.findings.some((f) =>
+          f.evidence.some(
+            (e) => e.observationId && observations.has(e.observationId),
+          ),
         ),
-      )
-      .orderBy(asc(proposals.position))
-      .limit(1);
+    );
     if (item)
-      review = { id: item.id, revision: item.revision, title: item.data.title };
+      review = { id: item.id, revision: item.revision, title: item.title };
   }
   await update
     .set({

@@ -36,13 +36,14 @@ test("22B groups two declines once, resolves after recovery and respects the sev
     import.meta.dir + "/report-data.ts",
     id,
     "stage22",
+    "delivery",
   ]);
   if (result.exitCode) throw new Error(result.stderr.toString());
   const { workspaceId, projectId } = JSON.parse(
     result.stdout.toString(),
   ) as ProviderScope;
   await db`update checks set comparison_id=quote_id,created_at=
-    case when created_at >= '2026-02-06T00:00:00Z' then now()
+    case when created_at >= '2026-02-06T00:00:00Z' then now()+interval '3 days'
     else created_at + ((now() at time zone 'UTC')::date - date '2026-02-08') * interval '1 day' end
     where project_id=${projectId}`;
   const swapWeeks = () => db`update checks set created_at = created_at +
@@ -99,7 +100,7 @@ test("22B groups two declines once, resolves after recovery and respects the sev
     status: "pending",
   });
 
-  await db`update checks set created_at=now()-interval '2 days'
+  await db`update checks set created_at=now()
     where project_id=${projectId} and input#>>'{route,id}'='nano-search'
       and capture->>'citationsComplete'='false' and created_at>now()-interval '1 day'`;
   const operational = await service.refresh();

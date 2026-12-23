@@ -26,6 +26,13 @@ type Props = {
   canRefresh: boolean;
 };
 
+function groupTitle(report: ReportEdition) {
+  const questions = new Set(report.targets.map((t) => t.question));
+  return questions.size === 1
+    ? report.targets[0]?.question
+    : questions.size + " questions · " + report.total + " checks";
+}
+
 function verdict(value: boolean | null) {
   if (value === null)
     return <span className="text-muted-foreground">Unknown</span>;
@@ -72,7 +79,7 @@ function Checks({
                 {target.search ? "on" : "off"}
               </p>
             </TableCell>
-            <TableCell className="whitespace-normal first-letter:uppercase">
+            <TableCell className="whitespace-nowrap first-letter:uppercase">
               {target.outcome.replaceAll("_", " ")}
             </TableCell>
             <TableCell>{verdict(target.mentioned)}</TableCell>
@@ -123,6 +130,9 @@ export function ReportArchive({
         </div>
       </Card>
     );
+  const eligibleCitations = selected.targets.filter(
+    (t) => t.cited !== null,
+  ).length;
   const settings = data.project ?? data.workspace;
   const date = new Intl.DateTimeFormat("en", {
     dateStyle: "medium",
@@ -227,8 +237,18 @@ export function ReportArchive({
           <dl className="grid grid-cols-3 gap-3 pt-1">
             {[
               ["Answers", selected.answered + " / " + selected.total],
-              ["Brand mentions", selected.mentioned],
-              ["Site citations", selected.cited],
+              [
+                "Brand mentions",
+                selected.answered
+                  ? selected.mentioned + " / " + selected.answered
+                  : "—",
+              ],
+              [
+                "Site citations",
+                eligibleCitations
+                  ? selected.cited + " / " + eligibleCitations
+                  : "—",
+              ],
             ].map(([name, value]) => (
               <div key={name}>
                 <dt className="text-xs text-muted-foreground">{name}</dt>
@@ -238,6 +258,10 @@ export function ReportArchive({
               </div>
             ))}
           </dl>
+          <p className="text-xs text-muted-foreground">
+            Mentions include branded questions. Citations count only answers
+            with complete citation data.
+          </p>
         </CardHeader>
         <CardContent className="border-t px-0 print:[&>div]:overflow-visible">
           <Checks report={selected} projectPath={projectPath} />
@@ -267,7 +291,7 @@ export function ReportArchive({
               className="grid min-w-0 gap-1.5 rounded-lg border border-transparent p-3 text-[13px] hover:bg-muted aria-[current=page]:border-border aria-[current=page]:bg-card"
             >
               <span className="line-clamp-2 leading-snug">
-                {item.targets[0]?.question ?? "Check report"}
+                {groupTitle(item)}
               </span>
               <span className="text-xs text-muted-foreground">
                 {date.format(new Date(item.startedAt))}

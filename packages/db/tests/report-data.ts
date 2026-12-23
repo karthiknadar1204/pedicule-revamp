@@ -476,7 +476,7 @@ async function catalog(
   return library.freeze();
 }
 
-async function alertCase(actor: CurrentUser) {
+async function alertCase(actor: CurrentUser, delivery: boolean) {
   const agency = workspaceService(api, actor);
   const workspaceId = (await agency.createWorkspace("Alert test")).id;
   const projectId = (await agency.createProject(workspaceId, "Expenses")).id;
@@ -491,6 +491,33 @@ async function alertCase(actor: CurrentUser) {
   );
   const discovery = [0, 1, 2, 4, 5];
   const samples: Sample[] = [];
+  const addWeek = (week: number, hits: number, total: number) => {
+    const date = new Date(Date.UTC(2026, 0, 1 + week * 7, 12)).toISOString();
+    for (let i = 0; i < total; i++) {
+      const named = i < hits;
+      samples.push({
+        date,
+        prompt: discovery[i % discovery.length]!,
+        text: named ? "Acme" : "Orbit",
+        citations: named ? [targetUrl] : [],
+      });
+    }
+    return date;
+  };
+  const lostCapture = {
+    date: "2026-02-11T23:45:00.000Z",
+    prompt: 0,
+    text: "Orbit",
+    capture: { citationsComplete: false },
+  };
+  if (delivery) {
+    addWeek(3, 45, 75);
+    addWeek(4, 45, 75);
+    addWeek(5, 30, 75);
+    samples.push(lostCapture);
+    await store(actor, scope, set, "nano-search", market, samples);
+    return scope;
+  }
   for (let week = 0; week < 3; week++) {
     const date = new Date(Date.UTC(2025, 9, 1 + week * 7, 12)).toISOString();
     for (const prompt of discovery) {
@@ -514,27 +541,19 @@ async function alertCase(actor: CurrentUser) {
     [80, 200],
   ] as const;
   for (const [week, [hits, total]] of weeks.entries()) {
-    const date = new Date(Date.UTC(2026, 0, 1 + week * 7, 12)).toISOString();
-    for (let i = 0; i < total; i++) {
-      const named = i < hits;
-      samples.push({
-        date,
-        prompt: discovery[i % discovery.length]!,
-        text: named ? "Acme" : "Orbit",
-        citations: named ? [targetUrl] : [],
-      });
-    }
+    const date = addWeek(week, hits, total);
     for (let i = 0; i < 10; i++) {
       samples.push({ date, prompt: 3, text: week === 5 ? "Acme" : "Orbit" });
       if (week === 5)
         samples.push({ date, prompt: 0, text: "Acme", changedSupplier: true });
     }
   }
-  const date = "2026-02-11T23:45:00.000Z";
-  samples.push(
-    { date, prompt: 0, text: "Orbit", capture: { citationsComplete: false } },
-    { date, prompt: 1, text: "", outcome: "failed" },
-  );
+  samples.push(lostCapture, {
+    date: lostCapture.date,
+    prompt: 1,
+    text: "",
+    outcome: "failed",
+  });
   await store(actor, scope, set, "nano-search", market, samples);
   await store(actor, scope, set, "nano", market, [
     {
@@ -1023,7 +1042,9 @@ try {
     .where(eq(authSchema.user.id, required(actorId)));
   const actor = required(user);
   if (workspaceId === "stage22") {
-    console.log(JSON.stringify(await alertCase(actor)));
+    console.log(
+      JSON.stringify(await alertCase(actor, projectId === "delivery")),
+    );
   } else if (workspaceId === "stage21") {
     console.log(JSON.stringify(await outcomeCase(actor)));
   } else if (workspaceId === "stage20") {

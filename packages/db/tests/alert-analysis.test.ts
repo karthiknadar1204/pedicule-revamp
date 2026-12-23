@@ -91,7 +91,8 @@ test("22B detects a 20-point drop over a 10-point band for one assistant only an
     active: true,
     key: "coverage:GPT-5.4 nano",
   });
-  expect(alerts.some((a) => a.kind === "capture")).toBe(false);
+  expect(alerts.some((a) => a.kind === "capture")).toBe(true);
+  expect(alerts.some((a) => a.kind === "failure")).toBe(true);
   const equal = await analyze("2026-02-12", 20);
   expect(equal.find((a) => a.kind === "visibility")?.active).toBe(false);
 });

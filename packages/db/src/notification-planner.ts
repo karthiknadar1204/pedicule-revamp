@@ -52,6 +52,12 @@ export function summary(editions: Edition[], key: string): Notice {
     : editions.length + " check reports";
   const count = (field: "answered" | "total" | "mentioned" | "cited") =>
     editions.reduce((n, r) => n + r.data[field], 0);
+  const eligible = editions.reduce(
+    (sum, edition) =>
+      sum +
+      edition.data.targets.filter((target) => target.cited !== null).length,
+    0,
+  );
   const partial = editions.filter((r) => r.data.partial).length;
   return {
     key,
@@ -59,7 +65,7 @@ export function summary(editions: Edition[], key: string): Notice {
     reportId: one?.id ?? null,
     alertIds: [],
     body:
-      `${count("answered")} of ${count("total")} checks answered · ${count("mentioned")} with brand mentions · ${count("cited")} with owned citations.` +
+      `${count("answered")} of ${count("total")} checks answered · ${count("mentioned")} with brand mentions · ${eligible ? count("cited") + " of " + eligible + " eligible answers cited the site" : "No answers had complete citation data"}.` +
       (!one && partial ? " " + partial + " partial reports." : ""),
   };
 }
@@ -114,6 +120,7 @@ async function scanAlerts(tx: Tx, scope: ProviderScope, now: Date) {
         ),
       ),
     );
+  const increased: Event[] = [];
   const current = assessments.filter((a) => a.active);
   for (const event of open) {
     if (event.resolvedAt) continue;
@@ -123,15 +130,18 @@ async function scanAlerts(tx: Tx, scope: ProviderScope, now: Date) {
         .update(alertEvents)
         .set({ resolvedAt: now })
         .where(eq(alertEvents.id, event.id));
-    else if (live.detail !== event.detail || live.title !== event.title)
+    else if (live.detail !== event.detail || live.title !== event.title) {
+      if (live.drop !== null && event.drop !== null && live.drop > event.drop)
+        increased.push({ ...event, ...live });
       await tx
         .update(alertEvents)
         .set({ title: live.title, detail: live.detail, drop: live.drop })
         .where(eq(alertEvents.id, event.id));
+    }
   }
   const fresh = current.filter((a) => !open.some((e) => e.key === a.key));
-  if (!fresh.length) return [];
-  return tx
+  if (!fresh.length) return increased;
+  const inserted = await tx
     .insert(alertEvents)
     .values(
       fresh.map((a) => ({
@@ -145,6 +155,7 @@ async function scanAlerts(tx: Tx, scope: ProviderScope, now: Date) {
       })),
     )
     .returning();
+  return [...increased, ...inserted];
 }
 
 async function queueAlerts(
@@ -153,12 +164,27 @@ async function queueAlerts(
   subscriber: Subscriber,
   events: Event[],
 ) {
-  if (!subscriber.settings.alerts) return;
+  if (!subscriber.settings.alerts || !events.length) return;
+  const previous = await tx
+    .select({ ids: deliveries.alertIds })
+    .from(deliveries)
+    .where(
+      and(
+        matches(scope, deliveries),
+        eq(deliveries.userId, subscriber.userId),
+        gte(deliveries.createdAt, subscriber.createdAt),
+        sql`cardinality(${deliveries.alertIds})>0`,
+      ),
+    );
+  const sent = new Set(previous.flatMap((row) => row.ids));
   for (const performance of [true, false]) {
-    const relevant = events.filter((e) =>
-      performance
-        ? e.drop !== null && e.drop > subscriber.settings.threshold
-        : e.drop === null,
+    const relevant = events.filter(
+      (e) =>
+        e.createdAt >= subscriber.createdAt &&
+        !sent.has(e.id) &&
+        (performance
+          ? e.drop !== null && e.drop > subscriber.settings.threshold
+          : e.drop === null),
     );
     if (!relevant.length) continue;
     const alertIds = relevant.map((e) => e.id).sort();
@@ -207,6 +233,7 @@ async function queueReports(
     )
       continue;
     if (settings.frequency === "immediate") {
+      if (row.createdAt.getTime() !== now.getTime()) continue;
       await queueNotice(
         tx,
         scope,
@@ -235,13 +262,18 @@ export async function planNotifications(
   scope: ProviderScope,
   now: Date,
 ) {
+  await tx.execute(sql`set local statement_timeout = '15s'`);
   await tx.delete(reportQueue).where(matches(scope, reportQueue));
   const due = await finalizeReports(tx, scope, now);
   const alerts = await scanAlerts(tx, scope, now);
+  await tx.execute(sql`set local statement_timeout = default`);
   const all = await preferences(tx, scope, undefined);
   const recipients = [
     ...new Map(all.map((row) => [row.userId, row])).values(),
   ].filter((r) => r.settings.email || r.settings.slack);
+  const digest = recipients.some((r) =>
+    ["daily", "weekly"].includes(r.settings.frequency),
+  );
   const reports = recipients.some((r) => r.settings.frequency !== "off")
     ? await tx
         .select()
@@ -249,7 +281,10 @@ export async function planNotifications(
         .where(
           and(
             matches(scope, reportEditions),
-            gte(reportEditions.createdAt, new Date(now.getTime() - 2 * week)),
+            gte(
+              reportEditions.createdAt,
+              digest ? new Date(now.getTime() - 2 * week) : now,
+            ),
           ),
         )
         .orderBy(desc(reportEditions.createdAt), desc(reportEditions.revision))

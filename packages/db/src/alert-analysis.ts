@@ -129,11 +129,15 @@ function decline(
   };
 }
 
-function assistantAlerts(assistant: string, weeks: Weeks, threshold: number) {
+function assistantAlerts(
+  assistant: string,
+  weeks: Weeks,
+  live: ReportRecord[],
+  threshold: number,
+) {
   const alerts: Assessment[] = [];
-  const [, previous, current] = weeks;
-  if (!current.length && !previous.length) return alerts;
-  const lost = current.filter(
+  const recent = [...weeks[2], ...live];
+  const lost = recent.filter(
     (r) => r.answered && r.search && !r.citations,
   ).length;
   if (lost)
@@ -145,7 +149,7 @@ function assistantAlerts(assistant: string, weeks: Weeks, threshold: number) {
         `Citation rates exclude ${count(lost, "answer")} without confirmed search or complete citations.`,
       ),
     );
-  const failed = current.filter((r) =>
+  const failed = recent.filter((r) =>
     [
       "failed",
       "missing_answer",
@@ -159,7 +163,7 @@ function assistantAlerts(assistant: string, weeks: Weeks, threshold: number) {
         "failure",
         assistant,
         assistant + " collection failure",
-        `${count(failed, "check")} failed or could not be confirmed in the last seven complete days. Review run history.`,
+        `${count(failed, "check")} failed or could not be confirmed. Review run history.`,
       ),
     );
 
@@ -302,25 +306,30 @@ export async function analyzeAlerts(
     new Date(today - days * 86400000).toISOString().slice(0, 10);
   const from = ago(7),
     previous = ago(14),
-    to = ago(1);
+    to = ago(0);
   const days = await reportDays(
     tx,
     scope,
     { from: ago(21), to, timeZone },
     true,
   );
-  const byAssistant = new Map<string, Weeks>();
+  const byAssistant = new Map<string, { weeks: Weeks; live: ReportRecord[] }>();
   for (const { day, records } of days) {
     const week = day >= from ? 2 : day >= previous ? 1 : 0;
     for (const row of records) {
       if (row.track !== "monitoring") continue;
-      const weeks = byAssistant.get(row.assistant) ?? [[], [], []];
-      weeks[week].push(row);
-      byAssistant.set(row.assistant, weeks);
+      const sample = byAssistant.get(row.assistant) ?? {
+        weeks: [[], [], []],
+        live: [],
+      };
+      if (day !== to) sample.weeks[week].push(row);
+      else if (Date.parse(row.createdAt) <= through.getTime())
+        sample.live.push(row);
+      byAssistant.set(row.assistant, sample);
     }
   }
   const alerts = await collectionAlerts(tx, scope, from, to, timeZone);
-  for (const [assistant, weeks] of byAssistant)
-    alerts.push(...assistantAlerts(assistant, weeks, threshold));
+  for (const [assistant, { weeks, live }] of byAssistant)
+    alerts.push(...assistantAlerts(assistant, weeks, live, threshold));
   return alerts;
 }
