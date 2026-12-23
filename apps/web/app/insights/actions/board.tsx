@@ -1,6 +1,8 @@
 import type { ActionReport, TrackedAction } from "@repo/contracts";
 import { CalendarDays, ListChecks, UserRound } from "lucide-react";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { localDate } from "../../dashboard/providers/format";
 import { EvidenceDialog } from "../recommendation-controls";
@@ -37,7 +39,11 @@ function Inspection({
   canInspect: boolean;
 }) {
   const { inspection, deployments, timeZone } = action;
-  if (action.status === "closed") return null;
+  if (
+    action.status === "closed" ||
+    (action.status === "paused" && !deployments.length)
+  )
+    return null;
   if (!inspection && deployments.length === 0)
     return (
       <p className="text-[13px] text-muted-foreground">
@@ -109,6 +115,9 @@ export function ActionBoard({
         const { proposal, timeZone, deployments, dueDate, promptIds } = action;
         const latest = deployments[0];
         const reading = latest?.readings[0];
+        const brief = proposal.key.startsWith("content:")
+          ? proposal.key.slice("content:".length)
+          : null;
         return (
           <Card key={action.id} className="gap-0 p-0">
             <article
@@ -120,7 +129,9 @@ export function ActionBoard({
                   variant="secondary"
                   className={action.status === "tracking" ? "text-chart-3" : ""}
                 >
-                  {status[action.status]}
+                  {brief && !latest && action.status === "paused"
+                    ? "Work paused"
+                    : status[action.status]}
                 </Badge>
                 <span className="inline-flex min-w-0 items-center gap-1.5">
                   <UserRound size={14} aria-hidden />
@@ -177,6 +188,23 @@ export function ActionBoard({
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {brief && (
+                  <Link
+                    href={
+                      "/content?" +
+                      scope +
+                      "&view=queue&brief=" +
+                      encodeURIComponent(brief)
+                    }
+                    prefetch={false}
+                    className={buttonVariants({
+                      size: "sm",
+                      variant: "outline",
+                    })}
+                  >
+                    View brief
+                  </Link>
+                )}
                 <EvidenceDialog
                   item={proposal}
                   scope={scope}

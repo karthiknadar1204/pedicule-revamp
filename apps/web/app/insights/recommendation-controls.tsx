@@ -120,6 +120,20 @@ function reference(
     params.set("observationId", source.observationId);
     return "/prompts?" + params;
   }
+  if (source.kind === "question" && source.promptId) {
+    params.set("promptIdDetail", source.promptId);
+    return "/prompts?" + params;
+  }
+  if (
+    source.kind === "keyword" ||
+    (source.kind === "search" && finding.rule === "seo_content")
+  ) {
+    const content = new URLSearchParams(scope);
+    content.set("view", source.kind === "keyword" ? "keywords" : "search");
+    if (source.market && source.kind === "keyword")
+      content.set("country", source.market);
+    return "/content?" + content;
+  }
   if (source.kind === "page" && source.url) {
     params.set("article", source.url);
     if (source.versionId) params.set("versionId", source.versionId);

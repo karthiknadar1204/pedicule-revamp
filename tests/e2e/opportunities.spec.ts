@@ -3,9 +3,13 @@ import { env } from "node:process";
 import { URL } from "node:url";
 import { expect, test } from "@playwright/test";
 import { baseURL, startApi, withSession } from "./api.js";
+import { verifyBriefExport } from "./brief-export.js";
 import { fitsPhone } from "./traffic-fixtures.js";
 
-function discoveryProject(user: { id: string; name: string; email: string }) {
+function discoveryProject(
+  user: { id: string; name: string; email: string },
+  activate: boolean,
+) {
   for (const uri of [env.DATABASE_URL, env.DATABASE_URL_UNPOOLED])
     if (!uri || !["127.0.0.1", "localhost"].includes(new URL(uri).hostname))
       throw new Error("Opportunity fixtures require local PostgreSQL");
@@ -15,7 +19,8 @@ function discoveryProject(user: { id: string; name: string; email: string }) {
       "--no-env-file",
       "-e",
       `
-    import {openDatabase, workspaceService, siteService, libraryService} from "./src";
+    import {randomBytes} from "node:crypto";
+    import {openDatabase, workspaceService, siteService, libraryService, googleService, contentService, replenishContent} from "./src";
     import {readDatabaseConfig} from "@repo/config";
     import {challenges} from "./src/site-schema";
     import {tasks} from "./src/task-schema";
@@ -23,7 +28,7 @@ function discoveryProject(user: { id: string; name: string; email: string }) {
     import {keywordRuns} from "./src/keyword-schema";
     const api = openDatabase(readDatabaseConfig(process.env));
     const owner = openDatabase({DATABASE_URL:process.env.DATABASE_URL_UNPOOLED,DATABASE_POOL_MAX:1});
-    const user = await Bun.stdin.json();
+    const {user,activate} = await Bun.stdin.json();
     try {
       const work = workspaceService(api,user);
       const {id:w} = await work.createWorkspace("Studio");
@@ -70,6 +75,33 @@ function discoveryProject(user: { id: string; name: string; email: string }) {
         settings:"dataforseo:google:en:suggestions20:related10:desktop10:v1",period:now.toISOString().slice(0,7),
         steps:[{operation:"overview",keywords:[keyword],estimate:12120,receipts:[receipt]}],
         reservedMicros:0,reservedUnits:0,spentUnits:1,spentMicros:12120});
+      if (activate) {
+        const home = {...version,url};
+        const restore = "Photo restoration";
+        await owner.db.insert(siteContentVersions).values({...home,data:{...data,url,canonical:url,
+          purpose:"home",title:restore,subject:restore,headings:[restore],description:restore,
+          links:[page],facts:[],text:"Photo restoration fixes scratches on old photographs."}});
+        await owner.db.insert(crawlPages).values({...home,taskId});
+        const google=googleService(api,user,w,p,randomBytes(32).toString("base64"));
+        const grant=await google.connect({subject:crypto.randomUUID(),email:user.email,
+          services:["search"],scopes:["webmasters.readonly"],accessToken:crypto.randomUUID(),
+          refreshToken:crypto.randomUUID(),expiresAt:new Date(Date.now()+3600000)},["search"]);
+        const link=await google.link(grant,{service:"search",id:"sc-domain:dawn.invalid",name:"Dawn",
+          siteUrl:url,timeZone:"America/Los_Angeles",streamId:null});
+        const db=owner.db.$client;
+        await db.query("update property_links set date_from=current_date-27,date_to=current_date where id=$1",[link]);
+        await db.query("insert into search_daily(workspace_id,project_id,link_id,date,report,key,source,country,device,dimension,published,clicks,impressions,position) values ($1,$2,$3,current_date,'pairs',$4,$5,'usa','DESKTOP',$6,true,2,44,8)", [w,p,link,restore.toLowerCase(),url,crypto.randomUUID()]);
+        const repository = {installationId:455,repositoryId:963,fullName:"dawn/site",branch:"main",sha:"a".repeat(40),
+          report:{status:"blog_required",reason:"No blog yet.",framework:"Next.js",packageManager:"bun",root:".",
+          layout:"Single app",format:"MDX",directory:null,styling:"Tailwind CSS",metadata:"Next.js metadata",
+          media:"public",validation:["build"],deployment:"Vercel",protectedBranch:false,identity:["dawn.invalid"],conflicts:[]}};
+        await contentService(api,user,w,p).connect(repository,null);
+        const launchId=crypto.randomUUID();
+        await owner.db.insert(tasks).values({...scope,id:launchId,requesterId:user.id,
+          requestKey:crypto.randomUUID(),kind:"content_launch",period:"all",status:"completed",result:{},finishedAt:now});
+        await db.query("update content_connections set launch_id=$1 where workspace_id=$2 and project_id=$3",[launchId,w,p]);
+        await Promise.all([replenishContent(api,launchId),replenishContent(api,launchId)]);
+      }
       console.log(JSON.stringify({w,p,other}));
     } finally {
       await Promise.all([owner.close(),api.close()]);
@@ -83,7 +115,7 @@ function discoveryProject(user: { id: string; name: string; email: string }) {
         DATABASE_URL: env.DATABASE_URL,
         DATABASE_URL_UNPOOLED: env.DATABASE_URL_UNPOOLED,
       },
-      input: JSON.stringify(user),
+      input: JSON.stringify({ user, activate }),
       encoding: "utf8",
     },
   );
@@ -105,7 +137,7 @@ test("30 · Opportunities group related buyer questions with saved demand and ve
   const outsider = await browser.newContext({ baseURL });
   try {
     await withSession(context, async ({ user }) => {
-      const { w, p, other } = discoveryProject(user);
+      const { w, p, other } = discoveryProject(user, false);
       const endpoint = (project: string) =>
         "/api/v1/workspaces/" + w + "/projects/" + project + "/opportunities";
       const content = (project: string) =>
@@ -240,4 +272,168 @@ test("30 · Opportunities group related buyer questions with saved demand and ve
     await outsider.close();
     await stop();
   }
+});
+test.use({ trace: "off" });
+
+test.describe("31 · Content queue", () => {
+  test("automatic briefs retain evidence across web and MCP, including after queue changes", async ({
+    page,
+    context,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    const stop = await startApi("e2e-content-queue");
+    try {
+      await withSession(context, async ({ user }) => {
+        const { w, p, other } = discoveryProject(user, true);
+        const queue =
+          "/api/v1/workspaces/" + w + "/projects/" + p + "/content/queue";
+        const url = "/content?workspace=" + w + "&project=" + p;
+        expect((await request.get(queue)).status()).toBe(401);
+        const response = await page.request.get(queue);
+        await expect(response).toBeOK();
+        const { items, automation } = await response.json();
+        expect(automation).toBe("active");
+        expect(items).toHaveLength(2);
+        const [item, google] = items;
+        expect(item).toMatchObject({
+          title: "Product photo editor",
+          priority: 1,
+          state: "selected",
+        });
+        expect(google).toMatchObject({
+          title: "Photo restoration",
+          priority: 2,
+          state: "selected",
+        });
+        const saved = queue + "/" + item.id;
+        const brief = await (await page.request.get(saved)).json();
+        expect(brief.policy).toMatchObject({
+          repository: "dawn/site",
+          permission: "briefs_only",
+        });
+        expect(brief.topic.questions).toHaveLength(2);
+        expect(brief.estimatedCostMicros).toBe(0);
+        expect((await page.request.get(saved.replace(p, other))).status()).toBe(
+          404,
+        );
+        const standalone = await (
+          await page.request.get(queue + "/" + google.id)
+        ).json();
+        expect(standalone.topic.questions).toHaveLength(0);
+        expect(standalone.topic.search).toMatchObject([
+          { query: "photo restoration", impressions: 44 },
+        ]);
+
+        await page.goto(url + "&view=opportunities");
+        await page.getByRole("link", { name: "Queue", exact: true }).click();
+        await expect(
+          page.getByRole("heading", { name: "Content queue" }),
+        ).toBeVisible();
+        const rows = page
+          .getByRole("list", { name: "Content briefs" })
+          .getByRole("listitem");
+        await expect(rows.first()).toContainText(item.title);
+        const open = page.getByRole("button", {
+          name: "Open brief for " + item.title,
+        });
+        await open.click();
+        await expect(page).toHaveURL(new RegExp("brief=" + item.id));
+        const dialog = page.getByRole("dialog", { name: item.title });
+        await expect(
+          dialog.getByText(brief.measurement, { exact: true }),
+        ).toBeVisible();
+        await expect(
+          dialog.getByText(brief.outline[0], { exact: true }),
+        ).toBeVisible();
+        await expect(
+          dialog.getByRole("link", { name: "Tracked action" }),
+        ).toHaveAttribute("href", new RegExp(item.proposalId));
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.reload();
+        await expect(
+          dialog.getByText(brief.measurement, { exact: true }),
+        ).toBeVisible();
+        await dialog.getByRole("button", { name: "Evidence" }).click();
+        for (const q of brief.topic.questions)
+          await expect(dialog.getByText(q.text, { exact: true })).toBeVisible();
+        await expect(
+          dialog.getByText(brief.topic.pages[0].evidence, { exact: true }),
+        ).toBeVisible();
+        const demand = dialog.getByText(
+          "1,300 monthly searches · Difficulty 8",
+        );
+        await demand.scrollIntoViewIfNeeded();
+        await expect(demand).toBeInViewport();
+        await expect(
+          dialog.getByRole("button", { name: "Close" }),
+        ).toBeInViewport();
+        await fitsPhone(page);
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        await expect(page).not.toHaveURL(/brief=/);
+        await fitsPhone(page);
+
+        await page
+          .getByRole("button", { name: "Move down " + item.title })
+          .click();
+        await expect(rows.first()).toContainText(google.title);
+        await page.reload();
+        await expect(rows.first()).toContainText(google.title);
+        const first = rows.filter({ hasText: item.title });
+        await first.getByRole("button", { name: "Pause", exact: true }).click();
+        await first
+          .getByRole("button", { name: "Resume", exact: true })
+          .click();
+        await expect(
+          first.getByRole("button", { name: "Pause", exact: true }),
+        ).toBeVisible();
+        await page
+          .getByRole("button", { name: "Dismiss " + google.title })
+          .click();
+        await page
+          .getByRole("button", { name: "Dismiss brief", exact: true })
+          .click();
+        await expect(
+          page.getByRole("button", { name: "Dismiss " + google.title }),
+        ).toHaveCount(0);
+        await page
+          .getByRole("button", { name: "Turn off automation", exact: true })
+          .click();
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Turn off automation", exact: true })
+          .click();
+        await expect(
+          page.getByRole("button", { name: "Enable automation", exact: true }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("button", { name: "Pause", exact: true }),
+        ).toHaveCount(0);
+        await open.click();
+        await expect(
+          dialog.getByText(brief.measurement, { exact: true }),
+        ).toBeVisible();
+        await page.keyboard.press("Escape");
+        await verifyBriefExport(page, w, p, item.id, brief);
+        await page
+          .getByRole("button", { name: "Enable automation", exact: true })
+          .click();
+        await expect(
+          page.getByRole("button", {
+            name: "Turn off automation",
+            exact: true,
+          }),
+        ).toBeVisible();
+        expect(await (await page.request.get(saved)).json()).toEqual(brief);
+        await page.goto(url.replace(p, other) + "&view=queue");
+        await expect(
+          page.getByRole("link", { name: "Content setup", exact: true }),
+        ).toBeVisible();
+        await expect(open).toHaveCount(0);
+      });
+    } finally {
+      await stop();
+    }
+  });
 });

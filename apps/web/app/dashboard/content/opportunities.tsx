@@ -33,7 +33,7 @@ import {
 import { Country } from "./country";
 import { Evidence } from "./opportunity-evidence";
 
-const actions = {
+export const topicActions = {
   create: ["New article", FilePlus2],
   improve: ["Improve page", FilePenLine],
   consolidate: ["Review overlap", Layers],
@@ -58,7 +58,7 @@ function Topic({
   scope: string;
   data: OpportunityReport;
 }) {
-  const [label, Icon] = actions[topic.action];
+  const [label, Icon] = topicActions[topic.action];
   const active = recommended(topic);
   const heading = useRef<HTMLHeadingElement>(null);
   const primary = topic.keywords[0];

@@ -5,6 +5,7 @@ import {
   checkDetail,
   checkList,
   checkSettings,
+  contentQueue,
   contentSetup,
   keywordCountry,
   keywordResearch,
@@ -33,6 +34,7 @@ import { History } from "./activity";
 import { ContentSetupView } from "./content";
 import { KeywordDashboard } from "./content/keywords";
 import { Opportunities } from "./content/opportunities";
+import { ContentQueueView } from "./content/queue";
 import { SearchDashboard } from "./content/search";
 import { Agents } from "./agents";
 import { OperatorDashboard } from "./operations";
@@ -145,6 +147,7 @@ export default async function Dashboard({
         "search",
         "keywords",
         "opportunities",
+        "queue",
       ].includes(view) ||
       !resourceId.safeParse(query.project).success
     )
@@ -211,6 +214,19 @@ export default async function Dashboard({
           />
         );
       }
+    } else if (view === "queue") {
+      const endpoint = path + "/content/queue";
+      content = (
+        <ContentQueueView
+          key={selected.id}
+          endpoint={endpoint}
+          scope={new URLSearchParams({
+            workspace: workspace.id,
+            project: selected.id,
+          }).toString()}
+          data={await read(endpoint, contentQueue)}
+        />
+      );
     } else if (view === "keywords" || view === "opportunities") {
       const country = keywordCountry.safeParse(query.country ?? "US");
       if (!country.success) notFound();

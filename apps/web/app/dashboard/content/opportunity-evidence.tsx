@@ -1,4 +1,5 @@
 import type {
+  ContentBrief,
   Opportunity,
   OpportunityQuestion,
   OpportunityReport,
@@ -6,6 +7,7 @@ import type {
 import { ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { periodName } from "../../insights/links";
 import { Outside } from "../../insights/sources/common";
 
 function number(value: number | null) {
@@ -23,7 +25,7 @@ function date(value: string) {
   });
 }
 
-function Section({
+export function Section({
   title,
   caption,
   children,
@@ -45,11 +47,15 @@ function Section({
   );
 }
 
+type Period = Pick<ContentBrief, "from" | "to" | "timeZone">;
+
 function BuyerQuestion({
   question,
   scope,
+  period,
 }: {
   question: OpportunityQuestion;
+  period: Period | undefined;
   scope: string;
 }) {
   const {
@@ -95,6 +101,11 @@ function BuyerQuestion({
                 "&" +
                 new URLSearchParams({
                   cohort: "all",
+                  ...(period && {
+                    from: period.from,
+                    to: period.to,
+                    timeZone: period.timeZone,
+                  }),
                   promptIdDetail: question.id,
                   observationId: id,
                 })
@@ -115,10 +126,15 @@ export function Evidence({
   topic,
   data,
   showScore,
+  period,
 }: {
+  period?: Period;
   scope: string;
   topic: Opportunity;
-  data: OpportunityReport;
+  data: Pick<
+    OpportunityReport,
+    "country" | "researchedAt" | "crawledAt" | "searchThrough" | "rating"
+  >;
   showScore: boolean;
 }) {
   const { questions, pages, keywords, search, sources, factors } = topic;
@@ -178,13 +194,19 @@ export function Evidence({
       {questions.length > 0 && (
         <Section
           title="Buyer questions"
-          caption="AI answers from the past 30 days across all markets"
+          caption={
+            period
+              ? "AI answers across all markets · " +
+                periodName(period.from, period.to)
+              : "AI answers from the past 30 days across all markets"
+          }
         >
           <ul className="grid gap-4">
             {questions.map((question) => (
               <BuyerQuestion
                 key={question.id}
                 question={question}
+                period={period}
                 scope={scope}
               />
             ))}

@@ -46,6 +46,11 @@ const config: NextConfig = {
       },
       {
         source: "/content",
+        has: [{ type: "query", key: "view", value: "queue" }],
+        destination: "/dashboard?view=queue",
+      },
+      {
+        source: "/content",
         destination: "/dashboard?view=content",
       },
       {

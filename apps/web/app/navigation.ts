@@ -20,6 +20,7 @@ import {
   Globe,
   House,
   Lightbulb,
+  ListOrdered,
   MessagesSquare,
   Plug,
   Search,
@@ -149,6 +150,13 @@ export function destinations({
     icon: Crosshair,
     keywords: "topic clusters recommendations priorities content gaps product",
   };
+  const queue = {
+    key: "queue",
+    name: "Queue",
+    href: content.href + "&view=queue",
+    icon: ListOrdered,
+    keywords: "automated content briefs priority autopilot writing",
+  };
   const primary = [
     home,
     {
@@ -233,6 +241,7 @@ export function destinations({
     intelligence,
     keywords,
     opportunities,
+    queue,
     ...(reviewed ? [library] : []),
     checks,
     reports,
@@ -273,6 +282,7 @@ export function destinations({
         intelligence,
         keywords,
         opportunities,
+        queue,
       ],
     },
     {

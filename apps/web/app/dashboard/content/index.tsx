@@ -511,6 +511,16 @@ export function ContentSetupView({
               enabled.
             </p>
           </div>
+          {complete &&
+            link(
+              "/content?" +
+                new URLSearchParams({
+                  workspace: workspaceId,
+                  project: project.id,
+                  view: "queue",
+                }),
+              "View queue",
+            )}
           {manage && !complete && (
             <Button
               disabled={!ready || busy}
