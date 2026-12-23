@@ -38,6 +38,7 @@ export * from "./workspaces";
 export * from "./operations";
 export * from "./tasks";
 export * from "./sites";
+export * from "./site-events";
 export * from "./library";
 export * from "./questions";
 export * from "./question-csv";

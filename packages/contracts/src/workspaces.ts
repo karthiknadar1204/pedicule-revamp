@@ -64,6 +64,10 @@ export const activity = z.object({
   actorName: z.string(),
   action: z.enum([
     "workspace.created",
+    "site.key_issued",
+    "site.key_rotated",
+    "site.key_revoked",
+    "site.logs_imported",
     "project.created",
     "project.renamed",
     "schedule.enabled",
