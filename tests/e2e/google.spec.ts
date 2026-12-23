@@ -264,3 +264,114 @@ test("17B–C · A resumed import keeps page, search and session totals separate
     );
   });
 });
+
+test("28 · Search intelligence uses linked query and page results without GA4 and preserves device and country filters", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(75_000);
+  await withSession(context, async ({ user }) => {
+    const { workspaceId, projectId, api, otherId } = project(user.id);
+    const content =
+      "/content?" +
+      new URLSearchParams({ workspace: workspaceId, project: projectId });
+    const endpoint = api + "/google/search";
+    await page.goto(content);
+    await page
+      .getByRole("link", { name: "Search intelligence", exact: true })
+      .click();
+    await expect(
+      page.getByRole("link", { name: "Connect Search Console" }),
+    ).toBeVisible();
+    const { analyticsId, searchId } = fixture(
+      "google-data",
+      user.id,
+      workspaceId,
+      projectId,
+    );
+    const unlink = async (linkId: string) =>
+      expect(
+        await page.request.post(api + "/google/unlink", {
+          headers,
+          data: { linkId },
+        }),
+      ).toBeOK();
+    await unlink(analyticsId);
+    expect((await page.request.get(endpoint + "?device=phone")).status()).toBe(
+      400,
+    );
+    expect((await page.request.get(endpoint + "?country=IN")).status()).toBe(
+      400,
+    );
+    const other = await page.request.get(endpoint.replace(projectId, otherId));
+    await expect(other).toBeOK();
+    expect(await other.json()).toMatchObject({
+      link: null,
+      pairs: [],
+      pages: [],
+      queries: [],
+      inspections: [],
+    });
+    const report = await (await page.request.get(endpoint)).json();
+    expect(JSON.stringify(report)).not.toContain("private=omit");
+    expect(report).toMatchObject({
+      historyDays: 1,
+      partial: true,
+      comparable: false,
+      previous: null,
+      metrics: { impressions: 150, clicks: 15 },
+      opportunities: [],
+      pairs: [
+        {
+          query: "accounting software",
+          page: "https://reports.invalid/accounting",
+          current: { impressions: 60, clicks: 6, position: 4, days: 1 },
+        },
+        { query: "budget tools", page: "https://reports.invalid/" },
+      ],
+    });
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Search intelligence" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/Some search data is incomplete/),
+    ).toBeVisible();
+    const pair = page
+      .getByRole("row")
+      .filter({ hasText: "accounting software" });
+    await expect(pair).toContainText("reports.invalid/accounting");
+    await pair.getByRole("button", { name: /History/ }).click();
+    await expect(
+      page.getByRole("table", { name: "Daily rankings" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("combobox", { name: "Country" }).click();
+    await page.getByRole("option", { name: "IND", exact: true }).click();
+    await expect(page).toHaveURL(/country=ind/);
+    await page.getByRole("combobox", { name: "Device" }).click();
+    await page.getByRole("option", { name: "Mobile", exact: true }).click();
+    await expect(page).toHaveURL(/device=MOBILE/);
+    await page.reload();
+    await expect(pair).toContainText("20");
+    await expect(page.getByText("budget tools")).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fitsPhone(page);
+    for (const name of ["Queries", "Pages", "Indexing"]) {
+      await page.getByRole("button", { name, exact: true }).click();
+      await expect(
+        page.getByRole("button", { name, exact: true }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await fitsPhone(page);
+    }
+    await expect(
+      page.getByText("No pages have been inspected yet."),
+    ).toBeVisible();
+    await unlink(searchId);
+    await page.reload();
+    await expect(
+      page.getByRole("link", { name: "Connect Search Console" }),
+    ).toBeVisible();
+    await expect(page.getByText("accounting software")).toHaveCount(0);
+  });
+});

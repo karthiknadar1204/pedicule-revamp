@@ -6,6 +6,8 @@ import {
   checkList,
   checkSettings,
   contentSetup,
+  searchFilters,
+  searchIntelligence,
   googleStatus,
   schedules,
   runProgress,
@@ -25,6 +27,7 @@ import { AppShell } from "../app-shell";
 import { account, read, readLibrary } from "./api";
 import { History } from "./activity";
 import { ContentSetupView } from "./content";
+import { SearchDashboard } from "./content/search";
 import { Agents } from "./agents";
 import { OperatorDashboard } from "./operations";
 import { Checks, Details } from "./checks";
@@ -62,6 +65,8 @@ type Query = {
   section?: string;
   google?: string;
   github?: string;
+  country?: string;
+  device?: string;
   days?: string;
 };
 
@@ -130,6 +135,7 @@ export default async function Dashboard({
         "google",
         "agents",
         "content",
+        "search",
       ].includes(view) ||
       !resourceId.safeParse(query.project).success
     )
@@ -196,6 +202,28 @@ export default async function Dashboard({
           />
         );
       }
+    } else if (view === "search") {
+      const filters = searchFilters.safeParse({
+        country: query.country,
+        device: query.device,
+      });
+      if (!filters.success) notFound();
+      const params = new URLSearchParams();
+      if (filters.data.country) params.set("country", filters.data.country);
+      if (filters.data.device) params.set("device", filters.data.device);
+      content = (
+        <SearchDashboard
+          key={selected.id}
+          workspaceId={workspace.id}
+          projectId={selected.id}
+          manage={can(workspace.role, "connections.manage")}
+          filters={filters.data}
+          data={await read(
+            path + "/google/search?" + params,
+            searchIntelligence,
+          )}
+        />
+      );
     } else if (view === "content") {
       const setup = await read(path + "/content", contentSetup);
       reviewed = setup.reviewed;

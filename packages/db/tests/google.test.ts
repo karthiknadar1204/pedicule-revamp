@@ -597,7 +597,7 @@ test("search opportunities require sustained page evidence, respect subdomains a
     "expand",
     "competing",
     "other_host",
-  ])
+  ] as const)
     expect(kinds).toContain(kind);
   expect(
     report.opportunities.filter((r) => r.kind === "expand").map((r) => r.query),

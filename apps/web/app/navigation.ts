@@ -108,6 +108,22 @@ export function destinations({
   const visibility = dashboard("visibility", ChartNoAxesCombined);
   const prompts = dashboard("prompts", MessagesSquare);
   const sources = dashboard("sources", Globe);
+  const content = {
+    key: "content",
+    name: "Content",
+    href:
+      "/content?" +
+      new URLSearchParams({ workspace: workspace.id, project: project.id }),
+    icon: FilePenLine,
+    keywords: "autopilot onboarding repository publishing setup github",
+  };
+  const intelligence = {
+    key: "search",
+    name: "Search intelligence",
+    href: content.href + "&view=search",
+    icon: ChartColumn,
+    keywords: "google gsc queries keywords rankings opportunities indexing",
+  };
   const primary = [
     home,
     {
@@ -117,15 +133,7 @@ export function destinations({
       href: insightsPath(workspace.id, project.id),
       keywords: "actions recommendations evidence opportunities",
     },
-    {
-      key: "content",
-      name: "Content",
-      href:
-        "/content?" +
-        new URLSearchParams({ workspace: workspace.id, project: project.id }),
-      icon: FilePenLine,
-      keywords: "autopilot onboarding repository publishing setup github",
-    },
+    content,
     visibility,
     prompts,
     dashboard("competitors", Swords),
@@ -197,6 +205,7 @@ export function destinations({
   };
   const search: Destination[] = [
     ...primary,
+    intelligence,
     ...(reviewed ? [library] : []),
     checks,
     reports,
@@ -230,6 +239,7 @@ export function destinations({
       keywords: "recurring automatic",
     });
   const groups = [
+    { parent: content, tabs: [{ ...content, name: "Setup" }, intelligence] },
     {
       parent: settings,
       tabs: [
