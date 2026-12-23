@@ -33,6 +33,7 @@ const listKeys = ["by", "variants", "misses", "unmeasured", "promptCursor"];
 const originKeys = [
   "proposal",
   "history",
+  "actions",
   "mode",
   "tab",
   ...Object.keys(sourceFilters.shape),
@@ -57,6 +58,7 @@ function backLink(base: string, query: Query) {
       href: carry(insightsPath(query.workspace, query.project), query, [
         "proposal",
         "history",
+        "actions",
       ]),
       label: "Back to insights",
     };

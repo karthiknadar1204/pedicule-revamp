@@ -11,6 +11,7 @@ import ui from "./workspace.module.css";
 import styles from "./activity.module.css";
 
 const actionLabels: Record<string, string> = {
+  "action.update": "Updated action",
   "insight.review": "Reviewed insight",
   "site.key_issued": "Enabled traffic collection for",
   "site.key_rotated": "Rotated traffic key for",
@@ -135,7 +136,7 @@ export async function History({
                 <div>
                   <strong>
                     {entry.label.replace(
-                      /^(?:site|insight)\.\w+/,
+                      /^(?:site|insight|action)\.\w+/,
                       (action) => actionLabels[action] ?? action,
                     )}
                   </strong>

@@ -163,7 +163,13 @@ export async function Dashboard({
           path={path}
           workspace={workspace}
           project={selected}
-          history={query.history === "1"}
+          tab={
+            query.actions === "1"
+              ? "actions"
+              : query.history === "1"
+                ? "history"
+                : "review"
+          }
           proposalId={query.proposal}
         />
       </AppShell>

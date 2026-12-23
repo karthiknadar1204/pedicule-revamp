@@ -4,6 +4,7 @@ async function write(
   path: string,
   method: "POST" | "PATCH" | "DELETE",
   data?: object,
+  errors?: Record<string, string>,
 ) {
   const response = await fetch(path, {
     method,
@@ -19,6 +20,11 @@ async function write(
     throw new Error(
       "You no longer have access. Refresh the page to see your workspaces.",
     );
+  }
+  if (!response.ok && errors) {
+    const problem = await response.json().catch(() => null);
+    const message = errors[problem?.code];
+    if (typeof message === "string") throw new Error(message);
   }
   if (response.status === 409) {
     throw new Error(

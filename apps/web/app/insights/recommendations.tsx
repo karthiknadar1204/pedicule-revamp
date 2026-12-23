@@ -1,6 +1,7 @@
 import {
   can,
   insightReport,
+  actionReport,
   type InsightReport,
   type Project,
   type Proposal,
@@ -24,6 +25,8 @@ import { localDate } from "../dashboard/providers/format";
 import { EvidenceDialog, RefreshInsights } from "./recommendation-controls";
 import { insightsPath, periodName } from "./links";
 import { Outside } from "./sources/common";
+import { ActionBoard } from "./actions/board";
+import { ActionForm } from "./actions/form";
 import ui from "./insights.module.css";
 
 type Context = { path: string; workspace: Workspace; project: Project };
@@ -127,11 +130,20 @@ export async function Recommendations({
   path,
   workspace,
   project,
-  history,
+  tab,
   proposalId,
-}: Context & { history: boolean; proposalId: string | undefined }) {
+}: Context & {
+  tab: "review" | "history" | "actions";
+  proposalId: string | undefined;
+}) {
+  const history = tab === "history";
   const endpoint = path + "/reports/insights";
-  const report = await read(endpoint, insightReport);
+  const actionPath = path + "/reports/actions";
+  const [report, board] = await Promise.all([
+    read(endpoint, insightReport),
+    read(actionPath, actionReport),
+  ]);
+  const { actions } = board;
   const {
     proposals,
     answers,
@@ -148,17 +160,26 @@ export async function Recommendations({
     project: project.id,
   }).toString();
   const canManage = can(workspace.role, "actions.manage");
+  const assignment = { members: board.members, actorId: board.actorId };
   const current = proposals.filter(open);
   const choices = current.map(({ id, title }) => ({ id, title }));
-  const archived = proposals.filter((p) => !open(p));
+  const archived = proposals.filter(
+    (p) => p.status === "duplicate" || p.status === "dismissed",
+  );
   const originals = new Set(archived.map((item) => item.duplicateOf));
-  const visible = history ? archived : current;
+  const visible = history ? archived : tab === "actions" ? [] : current;
   const tabs = [
     {
       label: "For review",
       total: current.length,
       href: base,
-      selected: !history,
+      selected: tab === "review",
+    },
+    {
+      label: "Actions",
+      total: actions.length,
+      href: base + "&actions=1",
+      selected: tab === "actions",
     },
     {
       label: "History",
@@ -173,23 +194,34 @@ export async function Recommendations({
         <div className="grid gap-2">
           <h1>Insights</h1>
           <p className={ui.muted}>
-            {periodName(from, to)} · {count(answers, "answer")} across{" "}
-            {count(questions, "question")}
+            {tab === "actions" ? (
+              "Track assignments and compare results before and after publication."
+            ) : (
+              <>
+                {periodName(from, to)} · {count(answers, "answer")} across{" "}
+                {count(questions, "question")}
+              </>
+            )}
           </p>
         </div>
-        <RefreshInsights
-          endpoint={endpoint}
-          canManage={canManage}
-          state={state}
-        />
+        {tab !== "actions" && (
+          <RefreshInsights
+            endpoint={endpoint}
+            canManage={canManage}
+            state={state}
+          />
+        )}
       </header>
-      <nav className="flex flex-wrap gap-5 border-b" aria-label="Insights">
+      <nav
+        className="flex flex-wrap gap-3 border-b sm:gap-5"
+        aria-label="Insights"
+      >
         {tabs.map((tab) => (
           <Link
             key={tab.label}
             prefetch={false}
             href={tab.href}
-            className="-mb-px inline-flex items-center gap-2 border-b-2 border-transparent pb-2.5 text-[13px] text-muted-foreground hover:text-foreground aria-[current=page]:border-chart-1 aria-[current=page]:text-foreground"
+            className="-mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent pb-2.5 text-[13px] text-muted-foreground hover:text-foreground aria-[current=page]:border-chart-1 aria-[current=page]:text-foreground"
             aria-current={tab.selected ? "page" : undefined}
           >
             {tab.label}
@@ -199,13 +231,23 @@ export async function Recommendations({
           </Link>
         ))}
       </nav>
-      {state === "failed" && (
+      {tab !== "actions" && state === "failed" && (
         <p role="alert" className="text-chart-4">
           Analysis failed. {analyzedAt && "The previous results are shown. "}
           {canManage ? "Retry with the saved data." : "Ask an editor to retry."}
         </p>
       )}
-      {!visible.length && (
+      {tab === "actions" && (
+        <ActionBoard
+          canInspect={can(workspace.role, "sites.manage")}
+          actions={actions}
+          assignment={assignment}
+          endpoint={canManage ? actionPath : null}
+          scope={scope}
+          proposalId={proposalId}
+        />
+      )}
+      {tab !== "actions" && !visible.length && (
         <Card>
           <CardContent className="grid justify-items-center gap-2 py-10 text-center">
             <Lightbulb aria-hidden className="mb-1 text-muted-foreground" />
@@ -283,11 +325,20 @@ export async function Recommendations({
                   endpoint={canManage ? endpoint : null}
                   selected={proposalId === item.id}
                   scope={scope}
-                  history={history}
+                  tab={tab}
                   timeZone={timeZone}
                   choices={choices}
                   linked={originals.has(item.id)}
                 />
+                {canManage && tab === "review" && item.level !== "warning" && (
+                  <ActionForm
+                    mode="accept"
+                    endpoint={actionPath}
+                    proposal={item}
+                    assignment={assignment}
+                    href={base + "&actions=1"}
+                  />
+                )}
                 {link && !history && (
                   <Link
                     href={link.href}
@@ -310,7 +361,7 @@ export async function Recommendations({
           </Card>
         );
       })}
-      {analyzedAt && (
+      {tab !== "actions" && analyzedAt && (
         <p className={ui.muted}>
           Last analyzed{" "}
           <time dateTime={analyzedAt}>{localDate(analyzedAt, timeZone)}</time> ·

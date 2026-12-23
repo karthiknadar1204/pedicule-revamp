@@ -44,7 +44,7 @@ type Props = {
   linked: boolean;
   selected: boolean;
   endpoint: string | null;
-  history: boolean;
+  tab: "review" | "actions" | "history";
   scope: string;
   timeZone: string;
 };
@@ -103,7 +103,7 @@ export function RefreshInsights({
 function reference(
   source: InsightEvidence,
   finding: Finding,
-  { item, scope, history, timeZone }: Props,
+  { item, scope, tab, timeZone }: Props,
 ) {
   const params = new URLSearchParams(scope);
   params.set("cohort", "all");
@@ -115,7 +115,7 @@ function reference(
     params.set("to", source.date);
     params.set("origin", "insights");
     params.set("proposal", item.id);
-    if (history) params.set("history", "1");
+    if (tab !== "review") params.set(tab, "1");
     params.set("promptIdDetail", source.promptId);
     params.set("observationId", source.observationId);
     return "/prompts?" + params;
@@ -206,7 +206,7 @@ function Evidence({ finding, context }: { finding: Finding; context: Props }) {
 
 function Review({
   item,
-  history,
+  tab,
   choices,
   linked,
   endpoint,
@@ -270,7 +270,7 @@ function Review({
             aria-label="Saving"
           />
         )}
-        {history ? (
+        {tab === "history" ? (
           <Button
             variant="outline"
             disabled={pending}
