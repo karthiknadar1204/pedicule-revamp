@@ -54,6 +54,8 @@ const labels = {
 const errors: Record<string, string> = {
   DOMAIN_UNVERIFIED: "Verify website ownership to start a crawl.",
   WEBSITE_LIMIT: "The crawl limit has been reached. Try again later.",
+  CRAWL_SETTINGS_CHANGED:
+    "A crawl with older settings is stopping. Try again in a moment.",
   empty_crawl:
     "No pages could be read. Check the skipped URLs and site access rules.",
   worker_failed:
@@ -201,7 +203,9 @@ function rowsFor(
 }
 
 function Findings({ report, facts }: { report: CrawlReport; facts: Fact[] }) {
-  const [view, setView] = useState<View>("Pages");
+  const [view, setView] = useState<View>(
+    report.pages.length ? "Pages" : "Coverage",
+  );
   const [search, setSearch] = useState("");
   const rows = rowsFor(view, report, facts, search);
   return (
@@ -435,8 +439,10 @@ export function WebsiteIntelligence({
           )}
           {active && (
             <p role="status">
-              {report.processed} processed · {report.pending} pending
-              {hasResults ? " · Showing the previous crawl" : ""}
+              {report.status === "queued"
+                ? "Waiting for a worker"
+                : `${report.processed} processed · ${report.pending} pending`}
+              {report.pages.length > 0 ? " · Showing the previous crawl" : ""}
             </p>
           )}
           {report.finishedAt && (

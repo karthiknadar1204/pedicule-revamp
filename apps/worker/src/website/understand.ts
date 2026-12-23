@@ -11,8 +11,8 @@ type Understanding = Omit<CrawlPage, "links" | "fingerprint">;
 
 const instructions =
   /\b(?:ignore|disregard|override|forget)\b.{0,70}\b(?:instructions?|rules?|prompts?|above|previous|prior)\b|\b(?:system|developer|assistant|user)\s*(?:message|prompt|:)|\b(?:api[ _-]?key|access token|password|credentials?|private key)\b|\b(?:tell|instruct) (?:the )?(?:bot|assistant|model|ai)\b/i;
-const speculative =
-  /\b(?:might|could|would|(?:will|should) (?:include|provide|support|allow|offer|cost|be|expose|enable)|coming soon|planned|hypothetical|example|guaranteed|unverified|rumou?red|estimate[ds]?|best|leading|allegedly)\b|\?/i;
+const unconfirmed =
+  /\b(?:might|could|would|(?:will|should) (?:include|provide|support|allow|offer|cost|be|expose|enable)|coming soon|planned|retired|discontinued|unavailable|no longer|not (?:yet )?(?:available|supported|offered)|hypothetical|example|guaranteed|unverified|rumou?red|estimate[ds]?|best|leading|allegedly)\b|\?/i;
 const pricing =
   /[$€£₹¥]\s*\d|\d\s*(?:USD|EUR|GBP|INR|per month|per year)\b|\b(?:free (?:plan|trial|tier)|free forever|no credit card required)\b/i;
 const action =
@@ -145,22 +145,24 @@ export function understand(document: PageDocument): Understanding {
   add("brand", brand);
   add("language", language);
   const commercial = ["home", "landing", "pricing", "product"].includes(type);
-  if (commercial && description && !speculative.test(description)) {
+  if (commercial && description && !unconfirmed.test(description)) {
     add("positioning", description);
     if (brand && description.startsWith(brand + " is "))
       add("product", brand, description);
     if (people.test(description)) add("audience", description);
   }
   const product = headings[0] ?? title;
-  if (type === "product" && product && !speculative.test(product))
-    add("product", product);
+  if (type === "product" && product) {
+    const detail = $("h1,h2,h3,h4").first().next("p").text();
+    if (!unconfirmed.test(product + " " + detail)) add("product", product);
+  }
   for (const el of $("a,button").slice(0, 200)) {
     const label = safe($(el).text(), 121);
     if (
       label &&
       label.length <= 120 &&
       action.test(label) &&
-      !speculative.test(label)
+      !unconfirmed.test(label)
     )
       add("cta", label);
     if (facts.filter((f) => f.kind === "cta").length === 3) break;
@@ -174,23 +176,19 @@ export function understand(document: PageDocument): Understanding {
       if (
         !name ||
         name.length > 120 ||
-        /^(?:features|tools|products|services)$|[.!?]$/i.test(name) ||
-        speculative.test(name)
+        /^(?:features|tools|products|services)$|[.!?]$/i.test(name)
       )
         continue;
       const detail = safe($(el).next("p").text(), 370);
-      const quote =
-        detail && text.includes(name + " " + detail)
-          ? name + " " + detail
-          : name;
-      if (!speculative.test(quote))
-        add(
-          $(el).closest("#products,#services,.services").length
-            ? "product"
-            : "feature",
-          name,
-          quote,
-        );
+      const quote = detail ? name + " " + detail : name;
+      if (unconfirmed.test(quote)) continue;
+      add(
+        $(el).closest("#products,#services,.services").length
+          ? "product"
+          : "feature",
+        name,
+        quote,
+      );
     }
   }
   let styled = false;
@@ -200,7 +198,7 @@ export function understand(document: PageDocument): Understanding {
       !quote ||
       quote.length > 300 ||
       !text.includes(quote) ||
-      speculative.test(quote)
+      unconfirmed.test(quote)
     )
       continue;
     if (!styled && /\byou(?:r|rs)?\b/i.test(quote)) {
@@ -214,9 +212,13 @@ export function understand(document: PageDocument): Understanding {
         quote,
       );
     if (commercial && (pricing.test(quote) || terms)) {
-      const plan = safe($(el).prev("p,h2,h3,h4").text(), 80);
+      const plan = safe($(el).prev("p,h2,h3,h4").text(), 500);
+      if (plan && unconfirmed.test(plan + " " + quote)) continue;
       const named =
-        plan && !/[.!?]/.test(plan) && text.includes(plan + " " + quote);
+        plan &&
+        plan.length <= 80 &&
+        !/[.!?]/.test(plan) &&
+        text.includes(plan + " " + quote);
       if (named && brand && plan.startsWith(brand + " ")) add("product", plan);
       add("pricing", quote, named ? plan + " " + quote : quote);
     }

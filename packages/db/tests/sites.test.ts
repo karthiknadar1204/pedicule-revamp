@@ -302,7 +302,11 @@ test("only managers can read drafts and only a current proof enables its exact h
     expect(await crawls.writingEvidence()).toMatchObject([
       { value: "reports", source: url, version: 1 },
     ]);
+    await manager.save(profile);
+    expect(await crawls.writingEvidence()).toEqual([]);
+    await manager.save({ ...profile, reviewed: true });
     await Promise.all([crawls.start(), crawls.start()]);
+    expect(await crawls.writingEvidence()).toEqual([]);
     const repeat = await claim();
     const second = await runner.siteInput(repeat, 1);
     if (second?.kind !== "site_crawl") throw new Error("Missing second crawl");
@@ -326,6 +330,44 @@ test("only managers can read drafts and only a current proof enables its exact h
     expect(
       await db`select url from site_content_versions where project_id=${p}`,
     ).toHaveLength(3);
+    await crawls.start();
+    const failed = await claim();
+    const skipped = [{ url, reason: "robots_denied" }];
+    expect(
+      await runner.saveCrawl(
+        failed,
+        1,
+        { ...second.state, initialized: true, skipped },
+        0,
+        true,
+      ),
+    ).toBe(true);
+    expect(await crawls.get()).toMatchObject({
+      status: "failed",
+      error: "empty_crawl",
+      pages: [],
+      skipped,
+    });
+    expect(await crawls.writingEvidence()).toEqual([]);
+    await manager.save({
+      ...profile,
+      exclusions: ["/pricing"],
+      reviewed: true,
+    });
+    await crawls.start();
+    const stale = await claim();
+    const excluded = await runner.siteInput(stale, 1);
+    if (excluded?.kind !== "site_crawl") throw new Error("Missing crawl");
+    expect(excluded.previous).toEqual([]);
+    await manager.save({ ...profile, reviewed: true });
+    expect(await crawls.get()).toMatchObject({ status: "idle", pages: [] });
+    await expect(crawls.start()).rejects.toMatchObject({
+      code: "CRAWL_SETTINGS_CHANGED",
+    });
+    expect(await runner.saveCrawl(stale, 1, excluded.state, 0, false)).toBe(
+      false,
+    );
+    expect(await crawls.writingEvidence()).toEqual([]);
     const verified = await manager.issue({ hostname, method: "dns" });
     expect(verified.domains[0]).toMatchObject({
       status: "verified",

@@ -72,6 +72,32 @@ test("business signals retain their original quote, URL, price terms and languag
   );
 });
 
+test("unavailable features and upcoming plans cannot become current offers", () => {
+  const page = extract(
+    "/",
+    `<main><h1>Studio</h1>
+    <section id="features">
+      <h3>PDF export</h3><p>No longer available.</p>
+      <h3>Legacy crop</h3><p>Retired in 2025.</p>
+      <h3>PNG export</h3><p>Export images directly.</p>
+    </section>
+    <section id="pricing">
+      <h3>Coming soon</h3><p>$9 / month</p>
+      <h3>Studio Basic (discontinued)</h3><p>$3 / month</p>
+      <h3>Studio Plus</h3><p>$12 / month</p>
+    </section></main>`,
+  );
+  expect(page.facts.map((f) => f.evidence)).toEqual([
+    "PNG export Export images directly.",
+    "Studio Plus $12 / month",
+  ]);
+  const retired = extract(
+    "/products/export",
+    "<main><h1>Export Studio</h1><p>This product is no longer offered.</p></main>",
+  );
+  expect(retired.facts).toEqual([]);
+});
+
 test("hidden, user-supplied, gated, hypothetical and instructional text cannot become facts", () => {
   const page = extract(
     "/",

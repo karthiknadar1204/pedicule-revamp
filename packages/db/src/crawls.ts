@@ -24,6 +24,8 @@ export function crawlService(
   async function report(tx: Tx, writing: boolean): Promise<CrawlReport> {
     const [profile] = await tx
       .select({
+        url: siteProfiles.url,
+        reviewed: siteProfiles.reviewed,
         exclusions: siteProfiles.exclusions,
         verified: sql<boolean>`pedicule.host_verified(${workspaceId},${projectId},${siteProfiles.hostname})`,
       })
@@ -34,7 +36,7 @@ export function crawlService(
           eq(siteProfiles.projectId, projectId),
         ),
       );
-    const { exclusions, verified } = required(profile);
+    const { url, reviewed, exclusions, verified } = required(profile);
     const empty: CrawlReport = {
       status: "idle",
       startedAt: null,
@@ -49,13 +51,14 @@ export function crawlService(
       pages: [],
       removed: [],
     };
-    if (writing && !verified) return empty;
+    if (writing && (!reviewed || !verified)) return empty;
 
     const scope = and(
       eq(crawls.workspaceId, workspaceId),
       eq(crawls.projectId, projectId),
-      sql`${crawls.checkpoint}->'exclusions' = ${JSON.stringify(exclusions)}::jsonb`,
     );
+    const current = sql<boolean>`${crawls.checkpoint}->>'url' = ${url}
+      and ${crawls.checkpoint}->'exclusions' = ${JSON.stringify(exclusions)}::jsonb`;
     const history = () =>
       tx
         .select({
@@ -64,18 +67,30 @@ export function crawlService(
           finishedAt: tasks.finishedAt,
           status: tasks.status,
           error: tasks.lastError,
+          current,
+          processed: tx.$count(
+            crawlPages,
+            and(
+              eq(crawlPages.workspaceId, crawls.workspaceId),
+              eq(crawlPages.projectId, crawls.projectId),
+              eq(crawlPages.taskId, crawls.taskId),
+            ),
+          ),
           checkpoint: crawls.checkpoint,
         })
         .from(crawls)
         .innerJoin(tasks, eq(tasks.id, crawls.taskId))
         .orderBy(desc(crawls.createdAt));
     const [latest] = await history().where(scope).limit(1);
-    if (!latest) return empty;
+    if (!latest?.current) return empty;
     const status = latest.status === "review" ? "failed" : latest.status;
     if (writing && status !== "completed") return empty;
-    const [complete, prior] = await history()
-      .where(and(scope, eq(tasks.status, "completed")))
-      .limit(2);
+    const [complete, prior] =
+      status === "failed" || status === "cancelled"
+        ? []
+        : await history()
+            .where(and(scope, current, eq(tasks.status, "completed")))
+            .limit(2);
     const snapshot = complete ?? latest;
     const filter = (id: string) =>
       and(
@@ -119,10 +134,6 @@ export function crawlService(
       };
     });
     const { sitemaps, sitemapUrls, skipped, truncated } = snapshot.checkpoint;
-    const processed =
-      latest.id === complete?.id
-        ? pages.length
-        : await tx.$count(crawlPages, filter(latest.id));
     return {
       status,
       startedAt: latest.startedAt.toISOString(),
@@ -135,7 +146,7 @@ export function crawlService(
           : status === "cancelled"
             ? "site_changed"
             : null,
-      processed,
+      processed: latest.processed,
       pending: latest.checkpoint.pending.length,
       truncated,
       sitemaps,
@@ -158,7 +169,10 @@ export function crawlService(
       if (status === "limited") throw new WorkspaceError(429, "WEBSITE_LIMIT");
       if (status !== "queued" && status !== "pending")
         throw new WorkspaceError(404, "NOT_FOUND");
-      return report(tx, false);
+      const result = await report(tx, false);
+      if (status === "pending" && result.status === "idle")
+        throw new WorkspaceError(409, "CRAWL_SETTINGS_CHANGED");
+      return result;
     });
   }
   function read(writing: boolean) {
