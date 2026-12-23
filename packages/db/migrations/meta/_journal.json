@@ -323,6 +323,13 @@
       "when": 1798055042679,
       "tag": "0045_project_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1798055085644,
+      "tag": "0046_native_publishing",
+      "breakpoints": true
     }
   ]
 }

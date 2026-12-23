@@ -35,3 +35,4 @@ export * from "./brief-schema";
 export * from "./research-schema";
 export * from "./writing-schema";
 export * from "./intelligence-schema";
+export * from "./publication-schema";
