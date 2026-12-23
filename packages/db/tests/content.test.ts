@@ -1,3 +1,4 @@
+import { verifyAnalysis } from "./intelligence";
 import { expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
@@ -177,6 +178,56 @@ async function verifyWriting(
     contribution: "Show how to sequence photographs for a small portfolio.",
   };
   expect(await reader.finish(job, evidence)).toBe(true);
+  expect((await writing.report()).nextId).toBeNull();
+  await expect(writing.update(once)).rejects.toMatchObject({
+    code: "NO_READY_BRIEF",
+  });
+  await db`update brief_research set due_at=now() where brief_id=${id}`;
+  const refreshed = required(await reader.claim(id));
+  expect(refreshed.previous?.facts).toEqual(evidence.facts);
+  evidence.details = {
+    search: "rankings",
+    peopleAlsoAsk: [],
+    relatedSearches: [],
+    coverage: [],
+    medianWords: null,
+    gaps: [],
+    pageText: required(sources[0]).text,
+    reviews: [
+      {
+        problems: [],
+        reason: "The plan addresses the missing portfolio sequence.",
+      },
+    ],
+    plan: {
+      title: "How to sequence photographs in the portfolio builder",
+      description:
+        "Arrange your portfolio photos to introduce the subject and keep a clear order throughout.",
+      slug: "portfolio-builder-sequence",
+      format: "Page improvement",
+      intent: "portfolio builder",
+      reader: "Photographers",
+      voice: "Direct instructions",
+      contribution: required(evidence.contribution),
+      evidence: [1, 6],
+      targetWords: 175,
+      passage: required(evidence.facts[0]).quote,
+      sections: [
+        {
+          heading: "Choose the opening photograph",
+          purpose: "Establish the setting",
+          factIds: [1, 2, 3, 6, 7],
+        },
+        {
+          heading: "Check the sequence on a phone",
+          purpose: "Check each transition",
+          factIds: [4, 5, 8, 9, 10],
+        },
+      ],
+      faq: [],
+    },
+  };
+  expect(await reader.finish(refreshed, evidence)).toBe(true);
   expect((await writing.report()).nextId).toBe(id);
   if (scenario === "editorial") {
     await cap(50_000);
@@ -300,7 +351,7 @@ async function verifyWriting(
   });
 }
 
-async function contentScenario(scenario: Scenario) {
+async function contentScenario(scenario: Scenario | "analysis") {
   const runtime = readDatabaseConfig(process.env);
   const background = readWorkerDatabaseConfig(process.env);
   const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
@@ -575,6 +626,10 @@ async function contentScenario(scenario: Scenario) {
     expect(await schedule()).toBe(0);
     const report = await queue.report();
     expect(report).toMatchObject({ grantId: job, automation: "active" });
+    if (scenario === "analysis") {
+      await verifyAnalysis(api, worker, owner, admin, w, p, job);
+      return;
+    }
     expect(report.items).toHaveLength(1);
     const item = required(report.items[0]);
     expect(item).toMatchObject({
@@ -867,4 +922,9 @@ test(
   "editorial checks protect draft revisions, repair unsupported prices and invalidate approvals on edit",
   () => contentScenario("editorial"),
   30_000,
+);
+test(
+  "analysis reserves atomically, respects project permissions, checkpoints responses and stops on uncertain charges",
+  () => contentScenario("analysis"),
+  30000,
 );

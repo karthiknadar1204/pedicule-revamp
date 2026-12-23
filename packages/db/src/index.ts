@@ -153,3 +153,5 @@ export { researchRunner, type ResearchJob } from "./research-runner";
 export { writingService, dispatchWriting } from "./writing";
 export { writingRunner } from "./writing-runner";
 export { editorialRunner } from "./editorial-runner";
+export { analysisService, type AnalysisContext } from "./intelligence";
+export { intelligenceRunner } from "./intelligence-runner";

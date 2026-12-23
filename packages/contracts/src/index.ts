@@ -84,3 +84,4 @@ export * from "./writing";
 export * from "./article-plan";
 export * from "./editorial-terms";
 export * from "./editorial-checks";
+export * from "./intelligence";

@@ -93,6 +93,13 @@ export async function balances(
         (r.receipt is not null or r.reserved_micros>0)::int,true,r.spent_micros,(r.receipt is not null)::int
       FROM writing_runs r JOIN writing_grants g ON g.id=r.grant_id
       WHERE g.workspace_id=${workspaceId} AND r.period=${period}
+      UNION ALL
+      SELECT i.id,'trial',i.project_id=${projectId},
+       CASE WHEN i.stopped_at IS NULL AND i.expires_at>now() THEN i.limit_micros ELSE coalesce(sum(a.spent_micros+a.reserved_micros),0) END,
+       CASE WHEN i.stopped_at IS NULL AND i.expires_at>now() THEN i.limit_units ELSE count(a.id) FILTER (WHERE a.status<>'rejected') END,
+       true,coalesce(sum(a.spent_micros),0),count(a.id) FILTER (WHERE a.spent_micros>0)
+      FROM content_intelligence i LEFT JOIN intelligence_calls a ON a.analysis_id=i.id
+      WHERE i.workspace_id=${workspaceId} AND i.period=${period} GROUP BY i.id
     )
     SELECT funding,local,sum(spent) AS spent,sum(observations) AS observations,
       sum(CASE WHEN active THEN greatest(0,amount_micros-spent) ELSE 0 END) AS held,

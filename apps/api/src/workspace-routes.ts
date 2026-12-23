@@ -4,6 +4,7 @@ import {
   challengeInput,
   keywordCountry,
   queueUpdate,
+  analysisUpdate,
   writingUpdate,
   keywordRequest,
   domainInput,
@@ -24,6 +25,7 @@ import {
   keywordResearchService,
   discoverOpportunities,
   contentQueueService,
+  analysisService,
   writingService,
   siteService,
   crawlService,
@@ -323,6 +325,28 @@ export function workspaceRoutes(
     async (c) =>
       c.json(
         await queue(c.var, c.req.param("projectId")).update(
+          c.req.valid("json"),
+        ),
+      ),
+  );
+  function analysis({ actor, workspaceId }: Variables, projectId: string) {
+    return analysisService(
+      database,
+      actor,
+      workspaceId,
+      id(projectId, resourceId),
+      suppliers.includes("openai"),
+    );
+  }
+  workspace.get("/projects/:projectId/content/intelligence", async (c) =>
+    c.json(await analysis(c.var, c.req.param("projectId")).get()),
+  );
+  workspace.post(
+    "/projects/:projectId/content/intelligence",
+    json(analysisUpdate),
+    async (c) =>
+      c.json(
+        await analysis(c.var, c.req.param("projectId")).update(
           c.req.valid("json"),
         ),
       ),
