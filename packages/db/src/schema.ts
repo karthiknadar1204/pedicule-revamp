@@ -24,3 +24,4 @@ export * from "./page-schema";
 export * from "./google-schema";
 export * from "./site-event-schema";
 export * from "./insight-schema";
+export * from "./action-schema";

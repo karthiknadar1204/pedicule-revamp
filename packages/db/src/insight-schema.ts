@@ -86,7 +86,7 @@ export const proposals = pgTable(
     unique("proposal_key").on(t.workspaceId, t.projectId, t.key),
     check(
       "proposal_status",
-      sql`${t.revision}>0 and ${t.status} in ('open','dismissed','duplicate','reopened') and (${t.status}='duplicate')=(${t.duplicateOf} is not null) and ${t.duplicateOf}<>${t.id}`,
+      sql`${t.revision}>0 and ${t.status} in ('open','dismissed','duplicate','reopened','accepted') and (${t.status}='duplicate')=(${t.duplicateOf} is not null) and ${t.duplicateOf}<>${t.id}`,
     ),
     foreignKey({
       name: "proposal_duplicate",

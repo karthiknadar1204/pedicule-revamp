@@ -18,6 +18,7 @@ import {
   proposals,
 } from "./insight-schema";
 import { matches, type ProviderScope } from "./provider-targets";
+import { refreshOutcomes } from "./outcomes";
 import {
   authorize,
   required,
@@ -98,6 +99,7 @@ async function runPass(tx: Tx, scope: ProviderScope, passId: string) {
   const result: DetectionResult = await detectInsights(tx, scope);
   const { proposals: groups, ...summary } = result;
   await saveGroups(tx, scope, passId, groups);
+  await refreshOutcomes(tx, scope);
   const done = await tx
     .update(passes)
     .set({ summary, analyzedAt: sql`clock_timestamp()` })
@@ -130,7 +132,10 @@ export async function processDetection(db: Database["db"], id: string) {
   return result;
 }
 
-async function current(tx: Tx, scope: ProviderScope): Promise<InsightReport> {
+export async function currentInsights(
+  tx: Tx,
+  scope: ProviderScope,
+): Promise<InsightReport> {
   const { workspaceId, projectId } = scope;
   const { rows } = await tx.execute<{
     summary: Omit<DetectionResult, "proposals"> | null;
@@ -217,16 +222,17 @@ export function insightService(
         on conflict(workspace_id,project_id) where analyzed_at is null do update set due_at=now() returning id
       `);
       await runPass(tx, scope, required(rows[0]).id);
-      return current(tx, scope);
+      return currentInsights(tx, scope);
     });
   }
   function review(id: string, input: InsightReview) {
     return access("write", async (tx) => {
-      const report = await current(tx, scope);
+      const report = await currentInsights(tx, scope);
       const group = required(report.proposals.find((p) => p.id === id));
       const hidden =
         group.status === "dismissed" || group.status === "duplicate";
       if (
+        group.status === "accepted" ||
         group.revision !== input.revision ||
         hidden !== (input.action === "reopen")
       )
@@ -237,6 +243,7 @@ export function insightService(
           !target ||
           target.id === id ||
           target.status === "duplicate" ||
+          target.status === "accepted" ||
           target.status === "dismissed" ||
           report.proposals.some((p) => p.duplicateOf === id)
         )
@@ -273,11 +280,11 @@ export function insightService(
           .filter(Boolean)
           .join(" · "),
       );
-      return current(tx, scope);
+      return currentInsights(tx, scope);
     });
   }
   return {
-    report: () => access("read", (tx) => current(tx, scope)),
+    report: () => access("read", (tx) => currentInsights(tx, scope)),
     refresh,
     review,
   };
