@@ -1,9 +1,9 @@
 import {
+  topicTerms,
   type CrawlPage,
   type Opportunity,
   type OpportunityQuestion,
 } from "@repo/contracts";
-import { topicTerms } from "./topic-clustering";
 
 const terms = (value: string) => new Set(topicTerms(value));
 function coverage(needed: Set<string>, available: Set<string>) {

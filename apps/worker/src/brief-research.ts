@@ -1,10 +1,11 @@
 import {
+  topicTerms,
   canonicalPage,
   sourceDomain,
   type ResearchPage,
   type ResearchTarget,
 } from "@repo/contracts";
-import { topicTerms, type researchRunner, type ResearchJob } from "@repo/db";
+import { type researchRunner, type ResearchJob } from "@repo/db";
 import { assembleResearch } from "./research-evidence";
 import { readResearchPage } from "./website";
 import { safe } from "./website/understand";

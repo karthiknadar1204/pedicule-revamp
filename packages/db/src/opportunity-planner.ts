@@ -1,4 +1,5 @@
 import {
+  topicTerms,
   sourceDomain,
   type CrawlPage,
   type KeywordResearch,
@@ -14,7 +15,7 @@ import {
   pageKey,
   unsupported,
 } from "./opportunity-matching";
-import { clusterTopics, topicTerms } from "./topic-clustering";
+import { clusterTopics } from "./topic-clustering";
 
 type Topic = ReturnType<typeof clusterTopics>[number];
 type Keyword = Topic["keywords"][number];

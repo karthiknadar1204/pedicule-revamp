@@ -1,10 +1,10 @@
 import {
+  topicTerms,
   contentBrief,
   type ContentBrief,
   type CrawlPage,
   type Opportunity,
 } from "@repo/contracts";
-import { topicTerms } from "./topic-clustering";
 import { pageKey } from "./opportunity-matching";
 
 function structure(topic: Opportunity, audience: string[]) {

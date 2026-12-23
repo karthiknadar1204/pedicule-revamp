@@ -1,4 +1,5 @@
 import {
+  topicTerms,
   mentionsPrice,
   researchExpiry,
   researchMinimum,
@@ -10,7 +11,6 @@ import {
   type ResearchPage,
   type ResearchSheet,
 } from "@repo/contracts";
-import { topicTerms } from "@repo/db";
 
 const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
 const instruction =

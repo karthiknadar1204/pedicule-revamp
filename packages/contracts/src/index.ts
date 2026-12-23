@@ -82,3 +82,4 @@ export * from "./content-queue";
 export * from "./research";
 export * from "./writing";
 export * from "./article-plan";
+export * from "./editorial-terms";
