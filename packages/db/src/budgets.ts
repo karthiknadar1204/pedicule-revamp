@@ -84,6 +84,10 @@ export async function balances(
       FROM spend_holds h LEFT JOIN usage_events u ON u.hold_id=h.id
       WHERE h.workspace_id=${workspaceId} AND h.period=${period}
       GROUP BY h.id
+      UNION ALL
+      SELECT id,'customer',project_id=${projectId},spent_micros+reserved_micros,
+        spent_units+reserved_units,true,spent_micros,spent_units
+      FROM keyword_runs WHERE workspace_id=${workspaceId} AND period=${period}
     )
     SELECT funding,local,sum(spent) AS spent,sum(observations) AS observations,
       sum(CASE WHEN active THEN greatest(0,amount_micros-spent) ELSE 0 END) AS held,

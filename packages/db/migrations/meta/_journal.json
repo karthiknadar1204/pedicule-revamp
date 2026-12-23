@@ -253,6 +253,13 @@
       "when": 1798035430875,
       "tag": "0035_search_intelligence",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798037161669,
+      "tag": "0036_keyword_research",
+      "breakpoints": true
     }
   ]
 }
