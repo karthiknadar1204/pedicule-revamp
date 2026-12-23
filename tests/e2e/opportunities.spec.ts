@@ -346,9 +346,14 @@ test.describe("31 · Content queue", () => {
         await expect(
           dialog.getByText(brief.outline[0], { exact: true }),
         ).toBeVisible();
+        await dialog.getByRole("link", { name: "Tracked action" }).click();
+        const card = page.locator("#action-" + item.actionId);
         await expect(
-          dialog.getByRole("link", { name: "Tracked action" }),
-        ).toHaveAttribute("href", new RegExp(item.proposalId));
+          card.getByRole("heading", { name: item.title }),
+        ).toBeInViewport();
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        await card.getByRole("link", { name: "View brief" }).click();
+        await expect(dialog).toBeVisible();
         await page.setViewportSize({ width: 390, height: 844 });
         await page.reload();
         await expect(

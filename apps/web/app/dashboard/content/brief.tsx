@@ -183,13 +183,15 @@ function BriefBody({
             </Button>
           ))}
         </div>
-        <Link
-          className={buttonVariants({ variant: "ghost", size: "sm" })}
-          prefetch={false}
-          href={"/insights?" + scope + "&actions=1&proposal=" + item.proposalId}
-        >
-          Tracked action <ArrowUpRight />
-        </Link>
+        {item.state !== "dismissed" && (
+          <Link
+            className={buttonVariants({ variant: "ghost", size: "sm" })}
+            prefetch={false}
+            href={"/insights?" + scope + "&actions=1#action-" + item.actionId}
+          >
+            Tracked action <ArrowUpRight />
+          </Link>
+        )}
       </div>
       <div
         key={view}

@@ -1,6 +1,11 @@
 "use client";
 
-import type { ContentQueue, QueueItem, QueueUpdate } from "@repo/contracts";
+import {
+  contentQueue,
+  type ContentQueue,
+  type QueueItem,
+  type QueueUpdate,
+} from "@repo/contracts";
 import {
   ArrowDown,
   ArrowRight,
@@ -12,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -106,21 +111,29 @@ export function ContentQueueView({
   endpoint: string;
   data: ContentQueue;
 }) {
-  const router = useRouter();
+  const [saved, setSaved] = useState<{
+    initial: ContentQueue;
+    queue: ContentQueue;
+  } | null>(null);
+  const current = saved?.initial === data ? saved.queue : data;
   const linked = useSearchParams().get("brief");
   const { pending, run, error } = useMutation();
   const [confirm, setConfirm] = useState<QueueUpdate | null>(null);
-  const { items, automation, control, manage, grantId, repository } = data;
+  const { items, automation, control, manage, grantId, repository } = current;
   const active = automation === "active";
   const ready = items.filter((i) => i.state === "selected");
+  const count = active ? ready.length : items.length;
   const setup = "/content?" + scope;
   useRefresh(active && !items.length && !pending, 15000);
 
   function save(update: QueueUpdate) {
     setConfirm(null);
     run(async (send) => {
-      await send(endpoint, "POST", update);
-      router.refresh();
+      const response = await send(endpoint, "POST", update);
+      setSaved({
+        initial: data,
+        queue: contentQueue.parse(await response.json()),
+      });
     });
   }
   function change(update: QueueUpdate) {
@@ -149,8 +162,8 @@ export function ContentQueueView({
           </div>
           <p className="text-[13px] wrap-anywhere text-muted-foreground">
             {repository && repository + " · "}
-            {ready.length} {ready.length === 1 ? "brief" : "briefs"} ready ·
-            Planning only
+            {count} {count === 1 ? "brief" : "briefs"}{" "}
+            {active ? "ready" : "saved"} · Planning only
           </p>
         </div>
         {control && grantId && automation !== "inactive" && (

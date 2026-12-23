@@ -5,10 +5,8 @@ import {
   proposal,
 } from "@repo/contracts";
 import { and, eq, sql } from "drizzle-orm";
-import { assignees } from "./action-report";
 import { actions } from "./action-schema";
 import { activeContentAction } from "./content-authorization";
-import { insightPeriod } from "./detect-insights";
 import { proposals } from "./insight-schema";
 import { saveContentProposal } from "./insights";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -61,10 +59,7 @@ export async function createContentAction(
   const { topic, destination, policy, context, country, measurement } = brief;
   if (topic.action === "gap" || topic.action === "defer")
     throw new WorkspaceError(409, "ACTION_STATE");
-  const owner = required(
-    (await assignees(tx, scope)).find((member) => member.id === ownerId),
-  );
-  const { from, to, timeZone } = await insightPeriod(tx, scope);
+  const { from, to, timeZone } = brief;
   const evidence = await questions(tx, scope, topic.questions, timeZone);
   for (const page of topic.pages)
     evidence.push({
@@ -145,7 +140,7 @@ export async function createContentAction(
       proposalId: body.id,
       acceptedBy: "Content automation",
       ownerId,
-      ownerName: owner.name,
+      ownerName: policy.authorizedBy,
       plan: {
         proposal: body,
         scope: topic.nextStep.slice(0, 500),

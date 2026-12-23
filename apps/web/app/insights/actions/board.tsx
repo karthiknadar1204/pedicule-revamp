@@ -119,7 +119,11 @@ export function ActionBoard({
           ? proposal.key.slice("content:".length)
           : null;
         return (
-          <Card key={action.id} className="gap-0 p-0">
+          <Card
+            key={action.id}
+            id={"action-" + action.id}
+            className="scroll-mt-24 gap-0 p-0 target:ring-2 target:ring-ring"
+          >
             <article
               aria-labelledby={action.id}
               className="grid min-w-0 grid-cols-1 gap-4 p-4 wrap-anywhere sm:p-5"

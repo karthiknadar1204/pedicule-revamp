@@ -43,7 +43,7 @@ async function website(
    select l.finished_at::text as finished,l.truncated,l.exclusions,v.data
    from latest l join site_crawl_pages p using(task_id)
      join site_content_versions v using(workspace_id,project_id,url,version)
-   where p.workspace_id=${workspaceId} and p.project_id=${projectId} order by p.url`);
+   where p.workspace_id=${workspaceId} and p.project_id=${projectId} order by v.created_at desc,p.url`);
   const domains = new Set(domain ? [domain] : []);
   const exclusions = rows[0]?.exclusions ?? [];
   const owned = (url: string) => ownsSourcePage(url, domains, exclusions);
