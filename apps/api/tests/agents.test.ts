@@ -237,10 +237,17 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
   ).toBe(400);
   expect((await message(" ".repeat(65537))).status).toBe(413);
   const client = new Client({ name: "Integration", version: "1.0.0" });
-  const transport = new StreamableHTTPClientTransport(new URL(mcp), {
-    requestInit: { headers: bearer(mcpToken) },
-    fetch: async (url, init) => app.request(String(url), init),
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: app.fetch,
   });
+  const transport = new StreamableHTTPClientTransport(
+    new URL("/api/mcp", server.url),
+    {
+      requestInit: { headers: bearer(mcpToken) },
+    },
+  );
   try {
     await client.connect(transport);
     const tools = (await client.listTools()).tools.map((tool) => tool.name);
@@ -259,6 +266,7 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     ).toBe(true);
   } finally {
     await client.close();
+    await server.stop(true);
   }
 
   const settings =

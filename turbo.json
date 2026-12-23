@@ -40,6 +40,7 @@
       "dependsOn": ["web#build", "api#build", "worker#build"],
       "passThroughEnv": [
         "CI",
+        "API_ORIGIN",
         "PLAYWRIGHT_BROWSERS_PATH",
         "REDIS_URL",
         "DATABASE_URL_UNPOOLED",

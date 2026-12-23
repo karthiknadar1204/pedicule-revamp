@@ -25,7 +25,10 @@ export async function startApi(
   platformEnabled?: boolean,
   googleReporting?: boolean,
 ) {
-  const port = 4000;
+  const origin = new URL(env.API_ORIGIN ?? "http://127.0.0.1:4000");
+  if (origin.hostname !== "127.0.0.1" || !origin.port)
+    throw new Error("E2E requires a local API origin with a port");
+  const port = Number(origin.port);
   const probe = createServer().listen(port, "127.0.0.1");
   await once(probe, "listening");
   await once(probe.close(), "close");
