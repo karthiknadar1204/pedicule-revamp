@@ -53,6 +53,7 @@ export function requestSummary(traffic: SiteTraffic, pages: Page[]) {
       page: "https://" + key,
       requests,
       citations: 0,
+      assistants: [],
       clicks: null,
       impressions: null,
       ctr: null,

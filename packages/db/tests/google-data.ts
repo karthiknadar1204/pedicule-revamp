@@ -312,6 +312,7 @@ try {
     {
       page,
       citations: 5,
+      assistants: ["GPT-5.4 nano + web"],
       clicks: 12,
       impressions: 120,
       ctr: 0.1,

@@ -300,13 +300,20 @@ export async function Traffic({
         ]}
         rows={rows.map((row) => ({
           key: row.page,
-          name: row.page.includes("[redacted]") ? (
-            row.page.replace(/^https?:\/\//, "")
-          ) : (
-            <Outside
-              href={row.page}
-              label={row.page.replace(/^https?:\/\//, "")}
-            />
+          name: (
+            <>
+              {row.page.includes("[redacted]") ? (
+                row.page.replace(/^https?:\/\//, "")
+              ) : (
+                <Outside
+                  href={row.page}
+                  label={row.page.replace(/^https?:\/\//, "")}
+                />
+              )}
+              {row.assistants.length > 0 && (
+                <small>Cited by {row.assistants.join(", ")}</small>
+              )}
+            </>
           ),
           values: [
             count(row.citations),

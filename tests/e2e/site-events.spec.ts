@@ -254,6 +254,7 @@ test("18A–C · Verified sites can collect, retry and reconcile sanitized reque
       .filter({ hasText: hostname + "/accounting" })
       .getByRole("cell");
     await expect(accounting).toHaveText(expected);
+    await expect(table).toContainText("Cited by GPT-5.4 nano + web");
     await fitsPhone(page);
     await page.getByRole("button", { name: "Request details" }).click();
     for (const text of [

@@ -144,9 +144,10 @@ export function googleReport(
       function find(page: string): Page {
         const existing = pages.get(page);
         if (existing) return existing;
-        const entry = {
+        const entry: Page = {
           page,
           citations: 0,
+          assistants: [],
           clicks: null,
           impressions: null,
           ctr: null,
@@ -167,7 +168,10 @@ export function googleReport(
         const key = citation.answerId + " " + page;
         if (seen.has(key)) continue;
         seen.add(key);
-        find(page).citations++;
+        const entry = find(page);
+        entry.citations++;
+        if (!entry.assistants.includes(citation.assistant))
+          entry.assistants.push(citation.assistant);
       }
       const search = links.find((l) => l.property.service === "search");
       if (search?.lastSyncedAt) {

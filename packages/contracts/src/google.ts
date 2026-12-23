@@ -119,6 +119,7 @@ export const googleTraffic = z.object({
     z.object({
       page: z.string(),
       citations: z.number(),
+      assistants: z.array(z.string()),
       clicks: z.nullable(z.number()),
       impressions: z.nullable(z.number()),
       ctr: z.nullable(z.number()),
