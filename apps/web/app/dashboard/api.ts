@@ -18,7 +18,7 @@ async function get(url: URL, cookie: string) {
   return fetch(url, { ...options, signal: AbortSignal.timeout(45_000) });
 }
 
-async function request(path: string) {
+export async function request(path: string) {
   const cookie = (await headers()).get("cookie");
   if (!cookie) return null;
   const { API_ORIGIN } = readWebConfig(process.env);

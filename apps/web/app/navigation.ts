@@ -3,6 +3,7 @@ import {
   Activity,
   Bell,
   BookOpen,
+  Bot,
   ChartNoAxesCombined,
   ChartColumn,
   ClipboardCheck,
@@ -131,6 +132,18 @@ export function destinations({
         },
       ]
     : [];
+  const agents = can(workspace.role, "agents.manage")
+    ? [
+        {
+          key: "agents",
+          name: "Agents",
+          href: "/settings/agents" + scope.slice(scope.indexOf("?")),
+          icon: Bot,
+          keywords:
+            "MCP CLI REST API OAuth access Codex Claude Code integrations",
+        },
+      ]
+    : [];
   const settings = {
     name: "Settings",
     href: scope,
@@ -181,6 +194,7 @@ export function destinations({
     settings,
     providers,
     ...google,
+    ...agents,
     {
       name: "Traffic",
       href: sources.href + "&view=traffic",
@@ -212,6 +226,7 @@ export function destinations({
         { key: "projects", ...settings, name: "Brand" },
         providers,
         ...google,
+        ...agents,
         notifications,
         ...workspaceLinks,
       ],

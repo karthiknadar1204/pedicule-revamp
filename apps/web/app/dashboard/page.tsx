@@ -23,6 +23,7 @@ import { notFound, redirect } from "next/navigation";
 import { AppShell } from "../app-shell";
 import { account, read, readLibrary } from "./api";
 import { History } from "./activity";
+import { Agents } from "./agents";
 import { OperatorDashboard } from "./operations";
 import { Checks, Details } from "./checks";
 import { GoogleConnections } from "./google";
@@ -96,6 +97,17 @@ export default async function Dashboard({
   )
     notFound();
   const accessible = await read(api + "/projects", projects);
+  if (view === "agents" && query.project === undefined) {
+    if (!can(workspace.role, "agents.manage")) notFound();
+    if (!accessible[0]) redirect(base);
+    redirect(
+      "/settings/agents?" +
+        new URLSearchParams({
+          workspace: workspace.id,
+          project: accessible[0].id,
+        }),
+    );
+  }
   const choices = distinguishNames(accessible);
   const requested = query.project ?? query.context;
   const selected: Project | null =
@@ -113,6 +125,7 @@ export default async function Dashboard({
         "checks",
         "reports",
         "google",
+        "agents",
       ].includes(view) ||
       !resourceId.safeParse(query.project).success
     )
@@ -179,6 +192,15 @@ export default async function Dashboard({
           />
         );
       }
+    } else if (view === "agents") {
+      if (!can(workspace.role, "agents.manage")) notFound();
+      content = (
+        <Agents
+          key={selected.id}
+          workspaceId={workspace.id}
+          project={selected}
+        />
+      );
     } else if (view === "google") {
       if (!can(workspace.role, "connections.manage")) notFound();
       content = (

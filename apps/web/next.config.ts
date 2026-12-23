@@ -9,12 +9,39 @@ const config: NextConfig = {
     incomingRequests: {
       ignore: [
         /^\/api\/auth\//,
+        /^\/api\/oauth\//,
+        /^\/agents\/consent/,
         /^\/api\/integrations\/(google|slack)\/callback/,
       ],
     },
   },
+  async headers() {
+    return [
+      {
+        source: "/agents/consent",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      },
+    ];
+  },
   async rewrites() {
-    return [{ source: "/api/:path*", destination: `${API_ORIGIN}/api/:path*` }];
+    return [
+      {
+        source: "/settings/agents",
+        destination: "/dashboard?view=agents",
+      },
+      {
+        source: "/.well-known/oauth-authorization-server",
+        destination: `${API_ORIGIN}/.well-known/oauth-authorization-server`,
+      },
+      {
+        source: "/.well-known/oauth-protected-resource/:path*",
+        destination: `${API_ORIGIN}/.well-known/oauth-protected-resource/:path*`,
+      },
+      { source: "/api/:path*", destination: `${API_ORIGIN}/api/:path*` },
+    ];
   },
 };
 

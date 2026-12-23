@@ -38,7 +38,7 @@ export function GoogleSignIn({
   callbackURL = "/dashboard",
 }: {
   variant?: "compact";
-  callbackURL?: "/dashboard" | "/invite";
+  callbackURL?: "/dashboard" | "/invite" | `/agents/consent?request=${string}`;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
