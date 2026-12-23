@@ -55,6 +55,13 @@ export function ingestSiteEvents(
   return receive(database.db, { key }, batch);
 }
 
+export async function queueCollectorDnsChecks(database: Database) {
+  const { rows } = await database.db.execute<{ queued: number }>(
+    sql`select pedicule.queue_collector_dns_checks() as queued`,
+  );
+  return required(rows[0]).queued;
+}
+
 export async function purgeSiteEvents(database: Database) {
   await database.db.execute(sql`select pedicule.purge_site_events()`);
 }

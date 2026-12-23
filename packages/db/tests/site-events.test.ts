@@ -17,6 +17,9 @@ import {
   ingestSiteEvents,
   openDatabase,
   purgeSiteEvents,
+  queueCollectorDnsChecks,
+  siteService,
+  taskRunner,
   siteEventService,
   workspaceService,
 } from "../src";
@@ -324,4 +327,85 @@ test("old and future events are rejected, expired events disappear before worker
       { reason: string }[]
     >`select reason from site_events where project_id=${p}`,
   ).toEqual([{ reason: "missing_logs" }]);
+});
+
+const runner = taskRunner(worker);
+
+async function claimProof(host: string, value: string) {
+  const [job] = await runner.leaseDeliveries();
+  expect(job?.queue).toBe("website");
+  const { taskId } = job!;
+  expect(await runner.claim(taskId, "website")).toBe(1);
+  expect(await runner.siteInput(taskId, 1)).toEqual({
+    kind: "verification",
+    hostname: host,
+    method: "dns",
+    value,
+  });
+  return taskId;
+}
+
+async function verifiedCollector() {
+  const { w, p, manager } = await setup();
+  const service = siteService(api, admin, w, p);
+  const proof = (await service.issue({ hostname, method: "dns" })).domains[0]!
+    .challenge!;
+  await service.request(proof.id);
+  const initial = await claimProof(hostname, proof.value);
+  expect(await runner.completeSite(initial, 1, { proof: "valid" })).toBe(true);
+  const { key } = await manager.issue(hostname, "logs", false);
+  await db`update tasks set created_at=now()-interval '5 days' where id=${initial}`;
+  return { w, p, manager, service, proof, key };
+}
+
+test("only the worker queues one DNS recheck, with no extension until the verifier succeeds", async () => {
+  const { p, service, proof, key } = await verifiedCollector();
+  await expect(queueCollectorDnsChecks(api)).rejects.toMatchObject({
+    cause: { code: "42501" },
+  });
+  expect(await queueCollectorDnsChecks(worker)).toBe(0);
+  await db`update verification_challenges set expires_at=now()+interval '40 hours' where project_id=${p}`;
+  const current = async () => (await service.get())!.domains[0]!.challenge!;
+  const due = await current();
+  const queued = await Promise.all([
+    queueCollectorDnsChecks(worker),
+    queueCollectorDnsChecks(worker),
+  ]);
+  expect(queued.sort()).toEqual([0, 1]);
+  expect(await current()).toEqual(due);
+  const task = await claimProof(hostname, proof.value);
+  expect(await queueCollectorDnsChecks(worker)).toBe(0);
+  expect(await runner.completeSite(task, 1, { proof: "missing" })).toBe(true);
+  expect(await current()).toEqual(due);
+  const logs: SiteBatch = { ...batch, collection: "logs" };
+  await expect(ingestSiteEvents(api, key, logs)).rejects.toMatchObject({
+    code: "SITE_UNVERIFIED",
+  });
+  expect(await queueCollectorDnsChecks(worker)).toBe(0);
+  await db`update tasks set created_at=now()-interval '7 hours' where id=${task}`;
+  expect(await queueCollectorDnsChecks(worker)).toBe(1);
+  const retry = await claimProof(hostname, proof.value);
+  expect(await runner.completeSite(retry, 1, { proof: "valid" })).toBe(true);
+  expect(Date.parse((await current()).expiresAt)).toBeGreaterThan(
+    Date.now() + 6 * 86400000,
+  );
+  expect(await queueCollectorDnsChecks(worker)).toBe(0);
+  expect((await ingestSiteEvents(api, key, logs)).accepted).toBe(1);
+});
+
+test("DNS scheduling skips revoked access, inactive keys, file proofs, expired and unverified domains", async () => {
+  const { p, w, manager } = await verifiedCollector();
+  const schedule = () => queueCollectorDnsChecks(worker);
+  await db`update verification_challenges set expires_at=now()-interval '1 hour' where project_id=${p}`;
+  expect(await schedule()).toBe(0);
+  await db`update verification_challenges set expires_at=now()+interval '12 hours',verified_at=null where project_id=${p}`;
+  expect(await schedule()).toBe(0);
+  await db`update verification_challenges set verified_at=now(),method='file' where project_id=${p}`;
+  expect(await schedule()).toBe(0);
+  await manager.revoke(hostname);
+  await db`update verification_challenges set method='dns' where project_id=${p}`;
+  expect(await schedule()).toBe(0);
+  await manager.issue(hostname, "worker", false);
+  await org.removeMember(w, admin.id);
+  expect(await schedule()).toBe(0);
 });

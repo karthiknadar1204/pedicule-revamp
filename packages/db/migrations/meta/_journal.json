@@ -176,6 +176,13 @@
       "when": 1798010147264,
       "tag": "0024_site_traffic",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798011956919,
+      "tag": "0025_collector_dns_checks",
+      "breakpoints": true
     }
   ]
 }

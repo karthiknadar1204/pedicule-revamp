@@ -4,6 +4,7 @@ import {
   checkRunner,
   openDatabase,
   purgeSiteEvents,
+  queueCollectorDnsChecks,
   taskRunner,
 } from "@repo/db";
 import { shutdownTimeoutMs } from "./timeouts";
@@ -54,7 +55,16 @@ async function observeBuild(attempt: number) {
   retry = setTimeout(() => observeBuild(attempt + 1), delay);
 }
 
-async function expireTraffic() {
+async function maintainTraffic() {
+  try {
+    const queued = await queueCollectorDnsChecks(database);
+    if (queued)
+      console.log(
+        JSON.stringify({ event: "collector_dns_checks_queued", queued }),
+      );
+  } catch {
+    console.warn(JSON.stringify({ event: "collector_dns_queue_failed" }));
+  }
   try {
     await purgeSiteEvents(database);
   } catch {
@@ -62,15 +72,15 @@ async function expireTraffic() {
   }
 }
 
-void expireTraffic();
-const retention = setInterval(expireTraffic, 3_600_000);
+void maintainTraffic();
+const traffic = setInterval(maintainTraffic, 3_600_000);
 const heartbeat = setInterval(() => report("heartbeat"), 60_000);
 
 async function stop() {
   if (stopping) return;
   stopping = true;
   clearInterval(heartbeat);
-  clearInterval(retention);
+  clearInterval(traffic);
   clearTimeout(retry);
   setTimeout(() => {
     console.error(JSON.stringify({ event: "worker_shutdown_timeout" }));

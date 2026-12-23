@@ -105,4 +105,5 @@ export {
   siteEventService,
   ingestSiteEvents,
   purgeSiteEvents,
+  queueCollectorDnsChecks,
 } from "./site-events";
