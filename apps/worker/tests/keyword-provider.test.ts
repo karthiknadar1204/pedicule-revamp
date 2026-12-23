@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { keywordLanguage } from "@repo/contracts";
 import {
   keywordPlan,
   keywordReceipts,
@@ -37,6 +38,15 @@ function receipt(
     ],
   };
 }
+
+test("keyword research uses a supported Labs language for the selected country", () => {
+  expect(keywordLanguage("CA", "fr-CA")).toBe("fr");
+  expect(keywordLanguage("US", "es")).toBe("es");
+  expect(keywordLanguage("IN", "hi-IN")).toBe("hi");
+  expect(keywordLanguage("IL", "ar")).toBe("ar");
+  expect(keywordLanguage("DE", "en")).toBe("de");
+  expect(keywordLanguage("FR", null)).toBe("fr");
+});
 
 test("Keyword discovery applies market, language and volume filters before billing", () => {
   const ideas = keywordPlan({ ...market, operation: "ideas" });
