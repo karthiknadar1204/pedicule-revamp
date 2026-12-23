@@ -88,11 +88,13 @@ export function GoogleConnections({
   status,
   project: { name: project, id: projectId },
   result,
+  onboarding,
 }: {
   workspaceId: string;
   status: GoogleStatus;
   project: Project;
   result?: string;
+  onboarding: boolean;
 }) {
   const endpoint =
     workspacePath(workspaceId) + "/projects/" + projectId + "/google/";
@@ -209,6 +211,21 @@ export function GoogleConnections({
             Read-only reporting for {project}. Google sign-in stays separate.
           </p>
         </div>
+        {onboarding && (
+          <Link
+            href={
+              "/content?" +
+              new URLSearchParams({
+                workspace: workspaceId,
+                project: projectId,
+              })
+            }
+            prefetch={false}
+            className={buttonVariants({ variant: "outline" })}
+          >
+            Back to content setup <ArrowRight />
+          </Link>
+        )}
         {links.length > 0 && (
           <Link
             href={traffic}

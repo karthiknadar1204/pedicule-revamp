@@ -141,11 +141,23 @@ export function ProjectList({
   projects: Project[];
 }) {
   const owner = can(workspace.role, "projects.create");
+  const setup = owner && (
+    <div className="flex flex-wrap items-center gap-2">
+      <Link
+        href={"/start?workspace=" + workspace.id}
+        prefetch={false}
+        className={buttonVariants({ variant: "outline" })}
+      >
+        Set up website
+      </Link>
+      <Create parent={workspace} />
+    </div>
+  );
   return (
     <>
       <div className={ui.row}>
         <h1>Projects</h1>
-        {owner && projects.length > 0 && <Create parent={workspace} />}
+        {projects.length > 0 && setup}
       </div>
       {projects.length === 0 ? (
         <div className={styles.empty}>
@@ -155,10 +167,10 @@ export function ProjectList({
           <h2>{owner ? "Start your first project" : "No projects assigned"}</h2>
           <p>
             {owner
-              ? "Start with your brand name. Then add a website to track mentions and citations in AI answers."
+              ? "Enter your website to start setup automatically, or create an empty project."
               : "Ask the workspace owner to give you access to a project."}
           </p>
-          {owner && <Create parent={workspace} />}
+          {setup}
         </div>
       ) : (
         <Card className="rounded-lg py-0">

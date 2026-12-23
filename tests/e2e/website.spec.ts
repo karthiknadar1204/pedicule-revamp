@@ -299,3 +299,83 @@ if (env.LIVE_SITE_TEST === "1") {
     expect((await state()).monitoringAllowed).toBe(false);
   });
 }
+
+test("26–27 · website setup resumes after sign-in and reuses the same project without bypassing verification", async ({
+  owner,
+}) => {
+  test.setTimeout(60_000);
+  const host = "studio-onboarding.invalid";
+  const context = owner.context();
+  const cookies = await context.cookies();
+  await context.clearCookies();
+  await owner.goto("/");
+  await owner.getByRole("link", { name: "Set up your website" }).click();
+  await expect(owner).toHaveURL("/start");
+  await owner.getByLabel("Website URL").fill(host);
+  await button(owner, "Continue").click();
+  await expect(button(owner, "Continue with Google")).toBeEnabled();
+  await expect(
+    owner.getByText("https://" + host + "/", { exact: true }),
+  ).toBeVisible();
+
+  await context.addCookies(cookies);
+  await owner.reload();
+  await expect(owner).toHaveURL(/\/content\?workspace=[^&]+&project=.+/);
+  const content = owner.url();
+  const { workspace, project } = Object.fromEntries(
+    new URL(content).searchParams,
+  );
+  const path = `/api/v1/workspaces/${workspace}/projects/${project}`;
+  const endpoint = path + "/content";
+  await expect(owner.getByText("Setup in progress")).toBeVisible();
+  await expect(owner.getByRole("heading", { name: "GitHub" })).toBeVisible();
+  await expect(
+    owner.getByRole("heading", { name: "Google Search Console" }),
+  ).toBeVisible();
+  await expect(button(owner, "Activate Autopilot")).toBeDisabled();
+  await expect
+    .poll(
+      async () => {
+        const response = await owner.request.get(path + "/site-profile");
+        return (await response.json()).read?.status;
+      },
+      { timeout: 25000 },
+    )
+    .toBe("unreadable");
+  await button(owner, "DNS TXT").click();
+  const proof = owner.getByText("_pedicule." + host, { exact: true });
+  await expect(proof).toBeVisible();
+  await owner.reload();
+  await expect(proof).toBeVisible();
+
+  const denied = await owner.request.post(endpoint + "/activate", {
+    headers: { Origin: baseURL },
+    data: {},
+  });
+  expect(denied.status()).toBe(409);
+  expect(await denied.json()).toMatchObject({ code: "SETUP_INCOMPLETE" });
+  const setup = await owner.request.get(endpoint);
+  await expect(setup).toBeOK();
+  expect(await setup.json()).toMatchObject({
+    verified: false,
+    repository: null,
+    google: false,
+    launch: "idle",
+  });
+  await owner.getByRole("link", { name: "View website" }).click();
+  await expect(owner).toHaveURL(/\/dashboard\?/);
+  await owner
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("link", { name: "Content", exact: true })
+    .click();
+  await expect(owner).toHaveURL(content);
+  await expect(proof).toBeVisible();
+
+  await owner.goto("/start?workspace=" + workspace);
+  await owner
+    .getByLabel("Website URL")
+    .fill("https://" + host.toUpperCase() + "/");
+  await button(owner, "Continue").click();
+  await expect(owner).toHaveURL(content);
+  await expect(proof).toBeVisible();
+});

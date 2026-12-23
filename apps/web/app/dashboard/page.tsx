@@ -5,6 +5,7 @@ import {
   checkDetail,
   checkList,
   checkSettings,
+  contentSetup,
   googleStatus,
   schedules,
   runProgress,
@@ -23,6 +24,7 @@ import { notFound, redirect } from "next/navigation";
 import { AppShell } from "../app-shell";
 import { account, read, readLibrary } from "./api";
 import { History } from "./activity";
+import { ContentSetupView } from "./content";
 import { Agents } from "./agents";
 import { OperatorDashboard } from "./operations";
 import { Checks, Details } from "./checks";
@@ -59,6 +61,7 @@ type Query = {
   revision?: string;
   section?: string;
   google?: string;
+  github?: string;
   days?: string;
 };
 
@@ -126,6 +129,7 @@ export default async function Dashboard({
         "reports",
         "google",
         "agents",
+        "content",
       ].includes(view) ||
       !resourceId.safeParse(query.project).success
     )
@@ -192,6 +196,23 @@ export default async function Dashboard({
           />
         );
       }
+    } else if (view === "content") {
+      const setup = await read(path + "/content", contentSetup);
+      reviewed = setup.reviewed;
+      const verification =
+        setup.manage && setup.url && !setup.verified
+          ? await read(path + "/site-profile", siteState)
+          : null;
+      content = (
+        <ContentSetupView
+          key={selected.id}
+          setup={setup}
+          project={selected}
+          workspaceId={workspace.id}
+          verification={verification}
+          result={query.github}
+        />
+      );
     } else if (view === "agents") {
       if (!can(workspace.role, "agents.manage")) notFound();
       content = (
@@ -210,6 +231,7 @@ export default async function Dashboard({
           project={selected}
           status={await read(path + "/google", googleStatus)}
           result={query.google}
+          onboarding={query.section === "content" || !!query.google}
         />
       );
     } else if (view === "providers") {

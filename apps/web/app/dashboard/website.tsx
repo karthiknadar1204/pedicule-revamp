@@ -102,7 +102,15 @@ function ProofValue({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Verification({ site, post }: { site: SiteState; post: Post }) {
+export function Verification({
+  site,
+  post,
+  expanded,
+}: {
+  site: SiteState;
+  post: Post;
+  expanded?: boolean;
+}) {
   const [selected, setHostname] = useState(site.hostname);
   const domain =
     site.domains.find((d) => d.hostname === selected) ??
@@ -121,7 +129,7 @@ function Verification({ site, post }: { site: SiteState; post: Post }) {
     ? "_pedicule." + hostname
     : "https://" + hostname + "/.well-known/pedicule-verification.txt";
   return (
-    <details className={styles.fold}>
+    <details className={styles.fold} open={expanded}>
       <summary>
         <ShieldCheck size={16} />
         Verify ownership

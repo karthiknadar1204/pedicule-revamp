@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   Files,
   FolderKanban,
+  FilePenLine,
   Gauge,
   Globe,
   House,
@@ -115,6 +116,15 @@ export function destinations({
       icon: Lightbulb,
       href: insightsPath(workspace.id, project.id),
       keywords: "actions recommendations evidence opportunities",
+    },
+    {
+      key: "content",
+      name: "Content",
+      href:
+        "/content?" +
+        new URLSearchParams({ workspace: workspace.id, project: project.id }),
+      icon: FilePenLine,
+      keywords: "autopilot onboarding repository publishing setup github",
     },
     visibility,
     prompts,

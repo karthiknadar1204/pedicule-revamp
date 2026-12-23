@@ -12,6 +12,7 @@ const config: NextConfig = {
         /^\/api\/oauth\//,
         /^\/agents\/consent/,
         /^\/api\/integrations\/(google|slack)\/callback/,
+        /^\/api\/v1\/github\/(callback|installed)/,
       ],
     },
   },
@@ -28,6 +29,10 @@ const config: NextConfig = {
   },
   async rewrites() {
     return [
+      {
+        source: "/content",
+        destination: "/dashboard?view=content",
+      },
       {
         source: "/settings/agents",
         destination: "/dashboard?view=agents",
