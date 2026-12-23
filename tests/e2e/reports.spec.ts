@@ -382,7 +382,7 @@ test("visibility metrics keep the same evidence across filters, comparisons and 
           target: "google-overview",
           supplier: "dataforseo",
           login: "unknown",
-          version: "2",
+          version: "1",
           cohort: "discovery",
         };
         for (const [period, filters, total] of [

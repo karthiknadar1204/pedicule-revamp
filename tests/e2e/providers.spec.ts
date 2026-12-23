@@ -239,6 +239,7 @@ test("a disabled target-market pair removes six observations without substitutin
         "api.perplexity.ai",
         "generativelanguage.googleapis.com",
         "openrouter.ai",
+        "api.dataforseo.com",
       ].includes(hostname)
     )
       suppliers.push(hostname);
@@ -480,8 +481,11 @@ test("rotation and revocation hide credentials and cannot silently change the pa
   const setId = await approvedSet(page, api);
   const firstKey = randomBytes(32).toString("base64url");
   const nextKey = randomBytes(32).toString("base64url");
+  const collectorPassword = randomBytes(20).toString("base64url");
+  const collectorLogin = randomUUID() + "@example.org";
   function checkRedaction(value: string) {
-    expect(value.includes(firstKey) || value.includes(nextKey)).toBe(false);
+    for (const secret of [firstKey, nextKey, collectorLogin, collectorPassword])
+      expect(value.includes(secret)).toBe(false);
   }
   const path = api + "/connections";
   const dialog = page.getByRole("dialog");
@@ -514,8 +518,20 @@ test("rotation and revocation hide credentials and cannot silently change the pa
     "type",
     "password",
   );
-  await supplier.click();
-  await page.getByRole("option", { name: "OpenAI" }).click();
+  await dialog.getByLabel("API login").fill(collectorLogin);
+  await dialog.getByLabel("API password").fill(collectorPassword);
+  const account = await submit("Save key", path);
+  expect(account).toMatchObject({
+    supplier: "dataforseo",
+    status: "unverified",
+    verifiedModels: [],
+  });
+  await button(page, "Verify").click();
+  await expect(dialog).toContainText("free account lookup");
+  await button(dialog, "Close").click();
+  await button(page, "Revoke").click();
+  await submit("Revoke key", path + "/" + account.id + "/revoke");
+  await button(page, "Add connection").click();
   const secret = dialog.getByLabel("API key", { exact: true });
   await expect(secret).toHaveAttribute("type", "password");
   await secret.fill(firstKey);
