@@ -7,6 +7,7 @@ import {
   type OpportunityQuestion,
 } from "@repo/contracts";
 import {
+  featureLimit,
   guideFeature,
   matchingPages,
   pageIndex,
@@ -145,6 +146,7 @@ function examine(topic: Topic, ctx: Context, index: Index) {
     tools,
     gap,
     feature,
+    limit: featureLimit(index, title),
     ceiling,
     eligible,
     impressions,
@@ -173,6 +175,12 @@ function decide(
       "defer",
       "No verified website pages are available to check coverage.",
       "Complete a website crawl before recommending content.",
+    );
+  if (e.limit)
+    return choose(
+      "gap",
+      "The website describes a limitation for this capability.",
+      "Check the restriction on the cited page before proposing content.",
     );
   if (e.gap)
     return choose(
@@ -407,8 +415,9 @@ export function planTopics(ctx: Context): Opportunity[] {
           position,
         })),
     ];
-    const evidence =
-      decision.action === "create" && e.feature
+    const evidence = e.limit
+      ? [e.limit]
+      : decision.action === "create" && e.feature
         ? [e.feature]
         : e.articles.length
           ? e.articles

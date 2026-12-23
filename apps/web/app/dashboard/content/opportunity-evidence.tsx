@@ -123,6 +123,9 @@ export function Evidence({
 }) {
   const { questions, pages, keywords, search, sources, factors } = topic;
   const { country, researchedAt, crawledAt, searchThrough, rating } = data;
+  const measured = keywords.some(
+    (k) => k.volume !== null || k.difficulty !== null || k.checkedAt !== null,
+  );
   return (
     <>
       {showScore && (
@@ -191,7 +194,11 @@ export function Evidence({
       {keywords.length > 0 && (
         <Section
           title="Keyword demand"
-          caption={`DataForSEO · ${country} · English${researchedAt ? " · " + date(researchedAt) : ""} · A dash means the metric is unavailable.`}
+          caption={
+            measured
+              ? `DataForSEO · ${country} · English${researchedAt ? " · " + date(researchedAt) : ""} · A dash means the metric is unavailable.`
+              : `No search volume or difficulty data available for ${country}.`
+          }
         >
           <ul className="grid gap-2">
             {keywords.map(
@@ -208,15 +215,17 @@ export function Evidence({
                   <span className="capitalize text-muted-foreground">
                     {intent && " · " + intent}
                   </span>
-                  <p className="text-muted-foreground">
-                    {number(volume)} monthly searches · Difficulty{" "}
-                    {number(difficulty)}
-                    {checkedAt &&
-                      " · " +
-                        (position === null
-                          ? "Outside results"
-                          : "Google #" + position)}
-                  </p>
+                  {measured && (
+                    <p className="text-muted-foreground">
+                      {number(volume)} monthly searches · Difficulty{" "}
+                      {number(difficulty)}
+                      {checkedAt &&
+                        " · " +
+                          (position === null
+                            ? "Outside results"
+                            : "Google #" + position)}
+                    </p>
+                  )}
                 </li>
               ),
             )}

@@ -127,3 +127,16 @@ test("repeated inputs emit each keyword and question ID once, preserving distinc
   expect(result[0]?.keywords).toHaveLength(1);
   expect(clusterTopics([], [])).toEqual([]);
 });
+
+test("tutorial and guide searches share a brief while a separate product search keeps its intent", () => {
+  const groups = clusterTopics(
+    [],
+    [
+      "invoice export guide",
+      "invoice export tutorials",
+      "invoice export walkthrough",
+      "invoice export",
+    ].map((term) => search(term)),
+  );
+  expect(groups.map((g) => g.keywords.length).sort()).toEqual([1, 3]);
+});

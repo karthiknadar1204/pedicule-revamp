@@ -88,7 +88,18 @@ test("new articles need an uncovered need, a confirmed feature, demand and a com
       ...request,
       pages: [{ ...home, text: "Invoice export is not supported." }],
     })[0]?.action,
-  ).not.toBe("create");
+  ).toBe("gap");
+  const restriction = "We do not support invoice export yet.";
+  const [restricted] = planTopics({
+    ...research,
+    questions: [question],
+    pages: [guide, { ...home, text: restriction }],
+  });
+  expect(restricted).toMatchObject({
+    action: "gap",
+    score: 0,
+    pages: [{ url: home.url, evidence: restriction }],
+  });
   expect(
     planTopics({
       ...request,

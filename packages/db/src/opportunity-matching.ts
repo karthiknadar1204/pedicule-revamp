@@ -128,9 +128,27 @@ export function unsupported(index: Index, request: string) {
           s.words.has(verb) ||
           s.words.has(verb.replace(/e$/, "") + "ing")),
     );
-    if (!canAct) return verb + " " + object;
+    if (!canAct) return task[0].trim();
   }
   return null;
+}
+
+const guideFormat =
+  /\b(how (?:to|do I|can I)|tutorials?|guides?|examples?|tips|best practices|walkthrough)\b/gi;
+
+export function featureLimit(index: Index, title: string) {
+  const subject = terms(title.replace(guideFormat, " "));
+  if (subject.size < 2) return;
+  for (const entry of index) {
+    if (entry.page.purpose === "article") continue;
+    const limit = entry.sentences.find(
+      (s) =>
+        /\b(?:unsupported|coming soon|not (?:yet )?(?:supported|available|offered|possible|included)|(?:do(?:es)? not|do(?:es)?n['’]t|no longer) (?:support|offer|allow)|cannot|can['’]t)\b/i.test(
+          s.text,
+        ) && coverage(subject, s.words) === 1,
+    );
+    if (limit) return { ...entry, evidence: limit.text.slice(0, 280) };
+  }
 }
 
 export function guideFeature(
@@ -138,11 +156,11 @@ export function guideFeature(
   title: string,
   questions: OpportunityQuestion[],
 ) {
-  const format =
-    /\b(how to|tutorials?|guides?|examples?|tips|best practices|walkthrough)\b/gi;
-  if (![title, ...questions.map((q) => q.text)].some((t) => t.match(format)))
+  if (
+    ![title, ...questions.map((q) => q.text)].some((t) => t.match(guideFormat))
+  )
     return;
-  const subject = title.replace(format, " ");
+  const subject = title.replace(guideFormat, " ");
   const words = terms(subject);
   if (words.size < 2 || unsupported(index, subject)) return;
   return matchingPages(index, subject, [], []).find(

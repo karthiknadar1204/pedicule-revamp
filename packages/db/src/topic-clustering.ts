@@ -35,6 +35,7 @@ export function topicTerms(text: string) {
         .replace(/^(?:editing|editor)$/, "edit")
         .replace(/^(?:removal|remover|removing)$/, "remove")
         .replace(/^image$/, "photo")
+        .replace(/^(?:tutorial|walkthrough)$/, "guide")
         .replace(/^bulk$/, "batch"),
     );
 }
