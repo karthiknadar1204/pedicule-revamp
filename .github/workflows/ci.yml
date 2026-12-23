@@ -64,14 +64,18 @@ jobs:
           WORKER_DATABASE_URL: ${{ steps.local.outputs.worker }}
           DATABASE_URL_UNPOOLED: ${{ steps.local.outputs.fresh }}
           REDIS_URL: redis://127.0.0.1:6385
-        run: bunx turbo run test:integration test:e2e
+        run: |
+          bunx turbo run test:integration
+          bunx turbo run test:e2e
       - name: Repeat live tests with cached builds
         env:
           DATABASE_URL: ${{ steps.local.outputs.runtime }}
           WORKER_DATABASE_URL: ${{ steps.local.outputs.worker }}
           DATABASE_URL_UNPOOLED: ${{ steps.local.outputs.fresh }}
           REDIS_URL: redis://127.0.0.1:6385
-        run: bunx turbo run test:integration test:e2e
+        run: |
+          bunx turbo run test:integration
+          bunx turbo run test:e2e
       - name: Stop local PostgreSQL
         if: always() && steps.local.outputs.cluster != ''
         env:
