@@ -114,6 +114,8 @@ async function report(
  order by r.created_at desc limit 40`);
   const drafts = await tx.execute<{ data: unknown }>(sql`
  select d.data||jsonb_build_object('review',case
+   when d.review is null and r.sheet->>'status'='insufficient' then
+     jsonb_build_object('status','blocked','checkedAt',null,'canonical','','passes',jsonb_build_array(r.sheet->'reasons'))
    when d.review is null then null
    when d.review->>'status'='blocked' then d.review
    when r.sheet is null or r.sheet->>'status'<>'ready' or (r.sheet->>'expiresAt')::timestamptz<=now()

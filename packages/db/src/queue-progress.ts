@@ -3,10 +3,10 @@ import { sql } from "drizzle-orm";
 export const progress = sql`case
   when a.status <> 'accepted' then null
   when b.data#>>'{topic,action}' not in ('create','refresh','improve') then 'other'
+  when r.sheet->>'status'='insufficient' then 'blocked'
   when d.revision is not null then coalesce(d.review->>'status','verifying')
   when j.status in ('failed','uncertain','stopped') then 'blocked'
   when j.status in ('planned','sending','batch') then 'writing'
-  when r.sheet->>'status'='insufficient' then 'blocked'
   when r.sheet->>'status'='ready' and (r.sheet->>'expiresAt')::timestamptz>now() then 'planned'
   when r.brief_id is not null then 'researching'
   else 'queued' end`;

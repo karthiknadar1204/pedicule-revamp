@@ -49,20 +49,24 @@ const rubric = z.object({
     }),
   ),
 });
-const repairs = z.object({
-  title: z.string().nullable(),
-  description: z.string().nullable(),
-  introduction: z.string().nullable(),
-  sections: z.array(
-    z.object({
-      index: z.int(),
-      heading: z.string(),
-      paragraphs: z.array(z.string()),
-      factIds: z.array(z.int()),
-      linkIds: z.array(z.int()),
-    }),
-  ),
-});
+function repairs(count: number, sources: number) {
+  return z.object({
+    title: z.string().nullable(),
+    description: z.string().nullable(),
+    introduction: z.string().nullable(),
+    sections: z
+      .array(
+        z.object({
+          index: z.int().min(1).max(count),
+          heading: z.string().min(4).max(140),
+          paragraphs: z.array(z.string().min(20).max(1500)).min(1).max(5),
+          factIds: z.array(z.int().min(1).max(sources)).min(1).max(8),
+          linkIds: z.array(z.int()),
+        }),
+      )
+      .max(count),
+  });
+}
 function sentences(article: ArticleBody, language: string) {
   let locale: string | undefined;
   try {
@@ -207,10 +211,17 @@ export async function repairArticle(
   const facts = references(task);
   const patch = await ai.ask({
     stage: "repair_sections",
-    schema: repairs,
+    schema: repairs(article.sections.length, facts.length),
     maxTokens: 4600,
-    instructions: `Correct the listed problems using only supplied evidence. Return null for unchanged metadata and introduction. Return replacements only for affected sections by one-based index with complete heading, paragraphs, factIds and linkIds. Preserve each unaffected passage, intent, author's voice and supported details. Replace unsupported claims with useful, accurate content. Resolve contradictions from evidence or remove the unsupported assertion. No invented policies, client controls, features, prices, measurements, links or attribution. Only owned evidence supports customer facts. Do not copy source prose. Respect the language, target page and intended length. Never include raw markup or URLs. Keep titles within 8 to 90 characters, descriptions 30 to 180, introductions 40 to 1200, paragraphs 20 to 1500, at least 120 words total. Each section needs 1 to 8 distinct supplied, relevant fact IDs and at most three original link IDs. Use at least two separate sources overall. Do not attach unrelated citations. Leave the problem unresolved if it cannot be repaired faithfully.`,
-    input: { ...context(task), article, facts, issues },
+    instructions: `Make the smallest correction to the supplied draft. Do not restructure the article or add sections. For unsupported statements remove only the offending sentence or replace it with a supported one. Keep the original examples and all other sentences unchanged. Only the existing article is proposed copy. Correct the listed problems using only supplied evidence. Return null for unchanged metadata and introduction. Return replacements only for affected sections by one-based index with complete heading, paragraphs, factIds and linkIds. Preserve each unaffected passage, intent, author's voice and supported details. Replace unsupported claims with useful, accurate content. Resolve contradictions from evidence or remove the unsupported assertion. No invented policies, client controls, features, prices, measurements, links or attribution. Only owned evidence supports customer facts. Do not copy source prose. Respect the language, target page and intended length. Never include raw markup or URLs. Keep titles within 8 to 90 characters, descriptions 30 to 180, introductions 40 to 1200, paragraphs 20 to 1500, at least 120 words total. Each section needs 1 to 8 distinct supplied, relevant fact IDs and at most three original link IDs. Use at least two separate sources overall. Do not attach unrelated citations. Leave the problem unresolved if it cannot be repaired faithfully.`,
+    input: {
+      company: task.company,
+      language: task.language,
+      existingPage: task.brief.research?.details?.pageText,
+      article,
+      facts,
+      issues,
+    },
   });
   const next = structuredClone(article);
   for (const key of ["title", "description", "introduction"] as const)

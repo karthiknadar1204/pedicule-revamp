@@ -204,7 +204,18 @@ export async function checkDraft(
     }
     passes.push(findings);
     if (!findings.length || i === 2) break;
-    const patch = await repairArticle(ai, context, article, findings);
+    const patch = await repairArticle(ai, context, article, findings).catch(
+      (error) => {
+        if (
+          error instanceof Error &&
+          error.message === "Analysis budget reached."
+        ) {
+          findings.push("Analysis budget reached before another repair.");
+          return null;
+        }
+        throw error;
+      },
+    );
     if (!patch) break;
     article = patch;
   }
