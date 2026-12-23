@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { requestId } from "hono/request-id";
-import type { Database } from "@repo/db";
+import { temporaryDatabaseError, type Database } from "@repo/db";
+import type { dispatchLoop } from "./dispatch";
 import {
   healthPath,
   readyPath,
@@ -17,6 +18,8 @@ export function createLiveApp(revision: string) {
     console.error(
       JSON.stringify({ requestId: c.get("requestId"), error: error.name }),
     );
+    if (temporaryDatabaseError(error))
+      return c.json({ code: "DATABASE_UNAVAILABLE" }, 503);
     return c.json({ code: "INTERNAL_ERROR" }, 500);
   });
   return app.get(healthPath, (c) => {
@@ -25,12 +28,15 @@ export function createLiveApp(revision: string) {
   });
 }
 
-export function createApp(revision: string, database: Database) {
+export function createApp(
+  revision: string,
+  database: Database,
+  ...dispatchers: ReturnType<typeof dispatchLoop>[]
+) {
   return createLiveApp(revision).get(readyPath, async (c) => {
     c.header("Cache-Control", "no-store");
     try {
       await database.registerBuild(revision);
-      return c.json({ service: "api", status: "ready" } satisfies ApiReadiness);
     } catch {
       console.warn(
         JSON.stringify({
@@ -47,5 +53,16 @@ export function createApp(revision: string, database: Database) {
         503,
       );
     }
+    const stalled = dispatchers.find((loop) => loop.stale());
+    if (stalled)
+      return c.json(
+        {
+          service: "api",
+          status: "unavailable",
+          dependency: stalled.dependency,
+        } satisfies ApiReadiness,
+        503,
+      );
+    return c.json({ service: "api", status: "ready" } satisfies ApiReadiness);
   });
 }

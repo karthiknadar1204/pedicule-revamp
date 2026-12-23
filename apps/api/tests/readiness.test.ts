@@ -2,8 +2,10 @@ import { expect, test } from "bun:test";
 import { once } from "node:events";
 import { connect, createServer, type Socket } from "node:net";
 import { readDatabaseConfig } from "@repo/config";
+import { apiReadiness, readyPath } from "@repo/contracts";
 import { openDatabase } from "@repo/db";
 import { createApp } from "../src/app";
+import { dispatchLoop } from "../src/dispatch";
 
 async function startRelay(target: URL) {
   const sockets = new Set<Socket>();
@@ -41,6 +43,7 @@ async function startRelay(target: URL) {
     },
     resume() {
       available = true;
+      for (const socket of sockets) socket.resume();
     },
     close() {
       this.interrupt();
@@ -92,11 +95,15 @@ test("an unresponsive connection during BEGIN cannot stall later database work",
   }
 }, 32_000);
 
-test("database interruption affects only readiness and recovery respects the pool limit", async () => {
+test("database interruption keeps liveness available and recovery respects the pool limit", async () => {
   const config = readDatabaseConfig({ ...process.env, DATABASE_POOL_MAX: "2" });
   const relay = await startRelay(new URL(config.DATABASE_URL));
   const database = openDatabase(config, relay.endpoint);
   const app = createApp("outage-check", database);
+  app.get("/build", async (c) => {
+    await database.registerBuild("outage-check");
+    return c.text("ok");
+  });
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -119,6 +126,7 @@ test("database interruption affects only readiness and recovery respects the poo
       dependency: "database",
     });
     expect(live.status).toBe(200);
+    expect((await probe("/build")).status).toBe(503);
 
     relay.resume();
     const responses = await Promise.all(Array.from({ length: 12 }, ready));
@@ -131,3 +139,56 @@ test("database interruption affects only readiness and recovery respects the poo
     await database.close();
   }
 }, 30_000);
+
+test("report stalls and outages fail readiness until the next successful dispatch", async () => {
+  const config = readDatabaseConfig(process.env);
+  const relay = await startRelay(new URL(config.DATABASE_URL));
+  const api = openDatabase(config);
+  const worker = openDatabase(config, relay.endpoint);
+  let starts = 0;
+  let completed = 0;
+  const reports = dispatchLoop("reports", 50, 350, async () => {
+    starts++;
+    await worker.db.execute("select * from pedicule.notification_work()");
+    completed++;
+  });
+  const app = createApp("dispatch-check", api, reports);
+  const ready = () => app.request(readyPath);
+  async function waitForSuccess() {
+    const before = completed;
+    for (let i = 0; i < 100 && completed === before; i++) await Bun.sleep(20);
+    expect(completed).toBeGreaterThan(before);
+    expect((await ready()).status).toBe(200);
+  }
+
+  try {
+    reports.start();
+    await waitForSuccess();
+    relay.stall();
+    await Bun.sleep(500);
+    expect(starts - completed).toBe(1);
+    const stale = await ready();
+    expect(stale.status).toBe(503);
+    expect(apiReadiness.parse(await stale.json())).toEqual({
+      service: "api",
+      status: "unavailable",
+      dependency: "reports",
+    });
+
+    relay.resume();
+    await waitForSuccess();
+    relay.interrupt();
+    await Bun.sleep(500);
+    expect((await ready()).status).toBe(503);
+    relay.resume();
+    await waitForSuccess();
+    await reports.stop();
+    const stopped = starts;
+    await Bun.sleep(150);
+    expect(starts).toBe(stopped);
+  } finally {
+    relay.close();
+    await reports.stop();
+    await Promise.all([api.close(), worker.close()]);
+  }
+}, 15_000);

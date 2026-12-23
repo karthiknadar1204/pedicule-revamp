@@ -17,7 +17,7 @@ export const apiReadiness = z.discriminatedUnion("status", [
   z.object({
     service: z.literal("api"),
     status: z.literal("unavailable"),
-    dependency: z.literal("database"),
+    dependency: z.enum(["database", "assessments", "reports"]),
   }),
 ]);
 

@@ -1,27 +1,42 @@
 import { readApiConfig, readAuthConfig, readGoogleConfig } from "@repo/config";
 import { slackInteractions } from "./slack-routes";
 import { mailWebhooks } from "./mail-webhooks";
-import { deliveryConfig, readSlackConfig, openDatabase } from "@repo/db";
+import {
+  deliveryConfig,
+  dispatchAssessments,
+  dispatchNotifications,
+  readSlackConfig,
+  openDatabase,
+} from "@repo/db";
 import { providerWebhooks } from "./provider-webhooks";
 import { siteIngest } from "./site-event-routes";
 import { createApp } from "./app";
+import { dispatchLoop } from "./dispatch";
 import { authRoutes } from "./auth-routes";
 import { createAuth } from "./auth";
 
 export const config = readApiConfig(process.env);
 export const database = openDatabase(config);
 export const auth = createAuth(readAuthConfig(process.env), database);
-export const checkSuppliers =
+const checkSuppliers =
   config.CHECK_PLATFORM_ENABLED === "1"
     ? (config.CHECK_PLATFORM_SUPPLIERS ?? ["openai"])
     : [];
-export const notifications = deliveryConfig(
+const notifications = deliveryConfig(
   process.env,
   auth.options.baseURL,
   config.PROVIDER_VAULT_KEY,
 );
 const slack = readSlackConfig(process.env);
-export default createApp(config.BUILD_REVISION, database)
+export const dispatchers = [
+  dispatchLoop("assessments", 4000, 30_000, () =>
+    dispatchAssessments(database, config.PROVIDER_VAULT_KEY, checkSuppliers),
+  ),
+  dispatchLoop("reports", 10_000, 30_000, () =>
+    dispatchNotifications(database, notifications),
+  ),
+];
+export default createApp(config.BUILD_REVISION, database, ...dispatchers)
   .route(
     "/api/webhooks/slack",
     slackInteractions(database, slack, config.PROVIDER_VAULT_KEY),

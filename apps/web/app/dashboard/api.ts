@@ -1,17 +1,28 @@
 import { readWebConfig } from "@repo/config";
 import { currentUser, libraryState, mePath } from "@repo/contracts";
+import { setTimeout as delay } from "node:timers/promises";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+
+async function get(url: URL, cookie: string) {
+  const options = {
+    method: "GET",
+    headers: { cookie },
+    cache: "no-store",
+    redirect: "error",
+  } satisfies RequestInit;
+  const response = await fetch(url, options).catch(() => null);
+  if (response && response.status !== 503) return response;
+  await response?.arrayBuffer().catch(() => undefined);
+  await delay(250);
+  return fetch(url, { ...options, signal: AbortSignal.timeout(45_000) });
+}
 
 async function request(path: string) {
   const cookie = (await headers()).get("cookie");
   if (!cookie) return null;
   const { API_ORIGIN } = readWebConfig(process.env);
-  const response = await fetch(new URL(path, API_ORIGIN), {
-    headers: { cookie },
-    cache: "no-store",
-    redirect: "error",
-  });
+  const response = await get(new URL(path, API_ORIGIN), cookie);
   if (response.status === 401) return null;
   return response;
 }
