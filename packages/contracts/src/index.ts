@@ -17,7 +17,13 @@ export const apiReadiness = z.discriminatedUnion("status", [
   z.object({
     service: z.literal("api"),
     status: z.literal("unavailable"),
-    dependency: z.enum(["database", "assessments", "reports", "content"]),
+    dependency: z.enum([
+      "database",
+      "assessments",
+      "reports",
+      "content",
+      "writing",
+    ]),
   }),
 ]);
 
@@ -74,3 +80,5 @@ export * from "./keywords";
 export * from "./opportunities";
 export * from "./content-queue";
 export * from "./research";
+export * from "./writing";
+export * from "./article-plan";
