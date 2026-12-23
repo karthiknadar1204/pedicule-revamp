@@ -25,3 +25,5 @@ export * from "./google-schema";
 export * from "./site-event-schema";
 export * from "./insight-schema";
 export * from "./action-schema";
+export * from "./slack-schema";
+export * from "./notification-schema";

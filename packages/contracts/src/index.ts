@@ -65,3 +65,4 @@ export * from "./google";
 export * from "./insights";
 export * from "./outcome-reading";
 export * from "./actions";
+export * from "./notifications";
