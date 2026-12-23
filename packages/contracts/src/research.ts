@@ -16,10 +16,15 @@ const source = z.extend(target, {
 });
 export const researchPage = z.extend(source, {
   text: z.string().check(z.maxLength(16_000)),
+  headings: z.optional(z.array(z.string())),
+  words: z.optional(z.int()),
+  truncated: z.optional(z.boolean()),
 });
 const fact = z.object({
   url,
   quote: z.string().check(z.minLength(25)),
+  claim: z.optional(z.string()),
+  support: z.optional(z.int()),
   kind: z.enum([
     "capability",
     "price",
@@ -37,7 +42,54 @@ const issue = z.object({
   kind: z.enum(["conflict", "unsupported", "irrelevant"]),
   reason: z.string(),
 });
+export const articleStrategy = z.object({
+  title: z.string(),
+  description: z.string(),
+  slug: z.string(),
+  format: z.string(),
+  intent: z.string(),
+  reader: z.string(),
+  voice: z.string(),
+  contribution: z.string(),
+  evidence: z.array(z.int()),
+  targetWords: z.int(),
+  passage: z.nullable(z.string()),
+  sections: z.array(
+    z.object({
+      heading: z.string(),
+      purpose: z.string(),
+      factIds: z.array(z.int()),
+    }),
+  ),
+  faq: z.array(z.string()),
+});
+const details = z.object({
+  search: z.enum(["web", "rankings"]),
+  peopleAlsoAsk: z.array(z.string()),
+  relatedSearches: z.array(z.string()),
+  coverage: z.array(
+    z.object({
+      url,
+      title: z.string(),
+      headings: z.array(z.string()),
+      words: z.int(),
+    }),
+  ),
+  medianWords: z.nullable(z.int()),
+  gaps: z.array(z.string()),
+  pageText: z.nullable(z.string()),
+  plan: z.nullable(articleStrategy),
+  reviews: z.array(
+    z.object({
+      problems: z.array(z.string()),
+      reason: z.string(),
+    }),
+  ),
+});
+export type ArticleStrategy = z.infer<typeof articleStrategy>;
+export type ResearchDetails = z.infer<typeof details>;
 export const researchSheet = z.object({
+  details: z.optional(details),
   status: z.enum(["ready", "insufficient"]),
   createdAt: timestamp,
   expiresAt: timestamp,

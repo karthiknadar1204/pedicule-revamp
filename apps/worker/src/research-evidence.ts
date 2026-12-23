@@ -282,27 +282,6 @@ function reconcile(candidates: ResearchFact[], issues: ResearchIssue[]) {
   return facts;
 }
 
-function originalExample(
-  brief: ContentBrief,
-  facts: ResearchFact[],
-  owned: ResearchPage | undefined,
-) {
-  if (!facts.length) return null;
-  const title = brief.topic.title;
-  if (!owned)
-    return `Compare the guidance on “${title}” in a worked example. Show where the sources agree and what the example adds.`;
-  const terms = new Set(topicTerms(title));
-  const overlap = (fact: ResearchFact) =>
-    [...new Set(topicTerms(fact.quote))].filter((word) => terms.has(word))
-      .length;
-  const step = facts
-    .filter((f) => f.url === owned.url && f.kind === "step")
-    .sort((a, b) => overlap(b) - overlap(a))[0];
-  if (!step)
-    return `Show a worked example for “${title}” using the documented product workflow. Compare the input and output and record the limitations.`;
-  return `The product page says “${step.quote}” For “${title}”, show the same input before and after this step. Record the settings and one limitation.`;
-}
-
 export function assembleResearch(
   brief: ContentBrief,
   pages: ResearchPage[],
@@ -345,10 +324,22 @@ export function assembleResearch(
     ),
     issues,
   );
+  const result = summarizeResearch(brief, pages, now, brands, facts, issues);
+  if (facts.length)
+    result.contribution = brief.topic.title + " · " + brief.topic.nextStep;
+  return result;
+}
+
+export function summarizeResearch(
+  brief: ContentBrief,
+  pages: ResearchPage[],
+  now: Date,
+  brands: string[],
+  facts: ResearchFact[],
+  issues: ResearchIssue[],
+): ResearchSheet {
   const used = new Set(facts.map((f) => f.url));
-  const owned = [...active.values()].find(
-    (p) => p.kind === "owned" && used.has(p.url),
-  );
+  const owned = pages.find((p) => p.kind === "owned" && used.has(p.url));
   const reasons: string[] = [];
   if (facts.length < researchMinimum.facts)
     reasons.push(
@@ -374,7 +365,7 @@ export function assembleResearch(
         "This brief requires relevant evidence from the verified site.",
       );
   }
-  const contribution = originalExample(brief, facts, owned);
+
   const expires = Math.min(
     now.getTime() + 45 * 86400000,
     ...pages.map((p) => researchExpiry(p).getTime()),
@@ -387,6 +378,6 @@ export function assembleResearch(
     sources: pages,
     issues,
     reasons,
-    contribution,
+    contribution: null,
   });
 }

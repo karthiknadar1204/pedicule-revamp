@@ -31,7 +31,8 @@ export const readWebsite = (url: string) => read(network, url);
 export const readResearchPage = (
   target: ResearchTarget,
   exclusions: string[],
-) => research(network, target, exclusions);
+  site?: string,
+) => research(network, target, exclusions, site);
 export const checkProof = (challenge: Challenge) => verify(network, challenge);
 
 export async function auditPage(input: PageAuditInput): Promise<PageAudit> {

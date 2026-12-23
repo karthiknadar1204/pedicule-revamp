@@ -1,4 +1,8 @@
-import type { ResearchPage, ResearchTarget } from "@repo/contracts";
+import {
+  insideWebsite,
+  type ResearchPage,
+  type ResearchTarget,
+} from "@repo/contracts";
 import { passage, sameHost } from "./article";
 import { excludedPaths, publicPath } from "./crawl";
 import { pageRequest, type PageDocument } from "./document";
@@ -34,27 +38,43 @@ function extract({ $, page }: PageDocument) {
   visibleCopy($);
   const title = safe($("title").first().text(), 240) ?? page.hostname;
   $("button,[role=button],dialog").remove();
-  const { blocks, restricted } = passage($);
+  const { blocks, headings, restricted } = passage($);
   if (restricted) throw new SiteError("blocked", "restricted");
   const limit = 16_000;
   const lines = [];
   let count = 0;
+  let truncated = false;
   for (const block of blocks.split("\n")) {
     const line = safe(block, limit + 1);
     if (!line) continue;
-    if (count + line.length > limit) break;
+    if (count + line.length > limit) {
+      truncated = true;
+      break;
+    }
     lines.push(line);
     count += line.length + 1;
   }
   const text = lines.join("\n");
   if (text.length < 300) throw new SiteError("unreadable", "too_short");
-  return { title, text, finalUrl: page.href, error: null };
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+  let words = 0;
+  for (const part of segmenter.segment(blocks)) if (part.isWordLike) words++;
+  return {
+    title,
+    text,
+    headings: headings.flatMap((heading) => safe(heading, 180) ?? []),
+    words,
+    truncated,
+    finalUrl: page.href,
+    error: null,
+  };
 }
 
 export async function research(
   network: Network,
   target: ResearchTarget,
   exclusions: string[],
+  site?: string,
 ): Promise<ResearchPage> {
   const request = pageRequest(network, {
     timeoutMs: 8000,
@@ -62,6 +82,8 @@ export async function research(
     prepare(url, kind) {
       if (!sameHost(target.url, url))
         throw new SiteError("blocked", "external_redirect");
+      if (site && kind === "page" && !insideWebsite(site, url.href))
+        throw new SiteError("blocked", "excluded");
       const path = publicPath(url, kind);
       if (
         excludedPaths(url, exclusions).some(

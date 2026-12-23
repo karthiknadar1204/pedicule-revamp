@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
 import { contentBrief, researchPage, type ResearchPage } from "@repo/contracts";
+import {
+  attributable,
+  reconcileClaims,
+  balanceEvidence,
+} from "../src/research-claims";
+import { coverage, researchTargets } from "../src/brief-research";
+import { planIssues } from "../src/research-plan";
 import { assembleResearch } from "../src/research-evidence";
 
 const now = new Date("2026-12-23T00:00:00.000Z");
@@ -226,4 +233,184 @@ test("stable guidance lasts 45 days while documentation and prices expire sooner
       finalUrl: "https://guide.example/pricing",
     }).expiresAt,
   ).toBe("2026-12-24T00:00:00.000Z");
+});
+
+test("verbatim research preserves the original multilingual passage and refuses generated numbers", () => {
+  const source = read(site + "/fr/compte", [
+    "Seules les photographies associées à un dossier restent accessibles.",
+    "Nous supprimons les autres fichiers après 30 jours.",
+  ]);
+  const fact = attributable(source, {
+    kind: "limitation",
+    claim: "Les fichiers sont effacés après 3 jours.",
+    quote: source.text.replace("\n", " "),
+  });
+  expect(fact?.quote).toBe(source.text);
+  expect(fact?.claim).toBe(source.text);
+  expect(
+    attributable(source, {
+      kind: "limitation",
+      claim: "Files are never deleted.",
+      quote: "Seules les photographies sont conservées.",
+    }),
+  ).toBeNull();
+  expect(
+    attributable(
+      { ...source, error: "Excluded" },
+      { kind: "step", quote: source.text, claim: "Unavailable" },
+    ),
+  ).toBeNull();
+});
+
+test("facts must be affirmatively supported, disputed pairs are withheld and corroboration is counted once per page", () => {
+  const facts = [
+    {
+      kind: "limitation" as const,
+      url: site,
+      quote: "The default is seven days of storage.",
+    },
+    {
+      kind: "limitation" as const,
+      url: site + "/policy",
+      quote: "All files are retained indefinitely.",
+    },
+    {
+      kind: "guidance" as const,
+      url: site + "/downloads",
+      quote: "Save a copy on your device before leaving.",
+    },
+    {
+      kind: "guidance" as const,
+      url: site + "/help",
+      quote: "Download your file to keep it for later.",
+    },
+    {
+      kind: "example" as const,
+      url: site + "/sales",
+      quote: "Try our highly acclaimed software.",
+    },
+  ];
+  const review = reconcileClaims(
+    facts,
+    {
+      approved: [1, 2, 3, 4],
+      rejected: [
+        {
+          ids: [1, 2],
+          kind: "conflict",
+          reason: "Incompatible retention periods",
+        },
+      ],
+      duplicates: [[3, 4]],
+      gaps: ["Which files can still be downloaded?"],
+    },
+    [],
+  );
+  expect(review.facts).toEqual([{ ...facts[2]!, support: 2 }]);
+  expect(review.issues.map((i) => i.kind)).toEqual([
+    "conflict",
+    "conflict",
+    "unsupported",
+  ]);
+  const saturated = Array.from({ length: 100 }, (_, i) => ({
+    ...facts[2]!,
+    quote: "A separate technical limit numbered " + i,
+  }));
+  expect(
+    balanceEvidence([...saturated, facts[0]!, facts[1]!], [facts[1]!]).slice(
+      0,
+      3,
+    ),
+  ).toEqual([facts[1]!, saturated[0]!, facts[0]!]);
+});
+
+test("competitor depth excludes customer pages and inaccessible results", () => {
+  const first = { ...guide, words: 1200, headings: ["Techniques"] };
+  const second = read("https://answers.example/photography", tips);
+  const score = coverage([
+    { ...own, words: 28 },
+    first,
+    { ...second, words: 500 },
+    { ...guide, error: "Denied", words: 4 },
+  ]);
+  expect(score.medianWords).toBe(850);
+  expect(score.coverage.map((p) => p.url)).toEqual([first.url, second.url]);
+  expect(score.coverage[0]?.headings).toEqual(["Techniques"]);
+});
+
+test("the actual page is always first and sibling projects cannot become sources", () => {
+  const destination = site + "/fr/settings";
+  const targets = researchTargets(
+    {
+      site: site + "/fr/",
+      brief: {
+        ...brief,
+        destination,
+        internalLinks: [{ url: site + "/en/settings", title: "English" }],
+      },
+      lease: crypto.randomUUID(),
+      brands: [],
+      exclusions: [],
+      citations: [],
+    },
+    [site + "/en/guide", guide.url, guide.url + "?duplicate"],
+  );
+  expect(targets[0]?.url).toBe(destination);
+  expect(targets.some((t) => t.url.includes("/en/"))).toBe(false);
+  expect(targets.filter((t) => t.kind !== "owned").map((t) => t.url)).toEqual([
+    guide.url,
+  ]);
+});
+
+test("only distinct target passages and traceable section evidence can pass planning", () => {
+  const sheet = assemble(own, guide);
+  const plan = {
+    title: "Make the label readable in small previews",
+    description:
+      "Set up lighting and inspect the smallest text in the final version.",
+    slug: "readable-labels",
+    format: "Page improvement",
+    intent: "A clear label in a shop listing",
+    reader: "Online sellers",
+    voice: "Brief and precise",
+    contribution: "A legibility check before publishing",
+    evidence: [1, 2],
+    targetWords: 170,
+    passage: product,
+    sections: [
+      { heading: "Light the label", purpose: "Avoid glare", factIds: [1] },
+      {
+        heading: "Check the preview",
+        purpose: "Identify illegible words",
+        factIds: [2],
+      },
+    ],
+    faq: [],
+  };
+  const details = {
+    ...coverage([own, guide]),
+    search: "web" as const,
+    peopleAlsoAsk: [],
+    relatedSearches: [],
+    gaps: [],
+    reviews: [],
+    pageText: own.text,
+    plan,
+  };
+  const inputs = { brief, sources: [own, guide], facts: sheet.facts, details };
+  expect(planIssues(plan, inputs)).toEqual([]);
+  expect(planIssues({ ...plan, evidence: [99] }, inputs).join(" ")).toContain(
+    "fact IDs",
+  );
+  expect(
+    planIssues(
+      {
+        ...plan,
+        passage: "An unrelated instruction missing from the website.",
+      },
+      inputs,
+    ).join(" "),
+  ).toContain("verbatim");
+  details.pageText = own.text + "\n" + own.text;
+  expect(planIssues(plan, inputs).join(" ")).toContain("unique");
 });

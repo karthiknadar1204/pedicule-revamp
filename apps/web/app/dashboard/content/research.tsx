@@ -2,6 +2,7 @@ import {
   researchMinimum,
   type QueueItem,
   type ResearchFact,
+  type ResearchDetails,
   type ResearchSheet,
   type ResearchSource,
 } from "@repo/contracts";
@@ -84,21 +85,25 @@ function Quotes({
   facts,
 }: {
   source: ResearchSource;
-  facts: ResearchFact[];
+  facts: (ResearchFact & { id: number })[];
 }) {
   const [expanded, setExpanded] = useState(false);
   const preview = 3;
   return (
     <article className="grid min-w-0 grid-cols-1 gap-3">
       <Source source={source} />
-      {(expanded ? facts : facts.slice(0, preview)).map(({ quote, kind }) => (
-        <figure key={quote} className="grid gap-1 border-l-2 pl-3">
-          <figcaption className="text-xs text-muted-foreground capitalize">
-            {kind}
-          </figcaption>
-          <blockquote>{quote}</blockquote>
-        </figure>
-      ))}
+      {(expanded ? facts : facts.slice(0, preview)).map(
+        ({ quote, kind, claim, support, id }) => (
+          <figure key={quote} className="grid gap-1 border-l-2 pl-3">
+            <figcaption className="text-xs text-muted-foreground capitalize">
+              #{id} · {kind}
+              {support && support > 1 ? " · " + support + " sources" : ""}
+            </figcaption>
+            {claim && claim !== quote && <p>{claim}</p>}
+            <blockquote className="text-muted-foreground">{quote}</blockquote>
+          </figure>
+        ),
+      )}
       {facts.length > preview && (
         <Button
           className="w-fit"
@@ -120,6 +125,95 @@ const issues = {
   irrelevant: "Unrelated",
 };
 
+function Analysis({ details }: { details: ResearchDetails }) {
+  const [expanded, setExpanded] = useState(false);
+  const {
+    coverage,
+    medianWords,
+    reviews,
+    gaps,
+    peopleAlsoAsk,
+    relatedSearches,
+  } = details;
+  const last = reviews.at(-1);
+  return (
+    <>
+      {last && (
+        <Section
+          title="Plan review"
+          caption={
+            reviews.length === 2 ? "Revised after review" : "Independent review"
+          }
+        >
+          <p>{last.reason}</p>
+          {last.problems.length > 0 && (
+            <ul className="list-disc pl-5 text-muted-foreground">
+              {last.problems.map((p, i) => (
+                <li key={i}>{p}</li>
+              ))}
+            </ul>
+          )}
+        </Section>
+      )}
+      {!!coverage.length && (
+        <Section
+          title="Competing pages"
+          caption={
+            coverage.length +
+            " read" +
+            (medianWords
+              ? " · " +
+                medianWords.toLocaleString("en-US") +
+                " words at the median"
+              : "")
+          }
+        >
+          {gaps.length > 0 && (
+            <ul className="grid list-disc gap-1 pl-5">
+              {gaps.map((gap, i) => (
+                <li key={i}>{gap}</li>
+              ))}
+            </ul>
+          )}
+          <Button
+            className="w-fit"
+            size="xs"
+            variant="secondary"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded ? "Hide page details" : "Show page details"}
+          </Button>
+          {expanded &&
+            coverage.map((page) => (
+              <div className="grid gap-1" key={page.url}>
+                <div>
+                  <Outside href={page.url} label={page.title} />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {page.words.toLocaleString("en-US")} words
+                </p>
+                {!!page.headings.length && <p>{page.headings.join(" · ")}</p>}
+              </div>
+            ))}
+        </Section>
+      )}
+      {!!peopleAlsoAsk.length && (
+        <Section title="People also ask">
+          {peopleAlsoAsk.map((q) => (
+            <p key={q}>{q}</p>
+          ))}
+        </Section>
+      )}
+      {!!relatedSearches.length && (
+        <Section title="Related searches">
+          <p>{relatedSearches.join(" · ")}</p>
+        </Section>
+      )}
+    </>
+  );
+}
+
 function Results({ sheet, active }: { sheet: ResearchSheet; active: boolean }) {
   const router = useRouter();
   const { facts, sources, expiresAt } = sheet;
@@ -140,7 +234,9 @@ function Results({ sheet, active }: { sheet: ResearchSheet; active: boolean }) {
   const expired = remaining <= 0;
   const grouped = sources.map((source) => ({
     source,
-    facts: facts.filter((fact) => fact.url === source.url),
+    facts: facts.flatMap((fact, i) =>
+      fact.url === source.url ? [{ ...fact, id: i + 1 }] : [],
+    ),
   }));
   const support = grouped.filter((group) => group.facts.length);
   const unavailable = sources.filter((source) => source.error);
@@ -179,6 +275,13 @@ function Results({ sheet, active }: { sheet: ResearchSheet; active: boolean }) {
           sheet.reasons.map((reason) => <p key={reason}>{reason}</p>)
         )}
       </Card>
+      {!expired && sheet.details && <Analysis details={sheet.details} />}
+      {!expired && !sheet.details && sheet.status === "ready" && (
+        <p className="text-muted-foreground">
+          These preliminary quotes can be sent to a connected agent. Managed
+          writing needs a reviewed plan from an authorized AI analysis.
+        </p>
+      )}
       {!expired && sheet.contribution && (
         <Section title="What to add">
           <p>{sheet.contribution}</p>

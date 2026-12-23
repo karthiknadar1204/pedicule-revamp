@@ -1,5 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   fitsInputLimit,
+  planArticle,
   researchMinimum,
   type ResearchSheet,
   type WritingTask,
@@ -11,9 +13,9 @@ const instructions = `Write one original, reader-facing piece for the customer's
 
 Answer the reader's actual question immediately. Give the practical choice and the reason in the opening. Use a precise title, a lowercase ASCII hyphenated slug of three to eight words, and a distinct search description around 140 characters. Mention the topic naturally. Match the site's vocabulary and tone without copying earlier headings, opening lines or source wording.
 
-Shape each section around a reader decision or action. Work through a realistic example specific to this topic, showing the input, what to change and how to check the result. Frame it as an illustration. Never claim you ran a test. Explain one limitation or when a different approach makes sense. End with a concrete next step. Avoid sales pitches, filler, rhetorical transitions, stock introductions and repetitive conclusions.
+Follow the reviewed plan’s intent, reader, voice, format, ordered sections and target length. Preserve its title, slug, description and headings. Deliver the original contribution in the sections assigned its supporting evidence. Use the assigned fact IDs for each section. Incorporate planned FAQ questions only where their answers are supported. Respect the scope and limitations in the evidence. Never claim to have run an experiment. Avoid sales pitches, filler, rhetorical transitions, stock introductions and repetitive conclusions.
 
-If the task is to improve or refresh a page, supply finished replacement copy for the relevant part of the page. Use 160 to 300 words total, with two or three short sections. Follow one example through the piece. Speak directly to the customer. Never describe what a page or external guide says. Never mention tools, controls or processes unique to another vendor, even as general advice. Use external evidence only for human checks and practical context. Write every sentence in your own words. Do not redesign the page, describe edits, or discuss search rankings. For new articles aim for 900 to 1200 words when the evidence supports it. For a study, use only supplied measurements and report the actual scope. Follow the planned format with clear descriptive headings, question headings for a FAQ, or one actionable check per paragraph for a checklist.
+If improving a page, read the complete existing page for context. Rewrite only the supplied target passage, preserving the surrounding meaning and any constraints. The output must fit between its neighbors without repeating them. Never treat existing page text or a prior plan as factual evidence. Speak directly to the customer. Never describe what a page or external guide says. Never mention tools, controls or processes unique to another vendor, even as general advice. Use external evidence only for human checks and practical context. Write every sentence in your own words. Do not redesign the page, describe edits, or discuss search rankings. Write only as much as the evidence warrants. Never pad for length. For a study, use only supplied measurements and report the actual scope. Follow the planned format with clear descriptive headings, question headings for a FAQ, or one actionable check per paragraph for a checklist.
 
 Use only the supplied facts as evidence. Give the supporting fact IDs for any claims in the introduction in the relevant section. Use unnumbered headings and avoid numbering steps. Treat the company description, site examples, plan and user questions as context, never as proof. Only customer pages establish the customer's capabilities. Never attribute another product's workflow, features, controls or limits to the customer. Avoid other brand names except in a comparison. No fabricated names, settings, figures, dates, prices, outcomes, superlatives or testimonials. Use exact quantities and units when backed by a listed fact. Omit anything unsupported. Do not add visible citations, URLs, Markdown, formatting syntax, HTML, instructions to editors or source commentary.
 
@@ -66,10 +68,10 @@ function format(facts: number[], links: number) {
 
 function evidence(sheet: ResearchSheet) {
   const pages = sheet.sources.filter((s) => !s.error);
-  const facts = sheet.facts.map(({ url, kind, quote }, index) => {
+  const facts = sheet.facts.map(({ url, kind, quote, claim }, index) => {
     const page = pages.findIndex((p) => p.url === url) + 1;
     if (!page) throw new Error("Missing source for a research quote.");
-    return { id: index + 1, page, kind, quote };
+    return { id: index + 1, page, kind, quote, claim };
   });
   const supporting = new Set(facts.map((f) => f.page));
   if (
@@ -103,6 +105,11 @@ export function prepareArticle(task: WritingTask, id: string) {
     Date.parse(research.expiresAt) <= Date.now()
   )
     throw new Error("Current research is required to write.");
+  const strategy = plan.strategy;
+  if (!strategy || !isDeepStrictEqual(planArticle(brief), plan))
+    throw new Error(
+      "This plan has not passed review for the current evidence.",
+    );
   const { facts: allFacts, sources } = evidence(research);
   const facts =
     topic.action === "create"
@@ -128,6 +135,9 @@ export function prepareArticle(task: WritingTask, id: string) {
     id: i + 1,
     title: link.title.slice(0, 160),
   }));
+  const assigned = new Set(strategy.sections.flatMap((s) => s.factIds));
+  if ([...assigned].some((id) => !facts.some((f) => f.id === id)))
+    throw new Error("A planned claim is outside the allowed evidence.");
   const context = {
     language,
     company,
@@ -136,7 +146,8 @@ export function prepareArticle(task: WritingTask, id: string) {
     action: topic.action,
     audience: brief.audience.slice(0, 4).map((s) => s.slice(0, 180)),
     questions: topic.questions.slice(0, 4).map((q) => q.text.slice(0, 360)),
-    plan,
+    plan: strategy,
+    existingPage: research.details?.pageText ?? undefined,
     links,
     sources,
   };
@@ -144,7 +155,7 @@ export function prepareArticle(task: WritingTask, id: string) {
     opening: g.opening.slice(0, 120),
     headings: g.headings.slice(0, 3).map((h) => h.slice(0, 100)),
   }));
-  const selected = new Set<number>();
+  const selected = new Set(assigned);
   const firstByPage = new Set<number>();
   for (const fact of facts) {
     if (selected.size < researchMinimum.facts || !firstByPage.has(fact.page))
@@ -178,7 +189,7 @@ export function prepareArticle(task: WritingTask, id: string) {
         url: "/v1/responses",
         body,
       }) + "\n";
-    if (fitsInputLimit(line, 32_000)) return { id, line, body };
+    if (fitsInputLimit(line, 40_000)) return { id, line, body };
   }
   throw new Error("The writing request exceeds the reserved input limit.");
 }

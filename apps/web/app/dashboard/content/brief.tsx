@@ -2,6 +2,7 @@
 
 import {
   contentBrief,
+  writingCost,
   type ContentBrief,
   type QueueItem,
   type WritingReport,
@@ -43,15 +44,19 @@ function Plan({ brief }: { brief: ContentBrief }) {
     recentGuides,
     policy,
   } = brief;
+  const plan =
+    brief.research?.status === "ready" ? brief.research.details?.plan : null;
   return (
     <>
       <div className="grid gap-1 rounded-lg bg-muted px-4 py-3">
         <strong>Objective</strong>
-        <p>{topic.nextStep}</p>
+        <p>{plan?.intent ?? topic.nextStep}</p>
       </div>
       <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-2">
         <dt className="text-muted-foreground">Audience</dt>
-        <dd>{audience.join(", ") || "No audience identified"}</dd>
+        <dd>
+          {plan?.reader || audience.join(", ") || "No audience identified"}
+        </dd>
         {topic.keywords.length > 0 && (
           <>
             <dt className="text-muted-foreground">Target keyword</dt>
@@ -64,6 +69,15 @@ function Plan({ brief }: { brief: ContentBrief }) {
         <dd>{destination ? <Outside href={destination} /> : "New page"}</dd>
         <dt className="text-muted-foreground">Brief cost</dt>
         <dd>{usd(brief.estimatedCostMicros)} · Saved evidence</dd>
+        {["create", "refresh", "improve"].includes(topic.action) && (
+          <>
+            <dt className="text-muted-foreground">Draft limit</dt>
+            <dd>
+              {usd(writingCost.managed)} standard · {usd(writingCost.batch)}{" "}
+              batch
+            </dd>
+          </>
+        )}
       </dl>
       {destination && (
         <PagePreview
@@ -74,13 +88,45 @@ function Plan({ brief }: { brief: ContentBrief }) {
           }).toString()}
         />
       )}
-      <Section title="Proposed outline">
-        <ol className="grid list-decimal gap-2 pl-5 marker:text-muted-foreground">
-          {outline.map((part, i) => (
-            <li key={i}>{part}</li>
-          ))}
-        </ol>
-      </Section>
+      {plan?.passage && (
+        <Section
+          title="Passage to replace"
+          caption="Matched to a single passage on the destination page."
+        >
+          <blockquote className="whitespace-pre-line border-l-2 pl-3 text-muted-foreground">
+            {plan.passage}
+          </blockquote>
+        </Section>
+      )}
+      {plan ? (
+        <Section
+          title="Reviewed outline"
+          caption={plan.format + " · About " + plan.targetWords + " words"}
+        >
+          <strong>{plan.title}</strong>
+          <p>{plan.contribution}</p>
+          <ol className="grid list-decimal gap-3 pl-5 marker:text-muted-foreground">
+            {plan.sections.map((part) => (
+              <li key={part.heading}>
+                <strong>{part.heading}</strong>
+                <p>{part.purpose}</p>
+                <p className="text-xs text-muted-foreground">
+                  Research · {part.factIds.map((id) => "#" + id).join(", ")}
+                </p>
+              </li>
+            ))}
+          </ol>
+          <p className="text-muted-foreground">{plan.voice}</p>
+        </Section>
+      ) : (
+        <Section title="Proposed outline">
+          <ol className="grid list-decimal gap-2 pl-5 marker:text-muted-foreground">
+            {outline.map((part, i) => (
+              <li key={i}>{part}</li>
+            ))}
+          </ol>
+        </Section>
+      )}
       <Section title="Measurement plan">
         <p>{measurement}</p>
       </Section>
@@ -339,7 +385,8 @@ export function BriefSheet({
               {label}
             </Badge>
             <span className="text-xs text-muted-foreground first-letter:uppercase">
-              {item.state} · {item.score} pts
+              {item.phase && item.phase !== "other" ? item.phase : item.state} ·{" "}
+              {item.score} pts
             </span>
           </div>
           <SheetTitle ref={heading} tabIndex={-1}>

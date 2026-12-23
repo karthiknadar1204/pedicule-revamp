@@ -57,6 +57,7 @@ async function selectTask(
   launchId: string,
   id: string | null,
   excludeGrant: string | null,
+  mode: "managed" | "agent",
 ): Promise<WritingTask | null> {
   const { rows } = await tx.execute<{
     data: unknown;
@@ -71,6 +72,7 @@ async function selectTask(
  join site_profiles s on (s.workspace_id,s.project_id)=(b.workspace_id,b.project_id)
  where b.workspace_id=${scope.workspaceId} and b.project_id=${scope.projectId} and b.grant_id=${launchId}
  and a.status='accepted' and r.sheet->>'status'='ready' and (r.sheet->>'expiresAt')::timestamptz>now()
+ and (${mode === "agent"} or jsonb_typeof(r.sheet#>'{details,plan}')='object')
  and b.data#>>'{topic,action}' in ('create','refresh','improve')
  and ${id ? sql`b.id=${id}` : sql`not exists(select from article_revisions d where d.brief_id=b.id)`}
  and not exists(select from writing_runs j where j.brief_id=b.id and
@@ -79,7 +81,7 @@ async function selectTask(
   for (const { data, company, language, description, revision } of rows) {
     const brief = contentBrief.parse(data);
     const plan = planArticle(brief);
-    if (plan)
+    if (plan && (mode === "agent" || plan.strategy))
       return writingTask.parse({
         brief,
         company,
@@ -103,7 +105,7 @@ async function report(
   const grant = current?.launchId === access.grantId ? current : null;
   const next =
     access.active && access.grantId
-      ? await selectTask(tx, scope, access.grantId, null, null)
+      ? await selectTask(tx, scope, access.grantId, null, null, "managed")
       : null;
   const { rows } = await tx.execute(sql`
  select r.id,r.brief_id as "briefId",g.method,r.status,r.receipt,r.error,r.created_at as "createdAt"
@@ -167,7 +169,14 @@ async function reserve(tx: Tx, scope: ProviderScope, grant: Grant) {
   const used = await usage(tx, grant);
   if (used.today >= 3 || cost + used.spent + used.reserved > grant.limitMicros)
     return;
-  const task = await selectTask(tx, scope, grant.launchId, null, grant.id);
+  const task = await selectTask(
+    tx,
+    scope,
+    grant.launchId,
+    null,
+    grant.id,
+    "managed",
+  );
   if (!task) {
     if (grant.mode === "once") throw new WorkspaceError(409, "NO_READY_BRIEF");
     return;
@@ -235,7 +244,14 @@ export function writingService(
             .where(eq(revisions.id, input.revisionId));
           const task =
             draft &&
-            (await selectTask(tx, scope, launch.grantId, draft.briefId, null));
+            (await selectTask(
+              tx,
+              scope,
+              launch.grantId,
+              draft.briefId,
+              null,
+              "agent",
+            ));
           if (
             !task ||
             task.baseRevision !== draft.revision ||
@@ -307,7 +323,7 @@ export function writingService(
         await activeGrant(tx, scope),
         actor,
       );
-      return selectTask(tx, scope, grant.launchId, id ?? null, null);
+      return selectTask(tx, scope, grant.launchId, id ?? null, null, "agent");
     });
   }
   async function submit(input: ArticleSubmission, grantId: string) {
@@ -322,7 +338,14 @@ export function writingService(
  and workspace_id=${workspaceId} and project_id=${projectId} and 'drafts'=any(scopes)
  and revoked_at is null and expires_at>now() and access_expires_at>now() for share`);
       if (!rows.length) throw new WorkspaceError(403, "FORBIDDEN");
-      const task = await selectTask(tx, scope, grant.launchId, input.id, null);
+      const task = await selectTask(
+        tx,
+        scope,
+        grant.launchId,
+        input.id,
+        null,
+        "agent",
+      );
       if (!task || task.brief.research?.createdAt !== input.researchAt)
         throw new WorkspaceError(409, "STALE_DRAFT");
       if (input.baseRevision !== task.baseRevision) {

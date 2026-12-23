@@ -8,73 +8,6 @@ import {
   type ArticleRevision,
 } from "./writing";
 
-const formats = [
-  [
-    /\b(alternatives?|substitutes?|instead of)\b/i,
-    "Alternatives",
-    "Choose a replacement",
-    "Define the use case",
-    "Compare supported options",
-    "Decide when to switch",
-  ],
-  [
-    /\b(vs\.?|versus|compare|comparison|better than|which is better)\b/i,
-    "Comparison",
-    "Compare options",
-    "Name the decision criteria",
-    "Compare documented differences",
-    "Show which option fits each use case",
-  ],
-  [
-    /\b(checklist|check list|preflight)\b/i,
-    "Checklist",
-    "Check a result",
-    "Define a passing result",
-    "Give ordered checks",
-    "Show how to resolve a failure",
-  ],
-  [
-    /\b(faqs?|frequently asked|common questions)\b/i,
-    "Frequently asked questions",
-    "Resolve common questions",
-    "Answer the main question first",
-    "Group related questions",
-    "Explain exceptions",
-  ],
-  [
-    /\b(study|benchmark|survey|original research)\b/i,
-    "Original study",
-    "Interpret measured evidence",
-    "Explain method and sample",
-    "Report only documented observations",
-    "Identify limitations",
-  ],
-  [
-    /\b(reference|specifications?|glossary|definition|dimensions|requirements)\b/i,
-    "Reference",
-    "Look up a requirement",
-    "Define the terms",
-    "List documented constraints",
-    "Give a worked example",
-  ],
-  [
-    /\b(how (to|do|can)|tutorial|step.by.step|walkthrough)\b/i,
-    "Tutorial",
-    "Complete a task",
-    "Explain prerequisites",
-    "Walk through the steps",
-    "Check the result",
-  ],
-  [
-    /\b(tools?|software|platforms?|apps?|purchase|buyers?|products?|editor)\b/i,
-    "Product guide",
-    "Choose a workflow",
-    "State the use case",
-    "Show the product workflow",
-    "Explain constraints",
-  ],
-] as const;
-
 export function planArticle(brief: ContentBrief): WritingPlan | null {
   const { topic, research } = brief;
   if (
@@ -84,50 +17,48 @@ export function planArticle(brief: ContentBrief): WritingPlan | null {
     !["create", "improve", "refresh"].includes(topic.action)
   )
     return null;
-  const subject = [
-    topic.title,
-    ...topic.keywords.slice(0, 2).map((k) => k.keyword),
-  ].join(" ");
-  const match = formats.find(([pattern]) => pattern.test(subject));
-  const format =
-    topic.action !== "create"
-      ? "Page improvement"
-      : (match?.[1] ?? "Educational article");
-  if (
-    format === "Original study" &&
-    !research.facts.some(
-      (f) =>
-        f.kind === "statistic" &&
-        research.sources.some((s) => s.kind === "owned" && s.url === f.url),
+  if (research.details) {
+    const { plan, reviews, pageText } = research.details;
+    if (!plan || reviews.at(-1)?.problems.length !== 0) return null;
+    if (
+      topic.action !== "create" &&
+      (!pageText || !plan.passage || !pageText.includes(plan.passage))
     )
-  )
-    return null;
-  const intent =
-    topic.questions[0]?.text ??
-    topic.search[0]?.query ??
-    match?.[2] ??
-    "Understand " + topic.title;
-  const sections =
-    format === "Page improvement"
-      ? [
-          "Answer the visitor’s question on the existing page",
-          "Demonstrate a concrete before-and-after workflow",
-          "Show how to check the result and address limitations",
-        ]
-      : match
-        ? match.slice(3).map(String)
-        : [
-            "Answer the question directly",
-            "Explain how the process works",
-            "Show a practical example and limitations",
-          ];
+      return null;
+    if (
+      plan.sections.some(
+        (section) =>
+          !section.factIds.length ||
+          section.factIds.some((id) => !research.facts[id - 1]),
+      )
+    )
+      return null;
+    if (
+      plan.format === "Original study" &&
+      !plan.sections.some((s) =>
+        s.factIds.some((id) => {
+          const f = research.facts[id - 1];
+          return (
+            f?.kind === "statistic" &&
+            research.sources.some((p) => p.kind === "owned" && p.url === f.url)
+          );
+        }),
+      )
+    )
+      return null;
+    return {
+      strategy: plan,
+      format: plan.format,
+      intent: plan.intent,
+      sections: plan.sections.map((s) => s.heading),
+      contribution: plan.contribution,
+    };
+  }
   return {
-    format,
-    intent,
-    sections,
-    contribution:
-      research.contribution ??
-      "Work through one realistic example using the supported evidence.",
+    format: "Agent brief",
+    intent: topic.questions[0]?.text ?? topic.search[0]?.query ?? topic.title,
+    sections: brief.outline.length ? brief.outline : [topic.nextStep],
+    contribution: research.contribution ?? topic.reason,
   };
 }
 

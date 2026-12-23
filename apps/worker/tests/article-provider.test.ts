@@ -115,6 +115,55 @@ const task = writingTask.parse({
   },
 });
 
+const passage = "Turn the label toward the camera before pressing the shutter.";
+const currentPage = [
+  "Start with a simple light source.",
+  passage,
+  "Then compare the label at shop size.",
+].join("\n");
+task.brief.research!.details = {
+  search: "web",
+  coverage: [],
+  gaps: [],
+  medianWords: null,
+  peopleAlsoAsk: [],
+  relatedSearches: [],
+  pageText: currentPage,
+  reviews: [
+    {
+      problems: [],
+      reason: "The practical example helps readers check the label.",
+    },
+  ],
+  plan: {
+    ...task.plan,
+    title: "How to photograph a product label",
+    description:
+      "Use a simple background and check the text on the label before publishing a photo to your shop.",
+    slug: "photograph-a-product-label",
+    format: "Page improvement",
+    targetWords: 210,
+    reader: "Shop owners",
+    voice: "Brief and specific",
+    passage,
+    evidence: [1, 13],
+    faq: [],
+    sections: [
+      {
+        heading: "Angle the label toward the camera",
+        purpose: "Keep text in focus",
+        factIds: [1],
+      },
+      {
+        heading: "Check thumbnail legibility",
+        purpose: "Test the smallest visible size",
+        factIds: [13, 60],
+      },
+    ],
+  },
+};
+task.plan = planArticle(task.brief)!;
+
 test("managed and batch requests keep complete quotes from both pages under the input limit", () => {
   const { body, line } = prepareArticle(task, id);
   expect(Buffer.byteLength(line)).toBeLessThan(32_000);
@@ -138,7 +187,15 @@ test("managed and batch requests keep complete quotes from both pages under the 
   for (const fact of input.facts)
     expect(fact.quote).toBe(task.brief.research?.facts[fact.id - 1]?.quote);
   expect(input.links).toEqual([{ id: 1, title: "Product photo tools" }]);
-  expect(input.plan).toEqual(task.plan);
+  expect(input.plan).toEqual(task.plan.strategy);
+  expect(input.existingPage).toBe(currentPage);
+  expect(input.facts.map((fact: { id: number }) => fact.id)).toContain(60);
+  const unreviewed = structuredClone(task);
+  delete unreviewed.brief.research!.details;
+  expect(() => prepareArticle(unreviewed, id)).toThrow();
+  const changed = structuredClone(task);
+  changed.brief.research!.details!.pageText = "The target has changed.";
+  expect(() => prepareArticle(changed, id)).toThrow();
   expect(() =>
     prepareArticle(
       { ...task, brief: { ...task.brief, research: undefined } },
@@ -280,24 +337,28 @@ test("page improvements exclude other vendors' feature descriptions and flag inc
   expect(checks).toContain("Check numbers against the cited evidence.");
 });
 
-test("planning matches reader intent and requires first-party measurements for an original study", () => {
+test("a reviewed plan drives the format and evidence, including for topics with different vocabulary", () => {
   const { brief } = structuredClone(task);
   expect(planArticle(brief)?.format).toBe("Page improvement");
+  const details = brief.research!.details!;
   brief.topic.action = "create";
-  for (const [title, format] of [
-    ["How to photograph a lamp", "Tutorial"],
-    ["Product photo editor", "Product guide"],
-    ["Studio vs Camera", "Comparison"],
-    ["Alternatives to Camera", "Alternatives"],
-    ["Image dimensions", "Reference"],
-    ["Photo checklist", "Checklist"],
-    ["Photo FAQ", "Frequently asked questions"],
-    ["What is focus", "Educational article"],
-  ] as const) {
-    brief.topic.title = title;
+  brief.topic.title = "Une étude de la netteté";
+  details.plan!.passage = null;
+  details.pageText = null;
+  for (const format of [
+    "Tutorial",
+    "Product guide",
+    "Comparison",
+    "Alternatives",
+    "Reference",
+    "Checklist",
+    "Frequently asked questions",
+    "Educational article",
+  ]) {
+    details.plan!.format = format;
     expect(planArticle(brief)?.format).toBe(format);
   }
-  brief.topic.title = "Photo quality study";
+  details.plan!.format = "Original study";
   expect(planArticle(brief)).toBeNull();
   brief.research!.facts[0] = {
     url: site,
@@ -305,6 +366,12 @@ test("planning matches reader intent and requires first-party measurements for a
     quote: "We measured focus on 210 images in our 2026 study.",
   };
   expect(planArticle(brief)?.format).toBe("Original study");
+  details.reviews.push({
+    problems: ["Missing independent evidence"],
+    reason: "The example uses a disputed measurement.",
+  });
+  expect(planArticle(brief)).toBeNull();
+  details.reviews.pop();
   brief.topic.action = "external";
   expect(planArticle(brief)).toBeNull();
 });

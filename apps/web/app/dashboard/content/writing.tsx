@@ -219,7 +219,7 @@ function WritingForm({
                     Next eligible brief
                   </span>
                   <strong>
-                    {topic ?? "Waiting for a brief with current research"}
+                    {topic ?? "Waiting for a reviewed article plan"}
                   </strong>
                 </div>
                 <div className="grid grid-cols-2 gap-3">

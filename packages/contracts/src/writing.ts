@@ -1,4 +1,5 @@
 import { z } from "zod/mini";
+import { articleStrategy } from "./research";
 import { contentBrief } from "./content-queue";
 import { resourceId } from "./workspaces";
 
@@ -87,6 +88,7 @@ export const writingUpdate = z
     ),
   );
 export const writingPlan = z.object({
+  strategy: z.optional(articleStrategy),
   intent: z.string(),
   format: z.string(),
   sections: z.array(z.string()),

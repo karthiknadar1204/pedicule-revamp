@@ -13,6 +13,7 @@ import type { Database } from "./index";
 
 export type ResearchJob = {
   brief: ContentBrief;
+  previous?: ResearchSheet | null;
   lease: string;
   site: string;
   brands: string[];
@@ -32,7 +33,13 @@ export function researchRunner({ db }: Database) {
       sql`select pedicule.claim_research(${id}) as job`,
     );
     const job = rows[0]?.job;
-    return job ? { ...job, brief: contentBrief.parse(job.brief) } : null;
+    return job
+      ? {
+          ...job,
+          brief: contentBrief.parse(job.brief),
+          previous: job.previous && researchSheet.parse(job.previous),
+        }
+      : null;
   }
   async function step(
     { brief, lease }: ResearchJob,
@@ -52,7 +59,10 @@ export function researchRunner({ db }: Database) {
     const supported = new Set(
       sheet.sources.filter((s) => !s.error).map((s) => s.url),
     );
-    if (!sheet.sources.length || sheet.facts.some((f) => !supported.has(f.url)))
+    if (
+      (!sheet.sources.length && !sheet.reasons.length) ||
+      sheet.facts.some((f) => !supported.has(f.url))
+    )
       return false;
     if (
       sheet.status === "ready" &&
