@@ -14,6 +14,7 @@ export type Sample = ReportRecord & {
   intent: string;
   interval: number;
   unresolved: boolean;
+  missingTitle: boolean;
   sources: Pick<
     SourceCitation,
     "page" | "owned" | "rivals" | "rivalDomains" | "publisher"
@@ -52,7 +53,7 @@ function questionCount(rows: Pick<Sample, "source" | "question">[]) {
 export function support(
   rows: Pick<Sample, "source" | "question" | "day" | "interval">[],
 ) {
-  const interval = Math.max(1, ...rows.map((r) => r.interval));
+  const interval = rows.reduce((days, r) => Math.max(days, r.interval), 1);
   const days = [...new Set(rows.map((r) => r.day))].sort();
   const needed = interval === 1 ? 3 : 2;
   let last = -Infinity;
@@ -159,18 +160,21 @@ function omission(rows: Sample[], period: Period): Finding | undefined {
   const { level, missing } = support(missed);
   const count = questionCount(missed);
   const target = subject(first);
-  const next = `Check the page against “${missed[0]!.question}” Include a direct answer, a worked example and a link to the relevant product feature where supported.`;
+  const example = missed[0]!.question;
+  const next = target.endsWith(" policy")
+    ? `Check the published ${target} against “${example}” Link to the exact section that answers it.`
+    : `Check whether the page answers “${example}” If the product supports this use case, show the steps and a real example.`;
   return {
     ...basis(first, period),
     rule: "repeated_omission",
     level,
     missing,
-    title: `${first.company} is missing from answers about ${target}`,
-    reason: `${missed.length} of ${rows.length} ${first.kind} ${rows.length === 1 ? "answer" : "answers"} omitted ${first.company} with search ${first.search ? "on" : "off"}. ${count} independent ${count === 1 ? "question" : "questions"}.`,
+    title: `${target} · ${first.company} is missing from ${first.kind} answers`,
+    reason: `${first.assistant} omitted ${first.company} in ${missed.length} of ${rows.length} ${first.kind} ${rows.length === 1 ? "answer" : "answers"} with search ${first.search ? "on" : "off"}. ${count} independent ${count === 1 ? "question" : "questions"}.`,
     verification:
       level === "action"
         ? next
-        : `Repeat the same questions with the same assistant on another day. ${level === "watch" ? "Check a second related question before editing the page." : next}`,
+        : `Repeat this check on separate days to confirm the pattern. ${level === "watch" ? "Check a second related question before editing the page." : next}`,
     numerator: missed.length,
     denominator: rows.length,
     evidence: rows.map((r) => answer(r)),
@@ -414,6 +418,7 @@ export function answerFindings(
     if (!affected.length) continue;
     const citations = reason === "citation";
     const total = citations ? rows.filter((r) => r.search).length : all.length;
+    const missingTitles = citations && affected.every((r) => r.missingTitle);
     findings.push({
       ...period,
       rule: "data_quality",
@@ -425,15 +430,17 @@ export function answerFindings(
         ? "Check citation coverage"
         : "Check incomplete or ambiguous results",
       reason: citations
-        ? `${affected.length} of ${total} search-enabled answers lack complete citation evidence.`
+        ? `${affected.length} of ${total} search-enabled answers ${affected.length === 1 ? "lacks" : "lack"} complete citation evidence.${missingTitles ? " A cited page is missing its title." : ""}`
         : `${affected.length} of ${total} checks need analysis or mention review.`,
       missing: [
         citations
-          ? "These answers were excluded from citation comparisons."
+          ? "Complete citation records for the affected answers."
           : "Unresolved results were excluded from mention comparisons.",
       ],
       verification: citations
-        ? "Open the affected answers to check whether search ran and citations were captured."
+        ? missingTitles
+          ? "Check the cited links in the original answer. Mentions still count, but the citation comparison excludes incomplete answers."
+          : "Open the affected answers to check whether search ran and citations were captured."
         : "Inspect the affected checks and resolve ambiguous mentions before comparing results.",
       action: "quality",
       need: reason,
@@ -464,14 +471,16 @@ export function answerFindings(
   return findings;
 }
 
+function workKey(f: Finding) {
+  return JSON.stringify([f.productId, f.need, f.action, f.destination]);
+}
+
 export function prioritize(
   findings: Finding[],
   to: string,
 ): DetectedProposal[] {
   const results: DetectedProposal[] = [];
-  for (const items of groups(findings, (f) =>
-    JSON.stringify([f.productId, f.need, f.action, f.destination]),
-  )) {
+  for (const items of groups(findings, workKey)) {
     items.sort(
       (a, b) =>
         levelOrder[a.level] - levelOrder[b.level] ||
@@ -480,16 +489,7 @@ export function prioritize(
         a.title.localeCompare(b.title),
     );
     const first = items[0]!;
-    const key = createHash("sha256")
-      .update(
-        JSON.stringify([
-          first.productId,
-          first.need,
-          first.action,
-          first.destination,
-        ]),
-      )
-      .digest("hex");
+    const key = createHash("sha256").update(workKey(first)).digest("hex");
     const evidence = items.flatMap((f) => f.evidence);
     const breadth = new Set(
       evidence.flatMap((e) => (e.promptId ? [e.promptId] : [])),
@@ -516,10 +516,16 @@ export function prioritize(
       ...(breadth
         ? [`${breadth} ${breadth === 1 ? "question" : "questions"}`]
         : []),
-      ["Low impact", "Moderate impact", "High impact"][severity - 1]!,
-      ["Low business value", "Medium business value", "High business value"][
-        value - 1
-      ]!,
+      ...(first.level === "action"
+        ? [
+            ["Low impact", "Moderate impact", "High impact"][severity - 1]!,
+            [
+              "Low business value",
+              "Medium business value",
+              "High business value",
+            ][value - 1]!,
+          ]
+        : []),
       {
         action: "Supported by evidence",
         review: "Needs verification",

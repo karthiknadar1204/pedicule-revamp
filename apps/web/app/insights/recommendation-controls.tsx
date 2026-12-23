@@ -143,7 +143,7 @@ function Evidence({ finding, context }: { finding: Finding; context: Props }) {
   return (
     <section className="grid min-w-0 gap-3 border-t pt-4">
       <div>
-        {context.item.findings.length > 1 && <h3>{finding.title}</h3>}
+        {context.item.title !== finding.title && <h3>{finding.title}</h3>}
         <p className="text-xs text-muted-foreground">
           {periodName(from, to)} · {finding.rule.replaceAll("_", " ")} v
           {finding.version}

@@ -88,16 +88,7 @@ function summaryLine(item: Proposal) {
   const omitted = misses.reduce((sum, f) => sum + f.numerator, 0);
   const total = misses.reduce((sum, f) => sum + f.denominator, 0);
   const days = new Set(evidence.map((e) => e.date)).size;
-  return (
-    omitted +
-    " of " +
-    count(total, "answer") +
-    " omitted the brand across " +
-    count(questions, "question") +
-    " on " +
-    count(days, "day") +
-    "."
-  );
+  return `${omitted} of ${count(total, "answer")} omitted the brand across ${count(questions, "question")} on ${count(days, "day")}.`;
 }
 
 function taskLink(item: Proposal, scope: string, report: InsightReport) {
@@ -198,7 +189,7 @@ export async function Recommendations({
             key={tab.label}
             prefetch={false}
             href={tab.href}
-            className="-mb-px inline-flex items-center gap-2 border-b-2 border-transparent pb-2.5 text-[13px] text-muted-foreground hover:text-foreground aria-current:border-chart-1 aria-current:text-foreground"
+            className="-mb-px inline-flex items-center gap-2 border-b-2 border-transparent pb-2.5 text-[13px] text-muted-foreground hover:text-foreground aria-[current=page]:border-chart-1 aria-[current=page]:text-foreground"
             aria-current={tab.selected ? "page" : undefined}
           >
             {tab.label}
@@ -282,7 +273,7 @@ export async function Recommendations({
                 <p className={ui.muted}>{summaryLine(item)}</p>
               </div>
               {first && !history && (
-                <p className="max-w-prose text-sm leading-relaxed">
+                <p className="max-w-[86ch] text-sm leading-relaxed wrap-anywhere">
                   {first.verification}
                 </p>
               )}

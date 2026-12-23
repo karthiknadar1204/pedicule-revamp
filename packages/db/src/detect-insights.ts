@@ -88,6 +88,7 @@ async function samples(
       topic,
       intent,
       interval: timing?.cadence === "weekly" ? 7 : (timing?.intervalDays ?? 1),
+      missingTitle: details.sources.some((s) => !s.title),
       unresolved: row.mentions === 0 && pending.includes(row.company),
       sources: row.citations
         ? retainedSources({ ...details, row }).citations
