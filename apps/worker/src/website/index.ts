@@ -4,11 +4,13 @@ import type {
   CrawlPage,
   PageAudit,
   PageAuditInput,
+  ResearchTarget,
 } from "@repo/contracts";
 import { audit } from "./audit";
 import { Resolver } from "node:dns/promises";
 import { verify, type Challenge } from "./proof";
 import { read } from "./reader";
+import { research } from "./research";
 import { SiteError, type Network } from "./network";
 
 const network: Network = {
@@ -26,6 +28,8 @@ const network: Network = {
 };
 
 export const readWebsite = (url: string) => read(network, url);
+export const readResearchPage = (target: ResearchTarget) =>
+  research(network, target);
 export const checkProof = (challenge: Challenge) => verify(network, challenge);
 
 export async function auditPage(input: PageAuditInput): Promise<PageAudit> {

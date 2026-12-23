@@ -111,23 +111,25 @@ export function passage($: PageDocument["$"]) {
   const words: string[] = [];
   while (nodes.length) {
     const node = nodes.pop();
-    if (node === null) words.push(" ");
-    if (node?.type === "text") words.push(node.data);
+    if (node === null) words.push("\n");
+    if (node?.type === "text") words.push(node.data.replace(/[\r\n]/g, " "));
     if (node?.type !== "tag") continue;
     if (/^(?:h[1-6]|p|li|div|section|tr|td|br|blockquote)$/.test(node.name)) {
-      words.push(" ");
+      words.push("\n");
       nodes.push(null);
     }
     for (let i = node.children.length - 1; i >= 0; i--)
       nodes.push(node.children[i]!);
   }
-  const text = clean(words.join(""), 60001) ?? "";
+  const blocks = words.join("");
+  const text = clean(blocks, 60001) ?? "";
   const restricted =
     /\b(?:sign in|subscribe|log in|register) to (?:read|continue reading|unlock|view the full)|\bverify (?:that )?you(?:'re| are) (?:a )?human\b|checking your browser/i.test(
       text.slice(0, 1500),
     );
   return {
     text,
+    blocks,
     headings,
     h1,
     paidEvidence,

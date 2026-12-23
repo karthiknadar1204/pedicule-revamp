@@ -22,7 +22,7 @@ const people =
 const claim =
   /\b(?:offers?|includes?|supports?|exposes?|provides?|allows?|enables?|spans?|available|starts? with|are (?:automatically|included)|each month|per account)\b/i;
 
-function safe(value: string | undefined, max: number) {
+export function safe(value: string | undefined, max: number) {
   const text = clean(value, max);
   return text &&
     !instructions.test(text.normalize("NFKC").replace(/\p{Cf}/gu, ""))
@@ -60,9 +60,7 @@ function purpose(page: URL, $: PageDocument["$"]): CrawlPage["purpose"] {
   return $("h1").length ? "landing" : "other";
 }
 
-export function understand(document: PageDocument): Understanding {
-  const { page, headers } = document;
-  const $ = load(document.$.root().contents().clone().toArray());
+export function visibleCopy($: PageDocument["$"]) {
   visible($);
   $(
     "nav,footer,aside,blockquote,code,pre,textarea,dialog:not([open]),[inert],[data-private],[data-sensitive],[contenteditable],.hidden,.sr-only,.testimonial,.review,.comment,[role=navigation],[aria-hidden=true i]",
@@ -75,6 +73,12 @@ export function understand(document: PageDocument): Understanding {
     )
       $(el).remove();
   });
+}
+
+export function understand(document: PageDocument): Understanding {
+  const { page, headers } = document;
+  const $ = load(document.$.root().contents().clone().toArray());
+  visibleCopy($);
   $("br").replaceWith(" ");
   $(".block").prepend(" ");
   const meta = (name: string) =>

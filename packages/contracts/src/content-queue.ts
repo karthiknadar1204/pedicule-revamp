@@ -1,6 +1,7 @@
 import { z } from "zod/mini";
 import { keywordCountry } from "./keywords";
 import { opportunity, opportunityReport } from "./opportunities";
+import { researchSheet } from "./research";
 import { resourceId } from "./workspaces";
 
 const page = { title: z.string(), url: z.string() };
@@ -49,6 +50,7 @@ export const contentBrief = z.object({
     z.object({ ...page, opening: z.string(), headings: z.array(z.string()) }),
   ),
   measurement: z.string(),
+  research: z.optional(researchSheet),
   estimatedCostMicros: z.literal(0),
 });
 export const queueItem = z.object({
@@ -59,6 +61,9 @@ export const queueItem = z.object({
   country: keywordCountry,
   category: opportunity.shape.action,
   state,
+  research: z.optional(
+    z.enum(["pending", "researching", "ready", "insufficient", "expired"]),
+  ),
   priority: z.int(),
   score: z.int(),
   createdAt: timestamp,

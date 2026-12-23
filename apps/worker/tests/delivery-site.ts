@@ -45,6 +45,7 @@ export async function deliverySite(handler: (request: Request) => Response) {
     },
   };
   return {
+    network,
     inspect: (input: PageAuditInput) => audit(network, input),
     async close() {
       authority.close();

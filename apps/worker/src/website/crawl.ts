@@ -43,6 +43,14 @@ function pathKey(url: URL) {
     .replace(/\/$/, "");
 }
 
+export function publicPath(url: URL, kind: Kind) {
+  const path = pathKey(url);
+  if (privatePath.test(path)) throw new SiteError("blocked", "excluded");
+  if (kind === "page" && asset.test(path))
+    throw new SiteError("blocked", "unsupported_type");
+  return path;
+}
+
 function sitePolicy(state: CrawlState, timeoutMs: number) {
   const seed = websiteUrl(state.url);
   const excluded = state.exclusions.flatMap((entry) => {
@@ -64,14 +72,9 @@ function sitePolicy(state: CrawlState, timeoutMs: number) {
         url.hostname === "www." + seed.hostname);
     if (url.origin !== origin && !alias)
       throw new SiteError("blocked", "external_redirect");
-    const path = pathKey(url);
-    if (
-      privatePath.test(path) ||
-      excluded.some((p) => path === p || path.startsWith(p + "/"))
-    )
+    const path = publicPath(url, kind);
+    if (excluded.some((p) => path === p || path.startsWith(p + "/")))
       throw new SiteError("blocked", "excluded");
-    if (kind === "page" && asset.test(path))
-      throw new SiteError("blocked", "unsupported_type");
     if (kind === "sitemap" && !policies.get(origin)?.isAllowed(url.href, agent))
       throw new SiteError("blocked", "robots_denied");
     return url;
