@@ -232,6 +232,13 @@
       "when": 1798029963052,
       "tag": "0032_agent_access",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798031992665,
+      "tag": "0033_website_intelligence",
+      "breakpoints": true
     }
   ]
 }

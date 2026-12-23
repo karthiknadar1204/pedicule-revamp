@@ -11,6 +11,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import { user } from "./auth-schema";
@@ -30,7 +31,9 @@ export const tasks = pgTable(
       .references(() => user.id, { onDelete: "cascade" }),
     requestKey: uuid("request_key").notNull(),
     kind: text("kind")
-      .$type<"summary" | "site_read" | "verification" | "page_audit">()
+      .$type<
+        "summary" | "site_read" | "verification" | "page_audit" | "site_crawl"
+      >()
       .notNull()
       .default("summary"),
     challengeId: uuid("challenge_id"),
@@ -47,8 +50,13 @@ export const tasks = pgTable(
   (t) => [
     check(
       "task_kind",
-      sql`${t.kind} in ('summary','site_read','verification','page_audit') and (${t.kind} = 'verification') = (${t.challengeId} is not null)`,
+      sql`${t.kind} in ('summary','site_read','verification','page_audit','site_crawl') and (${t.kind} = 'verification') = (${t.challengeId} is not null)`,
     ),
+    uniqueIndex("one_active_site_crawl")
+      .on(t.workspaceId, t.projectId)
+      .where(
+        sql`${t.kind}='site_crawl' and ${t.status} in ('queued','running')`,
+      ),
     unique("task_project_id").on(t.workspaceId, t.projectId, t.id),
     unique("task_request").on(t.requesterId, t.requestKey),
     foreignKey({
