@@ -107,3 +107,4 @@ export {
   purgeSiteEvents,
   queueCollectorDnsChecks,
 } from "./site-events";
+export { insightService } from "./insights";

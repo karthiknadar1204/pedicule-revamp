@@ -9,6 +9,7 @@ import {
 import {
   authSchema,
   checkRunner,
+  insightService,
   openDatabase,
   taskRunner,
   taskService,
@@ -16,7 +17,12 @@ import {
 } from "@repo/db";
 import { Queue, QueueEvents, Worker } from "bullmq";
 import { Redis } from "ioredis";
-import { startConsumer, startDispatcher, summaryProcessor } from "../src/queue";
+import {
+  startCheckConsumer,
+  startConsumer,
+  startDispatcher,
+  summaryProcessor,
+} from "../src/queue";
 import { isolatedRedis, until } from "./redis";
 
 const apiConfig = readDatabaseConfig(process.env);
@@ -315,3 +321,54 @@ test("two dispatchers share one schedule trigger and restore it after Redis loss
     await redis.close();
   }
 }, 30_000);
+
+test("an interrupted insight delivery is recovered from the saved pass without running another provider check", async () => {
+  const redis = await isolatedRedis();
+  const checks = checkRunner(worker);
+  let dispatcher: ReturnType<typeof startDispatcher> | undefined;
+  let consumer: Worker | undefined;
+  let queue: Queue | undefined;
+  try {
+    const { workspaceId, projectId } = await project();
+    const service = insightService(api, owner, workspaceId, projectId);
+    await sql`insert into site_profiles(workspace_id,project_id,hostname,url,time_zone,reviewed)
+      values (${workspaceId},${projectId},'example.org','https://example.org/','UTC',true)`;
+    await sql`update site_profiles set company='Example' where project_id=${projectId}`;
+    const [pass] =
+      await sql`update detection_passes set due_at=now() where project_id=${projectId} returning id`;
+    await redis.start();
+    queue = new Queue("checks", {
+      connection: redis.connection,
+      prefix: redis.config.QUEUE_PREFIX,
+    });
+    dispatcher = startDispatcher(runner, redis.config, checks);
+    await until(
+      "waiting detection",
+      async () => !!(await queue!.getJob("detection-" + pass.id)),
+    );
+    await queue.close();
+    queue = undefined;
+    await dispatcher.close();
+    dispatcher = undefined;
+    await redis.restartEmpty();
+    consumer = startCheckConsumer(checks, redis.config);
+    dispatcher = startDispatcher(runner, redis.config, checks);
+    await until(
+      "recovered detection",
+      async () => (await service.report()).state === "ready",
+    );
+    expect(
+      await sql<
+        { attempts: number }[]
+      >`select attempts from detection_passes where project_id=${projectId}`,
+    ).toEqual([{ attempts: 1 }]);
+    expect(
+      await sql`select id from checks where project_id=${projectId}`,
+    ).toHaveLength(0);
+  } finally {
+    await queue?.close();
+    await dispatcher?.close();
+    await consumer?.close();
+    await redis.close();
+  }
+}, 30000);

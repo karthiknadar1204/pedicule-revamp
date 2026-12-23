@@ -12,12 +12,14 @@ import {
   rebuildInput,
   reportQuery,
   resourceId,
+  insightReview,
   inspectSource,
   reviewSource,
   type CurrentUser,
 } from "@repo/contracts";
 import {
   competitorService,
+  insightService,
   investigationService,
   reportService,
   reportWorkspace,
@@ -30,6 +32,7 @@ export function reportRoutes(database: Database) {
   type Variables = {
     actor: CurrentUser;
     competitors: ReturnType<typeof competitorService>;
+    insights: ReturnType<typeof insightService>;
     sources: ReturnType<typeof investigationService>;
     reports: ReturnType<typeof reportService>;
   };
@@ -52,6 +55,10 @@ export function reportRoutes(database: Database) {
       "sources",
       investigationService(database, c.var.actor, workspaceId, projectId),
     );
+    c.set(
+      "insights",
+      insightService(database, c.var.actor, workspaceId, projectId),
+    );
     c.header("Cache-Control", "private, no-store");
     await next();
   });
@@ -63,6 +70,18 @@ export function reportRoutes(database: Database) {
     if (!result.success) return c.json({ code: "INVALID_INPUT" }, 400);
     return c.json(await c.var.reports.report(result.data));
   });
+  api.get("/insights", async (c) => c.json(await c.var.insights.report()));
+  api.post("/insights/refresh", async (c) =>
+    c.json(await c.var.insights.refresh()),
+  );
+  api.post("/insights/:id/review", json(insightReview), async (c) =>
+    c.json(
+      await c.var.insights.review(
+        id(c.req.param("id"), resourceId),
+        c.req.valid("json"),
+      ),
+    ),
+  );
   api.get("/status", async (c) => c.json(await c.var.reports.status()));
   api.get("/views", async (c) => c.json(await c.var.reports.views()));
   api.post("/views", json(dashboardViewInput), async (c) =>

@@ -23,6 +23,7 @@ type Config = {
 };
 
 const analysisJob = "answer-analysis-v1";
+const detectionJob = "insight-detection-v1";
 const jobNames = {
   analysis: "project-summary-v1",
   website: "website-v1",
@@ -163,6 +164,19 @@ export function startDispatcher(
     );
   }
 
+  async function dispatchDetections() {
+    if (!checks) return;
+    const detections = await checks.dueDetections();
+    if (detections.length)
+      await queues.checks.addBulk(
+        detections.map((passId) => ({
+          name: detectionJob,
+          data: { passId },
+          opts: { jobId: "detection-" + passId },
+        })),
+      );
+  }
+
   async function dispatchChecks() {
     if (!checks) return;
     const [ids, analyses] = await Promise.all([
@@ -207,6 +221,7 @@ export function startDispatcher(
       dispatchGoogle().catch(() => warn("google_dispatch_failed")),
       dispatchTasks().catch(() => warn("dispatch_scan_failed")),
       dispatchChecks().catch(() => warn("check_dispatch_failed")),
+      dispatchDetections().catch(() => warn("insight_dispatch_failed")),
     ]).then(() => {
       pending = undefined;
     });
@@ -328,6 +343,13 @@ export function startCheckConsumer(
   return consume(
     "checks",
     async (job) => {
+      if (job.name === detectionJob) {
+        const id = resourceId.safeParse(job.data?.passId);
+        if (!id.success || Object.keys(job.data).length !== 1)
+          throw new Error("Invalid detection message");
+        await runner.detect(id.data);
+        return;
+      }
       if (job.name === analysisJob) {
         const id = resourceId.safeParse(job.data?.analysisId);
         if (!id.success || Object.keys(job.data).length !== 1)

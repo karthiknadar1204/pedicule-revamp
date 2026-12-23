@@ -183,6 +183,13 @@
       "when": 1798011956919,
       "tag": "0025_collector_dns_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798012961255,
+      "tag": "0026_actionable_insights",
+      "breakpoints": true
     }
   ]
 }

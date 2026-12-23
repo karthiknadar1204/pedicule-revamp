@@ -22,6 +22,34 @@ type RetainedSources = {
   names: string[];
 };
 
+export function retainedSources({
+  row,
+  entities,
+  names,
+  sources,
+}: RetainedSources) {
+  const [hosts, exclusions] = JSON.parse(row.ownership) as [string[], string[]];
+  const owners = new Set(hosts.map(sourceDomain));
+  const rivals = row.rivals.filter((name) => names.includes(name));
+  const rivalOwners = new Map<string, string[]>();
+  for (const entity of entities.slice(1)) {
+    if (!row.rivals.includes(entity.name)) continue;
+    for (const host of new Set(entity.domains?.map(sourceDomain))) {
+      const names = rivalOwners.get(host) ?? [];
+      names.push(entity.name);
+      rivalOwners.set(host, names);
+    }
+  }
+  return sourceEvidenceRows(
+    row,
+    sources,
+    owners,
+    exclusions,
+    rivals,
+    rivalOwners,
+  );
+}
+
 export async function sourceData(
   tx: Tx,
   scope: ProviderScope,
@@ -59,30 +87,8 @@ export async function sourceData(
     citations: [],
     ownedPages: [],
   };
-  for (const { row, entities, names, sources } of rows) {
-    const [hosts, exclusions] = JSON.parse(row.ownership) as [
-      string[],
-      string[],
-    ];
-    const owners = new Set(hosts.map(sourceDomain));
-    const rivals = row.rivals.filter((name) => names.includes(name));
-    const rivalOwners = new Map<string, string[]>();
-    for (const entity of entities.slice(1)) {
-      if (!row.rivals.includes(entity.name)) continue;
-      for (const host of new Set(entity.domains?.map(sourceDomain))) {
-        const names = rivalOwners.get(host) ?? [];
-        names.push(entity.name);
-        rivalOwners.set(host, names);
-      }
-    }
-    const { citations, ownedPages } = sourceEvidenceRows(
-      row,
-      sources,
-      owners,
-      exclusions,
-      rivals,
-      rivalOwners,
-    );
+  for (const retained of rows) {
+    const { citations, ownedPages } = retainedSources(retained);
     report.citations.push(...citations);
     report.ownedPages.push(...ownedPages);
   }

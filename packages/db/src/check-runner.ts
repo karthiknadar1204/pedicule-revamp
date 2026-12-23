@@ -16,6 +16,7 @@ import type {
 } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import type { Database } from "./index";
+import { processDetection } from "./insights";
 import { openCredential, type EncryptedKey } from "./provider-credentials";
 import type { FrozenInput } from "./check-schema";
 
@@ -40,6 +41,12 @@ type Completion = {
 };
 
 export function checkRunner({ db }: Database) {
+  async function dueDetections() {
+    const { rows } = await db.execute<{ id: string }>(
+      sql`select pedicule.due_detections() as id`,
+    );
+    return rows.map((r) => r.id);
+  }
   async function dueAnalyses() {
     const { rows } = await db.execute<{ id: string }>(
       sql`select pedicule.due_analyses() as id`,
@@ -131,6 +138,8 @@ export function checkRunner({ db }: Database) {
     return rows[0]?.saved === true;
   }
   return {
+    dueDetections,
+    detect: (id: string) => processDetection(db, id),
     dueAnalyses,
     analyze,
     scanSchedules,

@@ -150,6 +150,7 @@ type Scope = { workspaceId: string; projectId: string };
 type Sample = {
   date: string;
   prompt: number;
+  wording?: string;
   text: string;
   outcome?: Outcome;
   citations?: string[];
@@ -272,7 +273,10 @@ async function store(
     const question = required(
       set.questions.find(
         (q) =>
-          q.text === (sample.retained?.question ?? questions[sample.prompt]),
+          q.text ===
+          (sample.retained?.question ??
+            sample.wording ??
+            questions[sample.prompt]),
       ),
     );
     const time = new Date(sample.date);
@@ -422,6 +426,7 @@ async function catalog(
   page: string,
   texts: string[],
   aliases?: string[],
+  awareness?: string[],
 ) {
   const { workspaceId, projectId } = scope;
   const site = siteService(api, actor, workspaceId, projectId);
@@ -458,7 +463,7 @@ async function catalog(
       language,
       market,
       targetUrl: page,
-      journey: "decision",
+      journey: awareness?.includes(text) ? "awareness" : "decision",
       intent: "Research",
       source: "csv",
       track: "monitoring",
@@ -470,9 +475,80 @@ async function catalog(
   return library.freeze();
 }
 
+async function insightCase(actor: CurrentUser, scenario: string) {
+  const agency = workspaceService(api, actor);
+  const workspaceId = (await agency.createWorkspace("Insights test")).id;
+  const projectId = (await agency.createProject(workspaceId, "Accounting")).id;
+  const scope = { workspaceId, projectId };
+  const prompts = [
+    "Which bookkeeping tools let me track spending?",
+    "How do I record receipts online?",
+    "Which tools import my business expenses?",
+    "How do I track travel expenses?",
+    "Can I categorize card expenses automatically?",
+    "Which app tracks expenses by project?",
+    "How do I log recurring expenses?",
+    "What software tracks expenses for teams?",
+    "Where can I read the privacy policy?",
+    "How does the app handle data deletion?",
+  ];
+  const set = await catalog(
+    actor,
+    scope,
+    "Acme",
+    "Expense tracking",
+    targetUrl,
+    prompts,
+    undefined,
+    scenario === "journey" ? prompts.slice(0, 2) : undefined,
+  );
+  const size = required(
+    new Map([
+      ["groups", 30],
+      ["publisher", 20],
+      ["large", 50],
+      ["small", 4],
+      ["lost", 15],
+      ["journey", 12],
+    ]).get(scenario),
+  );
+  const promptsPerDay =
+    scenario === "groups" ? 10 : scenario === "journey" ? 4 : 3;
+  const samples: Sample[] = Array.from({ length: size }, (_, i) => {
+    const prompt = i % promptsPerDay;
+    const ago =
+      scenario === "lost"
+        ? 4 - Math.floor(i / 3)
+        : Math.floor(i / promptsPerDay) % 4;
+    const date = new Date(Date.now() - (ago + 1) * 86400000).toISOString();
+    const sample = { date, prompt, wording: required(prompts[prompt]) };
+    const text = "Acme and Orbit track expenses.";
+    if (scenario === "groups" || (scenario === "journey" && prompt < 2))
+      return { ...sample, text: "A bookkeeping tool can track expenses." };
+    if (scenario === "journey") return { ...sample, text };
+    if (scenario === "publisher")
+      return {
+        ...sample,
+        text: i < 12 ? "Orbit tracks spending." : "Compare expense trackers.",
+        citations: ["https://magazine.invalid/guide"],
+      };
+    if (scenario === "lost")
+      return { ...sample, text, citations: i < 6 ? [targetUrl] : [] };
+    const citations = [
+      "https://orbit.invalid/expenses",
+      "https://orbit.invalid/guide",
+    ];
+    if (i < (scenario === "large" ? 20 : 2)) citations.push(targetUrl);
+    return { ...sample, text, citations };
+  });
+  await store(actor, scope, set, "nano-search", market, samples);
+  return scope;
+}
+
 async function initializeSources(
   actor: CurrentUser,
   citationDate: string | undefined,
+  omissionDate: string | undefined,
 ) {
   const agency = workspaceService(api, actor);
   const workspaceId = (await agency.createWorkspace("Source test")).id;
@@ -498,7 +574,7 @@ async function initializeSources(
       returned: ["https://reports.invalid/archive"],
     },
     {
-      date: "2026-01-02T12:00:00Z",
+      date: (omissionDate ?? "2026-01-02") + "T12:00:00Z",
       prompt: 0,
       text: "Orbit offers bookkeeping for freelancers.",
       citations: [
@@ -542,6 +618,7 @@ async function finishSource(
     new Map([
       ["alias", "OldLedger offers tools for freelancers."],
       ["omission", "Compare bookkeeping software for growing companies."],
+      ["unavailable", "Access unavailable."],
       ["owned", "Acme supports automatic bank reconciliation."],
       ["moved", "Acme now reconciles transactions in multiple currencies."],
       ["rival", "Orbit imports transactions from bank statements."],
@@ -552,9 +629,9 @@ async function finishSource(
     observedAt,
     paidEvidence: null,
     finalUrl,
-    status: "ready",
-    reason: null,
-    httpStatus: 200,
+    status: example === "unavailable" ? "blocked" : "ready",
+    reason: example === "unavailable" ? "blocked" : null,
+    httpStatus: example === "unavailable" ? 403 : 200,
     title: "Accounting tools",
     excerpt,
     fingerprint: createHash("sha256").update(excerpt).digest("hex"),
@@ -577,11 +654,13 @@ async function finishSource(
     sitemap: moved ? ["https://reports.invalid/help"] : [],
     boundary: "One article and its sitemap.",
     articleStatus:
-      example === "alias"
-        ? "correction"
-        : excerpt.includes("Acme")
-          ? "included"
-          : "verified_omission",
+      example === "unavailable"
+        ? "unknown"
+        : example === "alias"
+          ? "correction"
+          : excerpt.includes("Acme")
+            ? "included"
+            : "verified_omission",
     articleEvidence: excerpt,
     renderingRequired: false,
   });
@@ -811,9 +890,20 @@ try {
     .from(authSchema.user)
     .where(eq(authSchema.user.id, required(actorId)));
   const actor = required(user);
-  if (workspaceId === "sources") {
+  if (workspaceId === "stage20") {
+    console.log(JSON.stringify(await insightCase(actor, required(projectId))));
+  } else if (workspaceId === "single-miss") {
+    console.log(
+      JSON.stringify(
+        await initializeSources(actor, undefined, required(projectId)),
+      ),
+    );
+  } else if (workspaceId === "sources") {
     if (projectId && action) await finishSource(actor, projectId, action);
-    else console.log(JSON.stringify(await initializeSources(actor, projectId)));
+    else
+      console.log(
+        JSON.stringify(await initializeSources(actor, projectId, undefined)),
+      );
   } else if (workspaceId && projectId) {
     const scope = { workspaceId, projectId };
     if (action === "late") await lateAnswer(actor, scope);
