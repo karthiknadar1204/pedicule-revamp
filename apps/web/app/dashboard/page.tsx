@@ -8,7 +8,7 @@ import {
   checkSettings,
   contentQueue,
   contentSetup,
-  keywordCountry,
+  keywordFilter,
   keywordResearch,
   opportunityReport,
   searchFilters,
@@ -241,28 +241,34 @@ export default async function Dashboard({
         />
       );
     } else if (view === "keywords" || view === "opportunities") {
-      const country = keywordCountry.safeParse(query.country ?? "US");
+      const country = keywordFilter.safeParse(query.country);
       if (!country.success) notFound();
-      researchCountry = country.data;
-      const resource = path + "/" + view + "?country=" + researchCountry;
-      const key = selected.id + researchCountry;
-      content =
-        view === "opportunities" ? (
+      const resource =
+        path + "/" + view + (country.data ? "?country=" + country.data : "");
+      if (view === "opportunities") {
+        const data = await read(resource, opportunityReport);
+        researchCountry = data.country;
+        content = (
           <Opportunities
-            key={key}
+            key={selected.id + data.country}
             scope={new URLSearchParams({
               workspace: workspace.id,
               project: selected.id,
             }).toString()}
-            data={await read(resource, opportunityReport)}
-          />
-        ) : (
-          <KeywordDashboard
-            key={key}
-            {...details}
-            data={await read(resource, keywordResearch)}
+            data={data}
           />
         );
+      } else {
+        const data = await read(resource, keywordResearch);
+        researchCountry = data.country;
+        content = (
+          <KeywordDashboard
+            key={selected.id + data.country}
+            {...details}
+            data={data}
+          />
+        );
+      }
     } else if (view === "search") {
       const filters = searchFilters.safeParse({
         country: query.country,

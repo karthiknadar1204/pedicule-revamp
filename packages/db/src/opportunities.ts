@@ -11,6 +11,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { readDiscovery, applyDiscovery } from "./discovery";
+import { market } from "./research-market";
 import { savedResearch } from "./keyword-research";
 import { expansion } from "./search-opportunities";
 import { planTopics } from "./opportunity-planner";
@@ -39,7 +40,7 @@ async function website(
        join tasks t on t.id=c.task_id
      where s.workspace_id=${workspaceId} and s.project_id=${projectId} and s.reviewed
        and pedicule.host_verified(s.workspace_id,s.project_id,s.hostname)
-       and t.status='completed' and c.checkpoint->>'url'=s.url and c.checkpoint->'exclusions'=s.exclusions
+       and c.task_id=pedicule.usable_crawl(s.workspace_id,s.project_id)
      order by c.created_at desc,c.task_id limit 1
    )
    select l.finished_at::text as finished,l.truncated,l.exclusions,v.data
@@ -89,7 +90,7 @@ async function performance(tx: Tx, { workspaceId, projectId, country }: Scope) {
 export function discoverOpportunities(
   database: Database,
   actor: CurrentUser,
-  scope: Scope,
+  scope: ProviderScope & { country?: KeywordCountry },
 ): Promise<OpportunityReport> {
   const { workspaceId, projectId } = scope;
   return tenant(database, actor).scoped(
@@ -108,7 +109,8 @@ export function discoverOpportunities(
         );
       required(project);
       authorize(role, "reports.read");
-      return (await opportunityData(tx, scope)).report;
+      const country = scope.country ?? (await market(tx, scope));
+      return (await opportunityData(tx, { ...scope, country })).report;
     },
   );
 }

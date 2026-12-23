@@ -28,6 +28,7 @@ export function keywordLanguage(
   return code && codes.includes(code) ? code : codes[0]!;
 }
 export type RankDepth = 10 | 30 | 100;
+export const keywordFilter = z.optional(keywordCountry);
 export type KeywordCountry = z.infer<typeof keywordCountry>;
 export const keywordRequest = z.strictObject({
   country: keywordCountry,

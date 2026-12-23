@@ -300,6 +300,12 @@ test("29 · Keyword research isolates projects and countries and requires a veri
         }),
       ).toHaveCount(0);
       const country = page.getByRole("combobox", { name: "Country" });
+      await expect(country).toContainText("India");
+      await country.click();
+      await page
+        .getByRole("option", { name: "United States", exact: true })
+        .click();
+      await expect(page).toHaveURL(/country=US/);
       await expect(country).toContainText("United States");
       await country.click();
       await page.getByRole("option", { name: "India", exact: true }).click();

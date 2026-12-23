@@ -2,7 +2,7 @@ import {
   acceptInput,
   activitySearch,
   challengeInput,
-  keywordCountry,
+  keywordFilter,
   queueUpdate,
   analysisUpdate,
   writingUpdate,
@@ -374,7 +374,7 @@ export function workspaceRoutes(
       ),
   );
   workspace.get("/projects/:projectId/opportunities", async (c) => {
-    const country = keywordCountry.safeParse(c.req.query("country") ?? "US");
+    const country = keywordFilter.safeParse(c.req.query("country"));
     if (!country.success) return c.json({ code: "INVALID_INPUT" }, 400);
     return c.json(
       await discoverOpportunities(database, c.var.actor, {
@@ -385,7 +385,7 @@ export function workspaceRoutes(
     );
   });
   workspace.get("/projects/:projectId/keywords", async (c) => {
-    const country = keywordCountry.safeParse(c.req.query("country") ?? "US");
+    const country = keywordFilter.safeParse(c.req.query("country"));
     if (!country.success) return c.json({ code: "INVALID_INPUT" }, 400);
     return c.json(
       await research(c.var, c.req.param("projectId")).report(country.data),

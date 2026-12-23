@@ -87,8 +87,7 @@ export async function keywordSeeds(tx: Tx, scope: Scope): Promise<Discovery> {
       select * from site_profiles where workspace_id=${workspaceId} and project_id=${projectId} and reviewed
     ), latest as (
       select c.* from site_crawls c join site s using(workspace_id,project_id)
-      join tasks t on t.id=c.task_id
-      where t.status='completed' and c.checkpoint->>'url'=s.url and c.checkpoint->'exclusions'=s.exclusions
+      where c.task_id=pedicule.usable_crawl(s.workspace_id,s.project_id)
       order by c.created_at desc,c.task_id limit 1
     )
     select s.hostname,s.company,s.language,s.brand_names->'aliases' as aliases,s.exclusions,s.description,

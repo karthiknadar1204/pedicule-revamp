@@ -74,6 +74,7 @@ test("keyword reservations, checkpoints, cache, history and account limits survi
       { workspaceId: w, projectId: p },
       key,
     );
+    expect((await service.report()).country).toBe("IN");
     const report = () => service.report("US");
     const submit = (quote: string) =>
       service.report("US", { country: "US", quote });
@@ -165,6 +166,7 @@ test("keyword reservations, checkpoints, cache, history and account limits survi
       },
     ];
     expect(await runner.save(resumed)).toBe(true);
+    expect((await service.report()).country).toBe("US");
     const cached = await report();
     expect(cached).toMatchObject({
       estimateMicros: 0,

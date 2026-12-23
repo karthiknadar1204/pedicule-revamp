@@ -16,6 +16,7 @@ import {
 } from "./keyword-schema";
 import { readDiscovery } from "./discovery";
 import { rankPosition, rankSchedule, rankMicros } from "./rank-tracking";
+import { market } from "./research-market";
 import { keywordSeeds } from "./keyword-seeds";
 import { usableConnection } from "./provider-credentials";
 import { connections } from "./provider-schema";
@@ -289,7 +290,7 @@ export function keywordResearchService(
 ) {
   const { workspaceId, projectId } = scope;
   async function report(
-    country: KeywordCountry,
+    selected?: KeywordCountry,
     request?: KeywordRequest,
   ): Promise<KeywordResearch> {
     return tenant(database, actor).scoped(
@@ -308,6 +309,7 @@ export function keywordResearchService(
           );
         required(project);
         authorize(role, "reports.read");
+        const country = selected ?? (await market(tx, scope));
         const now = new Date();
         const period = periodOf(now);
         const { profile, runs, settings } = await loadResearch(
