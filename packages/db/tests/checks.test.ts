@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import {
   readDatabaseConfig,
   readMigrationConfig,
@@ -1269,9 +1270,8 @@ for (const [supplier, target, model, amount] of [
   );
 }
 
-async function retain(w: string, p: string, id: string, text: string) {
-  const answerId = crypto.randomUUID();
-  const data = {
+function answerData(text: string) {
+  return {
     text,
     inputTokens: 40,
     outputTokens: 22,
@@ -1285,6 +1285,11 @@ async function retain(w: string, p: string, id: string, text: string) {
     observedAt: new Date().toISOString(),
     entities: [],
   };
+}
+
+async function retain(w: string, p: string, id: string, text: string) {
+  const answerId = crypto.randomUUID();
+  const data = answerData(text);
   await db`insert into answers(workspace_id,project_id,check_id,id,data)
     values (${w},${p},${id},${answerId},${JSON.stringify(data)}::text::jsonb)`;
   await db`update checks set outcome='answered' where id=${id}`;
@@ -1605,3 +1610,65 @@ test("owned product reanalysis updates cached metrics, rival comparisons, insigh
     items: [{ name: "Accounts", matched: "PocketLedger", recommended: true }],
   });
 }, 30000);
+
+test("a receipt survives a PostgreSQL lock timeout and a new worker settles the saved response once", async () => {
+  const { checks, plan, spending } = await setup();
+  const quote = await spending.preview(plan);
+  const { id } = await checks.start({
+    quoteId: quote.id,
+    setVersion: quote.setVersion,
+    requestKey: crypto.randomUUID(),
+  });
+  const writer = openDatabase({ ...workerConfig, DATABASE_POOL_MAX: 1 });
+  const submitter = checkRunner(writer);
+  const job = (await submitter.claim(id))!;
+  const receipt = crypto.randomUUID();
+  const text = "Use Accounts to track expenses.";
+  const raw = JSON.stringify({ id: receipt, text });
+  try {
+    await writer.db.execute(sql`set lock_timeout = '25ms'`);
+    const { saved } = await db.begin(async (tx) => {
+      await tx`select id from checks where id=${id} for update`;
+      const released = once(writer.db.$client, "release");
+      const saved = submitter.record(id, job.lease, {
+        state: "final",
+        id: receipt,
+        raw,
+      });
+      const [error] = await released;
+      expect(error).toMatchObject({ code: "55P03" });
+      return { saved };
+    });
+    expect(await saved).toBe(true);
+  } finally {
+    await writer.close();
+  }
+  expect(await checks.receipt(id)).toBe(raw);
+  await db`update checks set due_at=now() where id=${id}`;
+  const recovered = (await runner.claim(id))!;
+  expect(recovered).toMatchObject({
+    receiptId: receipt,
+    raw,
+    input: { attemptId: job.input.attemptId },
+  });
+  expect(recovered.lease).not.toBe(job.lease);
+  const result = {
+    outcome: "answered" as const,
+    costMicros: 225,
+    capture: null,
+    proposals: null,
+    error: null,
+    answer: answerData(JSON.parse(recovered.raw!).text),
+  };
+  expect(await runner.complete(id, recovered.lease, result)).toBe(true);
+  expect(await runner.complete(id, recovered.lease, result)).toBe(false);
+  expect(await runner.claim(id)).toBeNull();
+  expect(await checks.detail(id)).toMatchObject({
+    status: "completed",
+    answer: { text },
+  });
+  const charges = await db<{ receipt: string; units: number }[]>`
+    select receipt, units from usage_events where attempt_id=${job.input.attemptId}`;
+  expect(charges).toEqual([{ receipt, units: 1 }]);
+  await analyzeRetained(1);
+}, 15000);
