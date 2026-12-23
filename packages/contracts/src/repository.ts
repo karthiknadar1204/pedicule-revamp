@@ -20,6 +20,17 @@ export const repositoryReport = z.strictObject({
   protectedBranch: z.boolean(),
   identity: names,
   conflicts: names,
+  sections: z.optional(
+    z
+      .array(
+        z.strictObject({
+          index: item(300),
+          examples: names,
+          structuredData: names,
+        }),
+      )
+      .check(z.maxLength(8)),
+  ),
   confirmedHeadings: z.optional(
     z
       .array(z.strictObject({ url: item(2048), heading: item(240) }))
@@ -60,7 +71,7 @@ type Input = {
 const ignore =
   /(^|\/)(node_modules|vendor|dist|build|out|target|coverage|fixtures|examples?|tests?|__tests__|\.\.?|\.(?!github\/)[^/]*)(\/|$)/i;
 const sensitive =
-  /secret|credential|service[-_]?account|adminsdk|private[-_]?key|token|passw(or)?d|\.env|gh[pousr]_|github_pat_|[a-z\d_-]{40}/i;
+  /secret|credential|service[-_]?account|adminsdk|private[-_]?key|token|passw(or)?d|\.env|gh[pousr]_|github_pat_|\bsk-(?:proj-|live-)?[a-z0-9_-]{20}/i;
 const marker =
   /(^|\/)((?:next|astro|vite|nuxt|svelte)\.config\.[cm]?[jt]s|package\.json|index\.html|(?:src\/)?(?:app\/(?:layout|page)\.[jt]sx?|pages\/index\.(?:[jt]sx?|astro|vue)|routes\/\+page\.svelte))$/;
 const priority = [
@@ -69,9 +80,10 @@ const priority = [
   /(^|\/)(?:site(?:[-.]?config)?|metadata|robots|sitemap)\.(?:[cm]?[jt]sx?|txt|xml|json)$/i,
   /^(?:package\.json|(?:apps|sites|projects)\/[^/]+\/package\.json)$/,
   /(^|\/)(?:vercel\.json|netlify\.toml|wrangler\.(?:toml|jsonc?)|app\/page\.[jt]sx?|pages\/index\.[jt]sx?|App\.[jt]sx?)$/,
-  /(^|\/)(?:app|pages)\/(?:research|articles|faq|about|blog|guides|docs|posts|products)(?:\/[a-z0-9-]+)?\/(?:index|page)\.(?:[jt]sx?|astro)$/,
+  /(^|\/)(?:app|pages|routes)\/(?:\((?:marketing|public|site)\)\/)?(?:research|articles|faq|about|blog|guides|resources|learn|news|stories|insights|docs|posts|products)\/(?:index|\+?page)\.(?:[jt]sx?|astro|svelte|vue)$/,
+  /(^|\/)(?:app|pages|routes)\/(?:\((?:marketing|public|site)\)\/)?(?:research|articles|faq|about|blog|guides|resources|learn|news|stories|insights|docs|posts|products)\/[\w.[\]-]+(?:\/(?:index|\+?page))?\.(?:[jt]sx?|astro|svelte|vue)$/,
   /^\.github\/workflows\/[^/]+\.ya?ml$/,
-  /(^|\/)(?:package\.json|(?:articles|posts|blog)\.json|(?:blog|posts|articles)\/(?:index|page)\.[jt]sx?)$/,
+  /(^|\/)(?:package\.json|(?:articles|posts|blog|resources|learn|guides|news|stories|insights)\.json|(?:blog|posts|articles)\/(?:index|page)\.[jt]sx?)$/,
 ];
 
 export function safeRepositoryPath(path: string) {
@@ -80,18 +92,52 @@ export function safeRepositoryPath(path: string) {
     /^[\w.()[\]+@-][\w.()[\]+@/-]*$/.test(path) &&
     !path.includes("//") &&
     !ignore.test(path) &&
-    !sensitive.test(path)
+    !sensitive.test(path) &&
+    Array.from(path.matchAll(/[a-zA-Z0-9_-]{40,}/g)).every(
+      ([part]) =>
+        /^[a-z0-9]{1,24}(?:-[a-z0-9]{1,24}){2,}$/.test(part) &&
+        /[a-z]{3}/.test(part),
+    )
   );
+}
+
+function routePairs(paths: string[]) {
+  const pages = new Map<string, string>();
+  for (const path of paths) {
+    const match =
+      /^(.*?\b(?:app|pages|routes)\/)(?:\((?:marketing|public|site)\)\/)?([\w-]+(?:\/[\w.[\]-]+)?)(?:\/(?:index|\+?page))\.(?:[jt]sx?|astro|vue|svelte)$/.exec(
+        path,
+      );
+    if (
+      !match ||
+      /(?:^|\/)(?:admin|auth|account|dashboard|private|api|login|internal|session|billing|sign-in|sign-up)(?:\/|$)/.test(
+        path,
+      )
+    )
+      continue;
+    pages.set(match[1] + match[2]!, path);
+  }
+  const result = new Set<string>();
+  for (const [route, path] of pages) {
+    const index = pages.get(route.slice(0, route.lastIndexOf("/")));
+    if (index) {
+      result.add(index);
+      result.add(path);
+    }
+  }
+  return result;
 }
 
 export function repositoryFiles(paths: string[]): string[] {
   const buckets = priority.map(() => new Set<string>());
-  for (const path of paths) {
-    if (!safeRepositoryPath(path)) continue;
+  const safe = paths.filter(safeRepositoryPath);
+  for (const path of safe) {
     const index = priority.findIndex((rule) => rule.test(path));
     if (index >= 0) buckets[index]!.add(path);
   }
-  return buckets.flatMap((bucket) => [...bucket].sort()).slice(0, 24);
+  const chosen = new Set(buckets.flatMap((bucket) => [...bucket].sort()));
+  if (chosen.size < 24) for (const path of routePairs(safe)) chosen.add(path);
+  return [...chosen].slice(0, 24);
 }
 
 function host(value: string | null) {
@@ -283,6 +329,60 @@ function inspect(
   };
 }
 
+function pageSections(prefix: string, files: Record<string, string>) {
+  const routes = new Map<string, { path: string; body: string }>();
+  for (const [path, body] of Object.entries(files)) {
+    if (!path.startsWith(prefix) || !body) continue;
+    const local = path.slice(prefix.length);
+    if (!/^(?:src\/)?(?:app|routes|pages)\//.test(local)) continue;
+    const route = local
+      .replace(/^(?:src\/)?(?:app|pages|routes)\//, "")
+      .replace(/\((?:marketing|public|site)\)\//g, "")
+      .replace(/(?:\/(?:index|\+?page))?\.(?:[jt]sx?|astro|svelte|vue)$/, "");
+    if (route && !/[()]/.test(route)) routes.set(route, { path, body });
+  }
+  const sections: NonNullable<RepositoryReport["sections"]> = [];
+  for (const [route, index] of routes) {
+    const examples: string[] = [];
+    const structuredData = new Set<string>();
+    for (const [child, detail] of routes) {
+      if (!child.startsWith(route + "/")) continue;
+      const slug = child.slice(route.length + 1);
+      if (slug.includes("/")) continue;
+      const dynamic = /^\[.*\]$/.test(slug);
+      const target = "/" + (dynamic ? route + "/" : child);
+      const linked = [
+        ...index.body.matchAll(/["'\x60](\/[^"'\x60?#\s]*)/g),
+      ].some(([, path]) =>
+        dynamic
+          ? path!.startsWith(target)
+          : path!.replace(/\/$/, "") === target,
+      );
+      if (!linked) continue;
+      const types = [
+        ...detail.body.matchAll(/["']@type["']\s*:\s*["'](\w{1,60})["']/g),
+      ].map((match) => match[1]!);
+      if (
+        !types.some((value) =>
+          /Article$|^(?:BlogPosting|Dataset|HowTo|Report)$/.test(value),
+        ) &&
+        !/<article\b|\barticleBody\b/i.test(detail.body) &&
+        !/^(?:blog|articles|posts|guides|news|stories|insights)$/.test(route)
+      )
+        continue;
+      for (const type of types) structuredData.add(type);
+      examples.push(detail.path);
+    }
+    if (examples.length)
+      sections.push({
+        index: index.path,
+        examples: examples.slice(0, 3),
+        structuredData: [...structuredData].slice(0, 12),
+      });
+  }
+  return sections.slice(0, 8);
+}
+
 function articleLayout(
   prefix: string,
   paths: string[],
@@ -296,7 +396,7 @@ function articleLayout(
       .replace(/^(?:src\/)?(?:app|pages|routes)\//, "")
       .replace(/\([\w-]+\)\//g, "");
     const article =
-      /^((?:src\/)?(?:(?:content|data|pages|app|routes)\/)?(?:blog|articles|_?posts|news|guides|insights))\/(?:[^/]+\/)*[^/]+\.(mdx?|markdown|html)$/.exec(
+      /^((?:src\/)?(?:(?:content|data|pages|app|routes)\/)?(?:blog|articles|_?posts|news|guides|resources|learn|stories|insights))\/(?:[^/]+\/)*[^/]+\.(mdx?|markdown|html)$/.exec(
         path,
       );
     if (article && !/\/(?:_?index|README)\.[^.]+$/i.test(path)) {
@@ -313,7 +413,9 @@ function articleLayout(
       });
     }
     if (
-      /^(?:src\/)?(?:data|content)\/(?:posts|articles|blog)\.json$/.test(path)
+      /^(?:src\/)?(?:data|content)\/(?:posts|articles|blog|resources|learn|guides|news|stories|insights)\.json$/.test(
+        path,
+      )
     ) {
       const value = files[prefix + path];
       if (!value) continue;
@@ -341,19 +443,28 @@ function articleLayout(
     if (/^(?:blog(?:[./]|$)|\[\[?\.\.\.)/.test(route))
       conflicts.add(prefix + path);
   }
+  const sections = pageSections(prefix, files);
+  const pages = sections.find(
+    (section) =>
+      !section.structuredData.includes("Dataset") ||
+      section.structuredData.some(
+        (type) => type.endsWith("Article") || type === "BlogPosting",
+      ),
+  );
   const [folder, info] =
     [...groups].sort((a, b) => b[1].count - a[1].count)[0] ?? [];
   const directory = store
     ? store.path.split("/").slice(0, -1).join("/") || "."
     : folder
       ? prefix + folder
-      : null;
+      : (pages?.index.split("/").slice(0, -1).join("/") ?? null);
   const collisions = [...conflicts].filter(
     (p) => !directory || /\/route\.[jt]s$|\[\[?\.\.\./.test(p),
   );
   return {
     directory,
     ...(store && { store }),
+    ...(sections.length && { sections }),
     format: store
       ? store.path.endsWith(".json")
         ? "JSON"
@@ -364,7 +475,7 @@ function articleLayout(
             : store.path.endsWith(".html")
               ? "HTML"
               : "Code collection"
-      : (info?.format ?? "None detected"),
+      : (info?.format ?? (pages ? "Page routes" : "None detected")),
     conflicts: collisions.slice(0, 12),
   };
 }
@@ -422,7 +533,9 @@ export function analyzeRepository(input: Input): RepositoryReport {
     const prefix = p.slice(0, -match[2]!.length);
     if (
       match[2] === "index.html" &&
-      /(^|\/)(?:public|blog|posts|articles|news|guides|insights)\//.test(prefix)
+      /(^|\/)(?:public|blog|posts|articles|news|guides|resources|learn|stories|insights)\//.test(
+        prefix,
+      )
     )
       continue;
     prefixes.add(prefix);
@@ -599,7 +712,9 @@ export function analyzeRepository(input: Input): RepositoryReport {
   if (!blog.directory)
     return report(
       "blog_required",
-      "A native blog needs to be added before publishing.",
+      blog.sections?.length
+        ? "A specialist collection exists. Check its scope before adding a section for general articles."
+        : "A native blog needs to be added before publishing.",
     );
   return report(
     "ready",

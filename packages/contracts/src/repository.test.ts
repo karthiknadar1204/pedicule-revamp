@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { analyzeRepository, repositoryFiles } from "./repository";
+import {
+  analyzeRepository,
+  repositoryFiles,
+  safeRepositoryPath,
+} from "./repository";
 
 const project = {
   hostname: "studio.example",
@@ -212,4 +216,113 @@ test("Astro content and Vite data collections use the appropriate folder and for
   expect(
     analyzeRepository({ ...project, paths: Object.keys(vite), files: vite }),
   ).toMatchObject({ framework: "Vite", directory: "src/data", format: "JSON" });
+});
+
+test("long descriptive article slugs stay visible without admitting opaque tokens", () => {
+  expect(
+    safeRepositoryPath(
+      "src/content/resources/comparing-indexing-options-for-large-catalogues.mdx",
+    ),
+  ).toBe(true);
+  for (const path of [
+    "a".repeat(40),
+    "sk-proj-" + "credential".repeat(4),
+    "github_pat_" + "abcde-".repeat(9),
+    "12345678-12345678-12345678-12345678-12345678",
+  ]) {
+    expect(safeRepositoryPath("content/" + path + ".md")).toBe(false);
+  }
+});
+
+test("an index that links public article routes is reused across content section names", () => {
+  const files = {
+    ...site,
+    "apps/web/app/(public)/resources/page.tsx":
+      '<a href="/resources/paper-guide">Complete guide</a>',
+    "apps/web/app/(public)/resources/paper-guide/page.tsx":
+      "<article>Picking paper</article>",
+  };
+  const report = analyzeRepository({
+    ...project,
+    paths: Object.keys(files),
+    files,
+  });
+  expect(report).toMatchObject({
+    status: "ready",
+    directory: "apps/web/app/(public)/resources",
+    format: "Page routes",
+    sections: [
+      {
+        index: "apps/web/app/(public)/resources/page.tsx",
+        examples: ["apps/web/app/(public)/resources/paper-guide/page.tsx"],
+        structuredData: [],
+      },
+    ],
+  });
+});
+
+test("a dataset collection is disclosed without assuming it accepts general guides", () => {
+  const files = {
+    ...site,
+    "apps/web/app/research/page.tsx":
+      '<Link href="/research/study">Report</Link>',
+    "apps/web/app/research/study/page.tsx": 'const graph={"@type":"Dataset"}',
+    "apps/web/app/research/forms/page.tsx": "<article>Unlinked</article>",
+  };
+  const report = analyzeRepository({
+    ...project,
+    paths: Object.keys(files),
+    files,
+  });
+  expect(report).toMatchObject({
+    status: "blog_required",
+    directory: null,
+    sections: [
+      {
+        index: "apps/web/app/research/page.tsx",
+        examples: ["apps/web/app/research/study/page.tsx"],
+        structuredData: ["Dataset"],
+      },
+    ],
+  });
+});
+
+test("article pages in an existing research collection are kept in place", () => {
+  const files = {
+    ...site,
+    "apps/web/app/research/page.tsx":
+      '<Link href="/research/study">Article</Link>',
+    "apps/web/app/research/study/page.tsx": 'const graph={"@type":"Article"}',
+  };
+  const report = analyzeRepository({
+    ...project,
+    paths: Object.keys(files),
+    files,
+  });
+  expect(report).toMatchObject({
+    status: "ready",
+    directory: "apps/web/app/research",
+    format: "Page routes",
+  });
+});
+
+test("unconventional public section names require linked, evidenced content", () => {
+  const files = {
+    ...site,
+    "apps/web/app/field-notes/page.tsx":
+      '<Link href="/field-notes/print-catalog">Notes</Link>',
+    "apps/web/app/field-notes/print/page.tsx": "<article>Other</article>",
+    "apps/web/app/field-notes/print-catalog/page.tsx":
+      "<article>Printing</article>",
+    "apps/web/app/admin/page.tsx": '<Link href="/admin/user">User</Link>',
+    "apps/web/app/admin/user/page.tsx": "<article>Profile</article>",
+  };
+  const paths = Object.keys(files);
+  expect(repositoryFiles(paths)).not.toContain("apps/web/app/admin/page.tsx");
+  expect(analyzeRepository({ ...project, paths, files })).toMatchObject({
+    directory: "apps/web/app/field-notes",
+    sections: [
+      { examples: ["apps/web/app/field-notes/print-catalog/page.tsx"] },
+    ],
+  });
 });
