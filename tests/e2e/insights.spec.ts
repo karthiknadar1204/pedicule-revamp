@@ -119,6 +119,10 @@ test("14A · A rate opens its matching and eligible answers and a saved view res
         await expect(
           page.getByRole("heading", { name: "Mention evidence" }),
         ).toBeVisible();
+        const evidence = page.getByRole("dialog", { name: "Mention evidence" });
+        await expect(evidence).toHaveAttribute("data-side", "right");
+        await page.mouse.click(14, 140);
+        await expect(evidence).toBeVisible();
         evidenceUrl = page.url();
         const snapshotId = new URL(evidenceUrl).searchParams.get("snapshotId");
         expect(snapshotId).toBeTruthy();
@@ -488,25 +492,28 @@ test("14C · Keyboard navigation reaches the exact missed answer, search and cit
     await expect(
       page.getByRole("heading", { name: "Original answer" }),
     ).toBeVisible();
-    await expect(page.locator('mark[data-name="Orbit"]')).toHaveText("Orbit");
+    const answer = page.getByRole("dialog", { name: missed });
+    await expect(answer).toHaveAttribute("data-side", "right");
+    await expect(answer).toHaveCSS("width", "390px");
+    await expect(answer.locator('mark[data-name="Orbit"]')).toHaveText("Orbit");
     await expect(
-      page.getByText(/automatically reconciles monthly transactions/),
+      answer.getByText(/automatically reconciles monthly transactions/),
     ).toBeVisible();
     await expect(
-      page.getByText("Search queries", { exact: true }),
+      answer.getByText("Search queries", { exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByRole("listitem").filter({ hasText: missed }),
+      answer.getByRole("listitem").filter({ hasText: missed }),
     ).toBeVisible();
     await expect(
-      page.locator('strong > a[href="https://orbit.invalid/reconcile"]'),
+      answer.locator('strong > a[href="https://orbit.invalid/reconcile"]'),
     ).toBeVisible();
     await activate(
       page,
-      page.locator("summary").filter({ hasText: "Other sources" }),
+      answer.locator("summary").filter({ hasText: "Other sources" }),
     );
     await expect(
-      page.locator('strong > a[href="https://orbit.invalid/guide"]'),
+      answer.locator('strong > a[href="https://orbit.invalid/guide"]'),
     ).toBeVisible();
     await fitsPhone(page);
     await activate(page, link(page, "Back to question"));
@@ -526,7 +533,7 @@ test("14C · Keyboard navigation reaches the exact missed answer, search and cit
     await expect(link(page, "Open answer")).toHaveCount(2);
     await activate(page, link(page, "Open answer").first());
     await expect(
-      page.getByText(/automatically reconciles monthly transactions/),
+      answer.getByText(/automatically reconciles monthly transactions/),
     ).toBeVisible();
   });
 });
@@ -751,6 +758,7 @@ test("20 · A single miss stays on watch, links to the original answer and keeps
     await fitsPhone(page);
     await row.getByRole("button", { name: "View evidence" }).click();
     const dialog = page.getByRole("dialog");
+    await expect(dialog).toHaveAttribute("data-side", "right");
     await expect(dialog.getByText(/Still needed/)).toBeVisible();
     await fitsPhone(page);
     await dialog.locator('a[href^="/prompts?"]').first().click();
@@ -761,7 +769,10 @@ test("20 · A single miss stays on watch, links to the original answer and keeps
       page.getByText(/offers bookkeeping for freelancers/),
     ).toBeVisible();
     await link(page, "Back to insights").click();
-    await expect(dialog).toBeVisible();
+    await expect(page).toHaveURL(/\/insights\?.*proposal=/);
+    await expect(
+      dialog.getByRole("heading", { name: /^Evidence \(/ }),
+    ).toBeVisible();
     await button(page, "Dismiss").click();
     await expect(dialog).toHaveCount(0);
     await expect(row).toHaveCount(0);
@@ -864,8 +875,12 @@ test("21 · An assignment survives review, publication starts a separate compari
       page.getByText(/offers bookkeeping for freelancers/),
     ).toBeVisible();
     await link(page, "Back to insights").click();
-    await expect(dialog).toBeVisible();
+    await expect(page).toHaveURL(/\/insights\?.*proposal=/);
+    await expect(
+      dialog.getByRole("heading", { name: /^Evidence \(/ }),
+    ).toBeVisible();
     await page.keyboard.press("Escape");
+    await expect(page).not.toHaveURL(/proposal=/);
     await expect(article).toBeVisible();
 
     async function inspect(example: string) {

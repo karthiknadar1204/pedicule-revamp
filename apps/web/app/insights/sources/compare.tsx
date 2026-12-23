@@ -85,6 +85,8 @@ export function Compare({
               <div key={page.url} className={ui.detail}>
                 <Link
                   prefetch={false}
+                  scroll={false}
+                  aria-haspopup="dialog"
                   href={base + "&article=" + encodeURIComponent(page.url)}
                 >
                   {page.url}

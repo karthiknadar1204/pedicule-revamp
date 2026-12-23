@@ -79,6 +79,7 @@ function AccessForm({
     const remove = mode === "remove";
     return (
       <Modal
+        confirmation
         title={remove ? "Remove member?" : "Transfer ownership?"}
         close={close}
         pending={pending}

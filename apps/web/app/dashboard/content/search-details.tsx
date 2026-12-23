@@ -11,11 +11,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  DetailBody,
+  DetailContent,
+  DetailHeader,
+  DetailSheet,
+} from "@/components/ui/detail-sheet";
+import { SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import {
   Table,
   TableBody,
@@ -93,50 +94,54 @@ export function Performance({ data }: { data: SearchIntelligence }) {
 
 function PositionHistory({ pair, close }: { pair: Pair; close: () => void }) {
   return (
-    <Dialog
+    <DetailSheet
       open
       onOpenChange={(open) => {
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[85dvh] grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)] sm:max-w-xl">
-        <DialogTitle>Position history</DialogTitle>
-        <DialogDescription className="grid gap-1 wrap-anywhere">
-          <strong className="text-foreground">{pair.query}</strong>
-          <Outside href={pair.page} />
-          Only reported dates are shown. Position 1 is the highest rank.
-        </DialogDescription>
-        <Table aria-label="Daily rankings" className="text-[13px]">
-          <TableHeader className="sticky top-0 bg-popover">
-            <TableRow>
-              <TableHead>Date</TableHead>
-              <TableHead className="text-right">Avg. position</TableHead>
-              <TableHead className="text-right">Impressions</TableHead>
-              <TableHead className="text-right">Clicks</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {pair.history
-              .slice()
-              .reverse()
-              .map((day) => (
-                <TableRow key={day.date}>
-                  <TableCell>{periodName(day.date, day.date)}</TableCell>
-                  <TableCell className="text-right">
-                    {count(day.position)}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {count(day.impressions)}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {count(day.clicks)}
-                  </TableCell>
-                </TableRow>
-              ))}
-          </TableBody>
-        </Table>
-      </DialogContent>
-    </Dialog>
+      <DetailContent>
+        <DetailHeader>
+          <SheetTitle>Position history</SheetTitle>
+        </DetailHeader>
+        <DetailBody className="grid-rows-[auto_minmax(12rem,1fr)]">
+          <SheetDescription className="grid gap-1 wrap-anywhere">
+            <strong className="text-foreground">{pair.query}</strong>
+            <Outside href={pair.page} />
+            Only reported dates are shown. Position 1 is the highest rank.
+          </SheetDescription>
+          <Table aria-label="Daily rankings" className="text-[13px]">
+            <TableHeader className="sticky top-0 bg-popover">
+              <TableRow>
+                <TableHead>Date</TableHead>
+                <TableHead className="text-right">Avg. position</TableHead>
+                <TableHead className="text-right">Impressions</TableHead>
+                <TableHead className="text-right">Clicks</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {pair.history
+                .slice()
+                .reverse()
+                .map((day) => (
+                  <TableRow key={day.date}>
+                    <TableCell>{periodName(day.date, day.date)}</TableCell>
+                    <TableCell className="text-right">
+                      {count(day.position)}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {count(day.impressions)}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {count(day.clicks)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+            </TableBody>
+          </Table>
+        </DetailBody>
+      </DetailContent>
+    </DetailSheet>
   );
 }
 

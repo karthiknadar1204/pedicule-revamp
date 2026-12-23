@@ -308,7 +308,9 @@ test("a queued check survives a closed tab, is idempotent and enforces project a
       await expect(
         reopened.getByRole("heading", { name: "Check details" }),
       ).toBeVisible();
-      await expect(reopened.getByText(question, { exact: true })).toBeVisible();
+      const details = reopened.getByRole("dialog", { name: "Check details" });
+      await expect(details).toHaveAttribute("data-side", "right");
+      await expect(details.getByText(question, { exact: true })).toBeVisible();
       expect(await read(client, check.path)).toMatchObject({
         status: "queued",
         question,

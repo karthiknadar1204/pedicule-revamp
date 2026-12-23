@@ -99,7 +99,12 @@ export function Cancel({ path, slot }: { path: string; slot: boolean }) {
         {title}
       </button>
       {confirm && (
-        <Modal title={title} pending={pending} close={() => setConfirm(false)}>
+        <Modal
+          confirmation
+          title={title}
+          pending={pending}
+          close={() => setConfirm(false)}
+        >
           <div className={styles.dialog}>
             <p>
               {slot

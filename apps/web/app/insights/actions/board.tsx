@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { localDate } from "../../dashboard/providers/format";
-import { EvidenceDialog } from "../recommendation-controls";
+import { EvidenceSheet } from "../recommendation-controls";
 import { periodName } from "../links";
 import { Refresh } from "../sources/controls";
 import { Outside } from "../sources/common";
@@ -17,7 +17,6 @@ type Props = {
   actions: TrackedAction[];
   assignment: Pick<ActionReport, "actorId" | "members">;
   scope: string;
-  proposalId: string | undefined;
   endpoint: string | null;
   canInspect: boolean;
 };
@@ -89,7 +88,6 @@ function Inspection({
 export function ActionBoard({
   actions,
   scope,
-  proposalId,
   endpoint,
   canInspect,
   assignment,
@@ -209,12 +207,11 @@ export function ActionBoard({
                     View brief
                   </Link>
                 )}
-                <EvidenceDialog
+                <EvidenceSheet
                   item={proposal}
                   scope={scope}
                   timeZone={timeZone}
                   tab="actions"
-                  selected={proposalId === proposal.id}
                   endpoint={null}
                   choices={[]}
                   linked={false}

@@ -25,7 +25,6 @@ function Header({ row }: { row: ReportRecord }) {
           {row.kind} · {row.track}
         </span>
       </div>
-      <h2>{row.question}</h2>
       <p className={ui.muted}>
         Intended page · {row.targetUrl ?? "None specified"}
       </p>
@@ -98,6 +97,7 @@ export function Repeats({
             {row.answerId && (
               <Link
                 prefetch={false}
+                scroll={false}
                 href={question + "&observationId=" + row.observationId}
                 aria-describedby={row.observationId}
                 className={ui.button}

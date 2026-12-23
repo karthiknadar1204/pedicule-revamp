@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { env } from "node:process";
 import { URL } from "node:url";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { baseURL, startApi, withSession } from "./api.js";
 import { verifyBriefExport } from "./brief-export.js";
 import { fitsPhone } from "./traffic-fixtures.js";
@@ -126,6 +126,17 @@ function discoveryProject(
   };
 }
 
+async function verifyDrawer(page: Page, dialog: Locator) {
+  const url = page.url();
+  await expect(dialog).toHaveCSS("right", "0px");
+  await expect(dialog).toHaveCSS("height", page.viewportSize()!.height + "px");
+  await expect(dialog).toBeInViewport({ ratio: 1 });
+  expect((await dialog.boundingBox())!.x).toBeGreaterThan(12);
+  await page.mouse.click(12, 140);
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(url);
+}
+
 test("30 · Opportunities group related buyer questions with saved demand and verified website evidence", async ({
   browser,
   context,
@@ -210,13 +221,19 @@ test("30 · Opportunities group related buyer questions with saved demand and ve
       });
       await expect(row).toContainText("2 buyer questions");
       await expect(row).toContainText("Improve page");
-      await page.setViewportSize({ width: 390, height: 844 });
-      await fitsPhone(page);
       await row.click();
       const dialog = page.getByRole("dialog", {
         name: topic.title,
         exact: true,
       });
+      await verifyDrawer(page, dialog);
+      await dialog.getByRole("button", { name: "Close" }).click();
+      await expect(dialog).toBeHidden();
+      await expect(row).toBeFocused();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await fitsPhone(page);
+      await row.click();
+      await expect(dialog).toHaveCSS("width", "390px");
       await expect(dialog.getByText(topic.score + " pts")).toBeVisible();
       await expect(
         dialog.getByText(topic.nextStep, { exact: true }),
@@ -325,6 +342,17 @@ test.describe("31 · Content queue", () => {
           { query: "photo restoration", impressions: 44 },
         ]);
 
+        await page.goto(url);
+        await page.getByRole("button", { name: "View analysis" }).click();
+        const repository = page.getByRole("dialog", {
+          name: "Repository analysis",
+        });
+        await verifyDrawer(page, repository);
+        await expect(
+          repository.getByRole("link", { name: "dawn/site" }),
+        ).toHaveAttribute("href", /^https:\/\/github\.com\/dawn\/site\/tree\//);
+        await page.keyboard.press("Escape");
+        await expect(repository).toBeHidden();
         await page.goto(url + "&view=opportunities");
         await page.getByRole("link", { name: "Queue", exact: true }).click();
         await expect(
@@ -346,6 +374,12 @@ test.describe("31 · Content queue", () => {
         await expect(
           dialog.getByText(brief.outline[0], { exact: true }),
         ).toBeVisible();
+        await verifyDrawer(page, dialog);
+        const close = dialog.getByRole("button", { name: "Close" });
+        await close.click();
+        await expect(dialog).toBeHidden();
+        await expect(open).toBeFocused();
+        await open.click();
         await dialog.getByRole("link", { name: "Tracked action" }).click();
         const card = page.locator("#action-" + item.actionId);
         await expect(
@@ -359,9 +393,14 @@ test.describe("31 · Content queue", () => {
         await expect(
           dialog.getByText(brief.measurement, { exact: true }),
         ).toBeVisible();
-        await dialog.getByRole("button", { name: "Evidence" }).click();
+        await expect(dialog).toHaveCSS("width", "390px");
+        const evidenceTab = dialog.getByRole("tab", { name: "Evidence" });
+        await evidenceTab.click();
+        const evidence = dialog.getByRole("tabpanel", { name: "Evidence" });
         for (const q of brief.topic.questions)
-          await expect(dialog.getByText(q.text, { exact: true })).toBeVisible();
+          await expect(
+            evidence.getByText(q.text, { exact: true }),
+          ).toBeVisible();
         await expect(
           dialog.getByText(brief.topic.pages[0].evidence, { exact: true }),
         ).toBeVisible();
@@ -370,9 +409,12 @@ test.describe("31 · Content queue", () => {
         );
         await demand.scrollIntoViewIfNeeded();
         await expect(demand).toBeInViewport();
-        await expect(
-          dialog.getByRole("button", { name: "Close" }),
-        ).toBeInViewport();
+        await expect(close).toBeInViewport();
+        await expect(evidenceTab).toBeInViewport();
+        await dialog.getByRole("tab", { name: "Brief" }).click();
+        await expect(evidence).toBeHidden();
+        await evidenceTab.click();
+        await expect(demand).toBeInViewport();
         await fitsPhone(page);
         await page.keyboard.press("Escape");
         await expect(dialog).toBeHidden();

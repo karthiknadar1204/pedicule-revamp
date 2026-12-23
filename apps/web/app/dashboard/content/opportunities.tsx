@@ -24,12 +24,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+  DetailBody,
+  DetailContent,
+  DetailHeader,
+  DetailSheet,
+} from "@/components/ui/detail-sheet";
+import {
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 import { Country } from "./country";
 import { Evidence } from "./opportunity-evidence";
 
@@ -76,8 +80,8 @@ function Topic({
     .filter(Boolean)
     .join(" · ");
   return (
-    <Dialog>
-      <DialogTrigger
+    <DetailSheet>
+      <SheetTrigger
         render={
           <Button
             variant="ghost"
@@ -122,26 +126,26 @@ function Topic({
           aria-hidden
           className="text-muted-foreground max-md:hidden"
         />
-      </DialogTrigger>
-      <DialogContent
-        initialFocus={heading}
-        className="max-h-[88dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-4 p-5 text-[13px] leading-5 wrap-anywhere sm:max-w-2xl"
-      >
-        <div className="grid gap-3 pr-7">
-          <Badge variant="secondary">
-            <Icon aria-hidden data-icon="inline-start" />
-            {label}
-          </Badge>
-          <DialogTitle
-            ref={heading}
-            tabIndex={-1}
-            className="text-xl leading-snug tracking-tight outline-none"
-          >
+      </SheetTrigger>
+      <DetailContent initialFocus={heading}>
+        <DetailHeader>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="secondary">
+              <Icon aria-hidden data-icon="inline-start" />
+              {label}
+            </Badge>
+            <span className="text-xs text-muted-foreground">
+              {data.country}
+            </span>
+          </div>
+          <SheetTitle ref={heading} tabIndex={-1} className="outline-none">
             {topic.title}
-          </DialogTitle>
-        </div>
-        <div className="grid grid-cols-1 gap-4 overflow-y-auto overscroll-contain">
-          <DialogDescription>{topic.reason}</DialogDescription>
+          </SheetTitle>
+        </DetailHeader>
+        <DetailBody>
+          <SheetDescription className="text-foreground">
+            {topic.reason}
+          </SheetDescription>
           <div className="grid gap-1 rounded-lg bg-muted px-4 py-3">
             <h3>Next step</h3>
             <p>{topic.nextStep}</p>
@@ -152,9 +156,9 @@ function Topic({
             data={data}
             showScore={active}
           />
-        </div>
-      </DialogContent>
-    </Dialog>
+        </DetailBody>
+      </DetailContent>
+    </DetailSheet>
   );
 }
 

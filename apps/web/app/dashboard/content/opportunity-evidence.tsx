@@ -93,6 +93,8 @@ function BuyerQuestion({
           {observationIds.map((id, i) => (
             <Link
               key={id}
+              target="_blank"
+              rel="noopener"
               prefetch={false}
               className="inline-flex items-center gap-1 text-chart-1 hover:underline"
               href={
@@ -112,6 +114,7 @@ function BuyerQuestion({
               }
             >
               Answer {i + 1}
+              <span className="sr-only"> (opens in a new tab)</span>
               <ArrowUpRight aria-hidden className="size-3" />
             </Link>
           ))}

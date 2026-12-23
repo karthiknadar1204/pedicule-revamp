@@ -9,6 +9,7 @@ import {
 } from "@repo/contracts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ReportSheet } from "@/components/ui/detail-sheet";
 import { read } from "../../dashboard/api";
 import { Icon } from "../glyph";
 import { carry, channels, insightsPath, type Query } from "../links";
@@ -157,18 +158,24 @@ async function Detail({ report, query, path, base }: Props) {
   const back = backLink(base, query);
 
   return (
-    <div className={ui.stack}>
-      <nav aria-label="Return to report" className={css.history}>
-        {observationId && (
-          <Link prefetch={false} className={css.back} href={question}>
-            <Icon name="back" /> Back to question
+    <ReportSheet
+      key={observationId ?? question}
+      title={row.question}
+      closeHref={back.href}
+      navigation={
+        <nav aria-label="Return to report" className={css.history}>
+          {observationId && (
+            <Link prefetch={false} className={css.back} href={question}>
+              <Icon name="back" /> Back to question
+            </Link>
+          )}
+          <Link prefetch={false} className={css.back} href={back.href}>
+            <Icon name="back" />
+            {back.label}
           </Link>
-        )}
-        <Link prefetch={false} className={css.back} href={back.href}>
-          <Icon name="back" />
-          {back.label}
-        </Link>
-      </nav>
+        </nav>
+      }
+    >
       {observationId ? (
         <OriginalAnswer
           path={path}
@@ -190,7 +197,7 @@ async function Detail({ report, query, path, base }: Props) {
           />
         </>
       )}
-    </div>
+    </ReportSheet>
   );
 }
 
@@ -279,8 +286,8 @@ export async function Prompts(props: Props) {
   for (const cursor of [query.promptCursor, query.repeatCursor])
     if (cursor !== undefined && !dashboardCursor.safeParse(cursor).success)
       notFound();
-  if (query.promptIdDetail !== undefined || query.observationId !== undefined)
-    return <Detail {...props} />;
+  const detail =
+    query.promptIdDetail !== undefined || query.observationId !== undefined;
 
   const variants = query.variants === "true";
   const firstRun = props.beforeFirstCheck && query.misses !== "true";
@@ -394,6 +401,7 @@ export async function Prompts(props: Props) {
         next={page.next}
         name="promptCursor"
       />
+      {detail && <Detail {...props} />}
     </div>
   );
 }

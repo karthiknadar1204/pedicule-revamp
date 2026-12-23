@@ -16,7 +16,13 @@ import Image from "next/image";
 import Link, { useLinkStatus } from "next/link";
 import { useEffect, useState, type ReactNode, useRef } from "react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import {
+  DetailBody,
+  DetailContent,
+  DetailHeader,
+  DetailSheet,
+} from "@/components/ui/detail-sheet";
+import { SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { portfolio } from "./dashboard/paths";
@@ -248,124 +254,128 @@ export function AppShell(props: Props) {
         </header>
         <main className={s.content}>{children}</main>
       </div>
-      <Dialog
+      <DetailSheet
         open={!!panel}
         onOpenChange={(value) => {
           if (!value) setPanel(null);
         }}
       >
-        <DialogContent
-          className="sm:max-w-md gap-3"
+        <DetailContent
+          className="data-[side=right]:sm:max-w-md"
           initialFocus={panel === "Account" ? false : undefined}
         >
-          <DialogTitle>{panel}</DialogTitle>
-          {panel === "Account" ? (
-            <>
-              <div className={s.profile}>
-                <div>
-                  <strong>{user.name}</strong>
-                  <p>{user.email}</p>
+          <DetailHeader>
+            <SheetTitle>{panel}</SheetTitle>
+          </DetailHeader>
+          <DetailBody className="gap-3">
+            {panel === "Account" ? (
+              <>
+                <div className={s.profile}>
+                  <div>
+                    <strong>{user.name}</strong>
+                    <p>{user.email}</p>
+                  </div>
+                  <SignOut />
                 </div>
-                <SignOut />
-              </div>
-              <div className={s.matches}>
-                <Link href={root} prefetch={false} onClick={close}>
-                  <Building2 size={16} />
-                  {workspace.name}
-                  <small>{workspace.role}</small>
-                </Link>
-                {operations && (
-                  <NavLink link={operations} active={false} close={close} />
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <Input
-                aria-label={
-                  panel === "Search" ? "Search pages" : "Search projects"
-                }
-                placeholder={
-                  panel === "Search"
-                    ? "Find a page or setting…"
-                    : "Find a project…"
-                }
-                value={query}
-                onChange={(event) => setQuery(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing)
-                    firstResult.current?.click();
-                }}
-                autoFocus
-              />
-              {panel === "Search" ? (
                 <div className={s.matches}>
-                  {results.map((item, index) => (
-                    <NavLink
-                      key={item.name}
-                      first={index === 0 ? firstResult : undefined}
-                      link={item}
-                      active={false}
-                      close={close}
-                    />
-                  ))}
-                  {!results.length && <p>No matching pages</p>}
-                </div>
-              ) : (
-                <div className={s.matches}>
-                  <p>{workspace.name}</p>
-                  {selected.map((item, index) => (
-                    <Link
-                      key={item.id}
-                      ref={index === 0 ? firstResult : undefined}
-                      prefetch={false}
-                      href={
-                        "/home?workspace=" +
-                        workspace.id +
-                        "&project=" +
-                        item.id
-                      }
-                      onClick={close}
-                    >
-                      <span className={s.monogram} aria-hidden>
-                        {Array.from(item.name)[0]}
-                      </span>
-                      {item.name}
-                      {item.id === project?.id && (
-                        <Check
-                          size={15}
-                          className="ml-auto"
-                          aria-label="Current project"
-                        />
-                      )}
-                    </Link>
-                  ))}
-                  {!selected.length && <p>No matching projects</p>}
-                  <Separator className="my-2" />
-                  <Link prefetch={false} href={root} onClick={close}>
-                    <FolderKanban size={16} />
-                    Manage projects
+                  <Link href={root} prefetch={false} onClick={close}>
+                    <Building2 size={16} />
+                    {workspace.name}
+                    <small>{workspace.role}</small>
                   </Link>
-                  {workspaces
-                    .filter((w) => w.id !== workspace.id)
-                    .map((w) => (
+                  {operations && (
+                    <NavLink link={operations} active={false} close={close} />
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <Input
+                  aria-label={
+                    panel === "Search" ? "Search pages" : "Search projects"
+                  }
+                  placeholder={
+                    panel === "Search"
+                      ? "Find a page or setting…"
+                      : "Find a project…"
+                  }
+                  value={query}
+                  onChange={(event) => setQuery(event.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing)
+                      firstResult.current?.click();
+                  }}
+                  autoFocus
+                />
+                {panel === "Search" ? (
+                  <div className={s.matches}>
+                    {results.map((item, index) => (
+                      <NavLink
+                        key={item.name}
+                        first={index === 0 ? firstResult : undefined}
+                        link={item}
+                        active={false}
+                        close={close}
+                      />
+                    ))}
+                    {!results.length && <p>No matching pages</p>}
+                  </div>
+                ) : (
+                  <div className={s.matches}>
+                    <p>{workspace.name}</p>
+                    {selected.map((item, index) => (
                       <Link
-                        key={w.id}
+                        key={item.id}
+                        ref={index === 0 ? firstResult : undefined}
                         prefetch={false}
-                        href={portfolio(w.id)}
+                        href={
+                          "/home?workspace=" +
+                          workspace.id +
+                          "&project=" +
+                          item.id
+                        }
                         onClick={close}
                       >
-                        <Building2 size={16} />
-                        {w.name}
-                        <ArrowUpRight size={14} className="ml-auto" />
+                        <span className={s.monogram} aria-hidden>
+                          {Array.from(item.name)[0]}
+                        </span>
+                        {item.name}
+                        {item.id === project?.id && (
+                          <Check
+                            size={15}
+                            className="ml-auto"
+                            aria-label="Current project"
+                          />
+                        )}
                       </Link>
                     ))}
-                </div>
-              )}
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+                    {!selected.length && <p>No matching projects</p>}
+                    <Separator className="my-2" />
+                    <Link prefetch={false} href={root} onClick={close}>
+                      <FolderKanban size={16} />
+                      Manage projects
+                    </Link>
+                    {workspaces
+                      .filter((w) => w.id !== workspace.id)
+                      .map((w) => (
+                        <Link
+                          key={w.id}
+                          prefetch={false}
+                          href={portfolio(w.id)}
+                          onClick={close}
+                        >
+                          <Building2 size={16} />
+                          {w.name}
+                          <ArrowUpRight size={14} className="ml-auto" />
+                        </Link>
+                      ))}
+                  </div>
+                )}
+              </>
+            )}
+          </DetailBody>
+        </DetailContent>
+      </DetailSheet>
     </div>
   );
 }

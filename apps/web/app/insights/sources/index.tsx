@@ -103,6 +103,7 @@ export async function Sources({
   const openPage = (url: string) =>
     frozen + "&article=" + encodeURIComponent(url);
   const active = inventory.some((p) => inspectionActive(p.status));
+  let article = null;
   if (query.article) {
     const page = inventory.find((p) => p.url === query.article);
     const evidence =
@@ -114,19 +115,16 @@ export async function Sources({
           q: view === "owned" ? undefined : filters.q,
         },
       )[0]?.citations ?? [];
-    return (
-      <>
-        <Refresh active={active} />
-        <Article
-          page={page}
-          citations={evidence}
-          back={frozen}
-          href={openPage(query.article)}
-          endpoint={endpoint}
-          versionId={query.versionId}
-          canManage={canManage}
-        />
-      </>
+    article = (
+      <Article
+        page={page}
+        citations={evidence}
+        back={frozen}
+        href={openPage(query.article)}
+        endpoint={endpoint}
+        versionId={query.versionId}
+        canManage={canManage}
+      />
     );
   }
   if (view === "compare")
@@ -135,6 +133,7 @@ export async function Sources({
         <Refresh active={active} />
         {tabs}
         <Compare inventory={inventory} base={frozen} />
+        {article}
       </>
     );
   const owned = view === "owned";
@@ -409,6 +408,7 @@ export async function Sources({
           </div>
         )}
       </section>
+      {article}
     </>
   );
 }
@@ -424,7 +424,14 @@ function PageLink({
 }) {
   const short = url.replace(/^https?:\/\//, "");
   return (
-    <Link className={css.title} prefetch={false} href={href} title={url}>
+    <Link
+      className={css.title}
+      prefetch={false}
+      scroll={false}
+      href={href}
+      title={url}
+      aria-haspopup="dialog"
+    >
       {title || short}
       {title && <small>{short}</small>}
     </Link>

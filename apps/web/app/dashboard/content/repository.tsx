@@ -6,12 +6,16 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+  DetailBody,
+  DetailContent,
+  DetailHeader,
+  DetailSheet,
+} from "@/components/ui/detail-sheet";
+import {
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 
 export function ChooseRepository({
@@ -29,33 +33,35 @@ export function ChooseRepository({
     o.fullName.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
-    <Dialog
+    <DetailSheet
       open={open}
       onOpenChange={(visible) => {
         setOpen(visible);
         setQuery("");
       }}
     >
-      <DialogTrigger
+      <SheetTrigger
         render={
           <Button variant={connected ? "outline" : "default"} size="sm" />
         }
       >
         {connected ? "Switch repository" : "Select repository"}
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
-        <DialogTitle>Select repository</DialogTitle>
-        <DialogDescription>
-          Choose the codebase that serves this website. Pedicule checks the
-          default branch without editing files.
-        </DialogDescription>
-        <Input
-          aria-label="Search repositories"
-          placeholder="Search repositories"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <div className="grid max-h-[45dvh] min-w-0 gap-1 overflow-y-auto">
+      </SheetTrigger>
+      <DetailContent>
+        <DetailHeader>
+          <SheetTitle>Select repository</SheetTitle>
+          <SheetDescription>
+            Choose the codebase that serves this website. Pedicule checks the
+            default branch without editing files.
+          </SheetDescription>
+          <Input
+            aria-label="Search repositories"
+            placeholder="Search repositories"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </DetailHeader>
+        <DetailBody className="gap-1">
           {matching.map((option) => (
             <Button
               key={option.repositoryId}
@@ -76,9 +82,9 @@ export function ChooseRepository({
               No matching repositories
             </p>
           )}
-        </div>
-      </DialogContent>
-    </Dialog>
+        </DetailBody>
+      </DetailContent>
+    </DetailSheet>
   );
 }
 
@@ -123,40 +129,44 @@ export function RepositoryDetails({ repo }: { repo: ConnectedRepository }) {
         <span className="text-muted-foreground">
           {report.framework} · {repo.branch}
         </span>
-        <Dialog>
-          <DialogTrigger
+        <DetailSheet>
+          <SheetTrigger
             render={<Button variant="ghost" size="sm" className="ml-auto" />}
           >
             View analysis <ChevronRight />
-          </DialogTrigger>
-          <DialogContent className="max-h-[85dvh] grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)] sm:max-w-lg">
-            <DialogTitle>Repository analysis</DialogTitle>
-            <DialogDescription className="wrap-anywhere">
-              <a
-                href={
-                  "https://github.com/" + repo.fullName + "/tree/" + repo.sha
-                }
-                target="_blank"
-                rel="noreferrer"
-                className="text-foreground underline-offset-4 hover:underline"
-              >
-                {repo.fullName} <ArrowUpRight className="inline size-3" />
-              </a>
-              <span className="mt-1 block">{report.reason}</span>
-            </DialogDescription>
-            <dl className="divide-y overflow-y-auto text-[13px]">
-              {Object.entries(fields).map(([label, value]) => (
-                <div
-                  key={label}
-                  className="grid gap-1 py-2 sm:grid-cols-[9rem_minmax(0,1fr)]"
+          </SheetTrigger>
+          <DetailContent>
+            <DetailHeader>
+              <SheetTitle>Repository analysis</SheetTitle>
+              <SheetDescription className="wrap-anywhere">
+                <a
+                  href={
+                    "https://github.com/" + repo.fullName + "/tree/" + repo.sha
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-foreground underline-offset-4 hover:underline"
                 >
-                  <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="wrap-anywhere">{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </DialogContent>
-        </Dialog>
+                  {repo.fullName} <ArrowUpRight className="inline size-3" />
+                </a>
+                <span className="mt-1 block">{report.reason}</span>
+              </SheetDescription>
+            </DetailHeader>
+            <DetailBody>
+              <dl className="divide-y text-sm">
+                {Object.entries(fields).map(([label, value]) => (
+                  <div
+                    key={label}
+                    className="grid gap-1 py-3 first:pt-0 sm:grid-cols-[11rem_minmax(0,1fr)]"
+                  >
+                    <dt className="text-muted-foreground">{label}</dt>
+                    <dd className="wrap-anywhere">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </DetailBody>
+          </DetailContent>
+        </DetailSheet>
       </div>
       <p className="text-muted-foreground">{report.reason}</p>
     </div>

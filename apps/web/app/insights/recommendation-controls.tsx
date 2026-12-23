@@ -14,18 +14,21 @@ import {
   RefreshCw,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+  DetailBody,
+  DetailContent,
+  DetailHeader,
+  DetailSheet,
+} from "@/components/ui/detail-sheet";
+import {
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+  SheetFooter,
+} from "@/components/ui/sheet";
 import {
   Select,
   SelectContent,
@@ -42,7 +45,6 @@ type Props = {
   item: Proposal;
   choices: { id: string; title: string }[];
   linked: boolean;
-  selected: boolean;
   endpoint: string | null;
   tab: "review" | "actions" | "history";
   scope: string;
@@ -110,18 +112,16 @@ function reference(
   params.set("timeZone", timeZone);
   params.set("from", finding.from);
   params.set("to", finding.to);
-  if (source.observationId && source.promptId) {
-    params.set("from", source.date);
-    params.set("to", source.date);
+  if (source.promptId && (source.observationId || source.kind === "question")) {
     params.set("origin", "insights");
     params.set("proposal", item.id);
     if (tab !== "review") params.set(tab, "1");
     params.set("promptIdDetail", source.promptId);
-    params.set("observationId", source.observationId);
-    return "/prompts?" + params;
-  }
-  if (source.kind === "question" && source.promptId) {
-    params.set("promptIdDetail", source.promptId);
+    if (source.observationId) {
+      params.set("from", source.date);
+      params.set("to", source.date);
+      params.set("observationId", source.observationId);
+    }
     return "/prompts?" + params;
   }
   if (
@@ -218,6 +218,13 @@ function Evidence({ finding, context }: { finding: Finding; context: Props }) {
   );
 }
 
+function showEvidence(id: string | null) {
+  const url = new URL(window.location.href);
+  if (id) url.searchParams.set("proposal", id);
+  else url.searchParams.delete("proposal");
+  window.history.replaceState(null, "", url);
+}
+
 function Review({
   item,
   tab,
@@ -238,11 +245,15 @@ function Review({
           ? { duplicateOf: duplicate }
           : {}),
       });
+      if (
+        new URLSearchParams(window.location.search).get("proposal") === item.id
+      )
+        showEvidence(null);
       router.refresh();
     });
   }
   return (
-    <DialogFooter className="flex-col sm:flex-col">
+    <SheetFooter className="shrink-0 border-t px-5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-7">
       {error && (
         <p role="alert" className="text-destructive">
           {error}
@@ -329,24 +340,37 @@ function Review({
           </>
         )}
       </div>
-    </DialogFooter>
+    </SheetFooter>
   );
 }
 
-export function EvidenceDialog(props: Props) {
-  const { item, selected, endpoint, choices } = props;
+export function EvidenceSheet(props: Props) {
+  const { item, endpoint, choices } = props;
+  const open = useSearchParams().get("proposal") === item.id;
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
-    <Dialog defaultOpen={selected}>
-      <DialogTrigger render={<Button size="sm" variant="secondary" />}>
+    <DetailSheet
+      open={open}
+      onOpenChange={(visible) => showEvidence(visible ? item.id : null)}
+    >
+      <SheetTrigger render={<Button size="sm" variant="secondary" />}>
         View evidence <ChevronRight aria-hidden />
-      </DialogTrigger>
-      <DialogContent className="max-h-[85dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-xl">
-        <DialogHeader className="pr-6">
-          <DialogTitle className="leading-snug">{item.title}</DialogTitle>
-          <DialogDescription>
+      </SheetTrigger>
+      <DetailContent initialFocus={heading}>
+        <DetailHeader>
+          <SheetTitle
+            ref={heading}
+            tabIndex={-1}
+            className="max-h-[30dvh] overflow-y-auto"
+          >
+            {item.title}
+          </SheetTitle>
+        </DetailHeader>
+        <DetailBody>
+          <SheetDescription>
             {item.level === "action" && "Priority " + item.priority + "/100 · "}
             {item.reasons.join(" · ")}
-          </DialogDescription>
+          </SheetDescription>
           {item.duplicateOf && (
             <p>
               Duplicate of{" "}
@@ -354,12 +378,12 @@ export function EvidenceDialog(props: Props) {
                 ?.title ?? "an earlier insight"}
             </p>
           )}
-        </DialogHeader>
-        {item.findings.map((finding, index) => (
-          <Evidence key={index} finding={finding} context={props} />
-        ))}
+          {item.findings.map((finding, index) => (
+            <Evidence key={index} finding={finding} context={props} />
+          ))}
+        </DetailBody>
         {endpoint && <Review {...props} endpoint={endpoint} />}
-      </DialogContent>
-    </Dialog>
+      </DetailContent>
+    </DetailSheet>
   );
 }

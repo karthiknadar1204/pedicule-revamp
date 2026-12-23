@@ -277,6 +277,11 @@ export function Providers({
       </fieldset>
       {panel && (
         <Modal
+          confirmation={
+            panel.type === "Cancel schedule" ||
+            panel.type === "Revoke key" ||
+            panel.type === "Verify key"
+          }
           title={panel.type}
           close={() => open(null)}
           pending={pending}

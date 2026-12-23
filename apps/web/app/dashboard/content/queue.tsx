@@ -32,7 +32,7 @@ import {
 } from "@/components/ui/dialog";
 import { useMutation } from "../mutation";
 import { useRefresh } from "../refresh";
-import { BriefDialog } from "./brief";
+import { BriefSheet } from "./brief";
 
 type Change = (input: QueueUpdate) => void;
 
@@ -241,7 +241,7 @@ export function ContentQueueView({
                 key={item.id}
                 className="grid min-w-0 grid-cols-1 items-center sm:grid-cols-[minmax(0,1fr)_auto]"
               >
-                <BriefDialog
+                <BriefSheet
                   scope={scope}
                   item={item}
                   endpoint={endpoint}

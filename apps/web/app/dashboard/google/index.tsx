@@ -403,7 +403,14 @@ export function GoogleConnections({
         )}
       </fieldset>
       {panel && (
-        <Modal title={panel.title} pending={pending} close={() => open(null)}>
+        <Modal
+          confirmation={
+            panel.title === "Unlink property" || panel.title === "Revoke access"
+          }
+          title={panel.title}
+          pending={pending}
+          close={() => open(null)}
+        >
           <fieldset
             disabled={pending}
             className="grid min-w-0 gap-4"

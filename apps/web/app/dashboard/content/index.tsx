@@ -544,6 +544,7 @@ export function ContentSetupView({
       </fieldset>
       {disconnect && (
         <Modal
+          confirmation
           title="Disconnect GitHub?"
           pending={pending}
           close={() => setDisconnect(false)}

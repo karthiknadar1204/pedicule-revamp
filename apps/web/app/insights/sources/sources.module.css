@@ -4,6 +4,15 @@
   gap: 6px 16px;
   font-size: 13px;
 }
+.anchors a,
+.history a {
+  color: var(--highlight);
+}
+.anchors a:hover,
+.history a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .section {
   scroll-margin-top: 70px;
   overflow-wrap: anywhere;

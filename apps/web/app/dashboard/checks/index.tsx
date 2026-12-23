@@ -14,6 +14,7 @@ import {
 import { ArrowUpRight, Plus } from "lucide-react";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
+import { ReportSheet } from "@/components/ui/detail-sheet";
 import { Input } from "@/components/ui/input";
 import { useState } from "react";
 import { useRefresh } from "../refresh";
@@ -124,6 +125,7 @@ function History({
           <li className={css.history} key={check.id}>
             <Link
               prefetch={false}
+              scroll={false}
               href={back + "&view=checks&check=" + check.id}
             >
               <div className={styles.info}>
@@ -162,7 +164,8 @@ export function Checks({
   workspace,
   project,
   initial,
-}: Scope & { initial: CheckSummary[] }) {
+  detailOpen,
+}: Scope & { initial: CheckSummary[]; detailOpen: boolean }) {
   const back = portfolio(workspace.id) + "&project=" + project.id;
   const spend = can(workspace.role, "spend");
   const [query, setQuery] = useState("");
@@ -178,7 +181,7 @@ export function Checks({
         ].some((value) => value.toLowerCase().includes(term)),
       )
     : initial;
-  useRefresh(initial.some(active), 2500);
+  useRefresh(!detailOpen && initial.some(active), 2500);
   return (
     <div className={styles.stack}>
       <div className={ui.row}>
@@ -446,38 +449,42 @@ export function Details({
       analysis?.versions[0]?.assessment === "pending",
     2500,
   );
+  const list = back + "&view=checks";
   return (
-    <>
-      <Link
-        aria-label="Back to checks"
-        className={ui.back}
-        prefetch={false}
-        href={back + "&view=checks"}
-      >
-        ← Checks
-      </Link>
+    <ReportSheet
+      closeHref={list}
+      title={
+        check.variation
+          ? "Topic variations"
+          : setup
+            ? "Onboarding suggestions"
+            : "Check details"
+      }
+      navigation={
+        <Link
+          aria-label="Back to checks"
+          className={ui.back}
+          scroll={false}
+          prefetch={false}
+          href={list}
+        >
+          ← Checks
+        </Link>
+      }
+    >
       <div className={styles.stack}>
-        <div className={ui.row}>
-          <h1>
-            {check.variation
-              ? "Topic variations"
-              : setup
-                ? "Onboarding suggestions"
-                : "Check details"}
-          </h1>
-          <div className={ui.buttons}>
-            {comparison.length > 1 && (
-              <a className={ui.secondary} href="#comparison">
-                Compare answers
-              </a>
-            )}
-            {answer && analysis && (
-              <a className={ui.secondary} href="#answer">
-                View answer
-              </a>
-            )}
-            <CopyLink />
-          </div>
+        <div className={ui.buttons}>
+          {comparison.length > 1 && (
+            <a className={ui.secondary} href="#comparison">
+              Compare answers
+            </a>
+          )}
+          {answer && analysis && (
+            <a className={ui.secondary} href="#answer">
+              View answer
+            </a>
+          )}
+          <CopyLink />
         </div>
         {!setup && (
           <section className={styles.card}>
@@ -639,6 +646,6 @@ export function Details({
           </section>
         )}
       </div>
-    </>
+    </ReportSheet>
   );
 }

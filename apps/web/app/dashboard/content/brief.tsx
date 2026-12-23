@@ -11,12 +11,16 @@ import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  DetailSheet,
+  DetailContent,
+  DetailHeader,
+} from "@/components/ui/detail-sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Outside } from "../../insights/sources/common";
 import { time, usd } from "../providers/format";
@@ -130,7 +134,6 @@ function BriefBody({
 }) {
   const [brief, setBrief] = useState<ContentBrief | null>(null);
   const [failed, setFailed] = useState(false);
-  const [view, setView] = useState("Brief");
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
@@ -151,38 +154,35 @@ function BriefBody({
 
   if (failed)
     return (
-      <DialogDescription role="alert">
+      <SheetDescription role="alert" className="px-5 sm:px-7">
         Could not load this brief. Close it and try again.
-      </DialogDescription>
+      </SheetDescription>
     );
   if (!brief)
     return (
-      <DialogDescription
+      <SheetDescription
         render={<div />}
-        className="grid gap-3"
+        className="grid gap-3 px-5 sm:px-7"
         aria-label="Loading brief"
       >
         <Skeleton className="h-16" />
         <Skeleton className="h-28" />
         <Skeleton className="h-16" />
-      </DialogDescription>
+      </SheetDescription>
     );
+  const panel =
+    "min-h-0 overflow-y-auto overscroll-contain px-5 pt-5 pb-10 sm:px-7";
   return (
-    <div className="grid min-h-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-        <div role="group" aria-label="Brief view" className="flex gap-1">
-          {["Brief", "Evidence"].map((label) => (
-            <Button
-              key={label}
-              size="sm"
-              variant={view === label ? "secondary" : "ghost"}
-              aria-pressed={view === label}
-              onClick={() => setView(label)}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
+    <Tabs defaultValue="brief" className="min-h-0 flex-1 gap-0">
+      <div className="flex flex-wrap items-center justify-between gap-1 border-b px-4 pb-1 sm:px-6">
+        <TabsList aria-label="Brief view" variant="line">
+          <TabsTrigger value="brief" className="px-2">
+            Brief
+          </TabsTrigger>
+          <TabsTrigger value="evidence" className="px-2">
+            Evidence
+          </TabsTrigger>
+        </TabsList>
         {item.state !== "dismissed" && (
           <Link
             className={buttonVariants({ variant: "ghost", size: "sm" })}
@@ -193,14 +193,17 @@ function BriefBody({
           </Link>
         )}
       </div>
-      <div
-        key={view}
-        className="grid grid-cols-1 gap-4 overflow-y-auto overscroll-contain pr-1"
-      >
-        <DialogDescription>{brief.topic.reason}</DialogDescription>
-        {view === "Brief" ? (
+      <TabsContent value="brief" keepMounted className={panel}>
+        <div className="grid grid-cols-1 gap-5">
+          <SheetDescription className="text-foreground">
+            {brief.topic.reason}
+          </SheetDescription>
           <Plan brief={brief} />
-        ) : (
+        </div>
+      </TabsContent>
+      <TabsContent value="evidence" keepMounted className={panel}>
+        <div className="grid grid-cols-1 gap-5">
+          <p>{brief.topic.reason}</p>
           <Evidence
             scope={scope}
             topic={brief.topic}
@@ -208,13 +211,13 @@ function BriefBody({
             showScore
             period={brief}
           />
-        )}
-      </div>
-    </div>
+        </div>
+      </TabsContent>
+    </Tabs>
   );
 }
 
-export function BriefDialog({
+export function BriefSheet({
   item,
   scope,
   endpoint,
@@ -229,7 +232,7 @@ export function BriefDialog({
   const [label, Icon] = topicActions[item.category];
   const selected = item.state === "selected";
   return (
-    <Dialog
+    <DetailSheet
       open={open}
       onOpenChange={(visible) => {
         const url = new URL(window.location.href);
@@ -238,7 +241,7 @@ export function BriefDialog({
         window.history.replaceState(null, "", url);
       }}
     >
-      <DialogTrigger
+      <SheetTrigger
         render={
           <Button
             variant="ghost"
@@ -263,31 +266,24 @@ export function BriefDialog({
           </span>
         </span>
         <ChevronRight aria-hidden className="text-muted-foreground" />
-      </DialogTrigger>
-      <DialogContent
-        initialFocus={heading}
-        className="max-h-[88dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-3 p-5 text-[13px] leading-5 wrap-anywhere sm:max-w-2xl"
-      >
-        <div className="grid gap-3 pr-6">
+      </SheetTrigger>
+      <DetailContent initialFocus={heading}>
+        <DetailHeader className="gap-3 border-b-0 pb-3">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="secondary">
               <Icon aria-hidden data-icon="inline-start" />
               {label}
             </Badge>
-            <span className="capitalize text-muted-foreground">
+            <span className="text-xs text-muted-foreground first-letter:uppercase">
               {item.state} · {item.score} pts
             </span>
           </div>
-          <DialogTitle
-            ref={heading}
-            tabIndex={-1}
-            className="text-xl leading-snug tracking-tight outline-none"
-          >
+          <SheetTitle ref={heading} tabIndex={-1}>
             {item.title}
-          </DialogTitle>
-        </div>
-        {open && <BriefBody item={item} endpoint={endpoint} scope={scope} />}
-      </DialogContent>
-    </Dialog>
+          </SheetTitle>
+        </DetailHeader>
+        <BriefBody item={item} endpoint={endpoint} scope={scope} />
+      </DetailContent>
+    </DetailSheet>
   );
 }

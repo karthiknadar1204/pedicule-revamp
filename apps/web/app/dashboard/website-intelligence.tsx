@@ -16,12 +16,15 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
+import {
+  DetailSheet,
+  DetailHeader,
+  DetailContent,
+} from "@/components/ui/detail-sheet";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMutation } from "./mutation";
@@ -210,51 +213,55 @@ function Findings({ report, facts }: { report: CrawlReport; facts: Fact[] }) {
   const rows = rowsFor(view, report, facts, search);
   return (
     <>
-      <DialogTitle>Website intelligence</DialogTitle>
-      <DialogDescription className="text-[13px]">
-        Pedicule extracted these details from public pages. Your saved profile
-        remains unchanged.
-      </DialogDescription>
-      <div
-        role="group"
-        aria-label="Crawl results"
-        className="flex flex-wrap gap-1"
-      >
-        {views.map((name) => (
-          <Button
-            key={name}
-            size="sm"
-            variant={view === name ? "secondary" : "ghost"}
-            aria-pressed={view === name}
-            onClick={() => {
-              setView(name);
-              setSearch("");
-            }}
-          >
-            {name}
-          </Button>
-        ))}
-      </div>
-      <Input
-        type="search"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder={"Search " + view.toLowerCase()}
-        aria-label={"Search " + view.toLowerCase()}
-      />
-      <div
-        key={view}
-        className="min-h-0 overflow-y-auto overscroll-contain border-t pr-1 text-[13px] wrap-anywhere"
-      >
-        {rows.length ? (
-          <ul className="divide-y">{rows}</ul>
-        ) : (
-          <p role="status" className="py-6 text-center text-muted-foreground">
-            {search
-              ? "No results match your search."
-              : "No results for this crawl."}
-          </p>
-        )}
+      <DetailHeader>
+        <SheetTitle>Website intelligence</SheetTitle>
+        <SheetDescription className="text-[13px]">
+          Pedicule extracted these details from public pages. Your saved profile
+          remains unchanged.
+        </SheetDescription>
+      </DetailHeader>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 px-5 pt-4 sm:px-7">
+        <div
+          role="group"
+          aria-label="Crawl results"
+          className="flex flex-wrap gap-1"
+        >
+          {views.map((name) => (
+            <Button
+              key={name}
+              size="sm"
+              variant={view === name ? "secondary" : "ghost"}
+              aria-pressed={view === name}
+              onClick={() => {
+                setView(name);
+                setSearch("");
+              }}
+            >
+              {name}
+            </Button>
+          ))}
+        </div>
+        <Input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={"Search " + view.toLowerCase()}
+          aria-label={"Search " + view.toLowerCase()}
+        />
+        <div
+          key={view}
+          className="min-h-0 overflow-y-auto overscroll-contain border-t pr-1 text-[13px] wrap-anywhere"
+        >
+          {rows.length ? (
+            <ul className="divide-y">{rows}</ul>
+          ) : (
+            <p role="status" className="py-6 text-center text-muted-foreground">
+              {search
+                ? "No results match your search."
+                : "No results for this crawl."}
+            </p>
+          )}
+        </div>
       </div>
     </>
   );
@@ -295,14 +302,14 @@ function Results({ report }: { report: CrawlReport }) {
           {report.sitemaps.length}{" "}
           {report.sitemaps.length === 1 ? "sitemap" : "sitemaps"}
         </span>
-        <Dialog>
-          <DialogTrigger render={<Button variant="outline" size="sm" />}>
+        <DetailSheet>
+          <SheetTrigger render={<Button variant="outline" size="sm" />}>
             View findings
-          </DialogTrigger>
-          <DialogContent className="max-h-[85dvh] grid-cols-1 grid-rows-[auto_auto_auto_auto_minmax(0,1fr)] gap-3 sm:max-w-2xl sm:p-6">
+          </SheetTrigger>
+          <DetailContent>
             <Findings report={report} facts={[...facts.values()]} />
-          </DialogContent>
-        </Dialog>
+          </DetailContent>
+        </DetailSheet>
       </div>
       {report.truncated && (
         <p>The crawl reached its limit. Some pages may be missing.</p>

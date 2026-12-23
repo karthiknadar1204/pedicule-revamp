@@ -7,12 +7,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+  DetailBody,
+  DetailContent,
+  DetailHeader,
+  DetailSheet,
+} from "@/components/ui/detail-sheet";
+import {
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 import {
   Table,
   TableBody,
@@ -66,47 +70,53 @@ export function ResearchStatus({ run }: { run: Run }) {
         {usd(spentMicros)} spent
         {reservedMicros > 0 && " · " + usd(reservedMicros) + " reserved"}
       </span>
-      <Dialog>
-        <DialogTrigger render={<Button size="sm" variant="outline" />}>
+      <DetailSheet>
+        <SheetTrigger render={<Button size="sm" variant="outline" />}>
           <ReceiptText /> Receipts
-        </DialogTrigger>
-        <DialogContent className="max-h-[85dvh] grid-cols-1 overflow-y-auto sm:max-w-lg">
-          <DialogTitle>DataForSEO receipts</DialogTitle>
-          <DialogDescription>
-            Latest run · {time(createdAt)} · {usd(spentMicros)} spent
-          </DialogDescription>
-          {!receipts.length && <p>No receipts yet.</p>}
-          <ul className="divide-y text-[13px]">
-            {receipts.map((receipt, index) => (
-              <li
-                key={receipt.id ?? index}
-                className="grid gap-1 py-3 first:pt-0 last:pb-0"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <strong className="wrap-anywhere">
-                    {operations[receipt.operation]}
-                    {receipt.keyword && " · " + receipt.keyword}
-                  </strong>
-                  <span>{usd(receipt.costMicros)}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <Badge
-                    variant={
-                      receipt.status === "failed" ? "destructive" : "secondary"
-                    }
-                    className="capitalize"
-                  >
-                    {receipt.status} · {receipt.code}
-                  </Badge>
-                  <span className="font-mono wrap-anywhere text-muted-foreground">
-                    {receipt.id ?? "No task ID"}
-                  </span>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </DialogContent>
-      </Dialog>
+        </SheetTrigger>
+        <DetailContent>
+          <DetailHeader>
+            <SheetTitle>DataForSEO receipts</SheetTitle>
+            <SheetDescription>
+              Latest run · {time(createdAt)} · {usd(spentMicros)} spent
+            </SheetDescription>
+          </DetailHeader>
+          <DetailBody>
+            {!receipts.length && <p>No receipts yet.</p>}
+            <ul className="divide-y text-[13px]">
+              {receipts.map((receipt, index) => (
+                <li
+                  key={receipt.id ?? index}
+                  className="grid gap-1 py-3 first:pt-0 last:pb-0"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <strong className="wrap-anywhere">
+                      {operations[receipt.operation]}
+                      {receipt.keyword && " · " + receipt.keyword}
+                    </strong>
+                    <span>{usd(receipt.costMicros)}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <Badge
+                      variant={
+                        receipt.status === "failed"
+                          ? "destructive"
+                          : "secondary"
+                      }
+                      className="capitalize"
+                    >
+                      {receipt.status} · {receipt.code}
+                    </Badge>
+                    <span className="font-mono wrap-anywhere text-muted-foreground">
+                      {receipt.id ?? "No task ID"}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </DetailBody>
+        </DetailContent>
+      </DetailSheet>
     </div>
   );
 }
@@ -119,8 +129,8 @@ const number = (value: number | null) =>
 function Rankings({ item, data }: { item: Entry; data: KeywordResearch }) {
   if (!item.checkedAt) return <span className="text-muted-foreground">—</span>;
   return (
-    <Dialog>
-      <DialogTrigger
+    <DetailSheet>
+      <SheetTrigger
         render={
           <Button
             variant="outline"
@@ -130,94 +140,98 @@ function Rankings({ item, data }: { item: Entry; data: KeywordResearch }) {
         }
       >
         {rank(item.position)} <ChevronRight />
-      </DialogTrigger>
-      <DialogContent className="max-h-[85dvh] grid-cols-1 overflow-y-auto sm:max-w-xl">
-        <DialogTitle>Google results</DialogTitle>
-        <DialogDescription className="wrap-anywhere">
-          <strong className="text-foreground">{item.keyword}</strong> ·{" "}
-          {data.country} · {time(item.checkedAt)}
-        </DialogDescription>
-        <div>
-          <h3>Rank history · {data.domain}</h3>
-          <ul className="mt-2 max-h-32 overflow-y-auto text-[13px]">
-            {item.history.map((point) => (
-              <li
-                key={point.date}
-                className="flex flex-wrap justify-between gap-2 py-1"
-              >
-                <span className="text-muted-foreground">
-                  {time(point.date)}
-                </span>
-                {rank(point.position)}
-              </li>
-            ))}
-          </ul>
-        </div>
-        {data.competitors.length > 0 && (
+      </SheetTrigger>
+      <DetailContent>
+        <DetailHeader>
+          <SheetTitle>Google results</SheetTitle>
+          <SheetDescription className="wrap-anywhere">
+            <strong className="text-foreground">{item.keyword}</strong> ·{" "}
+            {data.country} · {time(item.checkedAt)}
+          </SheetDescription>
+        </DetailHeader>
+        <DetailBody>
           <div>
-            <h3>Competitor positions</h3>
-            <dl className="mt-2 grid gap-1 text-[13px]">
-              {data.competitors.map((host) => {
-                const result = item.results.find(
-                  ({ domain }) =>
-                    domain === host || domain.endsWith("." + host),
-                );
-                return (
-                  <div
-                    key={host}
-                    className="flex flex-wrap justify-between gap-2 py-1"
-                  >
-                    <dt className="wrap-anywhere text-muted-foreground">
-                      {host}
-                    </dt>
-                    <dd>{rank(result?.position ?? null)}</dd>
-                  </div>
-                );
-              })}
-            </dl>
+            <h3>Rank history · {data.domain}</h3>
+            <ul className="mt-2 text-[13px]">
+              {item.history.map((point) => (
+                <li
+                  key={point.date}
+                  className="flex flex-wrap justify-between gap-2 py-1"
+                >
+                  <span className="text-muted-foreground">
+                    {time(point.date)}
+                  </span>
+                  {rank(point.position)}
+                </li>
+              ))}
+            </ul>
           </div>
-        )}
-        <div>
-          <h3>First page · Organic results</h3>
-          <p className="mt-1 text-[13px] text-muted-foreground">
-            Positions include other Google search features.
-          </p>
-        </div>
-        {!item.results.length && <p>No organic results returned.</p>}
-        <ol className="divide-y text-[13px]">
-          {item.results.map(({ position, url, title, domain }) => {
-            const matches = (host: string) =>
-              domain === host || domain.endsWith("." + host);
-            const own = data.domain && matches(data.domain);
-            return (
-              <li
-                key={position}
-                className="flex gap-3 py-3 first:pt-0 last:pb-0"
-              >
-                <span className="w-6 shrink-0 text-muted-foreground">
-                  #{position}
-                </span>
-                <div className="grid min-w-0 gap-1 wrap-anywhere">
-                  <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
-                    {domain}
-                    {own ? (
-                      <Badge variant="secondary" className="text-chart-3">
-                        Your site
-                      </Badge>
-                    ) : (
-                      data.competitors.some(matches) && (
-                        <Badge variant="secondary">Competitor</Badge>
-                      )
-                    )}
+          {data.competitors.length > 0 && (
+            <div>
+              <h3>Competitor positions</h3>
+              <dl className="mt-2 grid gap-1 text-[13px]">
+                {data.competitors.map((host) => {
+                  const result = item.results.find(
+                    ({ domain }) =>
+                      domain === host || domain.endsWith("." + host),
+                  );
+                  return (
+                    <div
+                      key={host}
+                      className="flex flex-wrap justify-between gap-2 py-1"
+                    >
+                      <dt className="wrap-anywhere text-muted-foreground">
+                        {host}
+                      </dt>
+                      <dd>{rank(result?.position ?? null)}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            </div>
+          )}
+          <div>
+            <h3>First page · Organic results</h3>
+            <p className="mt-1 text-[13px] text-muted-foreground">
+              Positions include other Google search features.
+            </p>
+          </div>
+          {!item.results.length && <p>No organic results returned.</p>}
+          <ol className="divide-y text-[13px]">
+            {item.results.map(({ position, url, title, domain }) => {
+              const matches = (host: string) =>
+                domain === host || domain.endsWith("." + host);
+              const own = data.domain && matches(data.domain);
+              return (
+                <li
+                  key={position}
+                  className="flex gap-3 py-3 first:pt-0 last:pb-0"
+                >
+                  <span className="w-6 shrink-0 text-muted-foreground">
+                    #{position}
+                  </span>
+                  <div className="grid min-w-0 gap-1 wrap-anywhere">
+                    <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                      {domain}
+                      {own ? (
+                        <Badge variant="secondary" className="text-chart-3">
+                          Your site
+                        </Badge>
+                      ) : (
+                        data.competitors.some(matches) && (
+                          <Badge variant="secondary">Competitor</Badge>
+                        )
+                      )}
+                    </div>
+                    <Outside href={url} label={title || url} />
                   </div>
-                  <Outside href={url} label={title || url} />
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-      </DialogContent>
-    </Dialog>
+                </li>
+              );
+            })}
+          </ol>
+        </DetailBody>
+      </DetailContent>
+    </DetailSheet>
   );
 }
 

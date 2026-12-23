@@ -173,6 +173,7 @@ export function Revoke({
       </Button>
       {open && (
         <Modal
+          confirmation
           title="Revoke access?"
           pending={pending}
           close={() => setOpen(false)}

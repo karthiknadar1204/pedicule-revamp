@@ -22,7 +22,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { read } from "../dashboard/api";
 import { localDate } from "../dashboard/providers/format";
-import { EvidenceDialog, RefreshInsights } from "./recommendation-controls";
+import { EvidenceSheet, RefreshInsights } from "./recommendation-controls";
 import { insightsPath, periodName } from "./links";
 import { Outside } from "./sources/common";
 import { ActionBoard } from "./actions/board";
@@ -131,10 +131,8 @@ export async function Recommendations({
   workspace,
   project,
   tab,
-  proposalId,
 }: Context & {
   tab: "review" | "history" | "actions";
-  proposalId: string | undefined;
 }) {
   const history = tab === "history";
   const endpoint = path + "/reports/insights";
@@ -244,7 +242,6 @@ export async function Recommendations({
           assignment={assignment}
           endpoint={canManage ? actionPath : null}
           scope={scope}
-          proposalId={proposalId}
         />
       )}
       {tab !== "actions" && !visible.length && (
@@ -320,10 +317,9 @@ export async function Recommendations({
                 </p>
               )}
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                <EvidenceDialog
+                <EvidenceSheet
                   item={item}
                   endpoint={canManage ? endpoint : null}
-                  selected={proposalId === item.id}
                   scope={scope}
                   tab={tab}
                   timeZone={timeZone}
