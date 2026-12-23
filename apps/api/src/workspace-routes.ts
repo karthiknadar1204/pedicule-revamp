@@ -3,6 +3,7 @@ import {
   activitySearch,
   challengeInput,
   keywordCountry,
+  queueUpdate,
   keywordRequest,
   domainInput,
   profileInput,
@@ -21,6 +22,7 @@ import {
   DuplicateDomain,
   keywordResearchService,
   discoverOpportunities,
+  contentQueueService,
   siteService,
   crawlService,
   taskService,
@@ -295,6 +297,34 @@ export function workspaceRoutes(
       vaultKey,
     );
   }
+  function queue({ actor, workspaceId }: Variables, projectId: string) {
+    return contentQueueService(
+      database,
+      actor,
+      workspaceId,
+      id(projectId, resourceId),
+    );
+  }
+  workspace.get("/projects/:projectId/content/queue", async (c) =>
+    c.json(await queue(c.var, c.req.param("projectId")).report()),
+  );
+  workspace.get("/projects/:projectId/content/queue/:briefId", async (c) =>
+    c.json(
+      await queue(c.var, c.req.param("projectId")).brief(
+        id(c.req.param("briefId"), resourceId),
+      ),
+    ),
+  );
+  workspace.post(
+    "/projects/:projectId/content/queue",
+    json(queueUpdate),
+    async (c) =>
+      c.json(
+        await queue(c.var, c.req.param("projectId")).update(
+          c.req.valid("json"),
+        ),
+      ),
+  );
   workspace.get("/projects/:projectId/opportunities", async (c) => {
     const country = keywordCountry.safeParse(c.req.query("country") ?? "US");
     if (!country.success) return c.json({ code: "INVALID_INPUT" }, 400);

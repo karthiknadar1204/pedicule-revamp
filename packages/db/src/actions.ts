@@ -10,6 +10,8 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import { assignees, loadActions } from "./action-report";
 import { actions, deployments, experiments } from "./action-schema";
+import { updateContentAction } from "./content-action";
+import { activeContentAction } from "./content-authorization";
 import type { Database } from "./index";
 import { proposals } from "./insight-schema";
 import { currentInsights } from "./insights";
@@ -305,9 +307,28 @@ export function actionService(
       authorize(role, "actions.manage");
       if (input.op === "inspect") authorize(role, "sites.manage");
       const predicate = and(matches(scope, actions), eq(actions.id, id));
-      const [row] = await tx.select().from(actions).where(predicate);
-      const action = required(row);
+      const [row] = await tx
+        .select({
+          action: actions,
+          deployed: sql<boolean>`exists(select from deployments d where d.action_id=${id})`,
+        })
+        .from(actions)
+        .where(predicate);
+      const { action, deployed } = required(row);
       if (action.revision !== input.revision) throw conflict();
+      if (!deployed && action.plan.proposal.key.startsWith("content:")) {
+        if (input.op === "pause" || input.op === "resume") {
+          await updateContentAction(tx, scope, id, input.op);
+          return saved(tx, id, input.op);
+        }
+        if (
+          input.op !== "assign" &&
+          (action.status !== "accepted" ||
+            !["inspect", "verify"].includes(input.op) ||
+            !(await activeContentAction(tx, scope, id)))
+        )
+          throw invalid();
+      }
       const patch = await transition(tx, scope, action, input);
       const result = await tx
         .update(actions)

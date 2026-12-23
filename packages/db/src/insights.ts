@@ -34,8 +34,9 @@ async function saveGroups(
   scope: ProviderScope,
   passId: string,
   groups: DetectedProposal[],
+  status: "accepted" | "open",
 ) {
-  if (!groups.length) return;
+  if (!groups.length) return [];
   const saved = await tx
     .insert(proposals)
     .values(
@@ -44,6 +45,7 @@ async function saveGroups(
         return {
           ...scope,
           key,
+          status,
           position,
           passId,
           evidencePassId: passId,
@@ -93,12 +95,13 @@ async function saveGroups(
     await tx.insert(findings).values(details.slice(i, i + 500));
   for (let i = 0; i < sources.length; i += 500)
     await tx.insert(findingEvidence).values(sources.slice(i, i + 500));
+  return saved;
 }
 
 async function runPass(tx: Tx, scope: ProviderScope, passId: string) {
   const result: DetectionResult = await detectInsights(tx, scope);
   const { proposals: groups, ...summary } = result;
-  await saveGroups(tx, scope, passId, groups);
+  await saveGroups(tx, scope, passId, groups, "open");
   await refreshOutcomes(tx, scope);
   const done = await tx
     .update(passes)
@@ -111,6 +114,36 @@ async function runPass(tx: Tx, scope: ProviderScope, passId: string) {
       ),
     );
   if (done.rowCount !== 1) throw new Error("Detection pass expired");
+}
+
+async function refreshPass(tx: Tx, scope: ProviderScope) {
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    insert into detection_passes(workspace_id,project_id) values (${scope.workspaceId},${scope.projectId})
+    on conflict(workspace_id,project_id) where analyzed_at is null do update set due_at=now() returning id
+  `);
+  const passId = required(rows[0]).id;
+  await runPass(tx, scope, passId);
+  return passId;
+}
+
+export async function saveContentProposal(
+  tx: Tx,
+  scope: ProviderScope,
+  group: DetectedProposal,
+): Promise<Proposal> {
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    select id from detection_passes where workspace_id=${scope.workspaceId}
+    and project_id=${scope.projectId} and analyzed_at is not null order by analyzed_at desc limit 1
+  `);
+  const passId = rows[0]?.id ?? (await refreshPass(tx, scope));
+  const [saved] = await saveGroups(tx, scope, passId, [group], "accepted");
+  return {
+    ...group,
+    id: required(saved).id,
+    status: "accepted",
+    revision: 1,
+    duplicateOf: null,
+  };
 }
 
 export async function processDetection(db: Database["db"], id: string) {
@@ -161,8 +194,9 @@ export async function currentInsights(
           ),'[]')) order by f.position) from findings f
           where f.proposal_id=p.id and f.pass_id=p.evidence_pass_id
         ),'[]')
-      ) order by p.position) from proposals p
-      where p.workspace_id=${workspaceId} and p.project_id=${projectId} and p.pass_id=l.id
+      ) order by p.position,p.id) from proposals p
+      where p.workspace_id=${workspaceId} and p.project_id=${projectId}
+        and case when p.key like 'content:%' then p.status='accepted' else p.pass_id=l.id end
     ) as groups from latest l full join pending on true
   `);
   const row = rows[0];
@@ -217,11 +251,7 @@ export function insightService(
   }
   function refresh() {
     return access("write", async (tx) => {
-      const { rows } = await tx.execute<{ id: string }>(sql`
-        insert into detection_passes(workspace_id,project_id) values (${workspaceId},${projectId})
-        on conflict(workspace_id,project_id) where analyzed_at is null do update set due_at=now() returning id
-      `);
-      await runPass(tx, scope, required(rows[0]).id);
+      await refreshPass(tx, scope);
       return currentInsights(tx, scope);
     });
   }

@@ -79,7 +79,7 @@ export function discoverOpportunities(
   actor: CurrentUser,
   scope: Scope,
 ): Promise<OpportunityReport> {
-  const { workspaceId, projectId, country } = scope;
+  const { workspaceId, projectId } = scope;
   return tenant(database, actor).scoped(
     workspaceId,
     projectId,
@@ -96,59 +96,61 @@ export function discoverOpportunities(
         );
       required(project);
       authorize(role, "reports.read");
-      const research = await savedResearch(
-        tx,
-        { workspaceId, projectId },
-        country,
-      );
-      const { domain, researchedAt, seeds, competitors } = research;
-      const site = await website(tx, scope, domain);
-      const search = (await performance(tx, scope)).filter((s) =>
-        site.owned(s.page),
-      );
-      const questions = await opportunitySignals(tx, scope);
-      const keywords: KeywordResearch["keywords"] = [...research.keywords];
-      for (const { keyword, source } of seeds) {
-        if (
-          source === "Search Console" &&
-          !keywords.some((k) => k.keyword === keyword)
-        )
-          keywords.push({
-            keyword,
-            source,
-            volume: null,
-            difficulty: null,
-            intent: null,
-            position: null,
-            checkedAt: null,
-            results: [],
-            history: [],
-          });
-      }
-      const rating = research.strength?.rating ?? null;
-      const topics = planTopics({
-        questions,
-        keywords,
-        search,
-        pages: site.pages,
-        domain,
-        competitors,
-        rating,
-        truncated: site.truncated,
-        year: new Date().getUTCFullYear(),
-      });
-      return {
-        country,
-        domain,
-        rating,
-        crawledAt: site.crawledAt,
-        pages: site.pages.length,
-        researchedAt,
-        searchThrough: search[0]?.through ?? null,
-        questionCount: questions.length,
-        keywordCount: research.keywords.length,
-        topics,
-      };
+      return (await opportunityData(tx, scope)).report;
     },
   );
+}
+
+export async function opportunityData(tx: Tx, scope: Scope) {
+  const { workspaceId, projectId, country } = scope;
+  const research = await savedResearch(tx, { workspaceId, projectId }, country);
+  const { domain, researchedAt, seeds, competitors } = research;
+  const site = await website(tx, scope, domain);
+  const search = (await performance(tx, scope)).filter((s) =>
+    site.owned(s.page),
+  );
+  const questions = await opportunitySignals(tx, scope);
+  const keywords: KeywordResearch["keywords"] = [...research.keywords];
+  for (const { keyword, source } of seeds) {
+    if (
+      source === "Search Console" &&
+      !keywords.some((k) => k.keyword === keyword)
+    )
+      keywords.push({
+        keyword,
+        source,
+        volume: null,
+        difficulty: null,
+        intent: null,
+        position: null,
+        checkedAt: null,
+        results: [],
+        history: [],
+      });
+  }
+  const rating = research.strength?.rating ?? null;
+  const topics = planTopics({
+    questions,
+    keywords,
+    search,
+    pages: site.pages,
+    domain,
+    competitors,
+    rating,
+    truncated: site.truncated,
+    year: new Date().getUTCFullYear(),
+  });
+  const report: OpportunityReport = {
+    country,
+    domain,
+    rating,
+    crawledAt: site.crawledAt,
+    pages: site.pages.length,
+    researchedAt,
+    searchThrough: search[0]?.through ?? null,
+    questionCount: questions.length,
+    keywordCount: research.keywords.length,
+    topics,
+  };
+  return { report, pages: site.pages };
 }

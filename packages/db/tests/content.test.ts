@@ -7,18 +7,23 @@ import {
 } from "@repo/config";
 import type { ConnectedRepository, GoogleProperty } from "@repo/contracts";
 import {
+  actionService,
   authSchema,
+  contentQueueService,
   contentService,
   crawlService,
   googleService,
+  insightService,
   invalidateGithub,
   openDatabase,
+  replenishContent,
   siteService,
   startWebsite,
   taskRunner,
   workspaceService,
 } from "../src";
 import { connect } from "../src/connection";
+import { required } from "../src/tenant";
 
 const repository: ConnectedRepository = {
   installationId: 455,
@@ -57,7 +62,7 @@ function user(name: string) {
   };
 }
 
-test("verified sites can activate once and recover without retaining removed repository access", async () => {
+test("verified sites activate once, prepare one Google-only brief and stop work after access is removed", async () => {
   const runtime = readDatabaseConfig(process.env);
   const background = readWorkerDatabaseConfig(process.env);
   const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
@@ -202,14 +207,14 @@ test("verified sites can activate once and recover without retaining removed rep
     input.state.initialized = true;
     input.state.pages.push({
       url,
-      title: "Studio",
+      title: "Studio Portfolio Builder",
       canonical: url,
       language: "en",
       description: null,
       headings: [],
       purpose: "home",
       subject: "Studio",
-      text: "Studio",
+      text: "Studio is a portfolio builder for photographers.",
       fingerprint: "b".repeat(64),
       links: [],
       facts: [],
@@ -292,7 +297,154 @@ test("verified sites can activate once and recover without retaining removed rep
     ).toHaveLength(1);
     expect((await site.get())?.profile.reviewed).toBe(false);
     expect(await crawlService(api, owner, w, p).writingEvidence()).toEqual([]);
+    await site.save({
+      company: "Studio",
+      market: "India",
+      language: "en",
+      timeZone: "Asia/Kolkata",
+      reviewed: true,
+      products: ["Studio Portfolio Builder"],
+      description: "Studio is a portfolio builder for photographers.",
+      exclusions: [],
+      subdomains: [],
+    });
+    const query = "portfolio builder";
+    await db`update property_links set date_from=current_date-27,date_to=current_date where id=${link}`;
+    await db`insert into search_daily(workspace_id,project_id,link_id,date,report,key,source,country,device,dimension,published,clicks,impressions,position)
+      values (${w},${p},${link},current_date-1,'pairs',${query},${url},'usa','DESKTOP',${randomUUID()},true,3,140,7)`;
+    const queue = contentQueueService(api, owner, w, p);
+    const insights = insightService(api, owner, w, p);
+    const actions = actionService(api, owner, w, p);
+    const schedule = async () => {
+      await db`update content_connections set queue_due_at=now() where launch_id=${job}`;
+      return replenishContent(api, job);
+    };
+    const due = async () =>
+      (
+        await api.db.$client.query(
+          "select 1 from pedicule.due_content() as job where job=$1",
+          [job],
+        )
+      ).rowCount;
+    expect(await due()).toBe(1);
+    const concurrent = await Promise.all([
+      replenishContent(api, job),
+      replenishContent(api, job),
+    ]);
+    expect(concurrent.sort()).toEqual([0, 1]);
+    expect(await schedule()).toBe(0);
+    const report = await queue.report();
+    expect(report).toMatchObject({ grantId: job, automation: "active" });
+    expect(report.items).toHaveLength(1);
+    const item = required(report.items[0]);
+    expect(item).toMatchObject({
+      country: "US",
+      category: "improve",
+      state: "selected",
+    });
+    const brief = await queue.brief(item.id);
+    expect(brief).toMatchObject({
+      id: item.id,
+      projectId: p,
+      workspaceId: w,
+      destination: url,
+      estimatedCostMicros: 0,
+      policy: {
+        grantId: job,
+        repository: repository.fullName,
+        sha: repository.sha,
+        permission: "briefs_only",
+      },
+      topic: {
+        action: "improve",
+        questions: [],
+        search: [
+          { query, page: url, impressions: 140, clicks: 3, position: 7 },
+        ],
+      },
+      context: { questionCount: 0, keywordCount: 0, researchedAt: null },
+    });
+    expect(brief.outline.length).toBeGreaterThan(0);
+    await expect(
+      contentQueueService(api, owner, w, other).brief(item.id),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      contentQueueService(api, viewer, w, p).update({
+        op: "revoke",
+        grantId: job,
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    const tracked = required((await actions.report()).actions[0]);
+    expect(tracked).toMatchObject({
+      id: item.actionId,
+      status: "accepted",
+      promptIds: [],
+      pages: [url],
+      criteria: brief.measurement,
+      windowDays: 28,
+      proposal: { id: item.proposalId, status: "accepted", destination: url },
+    });
+    const finding = required(tracked.proposal.findings[0]);
+    expect(finding.rule).toBe("seo_content");
+    expect(finding.evidence).toContainEqual(
+      expect.objectContaining({
+        kind: "search",
+        market: "US",
+        url,
+        label: expect.stringContaining(query),
+      }),
+    );
+    const refreshed = await insights.refresh();
+    expect(refreshed.proposals).toContainEqual(tracked.proposal);
+    expect(await queue.brief(item.id)).toEqual(brief);
+    await queue.update({ op: "pause", id: item.id, revision: item.revision });
+    const paused = required((await actions.report()).actions[0]);
+    expect(paused.status).toBe("paused");
+    await queue.update({ op: "revoke", grantId: job });
+    expect((await queue.report()).automation).toBe("revoked");
+    expect(await schedule()).toBe(0);
+    expect(await due()).toBe(0);
+    await expect(
+      queue.update({ op: "resume", id: item.id, revision: paused.revision }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      actions.update(item.actionId, {
+        op: "resume",
+        revision: paused.revision,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await queue.update({ op: "enable", grantId: job });
+    expect((await queue.report()).automation).toBe("active");
+    const resumed = await actions.update(item.actionId, {
+      op: "resume",
+      revision: paused.revision,
+    });
+    expect(resumed.status).toBe("accepted");
+    const selected = required((await queue.report()).items[0]);
+    expect(selected.state).toBe("selected");
+    await queue.update({
+      op: "dismiss",
+      id: item.id,
+      revision: selected.revision,
+    });
+    expect(await schedule()).toBe(0);
+    expect((await actions.report()).actions).toHaveLength(0);
+    expect((await queue.report()).items).toMatchObject([
+      { id: item.id, state: "dismissed" },
+    ]);
+    expect(
+      (await insights.refresh()).proposals.some(
+        (p) => p.id === item.proposalId,
+      ),
+    ).toBe(false);
+    expect(
+      await db<
+        { id: string }[]
+      >`select id from content_briefs where project_id=${p}`,
+    ).toEqual([{ id: item.id }]);
     await google.unlink(link);
+    expect(await schedule()).toBe(0);
+    expect((await queue.report()).automation).toBe("inactive");
     expect((await main.get()).launch).toBe("cancelled");
     await blocked(repository);
 
@@ -313,6 +465,8 @@ test("verified sites can activate once and recover without retaining removed rep
     expect(await invalidateGithub(api, 455, [777])).toBe(0);
     expect(await invalidateGithub(api, 456, null)).toBe(0);
     expect(await invalidateGithub(api, 455, [963])).toBe(1);
+    expect(await replenishContent(api, job)).toBe(0);
+    expect((await queue.report()).automation).toBe("inactive");
     expect(await invalidateGithub(api, 455, [963])).toBe(0);
     expect(await runner.completeLaunch(running, 1, "ready")).toBe(false);
     await expect(main.connect(next, repository)).rejects.toMatchObject(stale);

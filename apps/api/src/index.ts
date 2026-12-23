@@ -5,6 +5,7 @@ import { mailWebhooks } from "./mail-webhooks";
 import {
   deliveryConfig,
   dispatchAssessments,
+  dispatchContent,
   dispatchNotifications,
   readSlackConfig,
   openDatabase,
@@ -30,6 +31,7 @@ const notifications = deliveryConfig(
 );
 const slack = readSlackConfig(process.env);
 export const dispatchers = [
+  dispatchLoop("content", 15_000, 90_000, () => dispatchContent(database)),
   dispatchLoop("assessments", 4000, 30_000, () =>
     dispatchAssessments(database, config.PROVIDER_VAULT_KEY, checkSuppliers),
   ),
