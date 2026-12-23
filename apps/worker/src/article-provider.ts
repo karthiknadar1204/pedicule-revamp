@@ -1,6 +1,5 @@
 import {
   articleBody,
-  writingCost,
   type ArticleBody,
   type ArticleReceipt,
 } from "@repo/contracts";
@@ -68,8 +67,6 @@ export function articleResult(
     cachedTokens * 75 +
     outputTokens * 4500;
   const costMicros = Math.ceil(nanoUsd / (method === "batch" ? 2000 : 1000));
-  if (costMicros > writingCost[method])
-    throw new Error("Unexpected writing cost.");
   const receipt = {
     model: data.model,
     responseId: data.id,

@@ -28,7 +28,7 @@ export async function readDiscovery(
   const {
     rows: [latest],
   } = await tx.execute<{ discovery: unknown; active: boolean }>(sql`
-   select i.discovery, i.stopped_at is null and i.error is null and i.expires_at>now() as active
+   select i.discovery, i.stopped_at is null and i.error is null and (i.expires_at is null or i.expires_at>now()) as active
    from content_connections c join content_intelligence i
    on (i.workspace_id,i.project_id,i.grant_id)=(c.workspace_id,c.project_id,c.launch_id)
    where c.workspace_id=${workspaceId} and c.project_id=${projectId} and c.queue_revoked_at is null

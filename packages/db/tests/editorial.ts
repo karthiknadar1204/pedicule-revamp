@@ -50,6 +50,7 @@ type Scenario = {
   owner: CurrentUser;
   admin: CurrentUser;
   runId: string;
+  vault: string;
 };
 
 export async function verifyEditorial({
@@ -59,8 +60,9 @@ export async function verifyEditorial({
   owner,
   admin,
   runId,
+  vault,
 }: Scenario) {
-  const writer = writingRunner(worker);
+  const writer = writingRunner(worker, vault);
   const task = required((await writer.claim(runId))?.task);
   const { workspaceId: w, projectId: p, destination } = task.brief;
   const canonical = required(destination);

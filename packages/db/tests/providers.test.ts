@@ -1,3 +1,4 @@
+import { projectCredential } from "./project-credential";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
@@ -7,6 +8,7 @@ import {
   authSchema,
   libraryService,
   openDatabase,
+  projectOpenAIKey,
   siteService,
   workspaceService,
 } from "../src";
@@ -81,6 +83,7 @@ async function project(w: string, name: string, text: string) {
   });
   await library.review({ items: [{ id, revision }], status: "approved" });
   const set = await library.freeze();
+  const credential = await projectCredential(api, owner, w, p, "openai", vault);
   const plan: QuoteInput = {
     setId: set.id,
     targetIds: ["nano"],
@@ -92,9 +95,10 @@ async function project(w: string, name: string, text: string) {
     retries: 1,
     judgment: false,
     rendering: false,
-    funding: "trial",
+    funding: "customer",
+    connectionId: credential.id,
   };
-  return { p, plan, service: spendingService(api, owner, w, p, vault) };
+  return { p, plan, service: credential.service, key: credential.key };
 }
 
 let w: string;
@@ -172,8 +176,16 @@ test("previews bind current coverage, ownership, exact counts and expiry", async
   });
 });
 
-test("projects compete for the last workspace trial unit with one idempotent reservation", async () => {
-  await db`update funding_entitlements set limit_units=1 where workspace_id=${w} and funding='trial'`;
+test("project keys remain independent across concurrent idempotent reservations", async () => {
+  expect(await projectOpenAIKey(api, owner, w, primary.p, vault)).toBe(
+    primary.key,
+  );
+  expect(await projectOpenAIKey(api, owner, w, secondary.p, vault)).toBe(
+    secondary.key,
+  );
+  await expect(
+    projectOpenAIKey(api, viewer, w, primary.p, vault),
+  ).rejects.toMatchObject({ status: 403 });
   const attempts = await Promise.all(
     [primary, secondary].map(async ({ service, plan }) => ({
       service,
@@ -181,27 +193,21 @@ test("projects compete for the last workspace trial unit with one idempotent res
       input: request(),
     })),
   );
-  const results = await Promise.allSettled(
+  const results = await Promise.all(
     attempts.map(({ service, quote, input }) =>
       service.reserve(quote.id, input),
     ),
   );
-  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-  const winner = results.findIndex((r) => r.status === "fulfilled");
-  const { service, quote, input } = attempts[winner]!;
-  expect(results[1 - winner]).toMatchObject({
-    reason: { code: "BUDGET_EXCEEDED" },
-  });
+  expect(results).toHaveLength(2);
+  const [{ service, quote, input }, other] = [
+    attempts[0]!,
+    attempts[1]!,
+  ] as const;
   const hold = await service.reserve(quote.id, input);
-  expect(results[winner]).toMatchObject({ value: hold });
+  expect(hold).toEqual(results[0]!);
   await expect(
     service.reserve(quote.id, { ...input, eligible: 2 }),
   ).rejects.toMatchObject({ code: "REQUEST_CONFLICT" });
-  const other = attempts[1 - winner]!;
-  const trial = async () =>
-    (await other.service.budgets()).find((b) => b.funding === "trial")!;
-  expect((await trial()).availableUnits).toBe(0);
-  expect((await trial()).availableMicros).toBe(1_000_000 - quote.cost.total);
   const jobs = await outbox(hold.id);
   expect(jobs).toHaveLength(1);
   expect(jobs[0]).toMatchObject({
@@ -218,38 +224,19 @@ test("projects compete for the last workspace trial unit with one idempotent res
     "work_id",
     "workspace_id",
   ]);
-  await expect(
-    service.budget({ funding: "trial", limitMicros: 0, limitUnits: 1 }),
-  ).rejects.toMatchObject({ code: "CAP_BELOW_USAGE" });
   await service.release(hold.id);
   expect(await outbox(hold.id)).toHaveLength(0);
-  expect((await trial()).availableUnits).toBe(1);
   const replacement = await other.service.reserve(other.quote.id, other.input);
   await db`update spend_holds set expires_at=now()-interval '1 second' where id=${replacement.id}`;
-  expect(await trial()).toMatchObject({
-    heldUnits: 0,
-    heldMicros: 0,
-    availableUnits: 1,
-  });
   const [job] = await outbox(replacement.id);
   await expect(
     other.service.usage.begin(job!.work_id, 0),
   ).rejects.toMatchObject({ status: 409 });
 });
 
-test("revoked funding blocks new attempts while receipts and credits reconcile once", async () => {
+test("provider usage and adjustments reconcile once across retries", async () => {
   const { service, plan, p } = primary;
-  const managed = { ...plan, funding: "managed" as const };
-  await expect(service.preview(managed)).rejects.toMatchObject({
-    code: "FUNDING_UNAVAILABLE",
-  });
-  await db`update funding_entitlements set enabled=true,limit_micros=10000,limit_units=1 where workspace_id=${w} and funding='managed'`;
-  await service.budget({
-    funding: "managed",
-    limitMicros: 10000,
-    limitUnits: 1,
-  });
-  const quote = await service.preview(managed);
+  const quote = await service.preview(plan);
   const hold = await service.reserve(quote.id, request());
   const [work] = await outbox(hold.id);
   const workId = work!.work_id;
@@ -261,11 +248,6 @@ test("revoked funding blocks new attempts while receipts and credits reconcile o
   await expect(secondary.service.usage.begin(workId, 0)).rejects.toMatchObject({
     status: 404,
   });
-  await db`update funding_entitlements set limit_micros=1 where workspace_id=${w} and funding='managed'`;
-  await expect(usage.begin(workId, 0)).rejects.toMatchObject({
-    code: "BUDGET_EXCEEDED",
-  });
-  await db`update funding_entitlements set limit_micros=10000 where workspace_id=${w} and funding='managed'`;
   const first = await usage.begin(workId, 0);
   await expect(usage.begin(workId, 0)).rejects.toMatchObject({
     code: "UNRESOLVED_ATTEMPT",
@@ -274,7 +256,6 @@ test("revoked funding blocks new attempts while receipts and credits reconcile o
     code: "HOLD_IN_USE",
   });
   await expect(usage.finish(hold.id)).rejects.toMatchObject({ status: 409 });
-  await db`update funding_entitlements set enabled=false where workspace_id=${w} and funding='managed'`;
   const charge = {
     supplier: "openai" as const,
     account: w,
@@ -284,10 +265,6 @@ test("revoked funding blocks new attempts while receipts and credits reconcile o
   const event = await usage.charge(first.id, charge);
   expect(event).toMatchObject({ amountMicros: 100, units: 1 });
   expect((await usage.charge(first.id, charge)).id).toBe(event.id);
-  await expect(usage.begin(workId, 0)).rejects.toMatchObject({
-    code: "FUNDING_UNAVAILABLE",
-  });
-  await db`update funding_entitlements set enabled=true where workspace_id=${w} and funding='managed'`;
   const retry = await usage.begin(workId, 0);
   expect(retry.attempt).toBe(first.attempt + 1);
   await expect(usage.charge(retry.id, charge)).rejects.toMatchObject({
@@ -306,15 +283,13 @@ test("revoked funding blocks new attempts while receipts and credits reconcile o
   await usage.adjust(event.id, credit, -30);
   await usage.adjust(event.id, credit, -30);
   await usage.adjust(event.id, crypto.randomUUID(), 5);
-  expect(
-    (await service.budgets()).find((b) => b.funding === "managed"),
-  ).toMatchObject({
+  expect((await service.get()).usage).toMatchObject({
     spentMicros: 175,
     spentUnits: 1,
-    heldMicros: 0,
-    heldUnits: 0,
-    availableMicros: 9825,
-    availableUnits: 0,
+  });
+  expect((await secondary.service.get()).usage).toMatchObject({
+    spentMicros: 0,
+    spentUnits: 0,
   });
 });
 
@@ -330,7 +305,9 @@ test("connection versions are encrypted, project-scoped and unavailable without 
   expect(original).toBeString();
   expect(original).not.toContain(key);
   expect(JSON.stringify(await service.get())).not.toContain(key);
-  expect(await secondary.service.credentials.list()).toEqual([]);
+  expect((await secondary.service.credentials.list()).map((c) => c.id)).toEqual(
+    [secondary.plan.connectionId],
+  );
   await api.db.transaction(async (tx) => {
     await setScope(tx, viewer.id, w, p, "");
     expect(

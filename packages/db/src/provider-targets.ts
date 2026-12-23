@@ -99,18 +99,15 @@ function excluded(
   target: ProviderTarget,
   plan: QuoteInput,
   market: string,
-  connection: ProviderConnection | null,
+  connection: ProviderConnection,
 ) {
   if (target.unavailable) return target.unavailable;
-  if (target.customerOnly && !connection)
-    return "Requires your own verified API key";
   if (!target.markets.includes(market)) return "Market unsupported";
   if (target.disabledMarkets.includes(market)) return "Market disabled";
   if (!target.languages.includes(plan.language)) return "Language unsupported";
   if (
-    connection &&
-    (connection.supplier !== target.supplier ||
-      !connection.verifiedModels.includes(target.model))
+    connection.supplier !== target.supplier ||
+    !connection.verifiedModels.includes(target.model)
   )
     return "Connection has no access to this model";
   return null;
@@ -272,7 +269,7 @@ export async function estimate(
   tx: Tx,
   scope: ProviderScope,
   plan: QuoteInput,
-  connection: ProviderConnection | null,
+  connection: ProviderConnection,
   assessmentId: string | undefined,
 ): Promise<Estimate> {
   const { questions, products, version, website } = await questionSource(
@@ -359,8 +356,8 @@ export async function estimate(
     coverage,
     cost,
     currency: "USD",
-    connectionVersion: connection?.version ?? null,
-    connectionMask: connection?.masked ?? null,
+    connectionVersion: connection.version,
+    connectionMask: connection.masked,
     planned: count * coverage.length,
     eligible,
     ...(assessmentId ? { assessmentId } : {}),

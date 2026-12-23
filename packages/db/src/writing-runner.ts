@@ -9,15 +9,17 @@ import {
 } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import { saveReceipt } from "./checkpoint";
+import { openCredential, type EncryptedKey } from "./provider-credentials";
 import type { Database } from "./index";
 
 type WritingJob = {
+  credential: EncryptedKey;
   method: WritingRun["method"];
   task: WritingTask | null;
   batchId: string | null;
 };
 
-export function writingRunner({ db }: Database) {
+export function writingRunner({ db }: Database, vaultKey: string) {
   async function due() {
     const { rows } = await db.execute<{ id: string }>(
       sql`select pedicule.due_writing() as id`,
@@ -32,7 +34,23 @@ export function writingRunner({ db }: Database) {
     if (!job) return null;
     const task = job.task && writingTask.parse(job.task);
     if (task && !task.language) task.language = "en";
-    return { ...job, task };
+    try {
+      return {
+        task,
+        method: job.method,
+        batchId: job.batchId,
+        key: openCredential(job.credential, vaultKey),
+      };
+    } catch {
+      await finish(
+        id,
+        null,
+        null,
+        "Check the project OpenAI connection.",
+        !!job.batchId,
+      );
+      return null;
+    }
   }
   async function register(id: string, batchId: string) {
     const { rows } = await saveReceipt(() =>

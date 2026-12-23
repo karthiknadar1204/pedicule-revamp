@@ -40,7 +40,8 @@ export const writingGrants = pgTable(
     actorId: text("actor_id").notNull(),
     mode: text("mode").$type<Exclude<WritingReport["mode"], "off">>().notNull(),
     method: text("method").$type<WritingRun["method"]>(),
-    limitMicros: integer("limit_micros").notNull(),
+    connectionId: uuid("connection_id"),
+    connectionVersion: integer("connection_version"),
     createdAt: created(),
     stoppedAt: timestamp("stopped_at", { withTimezone: true }),
     nextAt: timestamp("next_at", { withTimezone: true }).notNull().defaultNow(),
@@ -56,7 +57,7 @@ export const writingGrants = pgTable(
       .where(sql`stopped_at is null`),
     check(
       "writing_permission",
-      sql`(mode='agent' and method is null and limit_micros=0) or (mode in ('once','monthly') and method is not null and method in ('batch','managed') and limit_micros between 25000 and 25000000)`,
+      sql`(mode='agent' and method is null) or (mode in ('once','monthly') and method is not null and method in ('batch','managed'))`,
     ),
   ],
 ).enableRLS();

@@ -86,7 +86,8 @@ export async function saveSchedule(
   input: ScheduleInput,
   plan: () => Promise<PlannedQuestion[]>,
 ) {
-  const { requestKey, quoteId, timing, capMicros, missed } = input;
+  const { requestKey, quoteId, timing, missed } = input;
+  const capMicros = quote.data.cost.total;
   const [prior] = await tx
     .select()
     .from(schedules)
@@ -105,7 +106,7 @@ export async function saveSchedule(
     return required((await scheduleList(tx, scope, prior.id))[0]);
   }
   const site = await permission(tx, scope);
-  if (quote.data.plan.purpose || quote.data.cost.total !== capMicros)
+  if (quote.data.plan.purpose)
     throw new WorkspaceError(409, "APPROVAL_CHANGED");
   const [hold] = await tx
     .select({ id: holds.id })

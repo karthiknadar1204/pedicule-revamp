@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import {
   articleRevision,
+  articleModel,
   can,
   contentBrief,
   planArticle,
@@ -18,7 +19,8 @@ import {
   type WorkspaceRole,
 } from "@repo/contracts";
 import type { Database } from "./index";
-import { balances, lockBudget, periodOf } from "./budgets";
+import { periodOf } from "./project-usage";
+import { openAIConnection } from "./provider-credentials";
 import { contentAuthorization } from "./content-authorization";
 import { contentConnections } from "./content-schema";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -130,10 +132,9 @@ async function report(
   return writingReport.parse({
     manage: can(role, "spend"),
     requireApproval: access.requireApproval,
-    available,
+    available: available && !!(await openAIConnection(tx, scope, articleModel)),
     mode: grant?.mode ?? "off",
     method: grant?.method ?? null,
-    limitMicros: grant?.limitMicros ?? 0,
     spentMicros: totals?.spent ?? 0,
     reservedMicros: totals?.reserved ?? 0,
     nextId: next?.brief.id ?? null,
@@ -149,10 +150,8 @@ async function usage(tx: Tx, grant: Grant) {
   const { rows } = await tx.execute<{
     spent: number;
     reserved: number;
-    today: number;
   }>(sql`
- select coalesce(sum(spent_micros),0)::int spent,coalesce(sum(reserved_micros),0)::int reserved,
- count(*) filter(where created_at>=date_trunc('day',now(),'UTC'))::int today from writing_runs
+ select coalesce(sum(spent_micros),0)::int spent,coalesce(sum(reserved_micros),0)::int reserved from writing_runs
  where grant_id=${grant.id} and (${grant.mode}='once' or period=${period()})`);
   return required(rows[0]);
 }
@@ -168,9 +167,6 @@ async function busy(tx: Tx, scope: ProviderScope) {
 async function reserve(tx: Tx, scope: ProviderScope, grant: Grant) {
   if (!grant.method) return;
   const cost = writingCost[grant.method];
-  const used = await usage(tx, grant);
-  if (used.today >= 3 || cost + used.spent + used.reserved > grant.limitMicros)
-    return;
   const task = await selectTask(
     tx,
     scope,
@@ -184,14 +180,6 @@ async function reserve(tx: Tx, scope: ProviderScope, grant: Grant) {
     return;
   }
   const month = period();
-  await lockBudget(tx, scope, "trial", month);
-  const budget = (await balances(tx, scope, grant.actorId, month)).find(
-    (b) => b.funding === "trial",
-  );
-  if (!budget || budget.availableMicros < cost || budget.availableUnits < 1) {
-    if (grant.mode === "once") throw new WorkspaceError(409, "BUDGET_EXCEEDED");
-    return;
-  }
   await tx.insert(runs).values({
     grantId: grant.id,
     briefId: task.brief.id,
@@ -285,8 +273,7 @@ export function writingService(
           if (
             prior.launchId !== input.grantId ||
             prior.mode !== input.op ||
-            prior.method !== input.method ||
-            prior.limitMicros !== input.limitMicros
+            prior.method !== input.method
           )
             throw new WorkspaceError(409, "QUEUE_CHANGED");
           return read();
@@ -300,21 +287,27 @@ export function writingService(
         .set({ stoppedAt: new Date() })
         .where(and(matches(scope, grants), isNull(grants.stoppedAt)));
       if (input.op === "stop") return read();
-      const paid = "method" in input;
+      const automated = "method" in input;
+      const connection = automated
+        ? await openAIConnection(tx, scope, articleModel)
+        : null;
+      if (automated && !connection)
+        throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
       const [grant] = await tx
         .insert(grants)
         .values({
           ...scope,
-          id: paid ? input.requestId : crypto.randomUUID(),
+          id: automated ? input.requestId : crypto.randomUUID(),
           launchId: input.grantId,
           actorId: actor.id,
           mode: input.op,
-          method: paid ? input.method : null,
-          limitMicros: paid ? input.limitMicros : 0,
+          method: automated ? input.method : null,
+          connectionId: connection?.id,
+          connectionVersion: connection?.version,
           nextAt: new Date(Date.now() + 60_000),
         })
         .returning();
-      if (paid) await reserve(tx, scope, required(grant));
+      if (automated) await reserve(tx, scope, required(grant));
       return read();
     });
   }

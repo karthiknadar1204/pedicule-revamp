@@ -111,12 +111,8 @@ export function checkRunner({ db }: Database) {
     );
     return rows[0]?.job ?? null;
   }
-  function key(
-    credential: EncryptedKey | null,
-    platformKey: string | undefined,
-    vaultKey: string | undefined,
-  ) {
-    if (!credential) return platformKey || null;
+  function key(credential: EncryptedKey | null, vaultKey: string | undefined) {
+    if (!credential) return null;
     try {
       return openCredential(credential, vaultKey);
     } catch {

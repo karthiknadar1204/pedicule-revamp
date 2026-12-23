@@ -9,12 +9,12 @@ import {
   type ProviderResult,
 } from "./article-provider";
 
-export type Writer = { runner: ReturnType<typeof writingRunner>; key: string };
+export type Writer = ReturnType<typeof writingRunner>;
 
-export async function processWriting({ runner, key }: Writer, id: string) {
+export async function processWriting(runner: Writer, id: string) {
   const job = await runner.claim(id);
   if (!job) return;
-  const { task, method, batchId } = job;
+  const { task, method, batchId, key } = job;
   let result: ProviderResult | null;
   if (batchId) {
     result = await pollArticle(key, batchId, id);

@@ -212,20 +212,7 @@ export async function checkDraft(
           "Replace inaccessible or changed source IDs: " + removed.join(", "),
         );
     }
-    try {
-      evidence = await judgeArticle(ai, context, article);
-    } catch (error) {
-      if (
-        !originalEvidence ||
-        !(error instanceof Error) ||
-        error.message !== "Analysis budget reached."
-      )
-        throw error;
-      passes.push([
-        "Analysis budget reached before the repair could be verified.",
-      ]);
-      break;
-    }
+    evidence = await judgeArticle(ai, context, article);
     originalEvidence ??= evidence;
     const findings = [...new Set([...technical, ...evidence.findings])];
     if (!i && changed) {
@@ -241,16 +228,7 @@ export async function checkDraft(
       article,
       findings,
       failedSources,
-    ).catch((error) => {
-      if (
-        error instanceof Error &&
-        error.message === "Analysis budget reached."
-      ) {
-        findings.push("Analysis budget reached before another repair.");
-        return null;
-      }
-      throw error;
-    });
+    );
     if (!patch) break;
     article = patch;
   }
@@ -277,15 +255,16 @@ export async function processEditorial(
   } catch (error) {
     if (error instanceof Error && error.message === "Analysis is pending.")
       return;
-    const budget =
-      error instanceof Error && error.message === "Analysis budget reached.";
+    const unavailable =
+      error instanceof Error &&
+      error.message === "Project OpenAI connection unavailable.";
     result = {
       canonical: "",
       article: job.draft.article,
       passes: [
         [
-          budget
-            ? "Analysis budget reached. Authorize more analysis before rechecking."
+          unavailable
+            ? "Reconnect the project OpenAI account before rechecking."
             : "Verification did not finish. Check the analysis requests and recheck this draft.",
         ],
       ],

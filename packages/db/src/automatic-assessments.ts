@@ -9,7 +9,6 @@ import {
   type AssessmentApprovalInput,
   type AssessmentInput,
   type CurrentUser,
-  type Funding,
   type MentionEntity,
   type MentionReview,
 } from "@repo/contracts";
@@ -19,7 +18,7 @@ import {
   assessmentApprovals as approvals,
   assessmentJobs as jobs,
 } from "./assessment-schema";
-import { entitlements } from "./provider-schema";
+import { openAIConnection } from "./provider-credentials";
 import { matches, type ProviderScope } from "./provider-targets";
 import { required, WorkspaceError, type Tx } from "./tenant";
 import { spendingAccess } from "./spending";
@@ -30,7 +29,6 @@ type Candidate = {
   revision: number;
   reviews: MentionReview[];
   entities: MentionEntity[];
-  funding: Funding;
   text: string;
   createdAt: string;
 };
@@ -38,12 +36,11 @@ type Candidate = {
 async function candidates(
   tx: Tx,
   scope: ProviderScope,
-  funding: Funding[],
   cursor: Candidate | undefined,
 ) {
   const { rows } = await tx.execute<Candidate>(sql`
     select a.id as "answerId", c.created_at::text as "createdAt", v.revision, v.entities, v.reviews,
-      c.input->>'funding' as funding, a.data->>'text' as text
+      a.data->>'text' as text
     from answers a join checks c on c.id=a.check_id
     cross join lateral (
       select revision, entities, reviews, status from analysis_versions
@@ -51,8 +48,6 @@ async function candidates(
     ) v
     where a.workspace_id=${scope.workspaceId} and a.project_id=${scope.projectId}
       and c.input->>'purpose'='measurement' and c.outcome='answered' and v.status='ready'
-      and c.input->>'funding'=any(${sql.param(funding)}::text[])
-      and (c.input->>'funding'<>'customer' or c.input#>>'{route,supplier}'='openai')
       and not exists(select from analysis_versions x where x.answer_id=a.id and x.assessment_id is not null)
       and not exists(select from assessment_jobs j where j.answer_id=a.id and j.finished_at is null)
       ${cursor ? sql`and (c.created_at,a.id)<(${cursor.createdAt}::timestamptz,${cursor.answerId}::uuid)` : sql.empty()}
@@ -95,66 +90,42 @@ export function automaticAssessments(
   actor: CurrentUser,
   scope: ProviderScope,
   catalog: (tx: Tx) => Promise<MentionEntity[]>,
-  available: (payer: Funding) => boolean,
+  vault: boolean,
   reserve: (
     tx: Tx,
     id: string,
     input: AssessmentInput,
-    funding: Funding,
+    auto: boolean,
   ) => Promise<string | null>,
 ) {
   const { workspaceId, projectId } = scope;
   const access = spendingAccess(database, actor, workspaceId, projectId);
 
-  async function options(tx: Tx, only: Funding | null) {
-    const enabled = await tx
-      .select({ funding: entitlements.funding })
-      .from(entitlements)
-      .where(
-        and(
-          eq(entitlements.workspaceId, workspaceId),
-          eq(entitlements.enabled, true),
-          sql`(${entitlements.funding}<>'customer' or exists (
-            select from provider_connections k where k.workspace_id=${workspaceId} and k.project_id=${projectId}
-             and k.supplier='openai' and k.status='verified' and k.verified_models ? ${assessmentModel}
-             and pedicule.connection_granted(k.workspace_id,k.project_id,k.owner_id)))`,
-        ),
-      );
-    const payers = enabled
-      .map((r) => r.funding)
-      .filter((f) => (!only || only === f) && available(f))
-      .sort()
-      .reverse();
-    const batches = new Map(
-      payers.map((funding) => [funding, [] as Candidate[]]),
-    );
-    let remaining = payers;
+  async function options(tx: Tx) {
+    if (!vault || !(await openAIConnection(tx, scope, assessmentModel)))
+      return [];
+    const selected: Candidate[] = [];
     let cursor: Candidate | undefined;
     let entities: MentionEntity[] = [];
-    while (remaining.length) {
-      const rows = await candidates(tx, scope, remaining, cursor);
+    while (selected.length < 100) {
+      const rows = await candidates(tx, scope, cursor);
       if (!rows.length) break;
       if (!cursor) entities = await catalog(tx);
       for (const row of rows) {
-        const items = required(batches.get(row.funding));
         if (
-          items.length < 100 &&
           extractMentions(row.text, entities, row.reviews).some(
             (m) => !m.review && m.kind !== "domain",
           )
         )
-          items.push(row);
+          selected.push(row);
+        if (selected.length === 100) break;
       }
       if (rows.length < 200) break;
       cursor = rows.at(-1);
-      remaining = remaining.filter(
-        (f) => required(batches.get(f)).length < 100,
-      );
     }
-    return payers.map((funding) => {
-      const selected = required(batches.get(funding));
-      return {
-        funding,
+    return [
+      {
+        funding: "customer",
         entities,
         selected,
         eligible: selected.length,
@@ -162,14 +133,14 @@ export function automaticAssessments(
           entities,
           selected.map((r) => [r.answerId, r.revision]),
         ]),
-      };
-    });
+      },
+    ];
   }
 
   function overview() {
     return access("spend.read", async (tx) =>
       assessmentOverview.parse({
-        options: await options(tx, null),
+        options: await options(tx),
         approvals: await history(tx, scope),
         evidence: (
           await tx.execute(sql`
@@ -187,21 +158,8 @@ export function automaticAssessments(
 
   function approve(input: AssessmentApprovalInput) {
     return access("spend.write", async (tx) => {
-      const {
-        mode,
-        funding,
-        quantity,
-        requestKey: id,
-        maximumMicros,
-        selection,
-      } = input;
-      const signature = digest([
-        mode,
-        funding,
-        quantity,
-        maximumMicros,
-        selection,
-      ]);
+      const { mode, funding, quantity, requestKey: id, selection } = input;
+      const signature = digest([mode, funding, quantity, selection]);
       const [previous] = await tx
         .select()
         .from(approvals)
@@ -211,12 +169,12 @@ export function automaticAssessments(
           throw new WorkspaceError(409, "REQUEST_CONFLICT");
         return { id };
       }
-      const [option] = await options(tx, funding);
-      if (!option) throw new WorkspaceError(409, "FUNDING_UNAVAILABLE");
+      const [option] = await options(tx);
+      if (!option || funding !== "customer")
+        throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
       if (
-        maximumMicros !== quantity * assessmentMicros ||
-        (mode === "saved" &&
-          (option.selection !== selection || option.eligible !== quantity))
+        mode === "saved" &&
+        (option.selection !== selection || option.eligible !== quantity)
       )
         throw new WorkspaceError(409, "QUOTE_CHANGED");
 
@@ -327,10 +285,7 @@ export function automaticAssessments(
       const { job, approval } = row;
       let error: string | null;
       try {
-        if (
-          approval.unitMicros !== assessmentMicros ||
-          row.total > approval.quantity
-        )
+        if (approval.funding !== "customer" || row.total > approval.quantity)
           throw new WorkspaceError(409, "QUOTE_CHANGED");
         error = await reserve(
           tx,
@@ -338,9 +293,8 @@ export function automaticAssessments(
           {
             requestKey: id,
             revision: job.revision,
-            maximumMicros: assessmentMicros,
           },
-          approval.funding,
+          true,
         );
       } catch (e) {
         if (!(e instanceof WorkspaceError)) throw e;

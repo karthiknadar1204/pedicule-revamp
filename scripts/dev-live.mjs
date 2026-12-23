@@ -4,37 +4,16 @@ import { parseEnv } from "node:util";
 
 const file = new URL("../apps/api/.env", import.meta.url);
 const local = parseEnv(readFileSync(file, "utf8"));
-const key = local.OPENAI_API_KEY;
-if (!key || !/^[!-~]{16,512}$/.test(key)) {
-  throw new Error(
-    "Set OPENAI_API_KEY in apps/api/.env before running dev:live.",
-  );
-}
+const vault = process.env.PROVIDER_VAULT_KEY ?? local.PROVIDER_VAULT_KEY;
+if (!vault)
+  throw new Error("Set PROVIDER_VAULT_KEY to use project credentials.");
 
-const credentials = {
-  openai: key,
-  anthropic: local.ANTHROPIC_API_KEY,
-  google: local.GEMINI_API_KEY,
-  perplexity: local.PERPLEXITY_API_KEY,
-  dataforseo:
-    local.DATAFORSEO_LOGIN && local.DATAFORSEO_PASSWORD
-      ? local.DATAFORSEO_LOGIN + ":" + local.DATAFORSEO_PASSWORD
-      : undefined,
-};
 const { error, status } = spawnSync("bun", ["run", "dev"], {
   stdio: "inherit",
   env: {
     ...process.env,
-    OPENAI_API_KEY: undefined,
-    CHECK_OPENAI_KEY: key,
-    CHECK_ANTHROPIC_KEY: credentials.anthropic || undefined,
-    CHECK_GEMINI_KEY: credentials.google || undefined,
-    CHECK_PERPLEXITY_KEY: credentials.perplexity || undefined,
-    CHECK_DATAFORSEO_KEY: credentials.dataforseo,
-    CHECK_PLATFORM_SUPPLIERS: Object.keys(credentials)
-      .filter((name) => credentials[name])
-      .join(","),
-    CHECK_PLATFORM_ENABLED: "1",
+    PROVIDER_VAULT_KEY: vault,
+    CHECK_VAULT_KEY: vault,
   },
 });
 if (error) throw error;

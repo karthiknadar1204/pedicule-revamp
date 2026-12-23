@@ -1,3 +1,5 @@
+import { projectCredential } from "./project-credential";
+import { randomBytes } from "node:crypto";
 import { expect } from "bun:test";
 import type { CurrentUser } from "@repo/contracts";
 import { analysisService, intelligenceRunner, type Database } from "../src";
@@ -17,17 +19,18 @@ export async function verifyAnalysis(
     op: "start",
     requestId,
     grantId,
-    limitMicros: 200000,
   } as const;
   await expect(
     analysisService(api, admin, w, p, true).update(input),
   ).rejects.toMatchObject({ status: 403 });
-  await expect(
-    project.update({ ...input, limitMicros: 25000000 }),
-  ).rejects.toMatchObject({ code: "BUDGET_EXCEEDED" });
+  await expect(project.update(input)).rejects.toMatchObject({
+    code: "CONNECTION_UNAVAILABLE",
+  });
+  const vault = randomBytes(32).toString("base64");
+  const credential = await projectCredential(api, owner, w, p, "openai", vault);
   expect((await project.update(input)).status).toBe("queued");
   expect((await project.update(input)).id).toBe(requestId);
-  const runner = intelligenceRunner(worker);
+  const runner = intelligenceRunner(worker, vault);
   expect(await runner.due()).toContain(requestId);
   const interrupted = required(await runner.claim(requestId));
   expect(await runner.retry(interrupted)).toBe(true);
@@ -48,9 +51,19 @@ export async function verifyAnalysis(
   ]);
   expect(calls.filter((c) => c.status === "fulfilled")).toHaveLength(1);
   const reserved = required(calls.find((c) => c.status === "fulfilled")).value;
-  await expect(
-    runner.reserve(requestId, "judgment", "different", 51000),
-  ).rejects.toThrow("budget");
+  expect(reserved.key).toBe(credential.key);
+  const large = await runner.reserve(
+    requestId,
+    "judgment",
+    "different",
+    2_000_001,
+  );
+  await runner.settle(large.id, {
+    status: "failed",
+    costMicros: 1_000_001,
+    receipt: { costMicros: 1_000_001 },
+    output: null,
+  });
   const output = { text: "{}", urls: [] };
   await runner.settle(reserved.id, {
     status: "complete",
@@ -60,7 +73,7 @@ export async function verifyAnalysis(
   });
   expect(
     (
-      await intelligenceRunner(worker).reserve(
+      await intelligenceRunner(worker, vault).reserve(
         requestId,
         "profile",
         "same",
@@ -78,12 +91,23 @@ export async function verifyAnalysis(
   await expect(
     runner.reserve(requestId, "judgment", "other", 12000),
   ).rejects.toThrow("incomplete");
-  expect((await project.get()).calls).toHaveLength(2);
+  expect((await project.get()).calls).toHaveLength(3);
+  expect((await credential.service.get()).usage.spentMicros).toBe(1_000_026);
   expect(await runner.finish(job, null, "No confirmed results.")).toBe(true);
   expect(await runner.active(grantId)).toBeUndefined();
   expect((await project.get()).status).toBe("blocked");
   await project.update({ op: "stop", requestId });
   expect(await runner.active(grantId)).toBeUndefined();
+  const started = await project.update({
+    ...input,
+    requestId: crypto.randomUUID(),
+  });
+  await credential.service.credentials.rotate(credential.id, {
+    version: credential.version,
+    key: crypto.randomUUID(),
+  });
+  expect((await project.get()).active).toBe(false);
+  expect(await runner.claim(started.id!)).toBeNull();
   await expect(
     runner.reserve(requestId, "profile", "third", 5000),
   ).rejects.toThrow("authorized");

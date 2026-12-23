@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { routerMaxPrice, routerModel } from "@repo/contracts";
+import {
+  assessmentModel,
+  articleModel,
+  routerMaxPrice,
+  routerModel,
+} from "@repo/contracts";
 import type {
   ConnectionInput,
   CurrentUser,
@@ -101,6 +106,56 @@ async function find(tx: Tx, scope: ProviderScope, id: string) {
     .from(connections)
     .where(and(matches(scope, connections), eq(connections.id, id)));
   return required(row);
+}
+
+export async function openAIConnection(
+  tx: Tx,
+  scope: ProviderScope,
+  model: string,
+) {
+  const [connection] = await tx
+    .select({ id: connections.id, version: connections.version })
+    .from(connections)
+    .where(
+      and(
+        matches(scope, connections),
+        eq(connections.supplier, "openai"),
+        eq(connections.status, "verified"),
+        sql`${connections.verifiedModels} ? ${model}`,
+        sql`pedicule.connection_granted(${scope.workspaceId},${scope.projectId},${connections.ownerId})`,
+      ),
+    )
+    .orderBy(desc(connections.updatedAt), desc(connections.id))
+    .limit(1);
+  return connection;
+}
+
+export function projectOpenAIKey(
+  database: Database,
+  actor: CurrentUser,
+  workspaceId: string,
+  projectId: string,
+  vaultKey: string | undefined,
+) {
+  const scope = { workspaceId, projectId };
+  return tenant(database, actor).scoped(
+    workspaceId,
+    projectId,
+    "read",
+    async (tx, role) => {
+      authorize(role, "spend");
+      const key = await openAIConnection(tx, scope, articleModel);
+      if (!key) throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
+      const { connection, granted } = await find(tx, scope, key.id);
+      if (
+        !granted ||
+        key.version !== connection.version ||
+        connection.status !== "verified"
+      )
+        throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
+      return openCredential(connection, vaultKey);
+    },
+  );
 }
 
 export async function usableConnection(
@@ -234,7 +289,7 @@ async function validate(supplier: Supplier, key: string) {
     case "openrouter":
       return validateRouter(bearer);
     case "openai": {
-      const models = ["gpt-5.4-nano-2026-03-17", "gpt-5.4-mini-2026-03-17"];
+      const models = [assessmentModel, articleModel];
       const results = await Promise.all(
         models.map(async (model) => {
           const result = await metadata(

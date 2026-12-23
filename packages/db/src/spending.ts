@@ -9,26 +9,18 @@ import {
   type SpendQuote,
   type ReserveInput,
   type MarketInput,
-  type BudgetInput,
   type ProviderState,
   type WorkspaceRole,
 } from "@repo/contracts";
 import { and, count, desc, eq, inArray, lte } from "drizzle-orm";
 import type { Database } from "./index";
-import {
-  balances,
-  deadline,
-  lockBudget,
-  periodOf,
-  updateBudget,
-} from "./budgets";
+import { periodOf, projectUsage } from "./project-usage";
 import {
   holds,
   marketRules,
   providerOutbox,
   providerWork,
   quotes,
-  entitlements,
 } from "./provider-schema";
 import { projects } from "./workspace-schema";
 import { promptSets, setMembers } from "./library-schema";
@@ -181,9 +173,9 @@ export function spendingService(
           ...s,
           createdAt: s.createdAt.toISOString(),
         })),
-        budgets: owner
-          ? await balances(tx, scope, actor.id, periodOf(new Date()))
-          : [],
+        usage: owner
+          ? await projectUsage(tx, scope)
+          : { period: periodOf(new Date()), spentMicros: 0, spentUnits: 0 },
         holds: recent.map(publicHold),
       };
     });
@@ -234,21 +226,14 @@ export function spendingService(
     plan: QuoteInput,
     assessmentId: string | undefined,
   ) {
-    if ((plan.funding === "customer") !== !!plan.connectionId)
+    if (plan.funding !== "customer" || !plan.connectionId)
       throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
-    const connection = plan.connectionId
-      ? await usableConnection(tx, scope, plan.connectionId, vaultKey)
-      : null;
-    const [grant] = await tx
-      .select()
-      .from(entitlements)
-      .where(
-        and(
-          eq(entitlements.workspaceId, workspaceId),
-          eq(entitlements.funding, plan.funding),
-        ),
-      );
-    if (!grant?.enabled) throw new WorkspaceError(409, "FUNDING_UNAVAILABLE");
+    const connection = await usableConnection(
+      tx,
+      scope,
+      plan.connectionId,
+      vaultKey,
+    );
     return estimate(tx, scope, plan, connection, assessmentId);
   }
 
@@ -274,7 +259,7 @@ export function spendingService(
           creatorId: actor.id,
           setId: plan.setId,
           data,
-          expiresAt: deadline(new Date(), 10),
+          expiresAt: new Date(Date.now() + 600_000),
         })
         .returning();
       return publicQuote(required(quote));
@@ -311,7 +296,6 @@ export function spendingService(
     if (quote.expiresAt.getTime() <= Date.now())
       throw new WorkspaceError(409, "QUOTE_EXPIRED");
     const period = periodOf(new Date());
-    await lockBudget(tx, scope, plan.funding, period);
     await recheck(tx, quote);
     const expired = await tx
       .update(holds)
@@ -329,19 +313,8 @@ export function spendingService(
       scope,
       expired.map((row) => row.id),
     );
-    const balance = required(
-      (await balances(tx, scope, actor.id, period)).find(
-        (b) => b.funding === plan.funding,
-      ),
-    );
-    if (
-      cost.total > balance.availableMicros ||
-      eligible > balance.availableUnits
-    )
-      throw new WorkspaceError(409, "BUDGET_EXCEEDED");
     const now = new Date();
-    if (quote.expiresAt <= now || periodOf(now) !== period)
-      throw new WorkspaceError(409, "QUOTE_EXPIRED");
+    if (quote.expiresAt <= now) throw new WorkspaceError(409, "QUOTE_EXPIRED");
     const [hold] = await tx
       .insert(holds)
       .values({
@@ -355,7 +328,7 @@ export function spendingService(
         status: "reserved",
         amountMicros: cost.total,
         units: eligible,
-        expiresAt: deadline(now, 15),
+        expiresAt: new Date(now.getTime() + 900_000),
       })
       .onConflictDoNothing()
       .returning();
@@ -395,7 +368,7 @@ export function spendingService(
         creatorId: actor.id,
         setId: plan.setId,
         data,
-        expiresAt: deadline(new Date(), 10),
+        expiresAt: new Date(Date.now() + 600_000),
       })
       .returning();
     return required(result);
@@ -441,12 +414,6 @@ export function spendingService(
     ) => reserveIn(tx, quoteId, { requestKey, eligible }, true),
     release,
     targets: () => access("reports.read", (tx) => targets(tx, scope)),
-    budgets: () =>
-      access("spend.read", (tx) =>
-        balances(tx, scope, actor.id, periodOf(new Date())),
-      ),
-    budget: (input: BudgetInput) =>
-      access("spend.write", (tx) => updateBudget(tx, scope, actor.id, input)),
     quote: (id: string) =>
       access("spend.read", async (tx) => publicQuote(await getQuote(tx, id))),
     usage: ledger(

@@ -41,15 +41,15 @@ const google =
 const keywords = config.CHECK_VAULT_KEY
   ? keywordRunner(database, config.CHECK_VAULT_KEY)
   : undefined;
-const writer = config.CHECK_OPENAI_KEY
-  ? { key: config.CHECK_OPENAI_KEY, runner: writingRunner(database) }
+const writer = config.CHECK_VAULT_KEY
+  ? writingRunner(database, config.CHECK_VAULT_KEY)
   : undefined;
 const research = researchRunner(database);
 const editorial = editorialRunner(database);
-const analyst = writer
-  ? { key: writer.key, runner: intelligenceRunner(database) }
+const analyst = config.CHECK_VAULT_KEY
+  ? intelligenceRunner(database, config.CHECK_VAULT_KEY)
   : undefined;
-const ai = analyst && resolveIntelligence(analyst.runner, analyst.key);
+const ai = analyst && resolveIntelligence(analyst);
 const discoveryConsumer = analyst && startDiscoveryConsumer(analyst, config);
 const dispatcher = startDispatcher(
   runner,

@@ -16,7 +16,7 @@ import {
 } from "../src";
 import { connect } from "../src/connection";
 
-test("keyword reservations, checkpoints, cache, history and account limits survive restarts", async () => {
+test("keyword requests, checkpoints, cache, history and project usage survive restarts", async () => {
   const config = readDatabaseConfig(process.env);
   const background = readWorkerDatabaseConfig(process.env);
   const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
@@ -84,18 +84,8 @@ test("keyword reservations, checkpoints, cache, history and account limits survi
       key: "user:" + randomUUID(),
     });
     await db`update provider_connections set status='verified' where id=${connection.id}`;
-    await db`update funding_entitlements set enabled=true,limit_micros=1000000,limit_units=100 where funding='customer' and workspace_id=${w}`;
     const quote = await report();
-    expect(quote.blocked).toBe("budget");
-    await expect(submit(quote.quote)).rejects.toMatchObject({
-      code: "BUDGET_EXCEEDED",
-    });
-    const budget = {
-      funding: "customer" as const,
-      limitMicros: quote.estimateMicros,
-      limitUnits: quote.tasks,
-    };
-    await spending.budget(budget);
+    expect(quote.blocked).toBeNull();
     await expect(submit("stale")).rejects.toMatchObject({
       code: "QUOTE_CHANGED",
     });
@@ -105,14 +95,8 @@ test("keyword reservations, checkpoints, cache, history and account limits survi
     ]);
     const run = first.run!.id;
     expect(duplicate.run?.id).toBe(run);
-    const balance = async () =>
-      (await spending.budgets()).find((b) => b.funding === "customer")!;
-    expect(await balance()).toMatchObject({
-      availableMicros: 0,
-      heldMicros: quote.estimateMicros,
-      heldUnits: quote.tasks,
-    });
-    expect((await service.report("IN")).blocked).toBe("budget");
+    expect((await spending.get()).usage.spentMicros).toBe(0);
+    expect((await service.report("IN")).blocked).toBeNull();
     let runner = keywordRunner(worker, key);
     expect(await runner.due()).toContain(run);
     const job = (await runner.claim(run))!;
@@ -188,7 +172,7 @@ test("keyword reservations, checkpoints, cache, history and account limits survi
       history: [{ position: 4, date: expect.any(String) }],
     });
     expect((await submit(cached.quote)).run?.id).toBe(run);
-    expect(await balance()).toMatchObject({ spentMicros: 1600, heldMicros: 0 });
+    expect((await spending.get()).usage.spentMicros).toBe(1600);
     expect((await service.report("IN")).keywords).toHaveLength(0);
     await db`update keyword_runs set created_at=now()-interval '2 days' where id=${run}`;
     expect(await report()).toMatchObject({
@@ -198,7 +182,6 @@ test("keyword reservations, checkpoints, cache, history and account limits survi
       cached: 5,
       estimateMicros: 9000,
     });
-    await spending.budget({ ...budget, limitUnits: 100, limitMicros: 1000000 });
     const recheck = (await submit((await report()).quote)).run!.id;
     const shallow = (await runner.claim(recheck))!;
     expect(shallow.steps).toHaveLength(1);
@@ -266,7 +249,7 @@ test("keyword reservations, checkpoints, cache, history and account limits survi
     await db`update keyword_runs set next_at=now() where id=${restarted}`;
     expect(await runner.claim(restarted)).toBeNull();
     expect((await report()).blocked).toBe("uncertain");
-    expect((await balance()).heldUnits).toBe(1);
+    expect((await spending.get()).usage.spentMicros).toBe(10600);
     await expect(submit((await report()).quote)).rejects.toMatchObject({
       code: "RESEARCH_UNCERTAIN",
     });

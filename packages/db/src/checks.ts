@@ -27,7 +27,6 @@ import { quotes } from "./provider-schema";
 import { promptSets, revisions, setMembers } from "./library-schema";
 import {
   matches,
-  targets as catalog,
   instructions,
   websiteInput,
   type ProviderScope,
@@ -150,7 +149,6 @@ export function checkService(
   workspaceId: string,
   projectId: string,
   vaultKey: string | undefined,
-  suppliers: readonly string[],
 ) {
   const scope = { workspaceId, projectId };
   const access = spendingAccess(database, actor, workspaceId, projectId);
@@ -168,7 +166,6 @@ export function checkService(
     scope,
     library,
     spending,
-    suppliers,
     !!vaultKey,
   );
   const visible = and(
@@ -177,18 +174,10 @@ export function checkService(
   );
   function settings() {
     return access("spend.read", async (tx) => {
-      const platformTargets = (await catalog(tx, scope))
-        .filter(
-          (t) =>
-            !t.customerOnly && !t.unavailable && suppliers.includes(t.supplier),
-        )
-        .map((t) => t.id);
       const site = await scheduleAccess(tx, scope);
       return {
         scheduleReady: !!site?.permission && site.verified,
         timeZone: site?.timeZone || null,
-        platformReady: platformTargets.length > 0,
-        platformTargets,
         customerReady: !!vaultKey,
         onboardingReady: !!(await websiteInput(tx, scope)),
       };
@@ -251,7 +240,7 @@ export function checkService(
       .from(quotes)
       .where(and(matches(scope, quotes), eq(quotes.id, quoteId)));
     const quote = required(row);
-    const { plan, targets } = quote.data;
+    const { plan } = quote.data;
     if (quote.creatorId !== actor.id || setVersion !== quote.data.setVersion)
       throw new WorkspaceError(409, "QUOTE_CHANGED");
     const supported =
@@ -261,14 +250,7 @@ export function checkService(
           canRunManualQuote(quote.data);
     if (quote.data.assessmentId || !supported)
       throw new WorkspaceError(409, "UNSUPPORTED_PLAN");
-    if (
-      plan.funding === "customer"
-        ? !vaultKey
-        : targets.some(
-            (target) =>
-              target.customerOnly || !suppliers.includes(target.supplier),
-          )
-    )
+    if (!vaultKey || plan.funding !== "customer" || !plan.connectionId)
       throw new WorkspaceError(409, "PROVIDER_UNAVAILABLE");
     return quote;
   }

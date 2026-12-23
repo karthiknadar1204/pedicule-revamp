@@ -1,12 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { and, desc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
-import type { CurrentUser, CheckInput } from "@repo/contracts";
+import type { CurrentUser } from "@repo/contracts";
 import type { Database } from "./index";
 import {
   agentGrants as grants,
   agentActivity as events,
-  agentApprovals as approvals,
   agentClients as clients,
   agentRequests as requests,
 } from "./agent-schema";
@@ -104,18 +102,16 @@ export function agentStore(database: Database) {
         )
           throw new WorkspaceError(400, "INVALID_SCOPE");
         const code = randomBytes(32).toString("base64url");
-        await tx
-          .insert(grants)
-          .values({
-            ...selection,
-            clientId,
-            resource,
-            redirectUri,
-            challenge,
-            ownerId: actor.id,
-            code: digest(code),
-            expiresAt: new Date(Date.now() + 30 * 86400_000),
-          });
+        await tx.insert(grants).values({
+          ...selection,
+          clientId,
+          resource,
+          redirectUri,
+          challenge,
+          ownerId: actor.id,
+          code: digest(code),
+          expiresAt: new Date(Date.now() + 30 * 86400_000),
+        });
         target.searchParams.set("code", code);
       }
       return { redirect: target.href };
@@ -260,70 +256,6 @@ export function agentStore(database: Database) {
       return { ok: true };
     });
   }
-  async function approval(grantId: string, input: CheckInput, expiresAt: Date) {
-    await db
-      .insert(approvals)
-      .values({ grantId, input, quoteId: input.quoteId, expiresAt })
-      .onConflictDoNothing();
-    const [row] = await db
-      .select()
-      .from(approvals)
-      .where(
-        and(
-          eq(approvals.grantId, grantId),
-          eq(approvals.quoteId, input.quoteId),
-        ),
-      );
-    if (!row || !isDeepStrictEqual(row.input, input))
-      throw new WorkspaceError(409, "REQUEST_CONFLICT");
-    if (row.decision === "deny")
-      throw new WorkspaceError(403, "APPROVAL_DENIED");
-    if (row.decision === "allow") return null;
-    if (row.expiresAt <= new Date())
-      throw new WorkspaceError(409, "QUOTE_EXPIRED");
-    return row.id;
-  }
-  async function pendingCheck(actor: CurrentUser, id: string) {
-    const [row] = await db
-      .select({
-        id: approvals.id,
-        input: approvals.input,
-        clientName: clients.name,
-        workspaceId: grants.workspaceId,
-        projectId: grants.projectId,
-      })
-      .from(approvals)
-      .innerJoin(grants, eq(grants.id, approvals.grantId))
-      .innerJoin(clients, joinClient)
-      .where(
-        and(
-          active,
-          eq(grants.ownerId, actor.id),
-          eq(approvals.id, id),
-          gt(approvals.expiresAt, sql`now()`),
-          isNull(approvals.decision),
-        ),
-      );
-    return required(row);
-  }
-  async function decideCheck(actor: CurrentUser, id: string, allow: boolean) {
-    const row = await pendingCheck(actor, id);
-    return owned(actor, row, "write", async (tx) => {
-      const [saved] = await tx
-        .update(approvals)
-        .set({ decision: allow ? "allow" : "deny" })
-        .where(
-          and(
-            eq(approvals.id, row.id),
-            isNull(approvals.decision),
-            gt(approvals.expiresAt, sql`now()`),
-          ),
-        )
-        .returning({ id: approvals.id });
-      required(saved);
-      return { done: true };
-    });
-  }
   return {
     register,
     client,
@@ -337,8 +269,5 @@ export function agentStore(database: Database) {
     settings,
     record,
     revoke,
-    approval,
-    pendingCheck,
-    decideCheck,
   };
 }

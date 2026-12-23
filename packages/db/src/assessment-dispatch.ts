@@ -12,7 +12,6 @@ type PendingAssessment = {
 export async function dispatchAssessments(
   database: Database,
   vaultKey: string | undefined,
-  suppliers: readonly string[],
 ) {
   const { rows } = await database.db.execute<PendingAssessment>(
     sql`select * from pedicule.due_assessments()`,
@@ -25,7 +24,6 @@ export async function dispatchAssessments(
       workspaceId,
       projectId,
       vaultKey,
-      suppliers,
     );
     try {
       await checks.analysis.automation.dispatch(id);

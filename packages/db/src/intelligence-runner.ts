@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { saveReceipt } from "./checkpoint";
+import { openCredential, type EncryptedKey } from "./provider-credentials";
 import type { AnalysisContext } from "./intelligence";
 
 type Claim = {
@@ -21,7 +22,7 @@ type Completion = {
   receipt: object | null;
   output: Reservation["cached"];
 };
-export function intelligenceRunner({ db }: Database) {
+export function intelligenceRunner({ db }: Database, vaultKey: string) {
   async function due() {
     const { rows } = await db.execute<{ id: string }>(
       sql`SELECT id FROM content_intelligence WHERE due_at<=now() ORDER BY due_at LIMIT 6`,
@@ -71,33 +72,31 @@ export function intelligenceRunner({ db }: Database) {
     stage: string,
     fingerprint: string,
     amount: number,
-  ): Promise<Reservation> {
+  ): Promise<Reservation & { key: string | null }> {
     return db.transaction(async (tx) => {
       const run = (
-        await tx.execute<{ limit: number; units: number }>(sql`
-     SELECT limit_micros as "limit",limit_units as units FROM content_intelligence WHERE id=${id} FOR UPDATE`)
+        await tx.execute<{ credential: EncryptedKey | null }>(sql`
+     SELECT pedicule.analysis_credential(id) as credential FROM content_intelligence WHERE id=${id} FOR UPDATE`)
       ).rows[0];
       if (!run) throw new Error("Analysis is no longer authorized.");
+      if (!run.credential)
+        throw new Error("Project OpenAI connection unavailable.");
       const previous = (
         await tx.execute<Reservation & { status: string }>(sql`
      SELECT id,result as cached,status FROM intelligence_calls WHERE analysis_id=${id} AND fingerprint=${fingerprint} AND status<>'rejected'`)
       ).rows[0];
-      if (previous?.cached && previous.status === "complete") return previous;
+      if (previous?.cached && previous.status === "complete")
+        return { ...previous, key: null };
       if (previous)
         throw new Error(
           "A request for this step is incomplete. Check the receipt before retrying.",
         );
-      const totals = (
-        await tx.execute<{ amount: number; units: number }>(sql`
-      SELECT coalesce(sum(reserved_micros+spent_micros),0)::int amount,count(*)::int units FROM intelligence_calls WHERE analysis_id=${id} AND status<>'rejected'`)
-      ).rows[0]!;
-      if (totals.amount + amount > run.limit || totals.units >= run.units)
-        throw new Error("Analysis budget reached.");
+      const key = openCredential(run.credential, vaultKey);
       const { rows } = await tx.execute<{
         id: string;
       }>(sql`INSERT INTO intelligence_calls(analysis_id,stage,fingerprint,reserved_micros)
       VALUES(${id},${stage},${fingerprint},${amount}) RETURNING id`);
-      return { id: rows[0]!.id, cached: null };
+      return { id: rows[0]!.id, cached: null, key };
     });
   }
   async function settle(

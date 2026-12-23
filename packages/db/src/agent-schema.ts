@@ -1,13 +1,10 @@
-import type { CheckInput } from "@repo/contracts";
 import {
   foreignKey,
   index,
   integer,
-  jsonb,
   pgTable,
   text,
   timestamp,
-  unique,
   uuid,
 } from "drizzle-orm/pg-core";
 import { user } from "./auth-schema";
@@ -88,17 +85,4 @@ export const agentActivity = pgTable(
     createdAt: created(),
   },
   (t) => [index("agent_events").on(t.grantId, t.createdAt)],
-);
-
-export const agentApprovals = pgTable(
-  "agent_approvals",
-  {
-    id: id(),
-    grantId: grant(),
-    quoteId: uuid("quote_id").notNull(),
-    input: jsonb("input").$type<CheckInput>().notNull(),
-    decision: text("decision").$type<"allow" | "deny">(),
-    expiresAt: expiry(),
-  },
-  (t) => [unique("agent_quote").on(t.grantId, t.quoteId)],
 );

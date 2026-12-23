@@ -1,3 +1,4 @@
+import { projectCredential } from "./project-credential";
 import { verifyAnalysis } from "./intelligence";
 import { expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -28,7 +29,6 @@ import {
   replenishContent,
   researchRunner,
   siteService,
-  spendingService,
   startWebsite,
   taskRunner,
   workspaceService,
@@ -95,18 +95,16 @@ async function verifyWriting(
     policy: { grantId },
   } = brief;
   const writing = writingService(api, owner, w, p, true);
-  const jobs = writingRunner(worker);
-  const billing = spendingService(api, owner, w, p, undefined);
-  const trial = async () =>
-    required((await billing.budgets()).find((b) => b.funding === "trial"));
-  const cap = (limitMicros: number) =>
-    billing.budget({ funding: "trial", limitUnits: 1, limitMicros });
+  const vault = randomBytes(32).toString("base64");
+  expect((await writing.report()).available).toBe(false);
+  const credential = await projectCredential(api, owner, w, p, "openai", vault);
+  const jobs = writingRunner(worker, vault);
+  expect((await writing.report()).available).toBe(true);
   const once = {
     op: "once",
     method: "managed",
     grantId,
     requestId: randomUUID(),
-    limitMicros: 50_000,
   } as const;
   await expect(
     writingService(api, admin, w, p, true).update(once),
@@ -230,7 +228,6 @@ async function verifyWriting(
   expect(await reader.finish(refreshed, evidence)).toBe(true);
   expect((await writing.report()).nextId).toBe(id);
   if (scenario === "editorial") {
-    await cap(50_000);
     const planned = required((await writing.update(once)).runs[0]);
     return verifyEditorial({
       db,
@@ -239,21 +236,16 @@ async function verifyWriting(
       owner,
       admin,
       runId: planned.id,
+      vault,
     });
   }
-  await cap(0);
-  await expect(writing.update(once)).rejects.toMatchObject({
-    code: "BUDGET_EXCEEDED",
-  });
   const monthly = {
     ...once,
     op: "monthly",
     method: "batch",
     requestId: randomUUID(),
-    limitMicros: 25_000,
   } as const;
-  expect((await writing.update(monthly)).runs).toHaveLength(0);
-  await cap(50_000);
+  expect((await writing.update(monthly)).runs).toHaveLength(1);
   const tick = async () => {
     await db`update writing_grants set next_at=now() where id=${monthly.requestId}`;
     await Promise.all([dispatchWriting(api), dispatchWriting(api)]);
@@ -268,8 +260,10 @@ async function verifyWriting(
     briefId: id,
     status: "planned",
   });
-  expect(await trial()).toMatchObject({ heldMicros: 25_000, heldUnits: 1 });
-  expect((await jobs.claim(batch.id))?.task?.brief.id).toBe(id);
+  expect(scheduled.reservedMicros).toBe(25000);
+  const first = await jobs.claim(batch.id);
+  expect(first?.task?.brief.id).toBe(id);
+  expect(first?.key).toBe(credential.key);
   const batchId = "batch_" + randomUUID();
   expect(await jobs.register(batch.id, batchId)).toBe(true);
   expect(await jobs.register(batch.id, batchId)).toBe(false);
@@ -277,9 +271,10 @@ async function verifyWriting(
   await db`update writing_runs set next_at=now() where id=${batch.id}`;
   const restarted = openDatabase(readWorkerDatabaseConfig(process.env));
   try {
-    const resumed = writingRunner(restarted);
+    const resumed = writingRunner(restarted, vault);
     expect(await resumed.claim(batch.id)).toMatchObject({
       method: "batch",
+      key: credential.key,
       batchId,
       task: { brief: { id } },
     });
@@ -300,7 +295,7 @@ async function verifyWriting(
   expect((await writing.report()).runs).toMatchObject([
     { id: batch.id, status: "failed" },
   ]);
-  expect((await trial()).heldMicros).toBe(0);
+  expect((await writing.report()).reservedMicros).toBe(0);
 
   const approvals = await Promise.all([
     writing.update(once),
@@ -314,15 +309,11 @@ async function verifyWriting(
   await expect(
     writing.update({ ...once, requestId: randomUUID() }),
   ).rejects.toMatchObject({ code: "WRITING_ACTIVE" });
-  expect(await trial()).toMatchObject({
-    heldMicros: 50_000,
-    availableUnits: 0,
-  });
-  await expect(cap(0)).rejects.toMatchObject({ code: "CAP_BELOW_USAGE" });
+  expect((await writing.report()).reservedMicros).toBe(50000);
   expect((await writing.update({ op: "stop", grantId })).mode).toBe("off");
   expect(await jobs.claim(run.id)).toBeNull();
   expect((await writing.update(once)).mode).toBe("off");
-  expect((await trial()).heldMicros).toBe(0);
+  expect((await writing.report()).reservedMicros).toBe(0);
 
   const started = await writing.update({ ...once, requestId: randomUUID() });
   const send = required(started.runs.find((r) => r.status === "planned"));
@@ -335,7 +326,7 @@ async function verifyWriting(
     baseRevision: 0,
   });
   await db`update writing_runs set next_at=now() where id=${send.id}`;
-  expect(await writingRunner(worker).claim(send.id)).toBeNull();
+  expect(await writingRunner(worker, vault).claim(send.id)).toBeNull();
   expect(await jobs.due()).not.toContain(send.id);
   expect(await writing.report()).toMatchObject({
     reservedMicros: 50_000,
@@ -345,10 +336,7 @@ async function verifyWriting(
   expect(
     (await writing.report()).runs.find((r) => r.id === send.id)?.status,
   ).toBe("uncertain");
-  expect(await trial()).toMatchObject({
-    heldMicros: 50_000,
-    availableMicros: 0,
-  });
+  expect((await credential.service.get()).usage.spentMicros).toBe(0);
 }
 
 async function contentScenario(

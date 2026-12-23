@@ -27,14 +27,14 @@ export const intelligence = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
     stoppedAt: timestamp("stopped_at", { withTimezone: true }),
     dueAt: timestamp("due_at", { withTimezone: true }).defaultNow(),
     lease: uuid("lease"),
     attempts: integer("attempts").default(0).notNull(),
     error: text("error"),
-    limitMicros: integer("limit_micros").notNull(),
-    limitUnits: integer("limit_units").notNull(),
+    connectionId: uuid("connection_id"),
+    connectionVersion: integer("connection_version"),
     context: jsonb("context").$type<AnalysisContext>().notNull(),
     profile: jsonb("profile").$type<Record<string, unknown>>(),
     discovery: jsonb("discovery").$type<Record<string, unknown>>(),
@@ -47,10 +47,6 @@ export const intelligence = pgTable(
     index("analysis_due")
       .on(t.dueAt)
       .where(sql`${t.stoppedAt} is null`),
-    check(
-      "analysis_limit",
-      sql`${t.limitMicros} between 1 and 25000000 and ${t.limitUnits} between 1 and 200 and ${t.expiresAt}>${t.createdAt}`,
-    ),
   ],
 ).enableRLS();
 export const intelligenceCalls = pgTable(

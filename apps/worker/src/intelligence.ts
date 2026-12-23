@@ -71,7 +71,6 @@ function jsonSchema(schema: z.ZodType) {
 }
 export function intelligenceClient(
   runner: Runner,
-  key: string,
   id: string,
   profile: unknown,
 ): Intelligence {
@@ -125,6 +124,7 @@ export function intelligenceClient(
     );
     const ticket = await runner.reserve(id, stage, fingerprint, ceiling);
     if (ticket.cached) return ticket.cached;
+    if (!ticket.key) throw new Error("Project OpenAI connection unavailable.");
     let receipt: ReturnType<typeof readAnalysisReceipt> | null = null;
     let accepted = true;
     let output: SearchResult | null = null;
@@ -132,7 +132,7 @@ export function intelligenceClient(
       const response = await fetch("https://api.openai.com/v1/responses", {
         method: "POST",
         headers: {
-          Authorization: "Bearer " + key,
+          Authorization: "Bearer " + ticket.key,
           "Content-Type": "application/json",
           "X-Client-Request-Id": ticket.id,
         },
@@ -148,8 +148,7 @@ export function intelligenceClient(
       }
       const data: unknown = await response.json();
       receipt = readAnalysisReceipt(data);
-      if (!object(data) || receipt.costMicros > ceiling)
-        throw new Error("Unexpected analysis charge.");
+      if (!object(data)) throw new Error("Missing analysis receipt.");
       const result = responseOutput(data);
       if (!("text" in result) || !result.text)
         throw new Error("Analysis did not return a complete result.");
@@ -189,14 +188,11 @@ export function intelligenceClient(
     search: (req) => request({ ...req, webSearch: true }, null),
   };
 }
-export function resolveIntelligence(
-  runner: Runner,
-  key: string,
-): IntelligenceFor {
+export function resolveIntelligence(runner: Runner): IntelligenceFor {
   return async (grant) => {
     const row = await runner.active(grant);
     if (!row) return null;
     if (!row.ready) throw new Error("Analysis is pending.");
-    return intelligenceClient(runner, key, row.id, row.profile);
+    return intelligenceClient(runner, row.id, row.profile);
   };
 }

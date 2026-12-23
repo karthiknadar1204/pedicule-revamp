@@ -7,7 +7,7 @@ import {
   type KeywordResearch,
 } from "@repo/contracts";
 import { and, desc, eq, sql, inArray } from "drizzle-orm";
-import { balances, lockBudget, periodOf } from "./budgets";
+import { periodOf } from "./project-usage";
 import type { Database } from "./index";
 import {
   keywordRuns,
@@ -390,18 +390,6 @@ export function keywordResearchService(
         else if (!connection) blocked = "connection";
         const active =
           latest?.status === "queued" || latest?.status === "running";
-        if (!blocked && plan.tasks && !active) {
-          if (request) await lockBudget(tx, scope, "customer", period);
-          const budget = (await balances(tx, scope, actor.id, period)).find(
-            (b) => b.funding === "customer",
-          );
-          if (
-            !budget ||
-            budget.availableMicros < plan.estimateMicros ||
-            budget.availableUnits < plan.tasks
-          )
-            blocked = "budget";
-        }
         const data = {
           ...profile,
           seeds,
@@ -416,8 +404,6 @@ export function keywordResearchService(
         if (!permitted) throw new WorkspaceError(403, "FORBIDDEN");
         if (!connection)
           throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
-        if (blocked === "budget")
-          throw new WorkspaceError(409, "BUDGET_EXCEEDED");
         if (blocked === "uncertain")
           throw new WorkspaceError(409, "RESEARCH_UNCERTAIN");
         if (!domain || blocked || request.quote !== quote)

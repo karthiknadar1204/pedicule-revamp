@@ -270,13 +270,13 @@ export function startDispatcher(
   function scan() {
     if (pending) return;
     pending = Promise.all([
-      dispatchBriefs("discovery", analyst?.runner, discoverQueue).catch(() =>
+      dispatchBriefs("discovery", analyst, discoverQueue).catch(() =>
         warn("discovery_dispatch_failed"),
       ),
       dispatchBriefs("editorial", editorial, editorialQueue).catch(() =>
         warn("editorial_dispatch_failed"),
       ),
-      dispatchBriefs("writing", writer?.runner, writingQueue).catch(() =>
+      dispatchBriefs("writing", writer, writingQueue).catch(() =>
         warn("writing_dispatch_failed"),
       ),
       dispatchBriefs("research", research, researchQueue).catch(() =>

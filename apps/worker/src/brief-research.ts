@@ -427,11 +427,11 @@ export async function processResearch(
         message === "Research authorization or lease expired."
       )
         return;
-      if (message === "Analysis budget reached.")
+      if (message === "Project OpenAI connection unavailable.")
         return blockResearch(
           runner,
           job,
-          "Analysis budget reached. Authorize another analysis to complete research.",
+          "Reconnect the project OpenAI account to complete research.",
         );
       if (message.startsWith("A request for this step is incomplete."))
         return blockResearch(
@@ -449,7 +449,6 @@ export async function processResearch(
         message.startsWith("Analysis input exceeded") ||
         message === "No verifiable search results were returned." ||
         message === "Analysis did not return a complete result." ||
-        message === "Unexpected analysis charge." ||
         error instanceof SyntaxError ||
         (error instanceof Error && error.name === "ZodError")
       )

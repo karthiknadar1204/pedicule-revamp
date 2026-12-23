@@ -1,3 +1,4 @@
+import { projectCredential } from "./project-credential";
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -11,7 +12,6 @@ import {
   parseSuggestions,
   quoteInput,
   answer as answerSchema,
-  assessmentMicros,
   type AssessmentInput,
   type QuoteInput,
 } from "@repo/contracts";
@@ -117,7 +117,9 @@ async function setup() {
   });
   await library.review({ items: [{ id, revision }], status: "approved" });
   const set = await library.freeze();
+  const credential = await projectCredential(api, owner, w, p, "openai", vault);
   const plan: QuoteInput = {
+    connectionId: credential.id,
     setId: set.id,
     targetIds: ["nano"],
     markets: ["India"],
@@ -128,16 +130,17 @@ async function setup() {
     retries: 0,
     judgment: false,
     rendering: false,
-    funding: "trial",
+    funding: "customer",
   };
   return {
     w,
     p,
     plan,
     revision,
-    checks: checkService(api, owner, w, p, vault, ["openai"]),
-    reader: checkService(api, viewer, w, p, vault, ["openai"]),
-    secondary: checkService(api, owner, w, other, vault, ["openai"]),
+    credential,
+    checks: checkService(api, owner, w, p, vault),
+    reader: checkService(api, viewer, w, p, vault),
+    secondary: checkService(api, owner, w, other, vault),
     spending: spendingService(api, owner, w, p, vault),
   };
 }
@@ -177,13 +180,11 @@ async function hold(quoteId: string) {
 
 test("unsupported plans, stale versions and missing authorization create no holds", async () => {
   const { w, p, checks, reader, spending, plan } = fixture;
-  const unavailable = checkService(api, owner, w, p, vault, []);
+  const unavailable = checkService(api, owner, w, p, undefined);
   const { input } = await request(plan);
   const retry = await request({ ...plan, retries: 1 });
   expect(await unavailable.settings()).toEqual({
-    platformReady: false,
-    platformTargets: [],
-    customerReady: true,
+    customerReady: false,
     onboardingReady: false,
     scheduleReady: false,
     timeZone: "UTC",
@@ -210,7 +211,7 @@ test("unsupported plans, stale versions and missing authorization create no hold
   ).toHaveLength(0);
 });
 
-test("concurrent starts and claims produce one observation, attempt and budget hold", async () => {
+test("concurrent starts and claims produce one observation, attempt and usage record", async () => {
   const { w, p, checks, reader, secondary, plan, revision } = fixture;
   const { input, quote } = await request(plan);
   const [first, second] = await Promise.all([
@@ -283,11 +284,11 @@ test("concurrent starts and claims produce one observation, attempt and budget h
     input: { question, market: "India", purpose: "measurement" },
     raw: null,
     receiptId: null,
-    credential: null,
+    credential: { id: plan.connectionId },
   });
   expect((await checks.detail(id)).status).toBe("submitting");
   expect(await runner.due()).not.toContain(id);
-  expect(await runner.key(job.credential, undefined, vault)).toBeNull();
+  expect(await runner.key(job.credential, vault)).toBe(fixture.credential.key);
   const blocked = { state: "rejected" as const, error: "PROVIDER_UNAVAILABLE" };
   expect(await runner.record(id, job.lease, blocked)).toBe(true);
   expect(await runner.record(id, job.lease, blocked)).toBe(false);
@@ -301,18 +302,16 @@ test("concurrent starts and claims produce one observation, attempt and budget h
   expect(await checks.start(input)).toEqual(first);
 });
 
-for (const rule of ["funding", "market", "budget"]) {
+for (const rule of ["key", "market"]) {
   test(`revoking ${rule} before the first claim releases the reservation`, async () => {
-    const { w, checks, spending, plan } = fixture;
+    const { checks, spending, plan } = fixture;
     const { input } = await request(plan);
     const { id } = await checks.start(input);
     async function enable(enabled: boolean) {
       if (rule === "market")
         await spending.market("nano", { market: "India", enabled });
-      else if (rule === "budget")
-        await db`update spend_budgets set limit_units=${enabled ? 100 : 0} where workspace_id=${w} and funding='trial'`;
       else
-        await db`update funding_entitlements set enabled=${enabled} where workspace_id=${w} and funding='trial'`;
+        await db`update provider_connections set status=${enabled ? "verified" : "unverified"} where id=${plan.connectionId}`;
     }
     await enable(false);
     try {
@@ -322,7 +321,7 @@ for (const rule of ["funding", "market", "budget"]) {
     }
     expect(await checks.detail(id)).toMatchObject({
       status: "failed",
-      error: "AUTHORIZATION_CHANGED",
+      error: rule === "market" ? "AUTHORIZATION_CHANGED" : "ACCESS_REVOKED",
       costMicros: null,
     });
     expect((await hold(input.quoteId)).status).toBe("released");
@@ -362,11 +361,7 @@ test("an expired submission lease leaves the amount held and forbids another att
   await expect(spending.release(reservation.id)).rejects.toMatchObject({
     code: "HOLD_IN_USE",
   });
-  expect(
-    (await spending.budgets()).find((b) => b.funding === "trial"),
-  ).toMatchObject({
-    heldUnits: 1,
-    heldMicros: quote.cost.total,
+  expect((await spending.get()).usage).toMatchObject({
     spentUnits: 0,
     spentMicros: 0,
   });
@@ -413,7 +408,7 @@ test("an unavailable app cannot be replaced by a model API or bought as partial 
   );
 });
 
-test("a comparison holds its full budget until the final independent attempt ends", async () => {
+test("a comparison keeps its group active until the final independent attempt ends", async () => {
   const { checks, reader, secondary, plan, spending } = fixture;
   const { input, quote } = await request({
     ...plan,
@@ -455,7 +450,7 @@ test("a comparison holds its full budget until the final independent attempt end
   expect(new Set(attempts.map((j) => j!.input.attemptId)).size).toBe(4);
   const keyless = { state: "rejected" as const, error: "PROVIDER_UNAVAILABLE" };
   for (const job of attempts)
-    expect(runner.key(job!.credential, undefined, vault)).toBeNull();
+    expect(runner.key(job!.credential, vault)).toBe(fixture.credential.key);
   await runner.record(initial.id, attempts[0]!.lease, keyless);
   expect((await hold(quote.id)).status).toBe("running");
   await expect(
@@ -518,7 +513,7 @@ test("settling one check can proceed while another charge references its hold", 
   expect((await hold(input.quoteId)).status).toBe("released");
 });
 
-test("a charge above its individual limit stops remaining paid submissions", async () => {
+test("a charge above its estimate is recorded and independent jobs continue", async () => {
   const { checks, plan } = fixture;
   const { input } = await request({ ...plan, repeats: 2 });
   const { id } = await checks.start(input);
@@ -526,14 +521,21 @@ test("a charge above its individual limit stops remaining paid submissions", asy
   const job = await runner.claim(first!.id);
   const amount = first!.maximumMicros + 1;
   await db`insert into usage_events(workspace_id, project_id, hold_id, attempt_id, supplier, account, receipt, amount_micros, units)
-    select workspace_id, project_id, hold_id, id, 'openai', 'platform', gen_random_uuid()::text, ${amount}, 1
+    select workspace_id, project_id, hold_id, id, 'openai', ${"connection:" + plan.connectionId}, gen_random_uuid()::text, ${amount}, 1
     from billable_attempts where id=${job!.input.attemptId}`;
   await runner.record(first!.id, job!.lease, {
     state: "unknown",
     error: "SUBMISSION_UNCERTAIN",
   });
-  expect(await runner.claim(second!.id)).toBeNull();
-  expect((await checks.detail(second!.id)).error).toBe("BUDGET_EXCEEDED");
+  const next = await runner.claim(second!.id);
+  expect(next!.credential!.id).toBe(plan.connectionId);
+  await runner.record(second!.id, next!.lease, {
+    state: "rejected",
+    error: "PROVIDER_UNAVAILABLE",
+  });
+  expect(
+    (await fixture.spending.get()).usage.spentMicros,
+  ).toBeGreaterThanOrEqual(amount);
   expect((await hold(input.quoteId)).status).toBe("running");
 });
 
@@ -568,7 +570,6 @@ async function approveSchedule(missed: "fresh" | "skip") {
       cadence: "daily" as const,
     },
     missed,
-    capMicros: quote.cost.total,
   };
 }
 
@@ -577,7 +578,7 @@ async function due(id: string, minutes: number) {
     timing=jsonb_set(timing,'{time}',to_jsonb(to_char((now()-${minutes}*interval '1 minute') at time zone (timing->>'timeZone'),'HH24:MI')))
     where id=${id}`;
 }
-test("two scanners race for one window, preserve missed dates and resume with a fresh budget", async () => {
+test("two scanners race for one window, preserve missed dates and resume with fresh work", async () => {
   const { checks, reader, secondary, spending } = fixture;
   const input = await approveSchedule("fresh");
   await expect(checks.createSchedule(input)).rejects.toMatchObject({
@@ -588,8 +589,8 @@ test("two scanners race for one window, preserve missed dates and resume with a 
     status: 403,
   });
   await expect(
-    checks.createSchedule({ ...input, capMicros: 1 }),
-  ).rejects.toMatchObject({ code: "APPROVAL_CHANGED" });
+    checks.createSchedule({ ...input, setVersion: input.setVersion + 1 }),
+  ).rejects.toMatchObject({ code: "QUOTE_CHANGED" });
   const created = await checks.createSchedule(input);
   expect(created).toMatchObject({
     status: "active",
@@ -771,8 +772,8 @@ test("a custom schedule advances by local calendar days through a clock change",
   await checks.updateSchedule(schedule.id, { action: "cancel" });
 });
 
-test("a schedule stops on a final price overrun and a later budget cut blocks a new window", async () => {
-  const { checks, plan, w } = fixture;
+test("a schedule records actual costs and pauses on lost key access", async () => {
+  const { checks, plan } = fixture;
   await authorizeMonitoring();
   const { quote, input } = await request(plan);
   const timing = {
@@ -785,7 +786,6 @@ test("a schedule stops on a final price overrun and a later budget cut blocks a 
     ...input,
     setVersion: quote.setVersion!,
     timing,
-    capMicros: quote.cost.total,
     missed: "fresh",
   });
   await db`update schedules set next_due_at='2025-03-03T15:00:00Z' where id=${item.id}`;
@@ -804,19 +804,22 @@ test("a schedule stops on a final price overrun and a later budget cut blocks a 
   const amount = (await checks.detail(job)).maximumMicros + 1;
   await db`select pedicule.end_check(${job},'failed','OUTPUT_LIMIT',${amount})`;
   expect((await checks.schedules())[0]).toMatchObject({
-    status: "paused",
-    reason: "BUDGET_EXCEEDED",
+    status: "active",
+    reason: null,
   });
   expect((await checks.progress(job)).spentMicros).toBe(amount);
-  await checks.updateSchedule(scheduled.id, { action: "resume" });
   await due(scheduled.id, 4);
-  await db`update spend_budgets set limit_units=0 where funding='trial' and workspace_id=${w}`;
-  expect(await runner.scanSchedules()).toBe(1);
-  expect(
-    (await checks.schedules())[0]!.occurrences.find(
-      (o) => o.status === "blocked",
-    ),
-  ).toMatchObject({ reason: "BUDGET_EXCEEDED", checkId: null });
+  await db`update provider_connections set status='unverified' where id=${plan.connectionId}`;
+  try {
+    expect(await runner.scanSchedules()).toBe(1);
+    expect(
+      (await checks.schedules())[0]!.occurrences.find(
+        (o) => o.status === "blocked",
+      ),
+    ).toMatchObject({ reason: "CONNECTION_UNAVAILABLE", checkId: null });
+  } finally {
+    await db`update provider_connections set status='verified' where id=${plan.connectionId}`;
+  }
   await checks.updateSchedule(scheduled.id, { action: "cancel" });
 });
 
@@ -833,7 +836,7 @@ async function analyzeRetained(count: number) {
   expect(await runner.dueAnalyses()).toEqual([]);
 }
 
-test("retained answers keep reviewed versions and reject an unfunded assessment without collecting again", async () => {
+test("retained answers preserve reviewed versions when an OpenAI connection becomes unavailable", async () => {
   const { w, p, checks, reader, secondary, spending, plan } = fixture;
   const catalog = libraryService(api, owner, w, p);
   const rival = {
@@ -851,11 +854,6 @@ test("retained answers keep reviewed versions and reject an unfunded assessment 
     evidence: "Review this term",
   });
   const set = await catalog.freeze();
-  await spending.budget({
-    funding: "trial",
-    limitUnits: 100,
-    limitMicros: 1_000_000,
-  });
   const { input } = await request({ ...plan, setId: set.id, repeats: 2 });
   const { id } = await checks.start(input);
   const group = await checks.comparison(id);
@@ -1008,16 +1006,10 @@ test("retained answers keep reviewed versions and reject an unfunded assessment 
   expect(
     (await service.history(second)).versions.map((v) => v.revision),
   ).toEqual([2, 1]);
-  const trial = (await spending.budgets()).find((b) => b.funding === "trial")!;
-  await spending.budget({
-    funding: "trial",
-    limitMicros: trial.spentMicros + trial.heldMicros,
-    limitUnits: trial.limitUnits,
-  });
+  await db`update provider_connections set status='unverified' where id=${plan.connectionId}`;
   const assess: AssessmentInput = {
     requestKey: crypto.randomUUID(),
     revision: 3,
-    maximumMicros: assessmentMicros,
   };
   await expect(reader.analysis.assess(first, assess)).rejects.toMatchObject({
     status: 403,
@@ -1030,20 +1022,21 @@ test("retained answers keep reviewed versions and reject an unfunded assessment 
   expect(denied.versions[0]).toMatchObject({
     revision: 3,
     assessment: "denied",
-    error: "BUDGET_EXCEEDED",
+    error: "CONNECTION_UNAVAILABLE",
     costMicros: null,
     mentions: updated.mentions,
     judgments: [
       { name: rival.name, tone: "unknown", recommended: null, excerpt: null },
     ],
   });
+  await db`update provider_connections set status='verified' where id=${plan.connectionId}`;
   expect(denied.versions.slice(1)).toEqual([reviewed, original]);
   expect((await spending.get()).holds).toEqual(before.holds);
   expect((await checks.answer(first)).text).toBe(text);
 });
 
-test("topic variations use one funded request and only selected unique questions become drafts", async () => {
-  const { w, p, checks, spending, reader } = fixture;
+test("topic variations use one project key request and only selected unique questions become drafts", async () => {
+  const { w, p, checks, reader } = fixture;
   const library = libraryService(api, owner, w, p);
   const catalog = await library.get();
   const variation = {
@@ -1052,13 +1045,9 @@ test("topic variations use one funded request and only selected unique questions
     buyerId: catalog.buyers[0]!.id,
     count: 3,
   };
-  await spending.budget({
-    funding: "trial",
-    limitMicros: 1_000_000,
-    limitUnits: 100,
-  });
   const plan = quoteInput.parse({
     purpose: "onboarding",
+    connectionId: fixture.plan.connectionId,
     variation,
     targetIds: ["nano"],
     markets: ["India"],
@@ -1069,7 +1058,7 @@ test("topic variations use one funded request and only selected unique questions
     retries: 0,
     judgment: false,
     rendering: false,
-    funding: "trial",
+    funding: "customer",
   });
   await expect(
     request({
@@ -1192,12 +1181,7 @@ for (const [supplier, target, model, amount] of [
       const { w, p, checks, plan, spending } = fixture;
       const other = await agency.createProject(w, "Unconnected");
       const isolated = spendingService(api, owner, w, other.id, vault);
-      const all = checkService(api, owner, w, p, vault, [supplier]);
-      await spending.budget({
-        funding: "customer",
-        limitMicros: 50_000,
-        limitUnits: 8,
-      });
+      const all = checkService(api, owner, w, p, vault);
       const collector = supplier === "dataforseo";
       const key =
         (collector ? "login@example.org:" : "") +
@@ -1205,13 +1189,13 @@ for (const [supplier, target, model, amount] of [
       const saved = await spending.credentials.add({ supplier, key });
       expect(saved.status).toBe("unverified");
       expect(JSON.stringify(saved)).not.toContain(key);
-      const trial = {
+      const otherProvider = {
         ...plan,
         targetIds: [target],
         markets: collector ? ["United States"] : plan.markets,
       };
       const customer = {
-        ...trial,
+        ...otherProvider,
         funding: "customer" as const,
         connectionId: saved.id,
       };
@@ -1222,8 +1206,8 @@ for (const [supplier, target, model, amount] of [
       expect(
         (await isolated.targets()).find((t) => t.id === target)?.price,
       ).toBeNull();
-      expect((await all.settings()).platformTargets).toEqual([]);
-      expect((await spending.preview(trial)).eligible).toBe(0);
+      expect((await all.settings()).customerReady).toBeTrue();
+      expect((await spending.preview(otherProvider)).eligible).toBe(0);
       expect(
         (await spending.preview({ ...customer, targetIds: ["nano"] })).eligible,
       ).toBe(0);
@@ -1255,7 +1239,7 @@ for (const [supplier, target, model, amount] of [
           login: collector ? "unknown" : "api-key",
         },
       });
-      expect(runner.key(job!.credential, undefined, vault)).toBe(key);
+      expect(runner.key(job!.credential, vault)).toBe(key);
       if (collector) {
         const [lease] =
           await db`select extract(epoch from due_at-clock_timestamp())::int remaining from checks where id=${id}`;
@@ -1308,13 +1292,17 @@ async function retain(w: string, p: string, id: string, text: string) {
   return answerId;
 }
 
-test("automatic assessments bind the reviewed batch, original funding and future cap to the owner", async () => {
+test("automatic assessments bind the reviewed batch, project credential and future selection to the owner", async () => {
   const { checks, reader, secondary, spending, plan, w, p } = await setup();
   const auto = checks.analysis.automation;
   await expect(
-    checkService(api, owner, w, crypto.randomUUID(), vault, [
-      "openai",
-    ]).analysis.automation.overview(),
+    checkService(
+      api,
+      owner,
+      w,
+      crypto.randomUUID(),
+      vault,
+    ).analysis.automation.overview(),
   ).rejects.toMatchObject({ status: 404 });
   async function measure(text: string) {
     const quote = await spending.preview(plan);
@@ -1332,9 +1320,9 @@ test("automatic assessments bind the reviewed batch, original funding and future
   await expect(reader.analysis.automation.overview()).rejects.toMatchObject({
     status: 403,
   });
-  const trial = async () =>
-    (await auto.overview()).options.find((r) => r.funding === "trial")!;
-  expect((await trial()).eligible).toBe(0);
+  const options = async () =>
+    (await auto.overview()).options.find((r) => r.funding === "customer")!;
+  expect((await options()).eligible).toBe(0);
   await libraryService(api, owner, w, p).saveRival(null, {
     name: rival,
     aliases: [],
@@ -1343,13 +1331,12 @@ test("automatic assessments bind the reviewed batch, original funding and future
     confirmed: true,
     evidence: "Developer documentation",
   });
-  const option = await trial();
+  const option = await options();
   expect(option.eligible).toBe(1);
   const batch = {
     mode: "saved",
-    funding: "trial",
+    funding: "customer",
     quantity: 1,
-    maximumMicros: assessmentMicros,
     selection: option.selection,
     requestKey: crypto.randomUUID(),
   } as const;
@@ -1361,31 +1348,30 @@ test("automatic assessments bind the reviewed batch, original funding and future
   );
   await expect(
     secondary.analysis.automation.approve(batch),
-  ).rejects.toMatchObject({ code: "QUOTE_CHANGED" });
+  ).rejects.toMatchObject({ code: "CONNECTION_UNAVAILABLE" });
   const result = await auto.approve(batch);
   expect(await auto.approve(batch)).toEqual(result);
   expect((await auto.overview()).approvals).toMatchObject([
     { pending: 1, completed: 0, spentMicros: 0 },
   ]);
-  expect(await dispatchAssessments(api, vault, ["openai"])).toBe(0);
+  expect(await dispatchAssessments(api, vault)).toBe(0);
   await analyzeRetained(1);
   await expect(
     checks.analysis.assess(saved, {
       revision: 2,
       requestKey: crypto.randomUUID(),
-      maximumMicros: assessmentMicros,
     }),
   ).rejects.toMatchObject({ code: "ANALYSIS_PENDING" });
   await Promise.all([
-    dispatchAssessments(api, vault, ["openai"]),
-    dispatchAssessments(api, vault, ["openai"]),
+    dispatchAssessments(api, vault),
+    dispatchAssessments(api, vault),
   ]);
   const history = await checks.analysis.history(saved);
   expect(history.versions).toMatchObject([
     { revision: 2, assessment: "pending" },
     { revision: 1, assessment: "none" },
   ]);
-  expect((await trial()).eligible).toBe(0);
+  expect((await options()).eligible).toBe(0);
   const jobs =
     await db`select id from checks where project_id=${p} and input->>'purpose'='assessment'`;
   expect(jobs).toHaveLength(1);
@@ -1393,9 +1379,8 @@ test("automatic assessments bind the reviewed batch, original funding and future
   const job = (await runner.claim(assessmentId))!;
   expect(job.input).toMatchObject({
     purpose: "assessment",
-    funding: "trial",
+    funding: "customer",
     search: false,
-    maximumMicros: assessmentMicros,
   });
   expect(job.input.question).toContain(rival);
   const id = crypto.randomUUID();
@@ -1465,7 +1450,7 @@ test("automatic assessments bind the reviewed batch, original funding and future
     secondary.analysis.automation.stop(future.requestKey),
   ).rejects.toMatchObject({ status: 404 });
   await auto.stop(future.requestKey);
-  expect(await dispatchAssessments(api, vault, ["openai"])).toBe(0);
+  expect(await dispatchAssessments(api, vault)).toBe(0);
   expect((await auto.overview()).approvals[0]).toMatchObject({
     stopped: true,
     skipped: 1,
@@ -1475,7 +1460,7 @@ test("automatic assessments bind the reviewed batch, original funding and future
     expect(
       (await checks.analysis.history(answerId)).versions[0]?.assessment,
     ).toBe("none");
-  expect((await trial()).eligible).toBe(2);
+  expect((await options()).eligible).toBe(2);
 
   await verifyMonitoring(w, p);
   const quote = await spending.preview(plan);
@@ -1485,7 +1470,6 @@ test("automatic assessments bind the reviewed batch, original funding and future
     setVersion: quote.setVersion!,
     timing: { time: "10:30", timeZone: "UTC", weekday: null, cadence: "daily" },
     missed: "fresh",
-    capMicros: quote.cost.total,
   });
   const approval = await auto.approve({
     ...future,
@@ -1500,33 +1484,26 @@ test("automatic assessments bind the reviewed batch, original funding and future
     occurrence.checkId!,
     "I recommend Accounts.",
   );
-  expect(await dispatchAssessments(api, vault, ["openai"])).toBe(1);
+  expect(await dispatchAssessments(api, vault)).toBe(1);
   expect(
     (await checks.analysis.history(scheduled)).versions[0]?.assessment,
   ).toBe("pending");
-  expect(await dispatchAssessments(api, vault, ["openai"])).toBe(0);
-  expect((await trial()).eligible).toBe(2);
-  const budget = (await spending.budgets()).find((b) => b.funding === "trial")!;
-  await spending.budget({
-    funding: "trial",
-    limitUnits: budget.limitUnits,
-    limitMicros: budget.heldMicros + budget.spentMicros,
-  });
+  expect(await dispatchAssessments(api, vault)).toBe(0);
+  expect((await options()).eligible).toBe(2);
   await auto.approve({
     ...batch,
     requestKey: crypto.randomUUID(),
-    selection: (await trial()).selection,
+    selection: (await options()).selection,
     quantity: 2,
-    maximumMicros: assessmentMicros * 2,
   });
   await analyzeRetained(2);
-  expect(await dispatchAssessments(api, vault, ["openai"])).toBe(2);
+  await spending.credentials.revoke(plan.connectionId, { version: 1 });
+  expect(await dispatchAssessments(api, vault)).toBe(2);
   expect((await auto.overview()).approvals[0]).toMatchObject({
     skipped: 2,
     spentMicros: 0,
-    errors: ["BUDGET_EXCEEDED"],
+    errors: ["CONNECTION_UNAVAILABLE"],
   });
-  expect(budget.heldMicros).toBe(assessmentMicros);
   await auto.stop(approval.id);
   expect(
     (await auto.overview()).approvals.find((row) => row.id === approval.id),
@@ -1536,9 +1513,6 @@ test("automatic assessments bind the reviewed batch, original funding and future
     pending: 0,
     spentMicros: 0,
   });
-  expect(
-    (await spending.budgets()).find((b) => b.funding === "trial")?.heldMicros,
-  ).toBe(0);
 }, 30000);
 
 test("owned product reanalysis updates cached metrics, rival comparisons, insights and report editions while preserving the original", async () => {
@@ -1612,7 +1586,6 @@ test("owned product reanalysis updates cached metrics, rival comparisons, insigh
   await checks.analysis.assess(answer, {
     requestKey: crypto.randomUUID(),
     revision: 2,
-    maximumMicros: assessmentMicros,
   });
   const [assessment] =
     await db`select input->>'question' as content from checks where project_id=${p} and input->>'purpose'='assessment'`;
