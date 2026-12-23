@@ -1,0 +1,478 @@
+import {
+  activitySearch,
+  checkInput,
+  competitorMode,
+  dashboardCursor,
+  dashboardPeriod,
+  dashboardRecordsQuery,
+  metricName,
+  questionInput,
+  questionStatus,
+  quoteInput,
+  reportQuery,
+  shareOfVoice,
+  sourceFilters,
+  sourceGroups,
+  spendQuote,
+  type CurrentUser,
+  type ReportQuery,
+  type SpendQuote,
+} from "@repo/contracts";
+import {
+  actionService,
+  checkService,
+  competitorService,
+  googleReport,
+  insightService,
+  investigationService,
+  libraryService,
+  reportService,
+  siteService,
+  spendingService,
+  workspaceService,
+  WorkspaceError,
+  type Database,
+} from "@repo/db";
+import { z } from "zod";
+
+export type AgentContext = {
+  database: Database;
+  actor: CurrentUser;
+  workspaceId: string;
+  projectId: string;
+  vaultKey: string | undefined;
+  suppliers: readonly string[];
+};
+
+function operation<T extends z.ZodObject>(
+  name: string,
+  description: string,
+  input: T,
+  scope: "read" | "prompts" | "checks",
+  execute: (context: AgentContext, args: z.output<T>) => Promise<unknown>,
+) {
+  return {
+    name,
+    description,
+    input,
+    scope,
+    async run(context: AgentContext, raw: unknown) {
+      const args = input.safeParse(raw);
+      if (!args.success) throw new WorkspaceError(400, "INVALID_INPUT");
+      return execute(context, args.data);
+    },
+  };
+}
+
+function scope(c: AgentContext) {
+  return [c.database, c.actor, c.workspaceId, c.projectId] as const;
+}
+function checks(c: AgentContext) {
+  return checkService(...scope(c), c.vaultKey, c.suppliers);
+}
+function spending(c: AgentContext) {
+  return spendingService(...scope(c), c.vaultKey);
+}
+async function project(c: AgentContext) {
+  const current = await workspaceService(c.database, c.actor).getProject(
+    c.workspaceId,
+    c.projectId,
+  );
+  return { ...current, workspaceId: c.workspaceId };
+}
+
+const none = z.strictObject({});
+const byId = z.strictObject({ id: z.uuid() });
+const snapshot = { snapshotId: z.uuid() };
+const limit = z.coerce.number().int().min(1).max(100).optional();
+const pagination = {
+  limit,
+  offset: z.coerce.number().int().min(0).max(1_000_000).optional(),
+};
+const page = z.strictObject(pagination);
+const snapshotPage = z.strictObject({ ...snapshot, ...pagination });
+const competitorQuery = z.strictObject({
+  ...snapshot,
+  mode: z.optional(competitorMode),
+});
+
+function slice<T>(
+  all: readonly T[],
+  { offset = 0, limit = 25 }: z.output<typeof page>,
+) {
+  return { rows: all.slice(offset, offset + limit), offset, total: all.length };
+}
+
+async function visibility(c: AgentContext, filters: ReportQuery) {
+  const reports = reportService(...scope(c));
+  if (filters.from) return reports.report(filters);
+  const { latest, timeZone } = await reports.status();
+  const period = dashboardPeriod(
+    filters.timeZone ?? timeZone,
+    latest ? new Date(latest) : new Date(),
+  );
+  return reports.report(reportQuery.parse({ ...filters, ...period }));
+}
+
+function publicQuote(quote: SpendQuote) {
+  const { connectionMask, connectionVersion, ...preview } =
+    spendQuote.parse(quote);
+  return preview;
+}
+
+export const operations = [
+  operation(
+    "list_projects",
+    "List the project this connection can access.",
+    none,
+    "read",
+    async (c) => [await project(c)],
+  ),
+  operation(
+    "get_project",
+    "Get the connected project and monitoring status.",
+    none,
+    "read",
+    project,
+  ),
+  operation(
+    "get_site",
+    "Read the business profile and domain verification status.",
+    none,
+    "read",
+    async (c) => {
+      const site = await siteService(...scope(c)).get();
+      if (!site) return { site: null };
+      const { url, hostname, profile, monitoringAllowed, domains } = site;
+      return {
+        url,
+        hostname,
+        profile,
+        monitoringAllowed,
+        domains: domains.map(({ hostname, status }) => ({ hostname, status })),
+      };
+    },
+  ),
+  operation(
+    "get_library",
+    "List product, topic and buyer IDs for this project's questions.",
+    none,
+    "read",
+    async (c) => {
+      const { products, buyers, topics, language, market } =
+        await libraryService(...scope(c)).get();
+      return { products, buyers, topics, language, market };
+    },
+  ),
+  operation(
+    "list_prompts",
+    "List buyer questions, IDs and approval status.",
+    z.strictObject({ ...pagination, status: z.optional(questionStatus) }),
+    "read",
+    async (c, args) => {
+      const rows = await libraryService(...scope(c)).prompts();
+      return slice(
+        rows.filter((r) => !args.status || r.status === args.status),
+        args,
+      );
+    },
+  ),
+  operation(
+    "create_prompt",
+    "Create a draft buyer question. This does not run a check.",
+    z.strictObject(questionInput.shape),
+    "prompts",
+    (c, args) => libraryService(...scope(c)).create(args),
+  ),
+  operation(
+    "list_runs",
+    "List checks, most recent first. Use a check ID with get_run.",
+    page,
+    "read",
+    async (c, args) => slice(await checks(c).list(), args),
+  ),
+  operation(
+    "get_run",
+    "Get one check, its status, answer and citations.",
+    byId,
+    "read",
+    async (c, { id }) => {
+      const { instructions, receiptId, quoteId, ...run } =
+        await checks(c).detail(id);
+      return run;
+    },
+  ),
+  operation(
+    "get_answer",
+    "Get a saved answer by answer ID with citations, mentions and analysis.",
+    byId,
+    "read",
+    async (c, { id }) => {
+      const service = checks(c);
+      const answer = await service.answer(id);
+      const { versions, pending } = await service.analysis.history(id);
+      return { ...answer, analysis: { versions, pending } };
+    },
+  ),
+  operation(
+    "get_report",
+    "Get a snapshotId and visibility metrics. Use dashboard defaults, pass filters or provide a snapshotId alone to reopen a saved report.",
+    z
+      .strictObject({ ...reportQuery.shape, snapshotId: z.uuid().optional() })
+      .refine(({ snapshotId, ...filters }) =>
+        snapshotId
+          ? Object.keys(filters).length === 0
+          : reportQuery.safeParse(filters).success,
+      ),
+    "read",
+    async (c, { snapshotId, ...filters }) => {
+      const { eligibleIds, ...report } = snapshotId
+        ? await reportService(...scope(c)).get(snapshotId)
+        : await visibility(c, filters);
+      return report;
+    },
+  ),
+  operation(
+    "get_share_of_voice",
+    "Compare brand and competitor share of voice by channel for a get_report snapshot.",
+    competitorQuery,
+    "read",
+    async (c, { snapshotId, mode }) => {
+      const { answers, company } = await competitorService(...scope(c)).report(
+        snapshotId,
+        mode ?? "original",
+      );
+      const current = answers.filter((a) => a.period === "current");
+      const channels = [...new Set(current.map((a) => a.channel))].map(
+        (channel) => {
+          const sample = current.filter((a) => a.channel === channel);
+          return {
+            channel,
+            answers: sample.length,
+            ...shareOfVoice(sample, company),
+          };
+        },
+      );
+      return { snapshotId, company, channels };
+    },
+  ),
+  operation(
+    "get_missed_prompts",
+    "List questions with no mentions in at least two eligible answers for a get_report snapshot, grouped by channel.",
+    z.strictObject({
+      ...snapshot,
+      variants: dashboardRecordsQuery.shape.variants,
+      channel: reportQuery.shape.channel,
+      cursor: z.optional(dashboardCursor),
+      limit,
+    }),
+    "read",
+    (c, { snapshotId, ...args }) =>
+      reportService(...scope(c)).groups(snapshotId, {
+        ...args,
+        by: "promptId",
+        misses: "true",
+      }),
+  ),
+  operation(
+    "get_evidence",
+    "Get the observations behind a report metric, including answer and check IDs.",
+    z.strictObject({
+      ...snapshot,
+      ...pagination,
+      metric: z.optional(metricName),
+      period: z.enum(["current", "previous"]).optional(),
+    }),
+    "read",
+    (c, { snapshotId, offset = 0, limit = 25, metric, period }) =>
+      reportService(...scope(c)).evidence(snapshotId, {
+        offset,
+        limit,
+        metric,
+        period,
+      }),
+  ),
+  operation(
+    "get_records",
+    "Filter snapshot observations by result, question, channel, market or answer ID.",
+    z
+      .strictObject({ ...snapshot, ...dashboardRecordsQuery.shape, limit })
+      .refine(
+        ({ snapshotId, ...args }) =>
+          dashboardRecordsQuery.safeParse(args).success,
+      ),
+    "read",
+    (c, { snapshotId, ...args }) =>
+      reportService(...scope(c)).records(snapshotId, args),
+  ),
+  operation(
+    "get_sources",
+    "List cited pages and domains with counts and an example answer ID for each.",
+    z.strictObject({ ...snapshot, ...pagination, ...sourceFilters.shape }),
+    "read",
+    async (c, { snapshotId, offset, limit, ...filters }) => {
+      const { report } = await investigationService(...scope(c)).get(
+        snapshotId,
+      );
+      const groups = sourceGroups(report.citations, {
+        view: "pages",
+        ...filters,
+      });
+      const result = slice(groups, { offset, limit });
+      return {
+        ...result,
+        rows: result.rows.map(({ citations, ...group }) => ({
+          ...group,
+          answerId: citations[0]?.answerId,
+        })),
+      };
+    },
+  ),
+  operation(
+    "get_citations",
+    "List individual citation URLs with answer IDs and question text.",
+    snapshotPage,
+    "read",
+    async (c, args) => {
+      const { report } = await investigationService(...scope(c)).get(
+        args.snapshotId,
+      );
+      return slice(report.citations, args);
+    },
+  ),
+  operation(
+    "get_competitors",
+    "List tracked competitors and their observed mentions and citations.",
+    competitorQuery.extend(pagination),
+    "read",
+    async (c, args) => {
+      const { company, rivals, answers, mode } = await competitorService(
+        ...scope(c),
+      ).report(args.snapshotId, args.mode ?? "original");
+      return { company, rivals, mode, ...slice(answers, args) };
+    },
+  ),
+  operation(
+    "get_claims",
+    "Read claims and supporting answer evidence for a snapshot.",
+    snapshotPage,
+    "read",
+    async (c, args) => {
+      const { claims } = await competitorService(...scope(c)).report(
+        args.snapshotId,
+        "original",
+      );
+      return slice(claims, args);
+    },
+  ),
+  operation(
+    "get_google",
+    "Get imported Search Console and GA4 traffic for the snapshot dates.",
+    snapshotPage,
+    "read",
+    async (c, args) => {
+      const { from, to } = (
+        await reportService(...scope(c)).get(args.snapshotId)
+      ).filters;
+      const { search, analytics, pages, queries, sources, truncated } =
+        await googleReport(...scope(c), {
+          snapshotId: args.snapshotId,
+          from,
+          to,
+        });
+      return {
+        from,
+        to,
+        search,
+        analytics,
+        truncated,
+        pages: slice(pages, args),
+        queries: slice(queries, args),
+        sources: slice(sources, args),
+      };
+    },
+  ),
+  operation(
+    "get_insights",
+    "List saved recommendations with their evidence and priority.",
+    page,
+    "read",
+    async (c, args) => {
+      const { proposals, ...summary } = await insightService(
+        ...scope(c),
+      ).report();
+      return { ...summary, ...slice(proposals, args) };
+    },
+  ),
+  operation(
+    "get_outcomes",
+    "Get actions, deployments and measured experiment outcomes.",
+    page,
+    "read",
+    async (c, args) =>
+      slice((await actionService(...scope(c)).report()).actions, args),
+  ),
+  operation(
+    "get_activity",
+    "Search only the connected project's activity. Page numbers start at 1.",
+    z
+      .strictObject({
+        q: activitySearch.shape.q,
+        category: activitySearch.shape.category,
+        from: activitySearch.shape.from,
+        to: activitySearch.shape.to,
+        page: z.coerce.number().int().min(1).max(999999).optional(),
+      })
+      .refine(({ from, to }) => !from || !to || from <= to),
+    "read",
+    (c, { page, ...filters }) =>
+      workspaceService(c.database, c.actor).searchActivity(c.workspaceId, {
+        ...filters,
+        projectId: c.projectId,
+        page: String(page ?? 1),
+      }),
+  ),
+  operation(
+    "get_check_options",
+    "List eligible funding connections, provider targets and saved question sets.",
+    none,
+    "checks",
+    async (c) => {
+      const { sets, targets, connections } = await spending(c).get();
+      return {
+        sets,
+        targets,
+        connections: connections
+          .filter((connection) => connection.status === "verified")
+          .map(({ id, supplier, verifiedModels }) => ({
+            id,
+            supplier,
+            verifiedModels,
+          })),
+      };
+    },
+  ),
+  operation(
+    "create_quote",
+    "Preview cost and coverage of a one-time check without spending.",
+    z
+      .strictObject(quoteInput.shape)
+      .refine((q) => quoteInput.safeParse(q).success),
+    "checks",
+    async (c, args) => publicQuote(await spending(c).preview(args)),
+  ),
+  operation(
+    "get_quote",
+    "Get cost, eligible checks and expiry for one quote.",
+    byId,
+    "checks",
+    async (c, { id }) => publicQuote(await spending(c).quote(id)),
+  ),
+  operation(
+    "start_check",
+    "Start an explicitly authorised, one-time check using a current quote. Reuse the same requestKey for retries.",
+    z.strictObject(checkInput.shape),
+    "checks",
+    (c, args) => checks(c).start(args),
+  ),
+];

@@ -137,3 +137,4 @@ export async function recordMailReceipt(
 }
 export { notificationService } from "./notifications";
 export { deliveryConfig, dispatchNotifications } from "./notification-dispatch";
+export { agentStore } from "./agents";

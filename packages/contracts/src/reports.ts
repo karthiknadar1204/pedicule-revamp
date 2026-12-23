@@ -72,6 +72,24 @@ export const reportQuery = z
     ),
   );
 export type ReportQuery = z.infer<typeof reportQuery>;
+
+export function dashboardPeriod(timeZone: string, end: Date) {
+  const to = new Intl.DateTimeFormat("sv-SE", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(end);
+  const before = (days: number) =>
+    new Date(Date.parse(to) - days * 86400000).toISOString().slice(0, 10);
+  return {
+    from: before(29),
+    to,
+    previousFrom: before(59),
+    previousTo: before(30),
+  };
+}
+
 export const reportRecord = z.object({
   observationId: resourceId,
   checkId: resourceId,

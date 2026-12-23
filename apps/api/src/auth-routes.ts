@@ -1,3 +1,6 @@
+import { agentConsent } from "./agent-consent";
+import { agentOAuth } from "./agent-oauth";
+import { agentAPI } from "./agent-api";
 import { mePath, operationWindow } from "@repo/contracts";
 import {
   operatorService,
@@ -74,7 +77,13 @@ export function authRoutes(
     c.set("sessionId", session.session.id);
     return next();
   };
+  routes.route("/", agentOAuth(database, auth.options.baseURL));
+  routes.route(
+    "/",
+    agentAPI(database, auth.options.baseURL, vaultKey, suppliers ?? []),
+  );
   routes.use("/api/v1/*", protect);
+  routes.route("/api/v1/agents", agentConsent(database, vaultKey));
   routes.use("/api/integrations/google/*", protect);
   routes.use("/api/integrations/slack/*", protect);
   routes.route(

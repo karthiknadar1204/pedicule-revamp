@@ -6,6 +6,7 @@ import {
   dashboardViews,
   libraryState,
   projects,
+  dashboardPeriod,
   reportQuery,
   resourceId,
   visibilityReport,
@@ -59,22 +60,13 @@ function reportParams(query: Query, status: DashboardStatus) {
   for (const [key, value] of Object.entries(parsed.data))
     params.set(key, value);
   if (!parsed.data.from) {
-    const to = new Intl.DateTimeFormat("sv-SE", {
-      timeZone: parsed.data.timeZone ?? status.timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(
+    const period = dashboardPeriod(
+      parsed.data.timeZone ?? status.timeZone,
       query.view !== "traffic" && status.latest
         ? new Date(status.latest)
         : new Date(),
     );
-    const before = (days: number) =>
-      new Date(Date.parse(to) - days * 86400000).toISOString().slice(0, 10);
-    params.set("from", before(29));
-    params.set("to", to);
-    params.set("previousFrom", before(59));
-    params.set("previousTo", before(30));
+    for (const [key, value] of Object.entries(period)) params.set(key, value);
   }
   return params;
 }
