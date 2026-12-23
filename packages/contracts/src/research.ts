@@ -55,14 +55,20 @@ export type ResearchSheet = z.infer<typeof researchSheet>;
 export type ResearchFact = z.infer<typeof fact>;
 export type ResearchIssue = z.infer<typeof issue>;
 
+export function mentionsPrice(text: string) {
+  return /[$€£₹¥]\s*\d|\d\s*(?:USD|GBP|EUR|INR)\b|\bfree (?:trial|plan|tier)\b/i.test(
+    text,
+  );
+}
+
 export function researchExpiry(page: ResearchPage) {
   const pricing =
-    /\b(pricing|prices?|subscriptions?|per month|per year)\b|[$€£₹]\s?\d/i;
+    /\b(pricing|prices?|subscriptions?|per month|per year)\b|\/plans?\b/i;
   const features =
     /\b(features?|plans?|changelog|releases?|supports?|availability)\b/i;
-  const content = [page.finalUrl, page.title, page.text].join(" ");
+  const content = [page.finalUrl ?? page.url, page.title, page.text].join(" ");
   const days =
-    page.error || pricing.test(content)
+    page.error || mentionsPrice(content) || pricing.test(content)
       ? 1
       : page.kind === "owned" || features.test(content)
         ? 7

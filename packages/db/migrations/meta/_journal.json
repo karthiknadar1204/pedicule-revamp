@@ -274,6 +274,13 @@
       "when": 1798044489021,
       "tag": "0038_brief_research",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798045870035,
+      "tag": "0039_invalidate_research",
+      "breakpoints": true
     }
   ]
 }

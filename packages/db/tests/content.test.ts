@@ -483,13 +483,33 @@ test("verified sites activate once, prepare one Google-only brief and stop work 
     expect((await queue.report()).items[0]?.research).toBe("expired");
     const renewed = required(await research.claim(item.id));
     expect(await research.step(renewed, url, null)).toEqual({ page: null });
+    const profile = required(await site.get()).profile;
+    const privatePage = {
+      ...page,
+      url: url + "private",
+      finalUrl: url + "private",
+    };
+    expect(await research.step(renewed, null, privatePage)).not.toBeNull();
+    await site.save(profile);
+    expect(await research.step(renewed, privatePage.url, null)).toEqual({
+      page: privatePage,
+    });
+    await site.save({ ...profile, exclusions: ["/private"] });
+    expect((await queue.brief(item.id)).research).toBeUndefined();
+    expect((await queue.report()).items[0]?.research).toBe("pending");
+    await site.save(profile);
+    expect(await research.step(renewed, null, privatePage)).toBeNull();
+    const currentJob = required(await research.claim(item.id));
+    expect(await research.step(currentJob, privatePage.url, null)).toEqual({
+      page: null,
+    });
     await queue.update({ op: "pause", id: item.id, revision: item.revision });
     const paused = required((await actions.report()).actions[0]);
     expect(paused.status).toBe("paused");
-    expect(await research.step(renewed, null, page)).toBeNull();
+    expect(await research.step(currentJob, null, page)).toBeNull();
     await queue.update({ op: "revoke", grantId: job });
     expect((await queue.report()).automation).toBe("revoked");
-    expect(await research.finish(renewed, sheet)).toBe(false);
+    expect(await research.finish(currentJob, sheet)).toBe(false);
     expect(await schedule()).toBe(0);
     expect(await due()).toBe(0);
     await expect(

@@ -155,6 +155,29 @@ test("price terms expire after a day and conflicting limits and capabilities are
   expect(assemble(read(site + "/guide", [price])).facts).toHaveLength(0);
 });
 
+test("a price cannot turn a sales claim without measurements into a tenth fact", () => {
+  const plans = read(site + "/plans", [
+    "Studio Pro includes product photos for $6 per month and boosts sales by 98%.",
+  ]);
+  const result = assemble(plans, guide);
+  expect(result.status).toBe("insufficient");
+  expect(result.facts).toHaveLength(9);
+  expect(result.issues.some((issue) => issue.quote === plans.text)).toBe(true);
+});
+
+test("all accepted plan price formats require a daily refresh", () => {
+  for (const price of ["6 USD", "¥600", "a free trial"]) {
+    const plan = read(site + "/plans", [
+      `Studio Pro includes 15 product photos for ${price} each month.`,
+    ]);
+    const result = assemble(plan, guide);
+    expect(result.facts[0]?.kind).toBe("price");
+    expect(result.expiresAt).toBe("2026-12-24T00:00:00.000Z");
+    const expired = { ...plan, retrievedAt: "2026-12-22T00:00:00.000Z" };
+    expect(assemble(expired, guide).status).toBe("insufficient");
+  }
+});
+
 test("third-party sources alone can support a general guide but cannot authorize a product improvement", () => {
   const pages = [
     guide,

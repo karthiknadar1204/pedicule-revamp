@@ -1,4 +1,5 @@
 import {
+  mentionsPrice,
   researchExpiry,
   researchMinimum,
   researchSheet,
@@ -22,8 +23,8 @@ const promotion =
   /\b(?:everything you need|instantly|perfectly|the alternative|is easier with|is essential for|(?:the|an?) (?:\w+ ){1,3}to start with|(?:build|improve|boost|increase)\w* (?:buyer |customer |shopper )?(?:confidence|trust|engagement|loyalty)|professional (?:quality|product)|studio-grade|without (?:any )?watermarks?|from just (?:one|a single)|for free|without losing|try (?:our|it))\b/i;
 const action =
   /^(?:\d+[.)] |to start, |first, |next, |finally, )?(?:use|keep|add|adjust|avoid|apply|place|choose|check|inspect|upload|import|drop|drag|open|select|click|tap|pick|edit|enter|compare|save|download|export|position|remove|set|resize|ensure|create|turn|show|capture|include|move|start|test|shoot|match|prepare|review)\b/i;
-const money =
-  /[$€£₹¥]\s*\d|\d\s*(?:USD|GBP|EUR|INR)\b|\bfree (?:trial|plan|tier)\b/i;
+const performanceClaim =
+  /%|\b(?:faster|performance|conversions?|revenue|times more|sales|accuracy)\b/i;
 const negative =
   /\b(?:not|never|no longer|cannot|unsupported|unavailable)\b|n['’]t\b/gi;
 const figures = /\d+(?:[.,]\d+)*/g;
@@ -40,18 +41,15 @@ function factKind(
   page: URL,
   owned: boolean,
 ): ResearchFact["kind"] | null {
-  if (money.test(quote)) {
+  if (mentionsPrice(quote)) {
+    if (performanceClaim.test(quote)) return null;
     if (!owned || !/\/(?:plans?|pricing|prices?)\b/.test(page.pathname))
       return null;
     return /\b(?:per|month|year|annual|each|includes?|credits?)\b/i.test(quote)
       ? "price"
       : null;
   }
-  if (
-    /%|\b(?:faster|performance|conversions?|revenue|times more|sales|accuracy)\b/i.test(
-      quote,
-    )
-  ) {
+  if (performanceClaim.test(quote)) {
     return /\b(?:our|we)\b.{0,50}\b(?:survey|stud(?:y|ied)|tested|measured|analysed|analyzed)\b/i.test(
       quote,
     ) &&
@@ -167,7 +165,7 @@ function* passages(
       const quote = segment.trim();
       if (quote.length < 25 || quote.length > 300 || !page.text.includes(quote))
         continue;
-      if (!/[.。]$/.test(quote) && !money.test(quote)) continue;
+      if (!/[.。]$/.test(quote) && !mentionsPrice(quote)) continue;
       if (
         speculative.test(quote) ||
         recommendation.test(quote) ||
@@ -224,7 +222,12 @@ function collect(
     }
     const kind = factKind(quote, source, owned);
     if (kind) candidates.push({ url, kind, quote });
-    else if (money.test(quote))
+    else if (performanceClaim.test(quote))
+      withhold(
+        "Performance claims need a dated measurement with a sample size, separate from pricing.",
+        quote,
+      );
+    else if (mentionsPrice(quote))
       withhold(
         "Pricing needs the current plan and terms on the official pricing page.",
         quote,
