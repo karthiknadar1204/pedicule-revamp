@@ -127,7 +127,7 @@ function Empty({
     return "No draft yet. The workspace owner can enable writing in the queue’s writing settings.";
   if (draft.mode === "monthly")
     return draft.next
-      ? "This brief is next in line, subject to the monthly budget."
+      ? "This brief is next in the writing queue."
       : "Waiting for the next eligible writing slot.";
   return "A connected agent with draft permission can submit an article for this brief.";
 }
@@ -139,7 +139,7 @@ function Progress({ run }: { run: WritingRun }) {
         {states[run.status]} · {methods[run.method]}
       </strong>
       {run.status === "uncertain" ? (
-        <p>Check the provider receipt before approving another draft.</p>
+        <p>Check the provider receipt before starting another draft.</p>
       ) : run.error ? (
         <p>{run.error}</p>
       ) : (
