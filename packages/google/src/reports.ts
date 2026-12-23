@@ -64,8 +64,10 @@ export function searchQuery(
       totals: ["date"],
       pages: ["date", "page"],
       queries: ["date", "query"],
+      pairs: ["date", "query", "page", "country", "device"],
     }[report],
-    aggregationType: report === "pages" ? "auto" : "byProperty",
+    aggregationType:
+      report === "pages" || report === "pairs" ? "auto" : "byProperty",
     rowLimit: batchSize,
     startRow: query.offset,
   };
@@ -75,24 +77,42 @@ export function searchBatch(
   query: GoogleRequest,
   data: searchconsole_v1.Schema$SearchAnalyticsQueryResponse,
 ): GoogleBatch {
+  const pairs = query.report === "pairs";
+  if (pairs && data.responseAggregationType === "byProperty")
+    throw new GoogleError("invalid");
   const rows = (data.rows ?? []).map(
     ({ keys, clicks, impressions, position }) => {
-      const [date, key = ""] = keys ?? [];
+      const [date, key = "", page, country, device] = keys ?? [];
       if (!date || (query.report === "totals") !== (key === ""))
         throw new GoogleError("invalid");
-      return {
-        ...row(date, key, "", query),
-        clicks: count(clicks),
-        impressions: count(impressions),
-        position: position == null ? null : number(position),
-      };
+      const item = row(date, key, "", query);
+      if (pairs) {
+        if (
+          !page ||
+          !/^https?:\/\//i.test(page) ||
+          !country ||
+          !/^[a-z]{3}$/i.test(country) ||
+          !device ||
+          !/^(desktop|mobile|tablet)$/i.test(device)
+        )
+          throw new GoogleError("invalid");
+        item.source = page;
+        item.country = country.toLowerCase();
+        item.device = device.toUpperCase();
+      }
+      item.clicks = count(clicks);
+      item.impressions = count(impressions);
+      item.position = position == null ? null : number(position);
+      return item;
     },
   );
   const offset = query.offset + rows.length;
   return {
     rows,
     next: rows.length === batchSize ? offset : null,
-    limited: query.from === query.to && offset >= 50_000,
+    limited:
+      Boolean(data.metadata?.firstIncompleteDate) ||
+      (query.from === query.to && offset >= 50_000),
   };
 }
 

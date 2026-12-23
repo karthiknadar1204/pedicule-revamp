@@ -69,3 +69,4 @@ export * from "./notifications";
 export * from "./crawl";
 export * from "./repository";
 export * from "./content";
+export * from "./search-intelligence";

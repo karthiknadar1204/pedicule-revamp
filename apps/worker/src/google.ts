@@ -1,6 +1,11 @@
 import type { readGoogleConfig } from "@repo/config";
 import type { googleRunner } from "@repo/db";
-import { googleBatch, GoogleError, withGoogleAccess } from "@repo/google";
+import {
+  googleBatch,
+  GoogleError,
+  inspectPage,
+  withGoogleAccess,
+} from "@repo/google";
 
 export type GoogleImport = {
   runner: ReturnType<typeof googleRunner>;
@@ -25,7 +30,17 @@ export async function importGoogle(
       tokens,
       false,
       (updated) => runner.refresh(job, updated),
-      (token) => googleBatch(token, request),
+      async (token) => {
+        const result = await googleBatch(token, request);
+        if (request.report === "pairs" && request.inspectionPages?.length) {
+          result.inspections = await Promise.all(
+            request.inspectionPages.map((page) =>
+              inspectPage(token, request.property, page),
+            ),
+          );
+        }
+        return result;
+      },
     );
     await runner.complete(job, batch);
   } catch (error) {

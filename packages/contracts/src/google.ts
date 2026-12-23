@@ -36,15 +36,18 @@ export type GoogleRefresh = Pick<
   "accessToken" | "refreshToken" | "expiresAt"
 >;
 export type GoogleReportKind =
-  "totals" | "pages" | "queries" | "sessions" | "events";
+  "totals" | "pages" | "queries" | "pairs" | "sessions" | "events";
 export type GoogleRequest = {
   property: GoogleProperty;
   report: GoogleReportKind;
   from: string;
   to: string;
   offset: number;
+  inspectionPages?: string[];
 };
 export type GoogleRow = {
+  country?: string;
+  device?: string;
   date: string;
   key: string;
   source: string;
@@ -56,7 +59,17 @@ export type GoogleRow = {
   signups: number;
   purchases: number;
 };
+export const googleInspection = z.object({
+  page: z.string(),
+  verdict: z.nullable(z.string()),
+  coverage: z.nullable(z.string()),
+  lastCrawledAt: z.nullable(z.string()),
+  checkedAt: z.string(),
+  error: z.nullable(z.string()),
+});
+export type GoogleInspection = z.infer<typeof googleInspection>;
 export type GoogleBatch = {
+  inspections?: GoogleInspection[];
   rows: GoogleRow[];
   next: number | null;
   limited: boolean;

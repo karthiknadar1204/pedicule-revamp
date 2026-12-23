@@ -9,3 +9,4 @@ export {
 } from "./oauth";
 export { googleProperties } from "./properties";
 export { googleBatch } from "./reports";
+export { inspectPage } from "./inspection";

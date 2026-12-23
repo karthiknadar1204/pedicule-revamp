@@ -5,7 +5,13 @@ import {
   type GoogleRequest,
   type GoogleRefresh,
 } from "@repo/contracts";
-import { beginGoogle, GoogleError, withGoogleAccess } from "./index";
+import {
+  beginGoogle,
+  GoogleError,
+  inspectPage,
+  withGoogleAccess,
+} from "./index";
+import { indexStatus, inspectionQuery } from "./inspection";
 import {
   analyticsProperties,
   availableStreams,
@@ -176,6 +182,114 @@ const analytics: GoogleRequest = {
 };
 
 describe("Search Console", () => {
+  test("daily search pairs retain each reported page, market and device across pagination", () => {
+    const pairs: GoogleRequest = { ...search, report: "pairs", offset: 1000 };
+    expect(searchQuery(pairs)).toMatchObject({
+      dimensions: ["date", "query", "page", "country", "device"],
+      aggregationType: "auto",
+      dataState: "final",
+      rowLimit: 1000,
+      startRow: 1000,
+    });
+    const rows = Array.from({ length: 1000 }, (_, i) => ({
+      keys: [day, "buy pencils", siteUrl + i, "IND", "mobile"],
+      clicks: 0,
+      impressions: 8,
+      position: 5.3,
+    }));
+    const batch = searchBatch(pairs, {
+      rows,
+      responseAggregationType: "byPage",
+    });
+    expect(batch.next).toBe(2000);
+    expect(batch.limited).toBe(false);
+    expect(batch.rows[999]).toMatchObject({
+      date: day,
+      key: "buy pencils",
+      source: siteUrl + "999",
+      country: "ind",
+      device: "MOBILE",
+      clicks: 0,
+      impressions: 8,
+      position: 5.3,
+    });
+    expect(
+      searchBatch(pairs, { metadata: { firstIncompleteDate: day } }),
+    ).toEqual({
+      rows: [],
+      next: null,
+      limited: true,
+    });
+    expect(() =>
+      searchBatch(pairs, { rows, responseAggregationType: "byProperty" }),
+    ).toThrow(GoogleError);
+    expect(() =>
+      searchBatch(pairs, {
+        rows: [{ ...rows[0], keys: [day, "buy pencils", siteUrl] }],
+      }),
+    ).toThrow(GoogleError);
+  });
+
+  test("inspection requires a page under the selected Search Console property", async () => {
+    const page = siteUrl + "guide/orders";
+    expect(inspectionQuery(domain!, page)).toEqual({
+      siteUrl: "sc-domain:example.com",
+      inspectionUrl: page,
+      languageCode: "en-US",
+    });
+    expect(inspectionQuery(prefix!, page).siteUrl).toBe(siteUrl + "guide/");
+    expect(() => inspectionQuery(prefix!, siteUrl + "orders")).toThrow(
+      GoogleError,
+    );
+    expect(() => inspectionQuery(webStreams[0]!, page)).toThrow(GoogleError);
+    for (const invalid of [
+      "https://notexample.com/",
+      "https://name:password@example.com/",
+      "ftp://example.com/",
+    ]) {
+      const check = await inspectPage("", domain!, invalid);
+      expect(check).toMatchObject({
+        error: "invalid",
+        verdict: null,
+        coverage: null,
+      });
+    }
+  });
+
+  test("inspection distinguishes indexed pages, unknown URLs and failed checks", () => {
+    const lastCrawlTime = day + "T06:00:00Z";
+    expect(
+      indexStatus({
+        inspectionResult: {
+          indexStatusResult: {
+            verdict: "PASS",
+            coverageState: "Submitted and indexed",
+            lastCrawlTime,
+          },
+        },
+      }),
+    ).toEqual({
+      verdict: "PASS",
+      coverage: "Submitted and indexed",
+      lastCrawledAt: lastCrawlTime,
+    });
+    expect(
+      indexStatus({
+        inspectionResult: {
+          indexStatusResult: {
+            verdict: "NEUTRAL",
+            coverageState: "URL is unknown to Google",
+          },
+        },
+      }),
+    ).toEqual({
+      verdict: "NEUTRAL",
+      coverage: "URL is unknown to Google",
+      lastCrawledAt: null,
+    });
+    expect(() => indexStatus({})).toThrow(GoogleError);
+  });
+
   test("totals, page breakdowns and top queries are distinct reports", () => {
     expect(searchQuery(search)).toMatchObject({
       dimensions: ["date"],
