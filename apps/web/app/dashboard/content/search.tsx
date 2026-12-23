@@ -38,6 +38,8 @@ import { Performance, SearchDetails } from "./search-details";
 const opportunityNames = {
   near: "Ranking in positions 5–20",
   no_clicks: "Impressions without clicks",
+  low_ctr: "Low click-through rate for position",
+  new_query: "New search query",
   declining_page: "Fewer page clicks",
   growing: "Rising query impressions",
   declining_query: "Falling query impressions",

@@ -98,8 +98,9 @@ function discoveryProject(
         const link=await google.link(grant,{service:"search",id:"sc-domain:dawn.invalid",name:"Dawn",
           siteUrl:url,timeZone:"America/Los_Angeles",streamId:null});
         const db=owner.db.$client;
-        await db.query("update property_links set date_from=current_date-27,date_to=current_date where id=$1",[link]);
-        await db.query("insert into search_daily(workspace_id,project_id,link_id,date,report,key,source,country,device,dimension,published,clicks,impressions,position) values ($1,$2,$3,current_date,'pairs',$4,$5,'usa','DESKTOP',$6,true,2,44,8)", [w,p,link,restore.toLowerCase(),url,crypto.randomUUID()]);
+        await db.query("update property_links set date_from=current_date-27,date_to=current_date,pairs_from=current_date-27,pairs_to=current_date where id=$1",[link]);
+        await db.query("insert into search_daily(workspace_id,project_id,link_id,date,report,key,source,dimension,published,clicks,impressions,position) select $1,$2,$3,current_date-n,'totals','','',gen_random_uuid(),true,5,50,14 from generate_series(0,27) n",[w,p,link]);
+        await db.query("insert into search_daily(workspace_id,project_id,link_id,date,report,key,source,country,device,dimension,published,clicks,impressions,position) select $1,$2,$3,current_date-n,'pairs',$4,$5,'usa','DESKTOP',gen_random_uuid(),true,(n<2)::int,8+(n<4)::int,14 from generate_series(0,4) n", [w,p,link,restore.toLowerCase(),url]);
         const repository = {installationId:455,repositoryId:963,fullName:"dawn/site",branch:"main",sha:"a".repeat(40),
           report:{status:"blog_required",reason:"No blog yet.",framework:"Next.js",packageManager:"bun",root:".",
           layout:"Single app",format:"MDX",directory:null,styling:"Tailwind CSS",metadata:"Next.js metadata",

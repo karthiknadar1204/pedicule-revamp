@@ -221,9 +221,11 @@ test("defer hard keywords without direct demand even when the site missed the sa
         {
           query: keyword.keyword,
           page: home.url,
-          impressions: 25,
+          impressions: 30,
+          days: 5,
+          complete: true,
           clicks: 1,
-          position: 4,
+          position: 11,
         },
       ],
     })[0]?.action,
@@ -248,4 +250,31 @@ test("a verified omission supports publisher outreach while missing capabilities
     const [topic] = planTopics({ ...ctx, questions: [{ ...request, text }] });
     expect(topic).toMatchObject({ action: "gap", score: 0, factors: [] });
   }
+});
+
+test("search-only recommendations require a complete window and sustained demand outside the top ten", () => {
+  const eligible = {
+    query: keyword.keyword,
+    page: home.url,
+    days: 5,
+    complete: true,
+    impressions: 30,
+    position: 11,
+    clicks: 1,
+  };
+  function decide(change: Partial<typeof eligible>) {
+    return planTopics({
+      ...research,
+      keywords: [{ ...keyword, volume: null, difficulty: null }],
+      search: [{ ...eligible, ...change }],
+    })[0]?.action;
+  }
+  expect(decide({})).toBe("improve");
+  expect(decide({ complete: false })).toBe("defer");
+  expect(decide({ position: 1, clicks: 8, days: 1, impressions: 10 })).toBe(
+    "defer",
+  );
+  expect(decide({ position: 10 })).toBe("defer");
+  expect(decide({ days: 4 })).toBe("defer");
+  expect(decide({ impressions: 29 })).toBe("defer");
 });

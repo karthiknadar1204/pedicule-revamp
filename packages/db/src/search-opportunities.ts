@@ -4,8 +4,33 @@ import type {
   SearchOpportunity,
 } from "@repo/contracts";
 
-function sustained(metrics: SearchMetrics) {
-  return metrics.days >= 5 && metrics.impressions >= 30;
+type Demand = Pick<SearchMetrics, "impressions" | "position"> & {
+  days?: number;
+};
+function sustained(metrics: Demand) {
+  return (metrics.days ?? 0) >= 5 && metrics.impressions >= 30;
+}
+
+export function expansion(query: string, metrics: Demand) {
+  return (
+    sustained(metrics) &&
+    metrics.position !== null &&
+    metrics.position > 10 &&
+    /^[\p{L}\p{N}][\p{L}\p{N}’'-]*(?: [\p{L}\p{N}’'-]+){1,7}$/u.test(query)
+  );
+}
+
+const ctrByPosition = [
+  0, 0.27, 0.15, 0.11, 0.08, 0.07, 0.05, 0.04, 0.03, 0.03, 0.025,
+];
+function weakCtr(metrics: SearchMetrics) {
+  const expected =
+    metrics.position === null
+      ? null
+      : ctrByPosition[Math.round(metrics.position)];
+  return expected && metrics.ctr !== null && metrics.ctr < expected / 2
+    ? expected
+    : null;
 }
 
 function hostname(page: string) {
@@ -77,6 +102,21 @@ export function opportunities(
     const { current, previous } = result.truncated ? best : keyword;
     const scope = result.truncated ? " on this page" : "";
     const target = { query, page: best.page, otherPage: null };
+    if (
+      previous &&
+      result.comparable &&
+      !result.truncated &&
+      !previous.impressions &&
+      sustained(current)
+    ) {
+      findings.push({
+        ...target,
+        kind: "new_query",
+        evidence: `${current.impressions} impressions across ${current.days} days after none in the previous 28 days.`,
+        action:
+          "Inspect the page Google selected and confirm it answers the new search.",
+      });
+    }
     if (previous && current.days && previous.days) {
       if (
         sustained(current) &&
@@ -114,6 +154,16 @@ export function opportunities(
         action:
           "Compare the title and snippet with the question the searcher is asking.",
       });
+    const expected = weakCtr(current);
+    if (current.clicks && expected) {
+      findings.push({
+        ...target,
+        kind: "low_ctr",
+        evidence: `${((100 * current.clicks) / current.impressions).toFixed(1)}% click-through rate${scope} across ${current.impressions} impressions. The benchmark for position ${Math.round(current.position!)} is ${Number((expected * 100).toFixed(1))}%.`,
+        action:
+          "Review the title and search snippet against the searcher's intent.",
+      });
+    }
     const rival = pairs.find(
       (p) =>
         p.page !== best.page &&
@@ -132,16 +182,11 @@ export function opportunities(
       continue;
     }
     const pair = best.current;
-    if (
-      sustained(pair) &&
-      pair.position !== null &&
-      pair.position > 10 &&
-      /^[\p{L}\p{N}][\p{L}\p{N}’'-]*(?: [\p{L}\p{N}’'-]+){1,7}$/u.test(query)
-    ) {
+    if (expansion(query, pair)) {
       findings.push({
         ...target,
         kind: "expand",
-        evidence: `This page appeared ${pair.impressions} times across ${pair.days} days at position ${pair.position.toFixed(1)}.`,
+        evidence: `This page appeared ${pair.impressions} times across ${pair.days} days at position ${pair.position!.toFixed(1)}.`,
         action:
           "Check the current answer on the page and add a focused section if the question is only partly covered.",
       });

@@ -60,6 +60,8 @@ export const opportunity = z.object({
       query: z.string(),
       page: z.string(),
       impressions: z.number(),
+      days: z.optional(z.number()),
+      complete: z.optional(z.boolean()),
       clicks: z.number(),
       position: metric,
     }),

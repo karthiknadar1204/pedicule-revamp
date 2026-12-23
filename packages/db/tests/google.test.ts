@@ -528,6 +528,10 @@ test("search opportunities require sustained page evidence, respect subdomains a
       ...performance("photo editor", 4, 2, "", 2),
       ...performance("photo crop", 2, 4, "", 12),
       ...performance("account login", 4, 10, "", 8),
+      ...performance("new landing page", 0, 4, "", 1).map((r, i) => ({
+        ...r,
+        clicks: i === 55 ? 1 : 0,
+      })),
       ...performance("previous page", 2, 4, "", 8),
       row(dates[55]!, { key: "single burst", impressions: 90, position: 12 }),
     ],
@@ -538,6 +542,10 @@ test("search opportunities require sustained page evidence, respect subdomains a
     ...performance("photo crop", 1, 2, page, 12),
     ...performance("photo crop", 1, 2, other, 12),
     ...performance("account login", 4, 10, secondary, 8),
+    ...performance("new landing page", 0, 4, page, 1).map((r, i) => ({
+      ...r,
+      clicks: i === 55 ? 1 : 0,
+    })),
     ...performance("previous page", 2, 0, page, 8).slice(0, 28),
     row(dates[55]!, {
       key: "single burst",
@@ -593,6 +601,8 @@ test("search opportunities require sustained page evidence, respect subdomains a
   for (const kind of [
     "near",
     "no_clicks",
+    "new_query",
+    "low_ctr",
     "declining_page",
     "growing",
     "declining_query",

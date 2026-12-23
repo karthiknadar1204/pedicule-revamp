@@ -62,15 +62,25 @@ async function website(
 
 async function performance(tx: Tx, { workspaceId, projectId, country }: Scope) {
   const { rows } = await tx.execute<Search & { through: string }>(sql`
-  select d.key as query,regexp_replace(d.source,'[?#].*$','') as page,l.date_to::text as through,
-    sum(d.clicks)::int as clicks,sum(d.impressions)::int as impressions,
+  with linked as (
+    select l.*,coalesce((select max(date) from search_daily where link_id=l.id and published
+      and report='totals' and date between l.date_to-5 and l.date_to),l.date_to) as through
+    from property_links l where l.workspace_id=${workspaceId} and l.project_id=${projectId} and l.service='search'
+      and l.unlinked_at is null and pedicule.google_connection_error(l.id) is null and l.date_to>=current_date-35
+  ), eligible as (
+    select id,through,pairs_from<=through-27 and pairs_to>=through and not limited
+      and (pairs_limited_through is null or pairs_limited_through<through-27)
+      and (select count(distinct date) from search_daily where link_id=l.id and published
+        and report='totals' and date between l.through-27 and l.through)=28 as complete from linked l
+  )
+  select d.key as query,regexp_replace(d.source,'[?#].*$','') as page,l.through::text as through,
+    coalesce(l.complete,false) as complete,
+    count(distinct d.date)::int as days,sum(d.clicks)::int as clicks,sum(d.impressions)::int as impressions,
     sum(d.position*d.impressions)/nullif(sum(d.impressions) filter(where d.position is not null),0) as position
-  from property_links l join search_daily d on d.link_id=l.id
-  where l.workspace_id=${workspaceId} and l.project_id=${projectId} and l.service='search'
-    and l.unlinked_at is null and pedicule.google_connection_error(l.id) is null
-    and d.published and d.report='pairs' and d.country=${keywordMarkets[country]}
-    and d.date between l.date_to-27 and l.date_to and l.date_to>=current_date-35 and d.impressions>0
-  group by 1,2,3 order by impressions desc,query,page limit 250`);
+  from eligible l join search_daily d on d.link_id=l.id
+  where d.published and d.report='pairs' and d.country=${keywordMarkets[country]}
+    and d.date between l.through-27 and l.through and d.impressions>0
+  group by 1,2,3,4 order by impressions desc,query,page limit 250`);
   return rows;
 }
 

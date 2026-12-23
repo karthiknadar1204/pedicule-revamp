@@ -15,6 +15,7 @@ import {
   pageKey,
   unsupported,
 } from "./opportunity-matching";
+import { expansion } from "./search-opportunities";
 import { clusterTopics } from "./topic-clustering";
 
 type Topic = ReturnType<typeof clusterTopics>[number];
@@ -121,9 +122,10 @@ function examine(topic: Topic, ctx: Context, index: Index) {
     (key.volume ?? 0) >= 50 &&
     key.difficulty !== null &&
     key.difficulty <= ceiling;
-  const impressions = search.reduce((n, s) => n + s.impressions, 0);
+  const qualified = search.filter((s) => s.complete && expansion(s.query, s));
+  const impressions = qualified.reduce((n, s) => n + s.impressions, 0);
   const proven =
-    misses >= 2 || lost > 0 || rivals.size > 0 || impressions >= 10;
+    misses >= 2 || lost > 0 || rivals.size > 0 || qualified.length > 0;
   const rankMiss = keywords.some((k) => k.results.length && k.position == null);
   const commercial =
     questions.some((q) =>
@@ -378,7 +380,7 @@ function factors(
         10,
         (e.rankMiss ? 5 : 0) + Math.min(5, Math.ceil(e.impressions / 10)),
       ),
-      reason: `${e.search.length ? e.impressions + " matching Search Console impressions." : "No matching Search Console rows."}${e.rankMiss ? " The site was absent from a sampled results page." : ""}`,
+      reason: `${e.impressions ? e.impressions + " impressions from sustained queries outside the top ten." : "No qualifying Search Console demand."}${e.rankMiss ? " The site was absent from a sampled results page." : ""}`,
     },
     {
       label: "Site strength",

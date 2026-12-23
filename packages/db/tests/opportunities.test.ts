@@ -125,7 +125,15 @@ test("opportunity discovery groups published query-page pairs by market and resp
     expect(us.domain).toBe("studio.invalid");
     expect(us.searchThrough).toBeTruthy();
     expect(us.topics.flatMap((t) => t.search)).toEqual([
-      { query, page: url + "restore", clicks: 2, impressions: 40, position: 7 },
+      {
+        query,
+        page: url + "restore",
+        days: 2,
+        complete: false,
+        clicks: 2,
+        impressions: 40,
+        position: 7,
+      },
     ]);
     expect(us.topics.flatMap((t) => t.keywords)).toContainEqual(
       expect.objectContaining({
@@ -135,7 +143,15 @@ test("opportunity discovery groups published query-page pairs by market and resp
       }),
     );
     expect((await read(p, "IN")).topics.flatMap((t) => t.search)).toEqual([
-      { query, page: url + "photos", clicks: 1, impressions: 21, position: 3 },
+      {
+        query,
+        page: url + "photos",
+        days: 1,
+        complete: false,
+        clicks: 1,
+        impressions: 21,
+        position: 3,
+      },
     ]);
     expect(await read(p, "US")).toEqual(us);
     expect(

@@ -25,6 +25,8 @@ const opportunity = z.object({
   kind: z.enum([
     "near",
     "no_clicks",
+    "low_ctr",
+    "new_query",
     "declining_page",
     "growing",
     "declining_query",

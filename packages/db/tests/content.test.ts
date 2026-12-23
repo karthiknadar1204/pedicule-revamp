@@ -547,9 +547,11 @@ async function contentScenario(scenario: Scenario) {
       subdomains: [],
     });
     const query = "portfolio builder";
-    await db`update property_links set date_from=current_date-27,date_to=current_date where id=${link}`;
+    await db`update property_links set date_from=current_date-27,date_to=current_date,pairs_from=current_date-27,pairs_to=current_date where id=${link}`;
+    await db`insert into search_daily(workspace_id,project_id,link_id,date,report,key,source,dimension,published,clicks,impressions,position)
+      select ${w},${p},${link},current_date-n,'totals','','',gen_random_uuid(),true,5,50,14 from generate_series(0,27) n`;
     await db`insert into search_daily(workspace_id,project_id,link_id,date,report,key,source,country,device,dimension,published,clicks,impressions,position)
-      values (${w},${p},${link},current_date-1,'pairs',${query},${url},'usa','DESKTOP',${randomUUID()},true,3,140,7)`;
+      select ${w},${p},${link},current_date-n,'pairs',${query},${url},'usa','DESKTOP',gen_random_uuid(),true,(n<=3)::int,28,14 from generate_series(1,5) n`;
     const queue = contentQueueService(api, owner, w, p);
     const insights = insightService(api, owner, w, p);
     const actions = actionService(api, owner, w, p);
@@ -597,7 +599,14 @@ async function contentScenario(scenario: Scenario) {
         action: "improve",
         questions: [],
         search: [
-          { query, page: url, impressions: 140, clicks: 3, position: 7 },
+          {
+            query,
+            page: url,
+            impressions: 140,
+            days: 5,
+            clicks: 3,
+            position: 14,
+          },
         ],
       },
       context: { questionCount: 0, keywordCount: 0, researchedAt: null },
