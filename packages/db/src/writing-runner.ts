@@ -8,6 +8,7 @@ import {
   type WritingRun,
 } from "@repo/contracts";
 import { sql } from "drizzle-orm";
+import { saveReceipt } from "./checkpoint";
 import type { Database } from "./index";
 
 type WritingJob = {
@@ -34,8 +35,10 @@ export function writingRunner({ db }: Database) {
     return { ...job, task };
   }
   async function register(id: string, batchId: string) {
-    const { rows } = await db.execute<{ ok: boolean }>(
-      sql`select pedicule.register_batch(${id},${batchId}) ok`,
+    const { rows } = await saveReceipt(() =>
+      db.execute<{ ok: boolean }>(
+        sql`select pedicule.register_batch(${id},${batchId}) ok`,
+      ),
     );
     return rows[0]?.ok === true;
   }
@@ -48,8 +51,10 @@ export function writingRunner({ db }: Database) {
   ) {
     const usage = receipt && articleReceipt.parse(receipt);
     const draft = revision && articleRevision.parse(revision);
-    const { rows } = await db.execute<{ ok: boolean }>(
-      sql`select pedicule.finish_writing(${id},${usage && JSON.stringify(usage)}::jsonb,${draft && JSON.stringify(draft)}::jsonb,${error},${uncertain}) ok`,
+    const { rows } = await saveReceipt(() =>
+      db.execute<{ ok: boolean }>(
+        sql`select pedicule.finish_writing(${id},${usage && JSON.stringify(usage)}::jsonb,${draft && JSON.stringify(draft)}::jsonb,${error},${uncertain}) ok`,
+      ),
     );
     return rows[0]?.ok === true;
   }

@@ -34,13 +34,12 @@ export async function processWriting({ runner, key }: Writer, id: string) {
       );
       return;
     }
+    let response: ProviderResult | string;
     try {
-      if (method === "batch") {
-        const batch = await batchArticle(key, prepared);
-        await runner.register(id, batch);
-        return;
-      }
-      result = await generateArticle(key, prepared);
+      response =
+        method === "batch"
+          ? await batchArticle(key, prepared)
+          : await generateArticle(key, prepared);
     } catch (error) {
       const rejected = error instanceof ArticleRejected;
       await runner.finish(
@@ -52,6 +51,11 @@ export async function processWriting({ runner, key }: Writer, id: string) {
       );
       return;
     }
+    if (typeof response === "string") {
+      await runner.register(id, response);
+      return;
+    }
+    result = response;
   }
   const { article, receipt, error } = result;
   const revision =

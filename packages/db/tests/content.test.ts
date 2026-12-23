@@ -205,6 +205,7 @@ async function verifyWriting(
   expect((await jobs.claim(batch.id))?.task?.brief.id).toBe(id);
   const batchId = "batch_" + randomUUID();
   expect(await jobs.register(batch.id, batchId)).toBe(true);
+  expect(await jobs.register(batch.id, batchId)).toBe(false);
   expect(await jobs.register(batch.id, "batch_other")).toBe(false);
   await db`update writing_runs set next_at=now() where id=${batch.id}`;
   const restarted = openDatabase(readWorkerDatabaseConfig(process.env));
