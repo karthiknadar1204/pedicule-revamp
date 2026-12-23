@@ -298,8 +298,13 @@ test("17B–C · A resumed import keeps page, search and session totals separate
       analytics: null,
       sources: [],
     });
-    await page.goto(url);
+    await page.getByRole("link", { name: "View traffic" }).click();
     await expect(accounting).toHaveText(expected.slice(0, 5));
+    expect(new URL(page.url()).searchParams.get("from")).toBe(from);
+    expect(new URL(page.url()).searchParams.get("to")).toBe(to);
+    expect(new URL(page.url()).searchParams.get("timeZone")).toBe(
+      "America/Los_Angeles",
+    );
     await expect(table("Session sources")).toHaveCount(0);
     await expect(table("Search queries")).toBeVisible();
     expect(await (await page.request.get("/api/v1/me")).json()).toMatchObject(

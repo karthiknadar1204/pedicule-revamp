@@ -122,6 +122,13 @@ export function PropertyForm({
       {options &&
         (options.length ? (
           <>
+            {siteUrl && !options.some(({ match }) => match) && (
+              <p className="text-[13px] text-chart-4" role="status">
+                No {service === "analytics" ? "web stream" : "property"} matches{" "}
+                {new URL(siteUrl).hostname}. Check the Google account before
+                linking a different address.
+              </p>
+            )}
             <label className="grid gap-1.5">
               Property
               <select

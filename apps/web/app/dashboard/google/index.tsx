@@ -96,6 +96,16 @@ export function GoogleConnections({
 }) {
   const endpoint =
     workspacePath(workspaceId) + "/projects/" + projectId + "/google/";
+  const synced = status.links.filter((link) => link.from && link.to);
+  const to = synced.map((link) => link.to!).sort()[0];
+  const from =
+    to &&
+    [
+      ...synced.map((link) => link.from!),
+      new Date(Date.parse(to) - 29 * 86400000).toISOString().slice(0, 10),
+    ]
+      .sort()
+      .at(-1);
   const traffic =
     "/sources?" +
     new URLSearchParams({
@@ -103,6 +113,8 @@ export function GoogleConnections({
       project: projectId,
       view: "traffic",
       cohort: "all",
+      ...(from && to && from <= to && { from, to }),
+      ...(synced.length === 1 && { timeZone: synced[0]!.property.timeZone }),
     });
   const router = useRouter();
   const [pending, start] = useTransition();
