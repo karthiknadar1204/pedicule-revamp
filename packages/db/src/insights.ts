@@ -225,8 +225,13 @@ export function insightService(
       return currentInsights(tx, scope);
     });
   }
-  function review(id: string, input: InsightReview) {
+  function review(
+    id: string,
+    input: InsightReview,
+    guard?: (tx: Tx) => Promise<void>,
+  ) {
     return access("write", async (tx) => {
+      await guard?.(tx);
       const report = await currentInsights(tx, scope);
       const group = required(report.proposals.find((p) => p.id === id));
       const hidden =

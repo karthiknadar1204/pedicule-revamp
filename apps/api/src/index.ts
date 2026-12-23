@@ -1,5 +1,6 @@
 import { readApiConfig, readAuthConfig, readGoogleConfig } from "@repo/config";
-import { openDatabase } from "@repo/db";
+import { slackInteractions } from "./slack-routes";
+import { readSlackConfig, openDatabase } from "@repo/db";
 import { providerWebhooks } from "./provider-webhooks";
 import { siteIngest } from "./site-event-routes";
 import { createApp } from "./app";
@@ -13,7 +14,12 @@ export const checkSuppliers =
   config.CHECK_PLATFORM_ENABLED === "1"
     ? (config.CHECK_PLATFORM_SUPPLIERS ?? ["openai"])
     : [];
+const slack = readSlackConfig(process.env);
 export default createApp(config.BUILD_REVISION, database)
+  .route(
+    "/api/webhooks/slack",
+    slackInteractions(database, slack, config.PROVIDER_VAULT_KEY),
+  )
   .route("/api/ingest", siteIngest(database))
   .route(
     "/api/webhooks",
@@ -27,5 +33,6 @@ export default createApp(config.BUILD_REVISION, database)
       config.PROVIDER_VAULT_KEY,
       checkSuppliers,
       readGoogleConfig(process.env),
+      slack,
     ),
   );

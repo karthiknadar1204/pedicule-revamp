@@ -109,3 +109,14 @@ export {
 } from "./site-events";
 export { insightService } from "./insights";
 export { actionService } from "./actions";
+export * from "./slack";
+export async function recordMailReceipt(
+  database: Database,
+  message: string,
+  delivery: string | null,
+  result: "sent" | "delivered" | "bounced" | "failed",
+) {
+  await database.db.execute(
+    sql`select pedicule.mail_receipt(${message},${delivery},${result})`,
+  );
+}

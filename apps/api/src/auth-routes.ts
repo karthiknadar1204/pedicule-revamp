@@ -1,8 +1,14 @@
 import { mePath, operationWindow } from "@repo/contracts";
-import { operatorService, WorkspaceError, type Database } from "@repo/db";
+import {
+  operatorService,
+  WorkspaceError,
+  type Database,
+  type SlackConfig,
+} from "@repo/db";
 import { Hono, type MiddlewareHandler } from "hono";
 import { googleConsent, type Identity, type Reporting } from "./google-routes";
 import type { createAuth } from "./auth";
+import { slackConsent } from "./slack-routes";
 import { workspaceRoutes } from "./workspace-routes";
 
 export function authRoutes(
@@ -11,6 +17,7 @@ export function authRoutes(
   vaultKey?: string,
   suppliers?: readonly string[],
   credentials?: Reporting,
+  slack?: SlackConfig | null,
 ) {
   const routes = new Hono<{ Variables: Identity }>();
 
@@ -68,6 +75,11 @@ export function authRoutes(
   };
   routes.use("/api/v1/*", protect);
   routes.use("/api/integrations/google/*", protect);
+  routes.use("/api/integrations/slack/*", protect);
+  routes.route(
+    "/api/integrations/slack",
+    slackConsent(database, vaultKey, slack ?? null, auth.options.baseURL),
+  );
   routes.route(
     "/api/integrations/google",
     googleConsent(
