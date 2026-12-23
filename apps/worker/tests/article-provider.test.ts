@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test";
 import {
+  researchPage,
   planArticle,
   articleBody,
   prepareRevision,
   writingTask,
 } from "@repo/contracts";
+import { attributable } from "../src/research-claims";
+import { coverage } from "../src/brief-research";
+import { planIssues } from "../src/research-plan";
 import {
   articleResult,
   batchResult,
@@ -375,3 +379,164 @@ test("a reviewed plan drives the format and evidence, including for topics with 
   brief.topic.action = "external";
   expect(planArticle(brief)).toBeNull();
 });
+
+const industries = [
+  {
+    company: "River",
+    audience: "API integrators",
+    language: "en",
+    title: "Resume pagination without duplicating records",
+    slug: "resume-pagination",
+    purpose: "Recover interrupted exports with an opaque cursor.",
+    headings: [
+      "Keep the last completed cursor",
+      "Confirm the export is complete",
+    ],
+    product: [
+      "The items endpoint returns a continuation cursor.",
+      "Each request accepts the previous cursor unchanged.",
+      "Cursors expire when the parent collection changes.",
+      "An empty continuation field marks the final page.",
+      "Record identifiers remain stable across requests.",
+    ],
+    guide: [
+      "Store the cursor after committing the page.",
+      "Use stable record identifiers for duplicate checks.",
+      "Restart from a saved cursor after a network interruption.",
+      "Confirm that the expected record count was received.",
+      "Discard stale cursors when rebuilding a collection.",
+    ],
+  },
+  {
+    company: "Papeterie",
+    audience: "Acheteurs en ligne",
+    language: "fr",
+    title: "Retourner un cahier personnalisé",
+    slug: "retourner-un-cahier",
+    purpose: "Distinguer un changement d’avis et un défaut de fabrication.",
+    headings: ["Signaler un défaut d’impression", "Suivre le remplacement"],
+    product: [
+      "La référence figure sous le code de commande.",
+      "Conservez le cahier dans son emballage d’origine.",
+      "Joignez une photo du défaut au formulaire de retour.",
+      "Un défaut confirmé donne droit à un remplacement.",
+      "Le numéro de suivi est communiqué par courrier électronique.",
+    ],
+    guide: [
+      "Vérifiez la politique de retour du marchand.",
+      "Photographiez la couverture sous une lumière uniforme.",
+      "Notez la date de réception de votre colis.",
+      "Conservez une copie de la confirmation de retour.",
+      "Rassemblez les pièces justificatives avant l’envoi.",
+    ],
+  },
+  {
+    company: "Auftrag",
+    audience: "Einkaufsteams",
+    language: "de",
+    title: "Rechnungen für mehrere Kostenstellen freigeben",
+    slug: "rechnungen-freigeben",
+    purpose: "Die Zuordnung jedes Betrags vor der Buchung prüfen.",
+    headings: ["Eine Teilrechnung zuordnen", "Alle Beträge abgleichen"],
+    product: [
+      "Der Entwurf enthält alle bestellten Positionen.",
+      "Jede Position hat eine eigene Kostenstelle.",
+      "Die Freigabe beginnt nach Prüfung aller Positionen.",
+      "Das Protokoll zeigt die vorherige Zuordnung.",
+      "Eine Korrektur setzt die Freigabe zurück.",
+    ],
+    guide: [
+      "Vergleichen Sie die Summen mit dem Originalbeleg.",
+      "Prüfen Sie alle Rundungsdifferenzen vor der Buchung.",
+      "Erfassen Sie die Referenz der zugrunde liegenden Bestellung.",
+      "Kontrollieren Sie die Zuordnung jeder einzelnen Position.",
+      "Archivieren Sie den freigegebenen Beleg.",
+    ],
+  },
+];
+
+for (const scenario of industries) {
+  test(
+    "page context, evidence and reviewed headings survive writing for " +
+      scenario.audience,
+    () => {
+      const {
+        company,
+        language,
+        title,
+        slug,
+        purpose,
+        audience,
+        headings,
+        product,
+        guide,
+      } = scenario;
+      const draft = structuredClone(task);
+      const { brief } = draft;
+      draft.company = company;
+      draft.description = purpose;
+      draft.language = language;
+      brief.audience = [audience];
+      brief.topic.title = title;
+      brief.internalLinks = [];
+      const sheet = brief.research!;
+      const details = sheet.details!;
+      const strategy = details.plan!;
+      const pages = sheet.sources.map((source, i) =>
+        researchPage.parse({
+          ...source,
+          title,
+          text: (i ? guide : product).join("\n"),
+          headings: i ? [purpose] : headings,
+        }),
+      );
+      sheet.sources = pages;
+      sheet.facts = pages.flatMap((page) =>
+        page.text.split("\n").map((quote) =>
+          attributable(page, {
+            kind: page.kind === "owned" ? "step" : "guidance",
+            claim: quote,
+            quote,
+          })!,
+        ),
+      );
+      expect(sheet.facts.filter(Boolean)).toHaveLength(10);
+      const target = product[2]!;
+      Object.assign(strategy, {
+        title,
+        slug,
+        description: purpose,
+        intent: purpose,
+        reader: audience,
+        contribution: purpose,
+        evidence: [3, 8],
+        passage: target,
+        sections: headings.map((heading, i) => ({
+          heading,
+          purpose,
+          factIds: i ? [4, 8] : [3, 7],
+        })),
+      });
+      Object.assign(details, coverage(pages), { pageText: pages[0]!.text });
+      const inputs = { brief, sources: pages, details, facts: sheet.facts };
+      expect(planIssues(strategy, inputs)).toEqual([]);
+      draft.plan = planArticle(brief)!;
+      const reviewed = writingTask.parse(draft);
+      const input = JSON.parse(prepareArticle(reviewed, id).body.input);
+      expect(input).toMatchObject({
+        language,
+        company,
+        existingPage: pages[0]!.text,
+        plan: { passage: target, sections: strategy.sections },
+      });
+      expect(input.facts.map((f: { quote: string }) => f.quote)).toEqual([
+        ...product,
+        ...guide,
+      ]);
+      expect(input.existingPage).not.toContain(guide[0]);
+      expect(
+        planIssues({ ...strategy, passage: guide[0]! }, inputs).join(" "),
+      ).toContain("verbatim");
+    },
+  );
+}
