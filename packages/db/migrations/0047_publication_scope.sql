@@ -1,7 +1,11 @@
 CREATE OR REPLACE FUNCTION pedicule.next_page_build() RETURNS TABLE(w uuid,p uuid,actor text,revision uuid)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp
-SET pedicule.workspace='' SET pedicule.project='' SET pedicule.actor='' AS $$
-DECLARE candidate record;
+AS $$
+DECLARE
+  candidate record;
+  previous_workspace text := coalesce(current_setting('pedicule.workspace',true),'');
+  previous_project text := coalesce(current_setting('pedicule.project',true),'');
+  previous_actor text := coalesce(current_setting('pedicule.actor',true),'');
 BEGIN
   FOR candidate IN
     SELECT c.workspace_id,c.project_id,s.actor AS owner_id,d.id
@@ -36,9 +40,12 @@ BEGIN
       set_config('pedicule.actor',candidate.owner_id,true);
     IF EXISTS (SELECT FROM public.article_revisions d WHERE d.id=candidate.id AND pedicule.editorial_allowed(d)) THEN
       RETURN QUERY SELECT candidate.workspace_id,candidate.project_id,candidate.owner_id,candidate.id;
-      RETURN;
+      EXIT;
     END IF;
   END LOOP;
+  PERFORM set_config('pedicule.workspace',previous_workspace,true),
+    set_config('pedicule.project',previous_project,true),
+    set_config('pedicule.actor',previous_actor,true);
 END $$;
 --> statement-breakpoint
 CREATE FUNCTION pedicule.invalidate_page_build() RETURNS trigger
