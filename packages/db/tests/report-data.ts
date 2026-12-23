@@ -427,6 +427,7 @@ async function catalog(
   texts: string[],
   aliases?: string[],
   awareness?: string[],
+  controls?: string[],
 ) {
   const { workspaceId, projectId } = scope;
   const site = siteService(api, actor, workspaceId, projectId);
@@ -462,7 +463,7 @@ async function catalog(
       productId,
       language,
       market,
-      targetUrl: page,
+      targetUrl: controls?.includes(text) ? page + "/other" : page,
       journey: awareness?.includes(text) ? "awareness" : "decision",
       intent: "Research",
       source: "csv",
@@ -473,6 +474,66 @@ async function catalog(
   );
   await library.review({ items: await library.prompts(), status: "approved" });
   return library.freeze();
+}
+
+async function outcomeCase(actor: CurrentUser) {
+  const agency = workspaceService(api, actor);
+  const workspaceId = (await agency.createWorkspace("Comparison test")).id;
+  const projectId = (await agency.createProject(workspaceId, "Bookkeeping")).id;
+  const scope = { workspaceId, projectId };
+  const prompts = [
+    "receipts",
+    "expenses",
+    "invoices",
+    "taxes",
+    "mileage",
+    "payroll",
+    "payments",
+    "bills",
+    "audits",
+    "costs",
+    "suppliers",
+    "contracts",
+    "refunds",
+  ].map((term) => "Which accounting tools can track " + term + "?");
+  const set = await catalog(
+    actor,
+    scope,
+    "Acme",
+    "Bookkeeping",
+    targetUrl,
+    prompts,
+    undefined,
+    undefined,
+    prompts.slice(8),
+  );
+  const samples: Sample[] = [];
+  for (const [prompt, wording] of prompts.entries()) {
+    const control = prompt >= 8;
+    const repeats = control ? 10 : 13;
+    for (let week = -4; week < 4; week++) {
+      const after = week >= 0;
+      const date = new Date(
+        Date.UTC(2026, 0, 30 + 7 * week + (week === -1 ? 6 : 0), 12),
+      ).toISOString();
+      const hits = control ? (after ? 6 : 4) : after ? 13 : 6 + (prompt % 2);
+      for (let repeat = 0; repeat < repeats; repeat++) {
+        const named = repeat * 4 + ((week + 4) % 4) < hits;
+        samples.push({
+          prompt,
+          wording,
+          date,
+          text: named ? "Acme tracks expenses." : "Orbit tracks expenses.",
+          citations: !control && named ? [targetUrl] : [],
+        });
+      }
+    }
+  }
+  await store(actor, scope, set, "google-overview", market, samples);
+  const promptIds = set.questions
+    .filter((q) => q.targetUrl === targetUrl)
+    .map((q) => q.id);
+  return { ...scope, promptIds, url: targetUrl };
 }
 
 async function insightCase(actor: CurrentUser, scenario: string) {
@@ -890,7 +951,9 @@ try {
     .from(authSchema.user)
     .where(eq(authSchema.user.id, required(actorId)));
   const actor = required(user);
-  if (workspaceId === "stage20") {
+  if (workspaceId === "stage21") {
+    console.log(JSON.stringify(await outcomeCase(actor)));
+  } else if (workspaceId === "stage20") {
     console.log(JSON.stringify(await insightCase(actor, required(projectId))));
   } else if (workspaceId === "single-miss") {
     console.log(

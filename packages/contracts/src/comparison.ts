@@ -28,7 +28,7 @@ function pairedInterval95(differences: number[]): [number, number] {
   ];
 }
 
-function conditions(r: ReportRecord) {
+export function comparisonSettings(r: ReportRecord) {
   return {
     wording: r.question,
     supplier: r.supplier,
@@ -52,7 +52,9 @@ function conditions(r: ReportRecord) {
 
 type Side = "previous" | "current";
 type Count = { hits: number; answers: number };
-type Pair = Record<Side, Count> & { settings: ReturnType<typeof conditions> };
+type Pair = Record<Side, Count> & {
+  settings: ReturnType<typeof comparisonSettings>;
+};
 
 function mismatch(pair: Pair, group: Pair[], other: Side) {
   let comparable = group.filter((p) => p[other].answers > 0);
@@ -82,7 +84,7 @@ export function comparePeriods(
         continue;
       }
       const group = groups.get(row.promptId) ?? new Map<string, Pair>();
-      const settings = conditions(row);
+      const settings = comparisonSettings(row);
       const key = JSON.stringify(settings);
       const pair = group.get(key) ?? {
         settings,

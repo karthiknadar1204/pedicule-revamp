@@ -1,6 +1,6 @@
 import type { MetricName, Metrics, RateMetric, ReportRecord } from "./reports";
 
-export { comparePeriods } from "./comparison";
+export { comparePeriods, comparisonSettings } from "./comparison";
 
 type Interval = [number, number];
 
