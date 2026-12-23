@@ -158,7 +158,7 @@ async function transition(
       if (latest) throw invalid();
       const updated = await tx
         .update(proposals)
-        .set({ status: "reopened", revision: sql`revision+1` })
+        .set({ status: action.plan.proposal.status, revision: sql`revision+1` })
         .where(
           and(
             matches(scope, proposals),
@@ -284,7 +284,7 @@ export function actionService(
         .values({
           ...scope,
           proposalId,
-          acceptedBy: actor.id,
+          acceptedBy: actor.name,
           ...(await assign(tx, scope, input)),
           plan: {
             proposal,

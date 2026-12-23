@@ -124,6 +124,7 @@ test("21A–C · review, publish, measure, roll back and reopen without overwrit
     let action = await service.accept(proposal.id, plan);
     const id = action.id;
     expect(action.promptIds).toHaveLength(1);
+    expect(action.acceptedBy).toBe(owner.name);
     expect(action.deployments).toEqual([]);
     await expect(second.accept(proposal.id, plan)).rejects.toMatchObject({
       status: 409,

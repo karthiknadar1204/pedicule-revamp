@@ -783,3 +783,152 @@ test("20 · A single miss stays on watch, links to the original answer and keeps
     await expect(page.getByText(/Orbit|Acme|freelancers/)).toHaveCount(0);
   });
 });
+
+test("21 · An assignment survives review, publication starts a separate comparison and reopening retains the result", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await withSession(page.context(), async ({ user }) => {
+    const yesterday = new Date(Date.now() - 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const { workspaceId, projectId, otherId } = JSON.parse(
+      seed(user.id, "single-miss", yesterday),
+    );
+    const params = new URLSearchParams({
+      workspace: workspaceId,
+      project: projectId,
+    });
+    const reports =
+      "/api/v1/workspaces/" +
+      workspaceId +
+      "/projects/" +
+      projectId +
+      "/reports";
+    const path = reports + "/actions";
+    const scope = "Explain automatic reconciliation on the accounting page.";
+    const criteria = "Measure changes in mentions for freelancer questions.";
+    const dialog = page.getByRole("dialog");
+    const tabs = page.getByRole("navigation", { name: "Insights" });
+    const article = page.getByRole("article").filter({ hasText: scope });
+    await post(page, reports + "/insights/refresh", {});
+    await page.goto("/insights?" + params);
+
+    async function accept() {
+      await button(page, "Accept").click();
+      await expect(dialog).toContainText("Evidence is limited");
+      await dialog.getByLabel("Scope").fill(scope);
+      await dialog.getByLabel("Success criteria").fill(criteria);
+      await button(page, "Accept action").click();
+      await expect(article).toContainText(criteria);
+      await expect(tabs.getByRole("link", { name: /Actions/ })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      const report = await get(page, path);
+      expect(report.actions).toHaveLength(1);
+      const action = report.actions[0];
+      expect(action).toMatchObject({
+        status: "accepted",
+        ownerId: user.id,
+        scope,
+        criteria,
+      });
+      return action;
+    }
+    const decision = await accept();
+    await button(page, "Return to review").click();
+    await expect(
+      page.getByRole("heading", { name: "No actions yet" }),
+    ).toBeVisible();
+    await tabs.getByRole("link", { name: /For review/ }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const action = await accept();
+    expect(action.id).not.toBe(decision.id);
+    const update = path + "/" + action.id;
+    await fitsPhone(page);
+    await button(page, "Edit action").click();
+    await dialog.getByLabel("Due date").fill("2031-05-14");
+    await button(page, "Save changes").click();
+    await expect(article).toContainText("Due May 14, 2031");
+    const conflict = await page.request.post(update, {
+      headers,
+      data: { op: "close", revision: action.revision },
+    });
+    expect(conflict.status()).toBe(409);
+    expect(await conflict.json()).toMatchObject({ code: "ACTION_CHANGED" });
+    await button(page, "View evidence").click();
+    await dialog.locator('a[href^="/prompts?"]').first().click();
+    await expect(
+      page.getByText(/offers bookkeeping for freelancers/),
+    ).toBeVisible();
+    await link(page, "Back to insights").click();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(article).toBeVisible();
+
+    async function inspect(example: string) {
+      await button(page, "Inspect page").click();
+      await expect(dialog.getByLabel("Page URL")).toHaveValue(
+        "https://reports.invalid/accounting",
+      );
+      const sent = page.waitForResponse(
+        (r) => r.request().method() === "POST" && r.url().endsWith(update),
+      );
+      await button(page, "Run inspection").click();
+      const result = await sent;
+      expect(result.ok()).toBe(true);
+      await expect(article).toContainText("Inspecting page");
+      const { inspection } = (await get(page, path)).actions[0];
+      seed(user.id, "sources", inspection.taskId, example);
+      await expect(article).toContainText("Page inspected", {
+        timeout: 20_000,
+      });
+      return inspection.taskId;
+    }
+    const beforeId = await inspect("omission");
+    const published = await page.evaluate(() => {
+      const now = new Date();
+      return new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
+        .toISOString()
+        .slice(0, 19);
+    });
+    const afterId = await inspect("owned");
+    await button(page, "Verify deployment").click();
+    await dialog.getByLabel("Published at").fill(published);
+    await button(page, "Confirm deployment").click();
+    await expect(article).toContainText("Deployment verified");
+    const verified = (await get(page, path)).actions[0];
+    expect(verified.deployments).toMatchObject([
+      { beforeId, afterId, startedAt: null, readings: [] },
+    ]);
+    await button(page, "Start tracking").click();
+    await expect(article).toContainText("Insufficient observations");
+    await button(page, "View outcome").click();
+    await expect(dialog).toContainText("Insufficient observations");
+    await expect(
+      dialog.getByRole("row", { name: /Brand mentions/ }),
+    ).toContainText("0/1");
+    await fitsPhone(page);
+    await page.keyboard.press("Escape");
+    await button(page, "Pause tracking").click();
+    await button(page, "Resume tracking").click();
+    await expect(button(page, "Pause tracking")).toBeVisible();
+    await button(page, "Close action").click();
+    await button(page, "Reopen action").click();
+    await expect(article.getByText("Accepted", { exact: true })).toBeVisible();
+    await expect(button(page, "Start tracking")).toHaveCount(0);
+    await button(page, "View outcome").click();
+    await expect(dialog).toContainText("Insufficient observations");
+    await page.keyboard.press("Escape");
+    params.set("project", otherId);
+    await page.goto("/insights?" + params + "&actions=1");
+    await expect(
+      page.getByRole("heading", { name: "No actions yet" }),
+    ).toBeVisible();
+    await expect(article).toHaveCount(0);
+    expect((await get(page, path.replace(projectId, otherId))).actions).toEqual(
+      [],
+    );
+  });
+});
