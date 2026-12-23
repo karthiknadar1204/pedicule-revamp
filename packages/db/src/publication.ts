@@ -174,13 +174,21 @@ export function publicationStore(
     returning id,lease,attempts,kind,artifact,report`);
       const build = rows[0];
       if (!build) return null;
-      return {
-        ...data,
-        ...build,
-        artifact: build.artifact
-          ? openSecret(context(build.id), build.artifact, vault)
-          : null,
-      };
+      if (build.artifact === null) return { ...data, ...build };
+      try {
+        const artifact = openSecret(context(build.id), build.artifact, vault);
+        return { ...data, ...build, artifact };
+      } catch (error) {
+        if (
+          !(error instanceof WorkspaceError) ||
+          error.code !== "VAULT_UNAVAILABLE"
+        )
+          throw error;
+        await tx.execute(sql`update page_builds set status='failed',lease=null,
+          report=report||'{"error":"VAULT_UNAVAILABLE","stage":"Build stopped"}'::jsonb
+          where id=${build.id} and lease=${build.lease}`);
+        return null;
+      }
     });
   }
   function checkpoint(

@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
 import {
   prepareRevision,
@@ -200,10 +201,15 @@ export async function verifyEditorial({
     actor: owner.id,
   });
   await api.db.transaction(async (tx) => {
-    await setScope(tx, admin.id, w, p, "");
-    await tx.execute(sql`select * from pedicule.next_page_build()`);
-    const { rows } = await tx.execute(sql`select pedicule.actor() as actor`);
-    expect(rows[0]?.actor).toBe(admin.id);
+    const workspace = crypto.randomUUID();
+    const project = crypto.randomUUID();
+    await setScope(tx, admin.id, workspace, project, "");
+    const due = await tx.execute(sql`select * from pedicule.next_page_build()`);
+    expect(due.rows[0]).toMatchObject({ w, p, actor: owner.id });
+    const { rows } = await tx.execute(sql`select pedicule.actor() as actor,
+      current_setting('pedicule.workspace') as workspace,
+      current_setting('pedicule.project') as project`);
+    expect(rows[0]).toEqual({ actor: admin.id, workspace, project });
   });
   const pageClaims = await Promise.all([pages.claim(), pages.claim()]);
   expect(pageClaims.filter(Boolean)).toHaveLength(1);
@@ -291,6 +297,17 @@ export async function verifyEditorial({
     desktop,
     mobile,
     report,
+  });
+  await pages.enqueue("pull_request", false, sha);
+  const wrongVault = randomBytes(32).toString("base64");
+  expect(
+    await publicationStore(api, owner, w, p, draft.id, wrongVault).claim(),
+  ).toBeNull();
+  expect(await nextPageBuild(api)).toBeUndefined();
+  expect(await pages.get()).toMatchObject({
+    status: "failed",
+    images: true,
+    report: { ...report, error: "VAULT_UNAVAILABLE" },
   });
   await pages.enqueue("pull_request", false, sha);
   const promotion = required(await pages.claim());
