@@ -10,15 +10,6 @@ import { portfolio, workspacePath } from "./paths";
 import ui from "./workspace.module.css";
 import styles from "./activity.module.css";
 
-const actionLabels: Record<string, string> = {
-  "action.update": "Updated action",
-  "insight.review": "Reviewed insight",
-  "site.key_issued": "Enabled traffic collection for",
-  "site.key_rotated": "Rotated traffic key for",
-  "site.key_revoked": "Revoked traffic key for",
-  "site.logs_imported": "Imported server logs for",
-};
-
 const timestamp = new Intl.DateTimeFormat("en", {
   day: "numeric",
   month: "short",
@@ -134,12 +125,7 @@ export async function History({
             {result.records.map((entry) => (
               <li key={entry.category + entry.id} className={styles.record}>
                 <div>
-                  <strong>
-                    {entry.label.replace(
-                      /^(?:site|insight|action)\.\w+/,
-                      (action) => actionLabels[action] ?? action,
-                    )}
-                  </strong>
+                  <strong>{entry.label}</strong>
                   <p>
                     <span>{entry.category}</span> · {entry.actorName}
                     {entry.projectName && " · " + entry.projectName}

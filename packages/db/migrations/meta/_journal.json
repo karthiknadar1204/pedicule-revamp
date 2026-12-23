@@ -204,6 +204,13 @@
       "when": 1798017022088,
       "tag": "0028_deliver_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798021475574,
+      "tag": "0029_search_activity_labels",
+      "breakpoints": true
     }
   ]
 }

@@ -173,6 +173,21 @@ test("21A–C · review, publish, measure, roll back and reopen without overwrit
     }
     await inspect("http://reports.invalid/go");
     const first = await inspect(url);
+    const activity = await team.searchActivity(w, {
+      q: "action inspect",
+      projectId: p,
+    });
+    expect(activity.records).toHaveLength(2);
+    for (const entry of activity.records)
+      expect(entry.label).toStartWith("Updated action inspect");
+    expect(
+      (
+        await team.searchActivity(w, {
+          q: "action inspect",
+          projectId: otherId,
+        })
+      ).records,
+    ).toHaveLength(0);
     await db`update page_versions set observed_at=${monday} where id=${first}`;
     await db`update page_inspections set created_at=${monday} where task_id=${first}`;
     description =
