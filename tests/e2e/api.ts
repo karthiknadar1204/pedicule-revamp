@@ -23,6 +23,7 @@ export async function startApi(
   revision: string,
   capture?: (output: string) => void,
   platformEnabled?: boolean,
+  googleReporting?: boolean,
 ) {
   const port = 4000;
   const probe = createServer().listen(port, "127.0.0.1");
@@ -37,6 +38,11 @@ export async function startApi(
       BUILD_REVISION: revision,
       PROVIDER_VAULT_KEY: randomBytes(32).toString("base64"),
       ...(platformEnabled && { CHECK_PLATFORM_ENABLED: "1" }),
+      ...(googleReporting && {
+        GOOGLE_REPORTING_CLIENT_ID:
+          "reporting-" + randomUUID() + ".apps.googleusercontent.com",
+        GOOGLE_REPORTING_CLIENT_SECRET: randomBytes(48).toString("base64url"),
+      }),
     },
     stdio: capture ? "pipe" : "inherit",
   });
