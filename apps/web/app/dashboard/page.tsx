@@ -6,6 +6,8 @@ import {
   checkList,
   checkSettings,
   contentSetup,
+  keywordCountry,
+  keywordResearch,
   searchFilters,
   searchIntelligence,
   googleStatus,
@@ -27,6 +29,7 @@ import { AppShell } from "../app-shell";
 import { account, read, readLibrary } from "./api";
 import { History } from "./activity";
 import { ContentSetupView } from "./content";
+import { KeywordDashboard } from "./content/keywords";
 import { SearchDashboard } from "./content/search";
 import { Agents } from "./agents";
 import { OperatorDashboard } from "./operations";
@@ -136,6 +139,7 @@ export default async function Dashboard({
         "agents",
         "content",
         "search",
+        "keywords",
       ].includes(view) ||
       !resourceId.safeParse(query.project).success
     )
@@ -202,6 +206,19 @@ export default async function Dashboard({
           />
         );
       }
+    } else if (view === "keywords") {
+      const country = keywordCountry.safeParse(query.country ?? "US");
+      if (!country.success) notFound();
+      content = (
+        <KeywordDashboard
+          key={selected.id + country.data}
+          {...details}
+          data={await read(
+            path + "/keywords?country=" + country.data,
+            keywordResearch,
+          )}
+        />
+      );
     } else if (view === "search") {
       const filters = searchFilters.safeParse({
         country: query.country,

@@ -16,6 +16,7 @@ import {
   Lightbulb,
   MessagesSquare,
   Plug,
+  Search,
   Settings2,
   Swords,
   Users,
@@ -122,7 +123,15 @@ export function destinations({
     name: "Search intelligence",
     href: content.href + "&view=search",
     icon: ChartColumn,
-    keywords: "google gsc queries keywords rankings opportunities indexing",
+    keywords: "google gsc queries rankings opportunities indexing",
+  };
+  const keywords = {
+    key: "keywords",
+    name: "Keywords",
+    href: content.href + "&view=keywords",
+    icon: Search,
+    keywords:
+      "keyword research dataforseo volume difficulty intent competitors rankings",
   };
   const primary = [
     home,
@@ -206,6 +215,7 @@ export function destinations({
   const search: Destination[] = [
     ...primary,
     intelligence,
+    keywords,
     ...(reviewed ? [library] : []),
     checks,
     reports,
@@ -239,7 +249,10 @@ export function destinations({
       keywords: "recurring automatic",
     });
   const groups = [
-    { parent: content, tabs: [{ ...content, name: "Setup" }, intelligence] },
+    {
+      parent: content,
+      tabs: [{ ...content, name: "Setup" }, intelligence, keywords],
+    },
     {
       parent: settings,
       tabs: [
