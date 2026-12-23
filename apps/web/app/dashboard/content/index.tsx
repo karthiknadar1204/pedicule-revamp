@@ -507,8 +507,7 @@ export function ContentSetupView({
                     : ready
                       ? "Ready to activate."
                       : "Complete the connections above to activate."}{" "}
-              GitHub access is read-only. Paid writing requires separate
-              approval in the content queue.
+              Manage analysis and writing from the content queue.
             </p>
           </div>
           {complete &&

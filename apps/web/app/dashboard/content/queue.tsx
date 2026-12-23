@@ -329,8 +329,7 @@ export function ContentQueueView({
             ))}
           </ol>
           <p className="border-t px-5 py-3 text-xs leading-5 text-muted-foreground">
-            Research uses public pages. Drafts stay in Pedicule. GitHub access
-            is read-only.
+            Research uses public pages. Open a draft to review its sources and editorial checks.
           </p>
         </Card>
       )}
