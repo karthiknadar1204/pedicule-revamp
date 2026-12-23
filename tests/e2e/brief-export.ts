@@ -3,18 +3,23 @@ import { createHash, randomBytes } from "node:crypto";
 import { URL } from "node:url";
 import { baseURL } from "./api.js";
 
-export async function verifyBriefExport(
+type Call = (
+  name: string,
+  args: object,
+) => Promise<{ isError: boolean; data: unknown }>;
+
+export async function withBriefAgent(
   page: Page,
   workspaceId: string,
   projectId: string,
-  id: string,
-  expected: unknown,
+  scopes: ["read"] | ["read", "drafts"],
+  run: (call: Call) => Promise<void>,
 ) {
   const api = page.request;
   const redirect = "http://127.0.0.1:42715/callback";
   const resource = baseURL + "/api/mcp";
   const registered = await api.post("/api/oauth/register", {
-    data: { client_name: "Brief reader", redirect_uris: [redirect] },
+    data: { client_name: "Brief client", redirect_uris: [redirect] },
   });
   await expect(registered).toBeOK();
   const { client_id } = await registered.json();
@@ -28,7 +33,7 @@ export async function verifyBriefExport(
       response_type: "code",
       code_challenge_method: "S256",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-      scope: "read",
+      scope: scopes.join(" "),
     },
   });
   expect(authorize.status()).toBe(302);
@@ -41,7 +46,7 @@ export async function verifyBriefExport(
       allow: true,
       workspaceId,
       projectId,
-      scopes: ["read"],
+      scopes,
     },
   });
   await expect(consent).toBeOK();
@@ -58,7 +63,7 @@ export async function verifyBriefExport(
   });
   await expect(issued).toBeOK();
   const { access_token, refresh_token } = await issued.json();
-  const call = () =>
+  const send = (name: string, args: object) =>
     api.post(resource, {
       headers: {
         Authorization: "Bearer " + access_token,
@@ -68,19 +73,48 @@ export async function verifyBriefExport(
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "get_content_brief", arguments: { id } },
+        params: { name, arguments: args },
       },
     });
   try {
-    const response = await call();
-    await expect(response).toBeOK();
-    const { result } = await response.json();
-    expect(result.isError).toBe(false);
-    expect(JSON.parse(result.content[0].text)).toEqual(expected);
+    await run(async (name, args) => {
+      const response = await send(name, args);
+      await expect(response).toBeOK();
+      const { result } = await response.json();
+      return {
+        isError: result.isError,
+        data: JSON.parse(result.content[0].text),
+      };
+    });
   } finally {
     await expect(
       await api.post("/api/oauth/revoke", { form: { token: refresh_token } }),
     ).toBeOK();
   }
-  expect((await call()).status()).toBe(401);
+  expect((await send("get_writing_task", {})).status()).toBe(401);
+}
+
+export function verifyBriefExport(
+  page: Page,
+  workspaceId: string,
+  projectId: string,
+  id: string,
+  expected: unknown,
+) {
+  return withBriefAgent(
+    page,
+    workspaceId,
+    projectId,
+    ["read"],
+    async (call) => {
+      expect(await call("get_content_brief", { id })).toEqual({
+        isError: false,
+        data: expected,
+      });
+      expect(await call("submit_article_draft", {})).toEqual({
+        isError: true,
+        data: { code: "INSUFFICIENT_SCOPE" },
+      });
+    },
+  );
 }

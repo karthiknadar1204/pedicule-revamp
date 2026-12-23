@@ -23,6 +23,7 @@ import {
   resourceId,
   siteState,
   workspaces,
+  writingReport,
   type KeywordCountry,
   type Project,
 } from "@repo/contracts";
@@ -219,7 +220,11 @@ export default async function Dashboard({
         </>
       );
     } else if (view === "queue") {
-      const endpoint = path + "/content/queue";
+      const endpoint = path + "/content";
+      const [queue, writing] = await Promise.all([
+        read(endpoint + "/queue", contentQueue),
+        read(endpoint + "/writing", writingReport),
+      ]);
       content = (
         <ContentQueueView
           key={selected.id}
@@ -228,7 +233,8 @@ export default async function Dashboard({
             workspace: workspace.id,
             project: selected.id,
           }).toString()}
-          data={await read(endpoint, contentQueue)}
+          data={queue}
+          writing={writing}
         />
       );
     } else if (view === "keywords" || view === "opportunities") {

@@ -135,6 +135,11 @@ export function Setup() {
           Choose the project in your browser. Read access is included. Each paid
           check needs separate approval.
         </p>
+        <p className="text-[13px] wrap-anywhere text-muted-foreground">
+          To write with your own agent, grant “Submit article drafts” when
+          connecting. Ask the agent to load <code>get_writing_task</code> and
+          return the article with <code>submit_article_draft</code>.
+        </p>
       </CardContent>
     </Card>
   );

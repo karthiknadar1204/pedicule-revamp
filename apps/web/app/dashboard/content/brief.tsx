@@ -4,6 +4,7 @@ import {
   contentBrief,
   type ContentBrief,
   type QueueItem,
+  type WritingReport,
 } from "@repo/contracts";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import Link from "next/link";
@@ -27,6 +28,7 @@ import { time, usd } from "../providers/format";
 import { topicActions } from "./opportunities";
 import { Evidence, Section } from "./opportunity-evidence";
 import { Research, ResearchBadge } from "./research";
+import { Draft, DraftBadge, draftFor } from "./draft";
 
 function Plan({ brief }: { brief: ContentBrief }) {
   const {
@@ -99,9 +101,9 @@ function Plan({ brief }: { brief: ContentBrief }) {
         </Section>
       )}
       <Section
-        title="Automation policy"
+        title="Brief authorization"
         caption={
-          "Briefs only · Authorized by " +
+          "Authorized by " +
           policy.authorizedBy +
           " · " +
           time(policy.authorizedAt)
@@ -129,11 +131,13 @@ function BriefBody({
   endpoint,
   item,
   scope,
+  draft,
 }: {
   active: boolean;
   endpoint: string;
   item: QueueItem;
   scope: string;
+  draft: ReturnType<typeof draftFor>;
 }) {
   const [brief, setBrief] = useState<ContentBrief | null>(null);
   const [failed, setFailed] = useState(false);
@@ -180,7 +184,11 @@ function BriefBody({
   return (
     <Tabs defaultValue="brief" className="min-h-0 flex-1 gap-0">
       <div className="flex flex-wrap items-center justify-between gap-1 border-b px-4 pb-1 sm:px-6">
-        <TabsList aria-label="Brief view" variant="line">
+        <TabsList
+          aria-label="Brief view"
+          variant="line"
+          className="max-sm:[&>button]:px-1 max-sm:[&>button]:text-[13px]"
+        >
           <TabsTrigger value="brief" className="px-2">
             Brief
           </TabsTrigger>
@@ -189,6 +197,9 @@ function BriefBody({
           </TabsTrigger>
           <TabsTrigger value="research" className="px-2">
             Research
+          </TabsTrigger>
+          <TabsTrigger value="draft" className="px-2">
+            Draft
           </TabsTrigger>
         </TabsList>
         {item.state !== "dismissed" && (
@@ -226,6 +237,13 @@ function BriefBody({
       <TabsContent value="research" keepMounted className={panel}>
         <Research active={active} item={item} sheet={brief.research} />
       </TabsContent>
+      <TabsContent value="draft" keepMounted className={panel}>
+        <Draft
+          draft={draft}
+          brief={brief}
+          active={active && item.state === "selected"}
+        />
+      </TabsContent>
     </Tabs>
   );
 }
@@ -236,8 +254,10 @@ export function BriefSheet({
   scope,
   endpoint,
   open,
+  writing,
 }: {
   item: QueueItem;
+  writing: WritingReport;
   scope: string;
   endpoint: string;
   active: boolean;
@@ -246,6 +266,7 @@ export function BriefSheet({
   const heading = useRef<HTMLHeadingElement>(null);
   const [label, Icon] = topicActions[item.category];
   const selected = item.state === "selected";
+  const draft = draftFor(writing, item.id);
   return (
     <DetailSheet
       open={open}
@@ -273,8 +294,13 @@ export function BriefSheet({
           <span className="flex flex-wrap items-center gap-1.5 text-xs font-normal text-muted-foreground">
             <Icon aria-hidden className="size-3.5" />
             {label} · {item.country} · {item.score} pts
-            {selected && item.research && (
-              <ResearchBadge status={item.research} active={active} />
+            {draft.run || draft.revisions.length ? (
+              <DraftBadge draft={draft} />
+            ) : (
+              selected &&
+              item.research && (
+                <ResearchBadge status={item.research} active={active} />
+              )
             )}
             {!selected && (
               <Badge className="capitalize" variant="secondary">
@@ -305,6 +331,7 @@ export function BriefSheet({
           item={item}
           endpoint={endpoint}
           scope={scope}
+          draft={draft}
         />
       </DetailContent>
     </DetailSheet>

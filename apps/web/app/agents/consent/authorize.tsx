@@ -46,6 +46,10 @@ function projectLabel(project: ProjectChoice) {
 const extraScopes = [
   { name: "prompts", label: "Create draft buyer questions" },
   {
+    name: "drafts",
+    label: "Submit article drafts without spending or publishing access",
+  },
+  {
     name: "checks",
     label: "Request paid checks with your approval for each quote",
   },

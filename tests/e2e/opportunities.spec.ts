@@ -3,7 +3,7 @@ import { env } from "node:process";
 import { URL } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { baseURL, startApi, startWorker, withSession } from "./api.js";
-import { verifyBriefExport } from "./brief-export.js";
+import { verifyBriefExport, withBriefAgent } from "./brief-export.js";
 import { fitsPhone } from "./traffic-fixtures.js";
 
 function discoveryProject(
@@ -563,7 +563,162 @@ function researchPages() {
   }));
 }
 
-test("32 · Research resumes from source checkpoints and shares only supported quotes with the drawer and MCP", async ({
+async function verifyAgentWriting(
+  page: Page,
+  workspace: string,
+  project: string,
+  brief: { id: string; title: string },
+  researchAt: string,
+) {
+  const endpoint =
+    "/api/v1/workspaces/" +
+    workspace +
+    "/projects/" +
+    project +
+    "/content/writing";
+  const report = async () => {
+    const response = await page.request.get(endpoint);
+    await expect(response).toBeOK();
+    return response.json();
+  };
+  expect(await report()).toMatchObject({ mode: "off", revisions: [] });
+  await page.getByRole("button", { name: "Writing settings" }).click();
+  await page.getByRole("tab", { name: "Your agent" }).click();
+  await page.getByRole("button", { name: "Enable agent writing" }).click();
+  await expect.poll(async () => (await report()).mode).toBe("agent");
+  const article = {
+    title: "A product photo editor workflow for showing label details",
+    description:
+      "Frame a product photo so customers can see fine print. Keep the label legible and compare the edited image with your original.",
+    slug: "product-photo-editor-label-details",
+    introduction:
+      "Start with the smallest detail your customer needs to read. If a bottle has a curved label, look for glare along the lettering before you open the product photo editor. Photographing a readable label first gives you something to compare against when you finish.",
+    sections: [
+      {
+        heading: "Place the label in the light",
+        paragraphs: [
+          "Set the bottle near a window against a plain backdrop. Face the label toward the camera and check both edges for reflections. Turn the bottle just enough to clear the glare while keeping the full name in view.",
+        ],
+        factIds: [6, 7, 8, 9],
+        linkIds: [],
+      },
+      {
+        heading: "Compare the edited frame with the original",
+        paragraphs: [
+          "Upload the product image to Dawn and adjust the frame. Select the background with the outline brush and adjust the brightness only as far as needed. Compare both frames in preview. If the fine print is harder to read, return to the original and change one adjustment at a time.",
+          "Export the edited image with a transparent background and check the product crop on a small screen before submitting it.",
+        ],
+        factIds: [1, 2, 3, 4, 5, 10],
+        linkIds: [],
+      },
+    ],
+  };
+  const request = { id: brief.id, baseRevision: 0, researchAt, article };
+  const revised = {
+    ...article,
+    title: "How to keep a label legible in a product photo editor",
+  };
+  await withBriefAgent(
+    page,
+    workspace,
+    project,
+    ["read", "drafts"],
+    async (call) => {
+      expect(await call("get_writing_task", {})).toMatchObject({
+        isError: false,
+        data: {
+          brief: { id: brief.id, research: { createdAt: researchAt } },
+          baseRevision: 0,
+          plan: { intent: expect.any(String), format: expect.any(String) },
+        },
+      });
+      expect(
+        await call("submit_article_draft", { ...request, projectId: project }),
+      ).toMatchObject({
+        isError: true,
+        data: { code: "INVALID_INPUT" },
+      });
+      expect(
+        await call("submit_article_draft", {
+          ...request,
+          article: {
+            ...article,
+            sections: article.sections.map((section) => ({
+              ...section,
+              factIds: [99],
+            })),
+          },
+        }),
+      ).toMatchObject({
+        isError: true,
+        data: { code: "INVALID_EVIDENCE" },
+      });
+      const first = await call("submit_article_draft", request);
+      expect(first).toMatchObject({
+        isError: false,
+        data: {
+          briefId: brief.id,
+          revision: 1,
+          method: "agent",
+          receipt: null,
+          checks: [],
+          article,
+        },
+      });
+      expect(await call("submit_article_draft", request)).toEqual(first);
+      expect(
+        await call("submit_article_draft", { ...request, article: revised }),
+      ).toMatchObject({
+        isError: true,
+        data: { code: "STALE_DRAFT" },
+      });
+      expect(await call("get_writing_task", {})).toEqual({
+        isError: false,
+        data: null,
+      });
+      expect(await call("get_writing_task", { id: brief.id })).toMatchObject({
+        isError: false,
+        data: { baseRevision: 1 },
+      });
+      expect(
+        await call("submit_article_draft", {
+          ...request,
+          baseRevision: 1,
+          article: revised,
+        }),
+      ).toMatchObject({
+        isError: false,
+        data: { briefId: brief.id, revision: 2, article: revised },
+      });
+    },
+  );
+  const result = await report();
+  expect(result).toMatchObject({ runs: [], spentMicros: 0, reservedMicros: 0 });
+  expect(result.revisions).toHaveLength(2);
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Open brief for " + brief.title })
+    .click();
+  const drawer = page.getByRole("dialog", { name: brief.title });
+  await drawer.getByRole("tab", { name: "Draft", exact: true }).click();
+  await expect(drawer.getByText(revised.title, { exact: true })).toBeVisible();
+  await expect(
+    drawer.getByText(article.introduction, { exact: true }),
+  ).toBeVisible();
+  const draft = drawer.getByRole("tabpanel", { name: "Draft" });
+  await expect(
+    draft.getByRole("link", { name: "studio.invalid" }).first(),
+  ).toHaveAttribute("href", "https://studio.invalid/composition");
+  const versions = drawer.getByRole("combobox", { name: "Draft revision" });
+  await expect(versions).toContainText("Revision 2");
+  await versions.click();
+  await page.getByRole("option", { name: "Revision 1" }).click();
+  await expect(drawer.getByText(article.title, { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fitsPhone(page);
+}
+
+test("32 · Research resumes from source checkpoints and shares only supported quotes with the drawer and MCP, 33 · agents submit revisions", async ({
   context,
   page,
 }) => {
@@ -691,6 +846,10 @@ test("32 · Research resumes from source checkpoints and shares only supported q
         second.getByText(insufficient.reasons[0], { exact: true }),
       ).toBeVisible();
       await fitsPhone(page);
+      await page.keyboard.press("Escape");
+      await expect(second).toBeHidden();
+      await page.setViewportSize({ width: 1440, height: 920 });
+      await verifyAgentWriting(page, w, p, item, sheet.createdAt);
     });
   } finally {
     await stopApi();

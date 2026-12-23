@@ -5,6 +5,7 @@ import {
   type ContentQueue,
   type QueueItem,
   type QueueUpdate,
+  type WritingReport,
 } from "@repo/contracts";
 import {
   ArrowDown,
@@ -17,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -33,6 +34,7 @@ import {
 import { useMutation } from "../mutation";
 import { useRefresh } from "../refresh";
 import { BriefSheet } from "./brief";
+import { WritingSettings, writingStatus, inFlight } from "./writing";
 
 type Change = (input: QueueUpdate) => void;
 
@@ -106,16 +108,25 @@ export function ContentQueueView({
   scope,
   endpoint,
   data,
+  writing: initialWriting,
 }: {
   scope: string;
   endpoint: string;
   data: ContentQueue;
+  writing: WritingReport;
 }) {
+  const [updated, setUpdated] = useState<{
+    initial: WritingReport;
+    report: WritingReport;
+  } | null>(null);
+  const writing =
+    updated?.initial === initialWriting ? updated.report : initialWriting;
   const [saved, setSaved] = useState<{
     initial: ContentQueue;
     queue: ContentQueue;
   } | null>(null);
   const current = saved?.initial === data ? saved.queue : data;
+  const router = useRouter();
   const linked = useSearchParams().get("brief");
   const { pending, run, error } = useMutation();
   const [confirm, setConfirm] = useState<QueueUpdate | null>(null);
@@ -130,19 +141,23 @@ export function ContentQueueView({
       research === "expired",
   );
   const setup = "/content?" + scope;
+  const writingNow = writing.runs.some(inFlight);
+  const watching = writing.mode !== "off";
   useRefresh(
-    active && !pending && (!items.length || researching),
-    researching ? 7000 : 15000,
+    !pending &&
+      (writingNow || (active && (!items.length || researching || watching))),
+    writingNow || researching ? 7000 : 15000,
   );
 
   function save(update: QueueUpdate) {
     setConfirm(null);
     run(async (send) => {
-      const response = await send(endpoint, "POST", update);
+      const response = await send(endpoint + "/queue", "POST", update);
       setSaved({
         initial: data,
         queue: contentQueue.parse(await response.json()),
       });
+      router.refresh();
     });
   }
   function change(update: QueueUpdate) {
@@ -173,20 +188,36 @@ export function ContentQueueView({
             {repository && repository + " · "}
             {count} {count === 1 ? "brief" : "briefs"}{" "}
             {active ? "selected" : "saved"}
+            {active && watching && " · " + writingStatus(writing)}
           </p>
         </div>
-        {control && grantId && automation !== "inactive" && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={pending}
-            onClick={() =>
-              change({ op: active ? "revoke" : "enable", grantId })
-            }
-          >
-            {active ? "Turn off automation" : "Enable automation"}
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {writing.manage && grantId && (active || watching) && (
+            <WritingSettings
+              endpoint={endpoint + "/writing"}
+              onSave={(report) =>
+                setUpdated({ initial: initialWriting, report })
+              }
+              scope={scope}
+              grantId={grantId}
+              data={writing}
+              active={active}
+              topic={items.find((item) => item.id === writing.nextId)?.title}
+            />
+          )}
+          {control && grantId && automation !== "inactive" && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pending}
+              onClick={() =>
+                change({ op: active ? "revoke" : "enable", grantId })
+              }
+            >
+              {active ? "Turn off automation" : "Enable automation"}
+            </Button>
+          )}
+        </div>
       </header>
       {error && <p role="alert">{error}</p>}
       {linked && !items.some((item) => item.id === linked) && (
@@ -253,7 +284,8 @@ export function ContentQueueView({
                 <BriefSheet
                   scope={scope}
                   item={item}
-                  endpoint={endpoint}
+                  endpoint={endpoint + "/queue"}
+                  writing={writing}
                   active={active}
                   open={linked === item.id}
                 />
@@ -269,8 +301,8 @@ export function ContentQueueView({
             ))}
           </ol>
           <p className="border-t px-5 py-3 text-xs leading-5 text-muted-foreground">
-            Research checks public pages against each brief. No paid requests,
-            GitHub edits or publishing are enabled.
+            Research uses public pages. Drafts stay in Pedicule. GitHub access
+            is read-only.
           </p>
         </Card>
       )}
@@ -289,7 +321,7 @@ export function ContentQueueView({
             </DialogTitle>
             <DialogDescription>
               {confirm.op === "revoke"
-                ? "Stop creating briefs and checking sources for this project. Saved briefs and research stay available."
+                ? "Stop creating briefs, checking sources and starting drafts. Saved work stays available. Requests already sent may still incur charges."
                 : "This topic will leave the active queue. Pause it instead if you plan to resume it later."}
             </DialogDescription>
             <DialogFooter>
