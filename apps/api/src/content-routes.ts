@@ -149,12 +149,12 @@ export function contentRoutes(db: Database, github: GithubFlow) {
       : [null, null];
     const grant = await accessState;
     if (current.repository && grant && grant !== "active") {
-      current.launch = "cancelled";
+      if (grant === "revoked") current.launch = "cancelled";
       current.repository.report.status = "attention";
       current.repository.report.reason =
         grant === "revoked"
           ? "GitHub access was removed or suspended. Restore access and recheck the repository."
-          : "GitHub access could not be verified. Recheck before activating.";
+          : "GitHub is temporarily unavailable. Refresh to check access again.";
     }
     return c.json(
       contentSetup.parse({

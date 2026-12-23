@@ -1,6 +1,7 @@
 import { createHmac, sign, timingSafeEqual } from "node:crypto";
 import { z } from "zod/mini";
 import { articleFiles, discoverStore, livePosts } from "./article-storage";
+import { GithubError, readJson } from "./http";
 import {
   analyzeRepository,
   connectedRepository,
@@ -28,13 +29,7 @@ export function githubConfig(env: Environment) {
 type App = NonNullable<ReturnType<typeof appCredentials>>;
 type Config = NonNullable<ReturnType<typeof githubConfig>>;
 
-export class GithubError extends Error {
-  constructor(
-    readonly code: "GITHUB_ACCESS" | "GITHUB_UNAVAILABLE" | "GITHUB_CHANGED",
-  ) {
-    super(code);
-  }
-}
+export { GithubError };
 
 function bearer(app: App) {
   const now = Math.floor(Date.now() / 1000);
@@ -52,26 +47,27 @@ function bearer(app: App) {
   return body + "." + signature.toString("base64url");
 }
 
-async function request(path: string, token: string, body?: object) {
-  const response = await fetch("https://api.github.com" + path, {
-    method: body ? "POST" : "GET",
-    redirect: "error",
-    signal: AbortSignal.timeout(10000),
-    headers: {
-      Authorization: "Bearer " + token,
-      Accept: "application/vnd.github+json",
-      "User-Agent": "Pedicule",
-      "Content-Type": "application/json",
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (!response.ok) {
-    await response.body?.cancel();
-    if ([404, 410, 422].includes(response.status))
-      throw new GithubError("GITHUB_ACCESS");
-    throw new GithubError("GITHUB_UNAVAILABLE");
-  }
-  return response.json() as Promise<unknown>;
+function request(
+  endpoint: "installation" | "resource",
+  path: string,
+  token: string,
+  body?: object,
+) {
+  return readJson(
+    endpoint,
+    fetch("https://api.github.com" + path, {
+      method: body ? "POST" : "GET",
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+      headers: {
+        Authorization: "Bearer " + token,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "Pedicule",
+        "Content-Type": "application/json",
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    }),
+  );
 }
 
 export async function authorizedRepositories(
@@ -81,26 +77,28 @@ export async function authorizedRepositories(
   redirect: string,
   selected: number | null,
 ) {
-  const response = await fetch("https://github.com/login/oauth/access_token", {
-    method: "POST",
-    redirect: "error",
-    signal: AbortSignal.timeout(10000),
-    headers: { Accept: "application/json" },
-    body: new URLSearchParams({
-      client_id: config.clientId,
-      client_secret: config.clientSecret,
-      code,
-      code_verifier: verifier,
-      redirect_uri: redirect,
+  const response = await readJson(
+    "oauth",
+    fetch("https://github.com/login/oauth/access_token", {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+      headers: { Accept: "application/json" },
+      body: new URLSearchParams({
+        client_id: config.clientId,
+        client_secret: config.clientSecret,
+        code,
+        code_verifier: verifier,
+        redirect_uri: redirect,
+      }),
     }),
-  });
-  if (!response.ok) throw new GithubError("GITHUB_ACCESS");
+  );
   const { access_token: token } = z
     .object({ access_token: z.string() })
-    .parse(await response.json());
+    .parse(response);
   const { login } = z
     .object({ login: z.string() })
-    .parse(await request("/user", token));
+    .parse(await request("resource", "/user", token));
   const options: RepositoryOption[] = [];
   for (let page = 1; page <= 10; page++) {
     const { installations } = z
@@ -114,7 +112,11 @@ export async function authorizedRepositories(
         ),
       })
       .parse(
-        await request("/user/installations?per_page=100&page=" + page, token),
+        await request(
+          "resource",
+          "/user/installations?per_page=100&page=" + page,
+          token,
+        ),
       );
     for (const i of installations) {
       if (
@@ -137,6 +139,7 @@ export async function authorizedRepositories(
           })
           .parse(
             await request(
+              "resource",
               "/user/installations/" +
                 i.id +
                 "/repositories?per_page=100&page=" +
@@ -168,6 +171,7 @@ export async function repositoryAccess(app: App, option: RepositoryOption) {
       .object({ id: z.int(), suspended_at: z.nullable(z.string()) })
       .parse(
         await request(
+          "installation",
           "/repos/" + option.fullName + "/installation",
           bearer(app),
         ),
@@ -190,6 +194,7 @@ async function openRepository(app: App, option: RepositoryOption) {
     );
   const { token } = z.object({ token: z.string() }).parse(
     await request(
+      "resource",
       "/app/installations/" + option.installationId + "/access_tokens",
       bearer(app),
       {
@@ -203,7 +208,7 @@ async function openRepository(app: App, option: RepositoryOption) {
     ),
   );
   const base = "/repos/" + option.fullName;
-  const get = (path: string) => request(base + path, token);
+  const get = (path: string) => request("resource", base + path, token);
   const repo = z
     .object({
       id: z.int(),

@@ -1,6 +1,6 @@
 import { insideWebsite, type CrawlPage } from "@repo/contracts";
 import { z } from "zod";
-import { appCredentials, inspectRepository } from "@repo/github";
+import { appCredentials, GithubError, inspectRepository } from "@repo/github";
 import type { Intelligence, IntelligenceContext } from "./intelligence";
 
 const inference = z.object({
@@ -132,21 +132,19 @@ export async function understandSite(
   if (!samples.length)
     throw new Error("No pages in this project's verified website folder.");
   const app = appCredentials(process.env);
-  const current = app
-    ? await inspectRepository(app, repository, null, {
-        hostname: new URL(site).hostname,
-        brand: company,
-        sitePages: pages.filter((page) => insideWebsite(site, page.url)),
-      })
-    : repository;
+  if (!app) throw new GithubError("GITHUB_UNAVAILABLE");
+  const current = await inspectRepository(app, repository, null, {
+    hostname: new URL(site).hostname,
+    brand: company,
+    sitePages: pages.filter((page) => insideWebsite(site, page.url)),
+  });
   if (
     current.sha !== repository.sha ||
     current.branch !== repository.branch ||
+    current.report.protectedBranch !== repository.report.protectedBranch ||
     !["ready", "blog_required"].includes(current.report.status)
   )
-    throw new Error(
-      "Recheck the connected repository before profiling the website.",
-    );
+    throw new GithubError("GITHUB_CHANGED");
   const report = current.report;
   const data = await ai.ask({
     stage: "site_profile",
