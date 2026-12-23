@@ -8,7 +8,7 @@
     "start": "bun dist/index.js",
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
-    "test:integration": "bun test tests/lifecycle.test.ts tests/reader.test.ts tests/assessment.test.ts tests/collection.test.ts tests/crawl.test.ts tests/understand.test.ts tests/keyword-provider.test.ts tests/research-pages.test.ts tests/research-evidence.test.ts"
+    "test:integration": "bun test tests/lifecycle.test.ts tests/reader.test.ts tests/assessment.test.ts tests/collection.test.ts tests/crawl.test.ts tests/understand.test.ts tests/keyword-provider.test.ts tests/research-pages.test.ts tests/research-evidence.test.ts tests/article-provider.test.ts"
   },
   "dependencies": {
     "@repo/config": "workspace:*",
