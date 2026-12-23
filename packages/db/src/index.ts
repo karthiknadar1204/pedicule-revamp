@@ -115,6 +115,7 @@ export { competitorService } from "./competitors";
 export { dispatchAssessments } from "./assessment-dispatch";
 export { googleService } from "./google-service";
 export { googleRunner, type GoogleJob } from "./google-runner";
+export { searchReport } from "./search-intelligence";
 export { googleReport } from "./google-report";
 export {
   siteEventService,

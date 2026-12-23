@@ -45,6 +45,7 @@ export const searchIntelligence = z.object({
   to: date,
   previousFrom: date,
   previousTo: date,
+  historyDays: z.number(),
   partial: z.boolean(),
   comparable: z.boolean(),
   truncated: z.boolean(),

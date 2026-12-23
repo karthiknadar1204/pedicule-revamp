@@ -15,6 +15,7 @@ import { sql } from "drizzle-orm";
 import {
   authSchema,
   googleRunner,
+  searchReport,
   googleService,
   openDatabase,
   workspaceService,
@@ -474,4 +475,152 @@ test("GA4 stores fractional key events separately from sessions and stops worker
   await expect(
     Promise.resolve(api.db.execute(sql`select pedicule.claim_google(${link})`)),
   ).rejects.toMatchObject({ cause: { code: "42501" } });
+}, 30000);
+
+test("search opportunities require sustained page evidence, respect subdomains and compare only complete periods", async () => {
+  const { w, p, q, main } = await setup();
+  const grant = await main.connect(tokens(), ["search"]);
+  const id = await main.link(grant, search);
+  await db`insert into site_profiles(workspace_id,project_id,hostname,url,reviewed) values(${w},${p},'photos.invalid','https://photos.invalid/',true)`;
+  const first = (await runner.claim(id))!;
+  const dates = Array.from({ length: 56 }, (_, n) =>
+    new Date(Date.parse(first.request.to) - (55 - n) * 86400000)
+      .toISOString()
+      .slice(0, 10),
+  );
+  const page = "https://www.photos.invalid/editor",
+    other = "https://photos.invalid/guide",
+    secondary = "https://login.photos.invalid/";
+  const performance = (
+    key: string,
+    previous: number,
+    current: number,
+    source: string,
+    position: number,
+  ) =>
+    dates.map((d, i) =>
+      row(d, {
+        key,
+        impressions: i < 28 ? previous : current,
+        position,
+        source,
+      }),
+    );
+  await runner.complete(first, {
+    ...empty,
+    rows: performance("", 30, 30, "", 9),
+  });
+  await runner.complete((await runner.claim(id))!, {
+    ...empty,
+    rows: [
+      ...performance(page, 12, 12, "", 12).map((r, i) => ({
+        ...r,
+        clicks: i < 28 ? 1 : 0,
+      })),
+      ...performance(other, 6, 6, "", 3),
+      ...performance(secondary, 10, 10, "", 8),
+    ],
+  });
+  await runner.complete((await runner.claim(id))!, {
+    ...empty,
+    rows: [
+      ...performance("photo filters", 1, 4, "", 12),
+      ...performance("photo editor", 4, 2, "", 2),
+      ...performance("photo crop", 2, 4, "", 12),
+      ...performance("account login", 4, 10, "", 8),
+      row(dates[55]!, { key: "single burst", impressions: 90, position: 12 }),
+    ],
+  });
+  const entries = [
+    ...performance("photo filters", 1, 3, page, 14),
+    ...performance("photo editor", 4, 2, other, 2),
+    ...performance("photo crop", 1, 2, page, 12),
+    ...performance("photo crop", 1, 2, other, 12),
+    ...performance("account login", 4, 10, secondary, 8),
+    row(dates[55]!, {
+      key: "single burst",
+      source: other,
+      impressions: 90,
+      position: 12,
+    }),
+  ].map((r) => ({ ...r, country: "usa", device: "MOBILE" }));
+  await runner.complete((await runner.claim(id))!, {
+    ...empty,
+    rows: [
+      ...entries,
+      ...performance("photo filters", 0, 1, page, 6).map((r) => ({
+        ...r,
+        country: "ind",
+        device: "DESKTOP",
+      })),
+    ],
+  });
+  const report = await searchReport(api, viewer, w, p, {});
+  expect(report).toMatchObject({
+    partial: false,
+    comparable: true,
+    metrics: { impressions: 840 },
+    previous: { impressions: 840 },
+  });
+  const filters = report.pairs.find((r) => r.query === "photo filters")!;
+  expect(filters.history).toHaveLength(56);
+  expect(filters.current).toMatchObject({
+    position: 12,
+    impressions: 112,
+    days: 28,
+  });
+  expect(filters.previous).toMatchObject({
+    position: 14,
+    impressions: 28,
+    days: 28,
+  });
+  const selected = await searchReport(api, viewer, w, p, {
+    country: "ind",
+    device: "DESKTOP",
+  });
+  expect(selected.metrics).toMatchObject({
+    position: 6,
+    impressions: 28,
+    days: 28,
+  });
+  expect(selected.pairs).toHaveLength(1);
+  expect(selected.queries[0]?.query).toBe("photo filters");
+  expect(selected.pages[0]?.page).toBe(page);
+  expect(selected.opportunities).toHaveLength(0);
+  const kinds = report.opportunities.map((r) => r.kind);
+  for (const kind of [
+    "near",
+    "no_clicks",
+    "declining_page",
+    "growing",
+    "declining_query",
+    "expand",
+    "competing",
+    "other_host",
+  ])
+    expect(kinds).toContain(kind);
+  expect(
+    report.opportunities.filter((r) => r.kind === "expand").map((r) => r.query),
+  ).toEqual(["photo filters"]);
+  expect(
+    report.opportunities.some(
+      (r) => r.query === "single burst" || r.query === "account login",
+    ),
+  ).toBe(false);
+  await expect(searchReport(api, viewer, w, q, {})).rejects.toMatchObject({
+    status: 404,
+  });
+  await db`delete from search_daily where link_id=${id} and date=${dates[40]} and report='totals'`;
+  expect(await searchReport(api, viewer, w, p, {})).toMatchObject({
+    partial: true,
+    comparable: false,
+    opportunities: [],
+    previous: null,
+  });
+  await main.unlink(id);
+  expect(await searchReport(api, viewer, w, p, {})).toMatchObject({
+    link: null,
+    pairs: [],
+    inspections: [],
+  });
 }, 30000);

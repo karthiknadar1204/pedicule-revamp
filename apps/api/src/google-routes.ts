@@ -7,6 +7,7 @@ import {
   googleSelection,
   googleStart,
   googleWindow,
+  searchFilters,
   resourceId,
   type CurrentUser,
   type GoogleService,
@@ -14,6 +15,7 @@ import {
 import {
   googleService,
   googleReport,
+  searchReport,
   siteService,
   WorkspaceError,
   type Database,
@@ -241,6 +243,14 @@ export function googleRoutes(
       siteUrl: site?.url ?? null,
       configured: Boolean(config && vaultKey),
     });
+  });
+  api.get("/google/search", async (c) => {
+    const filters = searchFilters.safeParse(c.req.query());
+    if (!filters.success) return c.json({ code: "INVALID_INPUT" }, 400);
+    const { actor, workspaceId, projectId } = c.var;
+    return c.json(
+      await searchReport(database, actor, workspaceId, projectId, filters.data),
+    );
   });
   api.get("/google/properties", async (c) => {
     const query = googleDiscovery.safeParse(c.req.query());

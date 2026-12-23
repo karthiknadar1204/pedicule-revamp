@@ -261,7 +261,7 @@ try {
     [
       row({
         key: "accounting software",
-        source: page,
+        source: page + "?private=omit",
         country: "usa",
         device: "DESKTOP",
         clicks: 4,
