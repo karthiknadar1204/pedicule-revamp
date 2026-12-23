@@ -173,8 +173,10 @@ async function ensureBranch(
   client: Client,
   plan: ReturnType<typeof publicationPlan>,
   tree: string,
+  guard: () => Promise<void>,
 ) {
   const { branch, base, title } = plan;
+  await guard();
   const made = object.parse(
     await client.post("/git/commits", {
       message: title,
@@ -182,6 +184,7 @@ async function ensureBranch(
       parents: [base.sha],
     }),
   );
+  await guard();
   try {
     await client.post("/git/refs", {
       ref: "refs/heads/" + branch,
@@ -197,6 +200,7 @@ export async function publishRepository(
   app: App,
   repo: ConnectedRepository,
   input: Publication,
+  guard: () => Promise<void>,
 ) {
   const plan = publicationPlan(repo, input);
   const { branch, base, title, tree } = plan;
@@ -233,6 +237,7 @@ export async function publishRepository(
     )
       throw new GithubError("GITHUB_UNSAFE");
     let request = await existingPull(client, repo, branch);
+    await guard();
     const next = object.parse(
       await client.post("/git/trees", { base_tree: initial.sha, tree }),
     );
@@ -240,7 +245,7 @@ export async function publishRepository(
     await verifyBase(client, repo, base);
     const head = request
       ? await refSha(client, branch)
-      : await ensureBranch(client, plan, next.sha);
+      : await ensureBranch(client, plan, next.sha, guard);
     const actual = commit.parse(await client.get("/git/commits/" + head));
     if (
       actual.sha !== head ||
@@ -251,6 +256,7 @@ export async function publishRepository(
       throw new GithubError("GITHUB_CHANGED");
     if (!request) {
       await verifyBase(client, repo, base);
+      await guard();
       try {
         request = pull.parse(
           await client.post("/pulls", {
