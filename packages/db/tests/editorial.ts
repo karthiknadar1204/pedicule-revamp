@@ -138,7 +138,7 @@ export async function verifyEditorial({
   expect(await reviews.finish(retry, canonical, check(retry))).toBe(false);
   for (const claims of [
     evidence.claims.slice(1),
-    evidence.claims.toReversed(),
+    [...evidence.claims].reverse(),
     evidence.claims.map((c) => ({
       ...c,
       sources: c.sources.map((s) => ({
