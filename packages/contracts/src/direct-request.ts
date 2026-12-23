@@ -146,7 +146,6 @@ function openAIRequestBody(input: RequestInput) {
 }
 
 export const routerModel = "openai/gpt-5.4-mini";
-export const routerMaxPrice = { prompt: 0.75, completion: 4.5, request: 0 };
 
 export function directRequestBody(
   supplier: RouteSupplier,
@@ -169,11 +168,6 @@ export function directRequestBody(
           only: ["openai"],
           allow_fallbacks: false,
           require_parameters: true,
-          max_price: {
-            prompt: String(routerMaxPrice.prompt),
-            completion: String(routerMaxPrice.completion),
-            request: String(routerMaxPrice.request),
-          },
         },
         plugins: [],
       };

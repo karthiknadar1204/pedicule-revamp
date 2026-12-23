@@ -230,7 +230,7 @@ test("direct request sizing includes UTF-8, JSON escaping, search tools and outp
   ).toBe(false);
 });
 
-test("customer measurements keep search off and OpenRouter pinned to a single priced model", () => {
+test("customer measurements keep search off and OpenRouter pinned to a single model without a price cap", () => {
   const input = {
     purpose: "measurement",
     model: "openai/gpt-5.4-mini",
@@ -257,13 +257,14 @@ test("customer measurements keep search off and OpenRouter pinned to a single pr
   expect(
     directRequestBody("openrouter", { ...input, model: "openrouter/auto" }),
   ).toBeNull();
-  expect(directRequestBody("openrouter", input)).toMatchObject({
+  const request = directRequestBody("openrouter", input);
+  expect(request).not.toHaveProperty("provider.max_price");
+  expect(request).toMatchObject({
     max_tokens: 512,
     provider: {
       only: ["openai"],
       allow_fallbacks: false,
       require_parameters: true,
-      max_price: { prompt: "0.75", completion: "4.5", request: "0" },
     },
   });
 });

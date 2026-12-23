@@ -71,7 +71,7 @@ function Plan({ brief }: { brief: ContentBrief }) {
         <dd>{usd(brief.estimatedCostMicros)} · Saved evidence</dd>
         {["create", "refresh", "improve"].includes(topic.action) && (
           <>
-            <dt className="text-muted-foreground">Draft limit</dt>
+            <dt className="text-muted-foreground">Draft estimate</dt>
             <dd>
               {usd(writingCost.managed)} standard · {usd(writingCost.batch)}{" "}
               batch
