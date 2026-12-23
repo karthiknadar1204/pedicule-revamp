@@ -222,6 +222,20 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
   };
   expect(report.snapshotId).toBeTruthy();
 
+  const message = (body: string) =>
+    app.request(mcp, {
+      method: "POST",
+      headers: {
+        ...bearer(mcpToken),
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body,
+    });
+  expect(
+    (await message('[{"jsonrpc":"2.0","method":"tools/list","id":1}]')).status,
+  ).toBe(400);
+  expect((await message(" ".repeat(65537))).status).toBe(413);
   const client = new Client({ name: "Integration", version: "1.0.0" });
   const transport = new StreamableHTTPClientTransport(new URL(mcp), {
     requestInit: { headers: bearer(mcpToken) },
@@ -245,6 +259,24 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     ).toBe(true);
   } finally {
     await client.close();
+  }
+
+  const settings =
+    rest +
+    "/agents?" +
+    new URLSearchParams({ workspaceId, projectId: project.id });
+  const history = (await (await app.request(settings, { headers })).json()) as {
+    activity: { operation: string; status: number }[];
+  };
+  expect(history.activity).toContainEqual(
+    expect.objectContaining({ operation: "create_prompt", status: 403 }),
+  );
+  expect(history.activity).toContainEqual(
+    expect.objectContaining({ operation: "get_report", status: 200 }),
+  );
+  for (const issued of [apiToken, mcpToken]) {
+    expect(JSON.stringify(history)).not.toContain(issued.access_token);
+    expect(JSON.stringify(history)).not.toContain(issued.refresh_token);
   }
 
   const refresh = {
@@ -287,6 +319,15 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     const status = async () =>
       (await app.request(mcp, { headers: bearer(mcpToken) })).status;
     expect(await status()).toBe(401);
+    expect(
+      (
+        await form("/token", {
+          ...refresh,
+          resource: mcp,
+          refresh_token: mcpToken.refresh_token,
+        })
+      ).status,
+    ).toBe(400);
     await member.removeMember(workspaceId, owner.id);
     expect(await status()).toBe(401);
   } finally {

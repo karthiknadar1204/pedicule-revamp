@@ -93,7 +93,7 @@ async function setup(owner: CurrentUser) {
     name: "Accounting",
     evidence: "",
   });
-  const { id, revision } = await library.create({
+  const question = {
     text: "How do I track expenses?",
     productId: (await library.products())[0]!.id,
     buyerId: buyer.id,
@@ -107,7 +107,8 @@ async function setup(owner: CurrentUser) {
     source: "manual",
     track: "monitoring",
     evidence: "",
-  });
+  } as const;
+  const { id, revision } = await library.create(question);
   await library.review({ items: [{ id, revision }], status: "approved" });
   const set = await library.freeze();
   const plan: QuoteInput = {
@@ -167,10 +168,30 @@ async function setup(owner: CurrentUser) {
     workspaceId,
     projectId,
     plan,
+    question,
     grant,
     spending: spendingService(database, owner, workspaceId, projectId, vault),
   };
 }
+
+test("prompt access creates one draft without approving it or enabling checks", async () => {
+  const { owner } = await signIn("Author");
+  const { grant, question } = await setup(owner);
+  const author = await grant(["read", "prompts"]);
+  const draft = { ...question, text: "What can automate expense reports?" };
+  const created = await author("create_prompt", draft);
+  expect(created.status).toBe(200);
+  expect(await created.json()).toMatchObject({
+    status: "draft",
+    text: draft.text,
+  });
+  expect((await author("create_prompt", draft)).status).toBe(409);
+  expect(
+    await (await author("list_prompts", { status: "draft" })).json(),
+  ).toMatchObject({ total: 1, rows: [{ text: draft.text }] });
+  expect((await author("get_check_options", {})).status).toBe(403);
+  expect((await author("start_check", {})).status).toBe(403);
+}, 30_000);
 
 async function expiredQuote(
   actor: string,
@@ -207,6 +228,7 @@ test("matching owner approval allows a single agent check while expired or alter
   const { workspaceId, projectId, plan, grant, spending } = await setup(owner);
   const read = await grant(["read"]);
   const agent = await grant(["read", "checks"]);
+  expect((await agent("get_check_options", {})).status).toBe(200);
   const quoted = await agent("create_quote", plan);
   expect(quoted.ok).toBe(true);
   const quote = (await quoted.json()) as {
@@ -219,6 +241,12 @@ test("matching owner approval allows a single agent check while expired or alter
     setVersion: quote.setVersion,
     requestKey: randomUUID(),
   };
+  const previewQuote = await agent("get_quote", { id: quote.id });
+  expect(await previewQuote.json()).toMatchObject({
+    id: quote.id,
+    cost: quote.cost,
+  });
+  expect(quote).not.toHaveProperty("connectionMask");
   expect((await read("start_check", input)).status).toBe(403);
   const expired = await expiredQuote(
     owner.id,
