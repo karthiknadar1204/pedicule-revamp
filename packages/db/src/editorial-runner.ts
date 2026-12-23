@@ -3,6 +3,7 @@ import {
   articleRevision,
   editorialReview,
   prepareRevision,
+  planArticle,
   writingTask,
   type ArticleBody,
   type EditorialEvidence,
@@ -60,9 +61,32 @@ export function editorialRunner({ db }: Database) {
     const research = task.brief.research;
     if (!research || !passes.length || passes.length > 3) return false;
     const blocked = !!passes.at(-1)?.length;
-    const changed = !blocked && !isDeepStrictEqual(draft.article, article);
+    if (
+      !blocked &&
+      (!evidence?.claims.length ||
+        evidence.findings.length ||
+        evidence.claims.some(
+          (c) =>
+            c.confidence < 0.75 ||
+            c.confidence > 1 ||
+            !(
+              c.verdict === "advice" ||
+              (c.verdict === "supported" && c.sources.length > 0)
+            ),
+        ))
+    )
+      return false;
+    const changed =
+      !blocked &&
+      (draft.researchAt !== research.createdAt ||
+        !isDeepStrictEqual(draft.article, article));
     const repair = changed
-      ? prepareRevision(task, article, "repair", null)
+      ? prepareRevision(
+          { ...task, plan: planArticle(task.brief) ?? task.plan },
+          article,
+          "repair",
+          null,
+        )
       : null;
     if (changed && (!repair || passes.length < 2 || !passes[0]?.length))
       return false;

@@ -29,7 +29,17 @@ export async function verifyAnalysis(
   expect((await project.update(input)).id).toBe(requestId);
   const runner = intelligenceRunner(worker);
   expect(await runner.due()).toContain(requestId);
+  const interrupted = required(await runner.claim(requestId));
+  expect(await runner.retry(interrupted)).toBe(true);
+  expect(await runner.retry(interrupted)).toBe(false);
+  expect(await runner.finish(interrupted, null, "late")).toBe(false);
+  expect(await runner.due()).not.toContain(requestId);
+  await worker.db.$client.query(
+    "update content_intelligence set due_at=now() where id=$1",
+    [requestId],
+  );
   const job = required(await runner.claim(requestId));
+  expect(job.attempts).toBe(2);
   expect(await runner.claim(requestId)).toBeNull();
   expect(job.context.site).toBe("https://studio.example.org/");
   const calls = await Promise.allSettled([
@@ -69,6 +79,9 @@ export async function verifyAnalysis(
     runner.reserve(requestId, "judgment", "other", 12000),
   ).rejects.toThrow("incomplete");
   expect((await project.get()).calls).toHaveLength(2);
+  expect(await runner.finish(job, null, "No confirmed results.")).toBe(true);
+  expect(await runner.active(grantId)).toBeUndefined();
+  expect((await project.get()).status).toBe("blocked");
   await project.update({ op: "stop", requestId });
   expect(await runner.active(grantId)).toBeUndefined();
   await expect(

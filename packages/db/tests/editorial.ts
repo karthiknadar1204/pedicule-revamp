@@ -95,6 +95,22 @@ export async function verifyEditorial({
       pages: job.pages,
       invalidUrls: [],
     });
+  const evidence = {
+    model: "editorial-test",
+    summary: "A sequence for portfolio photographs.",
+    claims: [
+      {
+        location: "Introduction",
+        statement:
+          "Choose a consistent theme before uploading your photographs.",
+        verdict: "advice" as const,
+        confidence: 1,
+        reason: "A suggested approach to visual selection.",
+        sources: [],
+      },
+    ],
+    findings: [],
+  };
   const passed = check(first);
   expect(passed.passes).toEqual([[]]);
   const expireLease = (id: string) =>
@@ -103,7 +119,16 @@ export async function verifyEditorial({
   const retry = required(await editorialRunner(worker).claim(draft.id));
   expect(retry.lease).not.toBe(first.lease);
   expect(await reviews.finish(first, canonical, passed)).toBe(false);
-  expect(await reviews.finish(retry, canonical, check(retry))).toBe(true);
+  expect(await reviews.finish(retry, canonical, check(retry))).toBe(false);
+  expect(
+    await reviews.finish(retry, canonical, {
+      ...check(retry),
+      evidence: { ...evidence, findings: ["Unsubstantiated claim."] },
+    }),
+  ).toBe(false);
+  expect(
+    await reviews.finish(retry, canonical, { ...check(retry), evidence }),
+  ).toBe(true);
   expect(await reviews.finish(retry, canonical, passed)).toBe(false);
   expect(await reviews.due()).not.toContain(draft.id);
   expect((await writing.report()).revisions[0]?.review).toMatchObject({
@@ -171,7 +196,9 @@ export async function verifyEditorial({
   expect(result.article).toEqual(article);
   expect(result.passes[0]?.length).toBeGreaterThan(0);
   expect(result.passes.at(-1)).toEqual([]);
-  expect(await reviews.finish(repair, canonical, result)).toBe(true);
+  expect(await reviews.finish(repair, canonical, { ...result, evidence })).toBe(
+    true,
+  );
   const saved = await writing.report();
   expect(saved.revisions).toHaveLength(3);
   const repaired = required(saved.revisions[0]);
@@ -182,6 +209,8 @@ export async function verifyEditorial({
     receipt: null,
     review: { status: "approval", canonical },
   });
+  expect(repaired.review?.evidence).toEqual(evidence);
+  expect(saved.revisions[1]?.review?.evidence).toBeUndefined();
   expect(saved.revisions[1]?.article).toEqual(edited);
   expect(saved.revisions[2]?.article).toEqual(article);
   expect(saved.spentMicros).toBe(0);

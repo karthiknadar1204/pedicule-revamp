@@ -173,10 +173,11 @@ export async function checkDraft(
     return blocked("Refresh research and complete an independent plan review.");
   const context = { ...task, plan: currentPlan };
   let article = alignSources(job);
-  const changed = JSON.stringify(article) !== JSON.stringify(draft.article);
+  const changed = brief.research!.createdAt !== draft.researchAt;
   const checked = new Map<string, string>();
   const passes: string[][] = [];
   let evidence: EditorialEvidence | undefined;
+  let originalEvidence: EditorialEvidence | undefined;
   for (let i = 0; i < 3; i++) {
     const { invalidUrls, unavailable } = await verifySources(
       job,
@@ -194,6 +195,7 @@ export async function checkDraft(
       semantic: true,
     }).passes[0]!;
     evidence = await judgeArticle(ai, context, article);
+    originalEvidence ??= evidence;
     const findings = [...new Set([...technical, ...evidence.findings])];
     if (!i && changed) {
       const note = "Update citations to match the new evidence.";
@@ -206,6 +208,13 @@ export async function checkDraft(
     if (!patch) break;
     article = patch;
   }
+  if (passes.at(-1)?.length)
+    return {
+      canonical,
+      article: draft.article,
+      passes,
+      evidence: originalEvidence,
+    };
   return { canonical, article, passes, evidence };
 }
 export async function processEditorial(

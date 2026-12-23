@@ -1,4 +1,5 @@
-import type { intelligenceRunner } from "@repo/db";
+import { type intelligenceRunner, temporaryDatabaseError } from "@repo/db";
+import { GithubError } from "@repo/github";
 import { understandSite } from "./site-intelligence";
 import { discoverTopics } from "./discovery-intelligence";
 import { intelligenceClient } from "./intelligence";
@@ -26,10 +27,18 @@ export async function processDiscovery({ key, runner }: Analyst, id: string) {
     );
     await runner.finish(job, discovery, null);
   } catch (error) {
+    const temporary =
+      temporaryDatabaseError(error) ||
+      (error instanceof GithubError && error.code === "GITHUB_UNAVAILABLE");
+    if (temporary && job.attempts < 3 && (await runner.retry(job))) return;
     const reason =
-      error instanceof Error && error.message === "Analysis budget reached."
-        ? "The analysis budget was reached."
-        : "Review the sources and the request history.";
+      error instanceof GithubError
+        ? temporary
+          ? "GitHub is temporarily unavailable."
+          : "Recheck access to the connected repository."
+        : error instanceof Error && error.message === "Analysis budget reached."
+          ? "The analysis budget was reached."
+          : "Review the sources and the request history.";
     await runner.finish(job, null, step + " stopped. " + reason);
   }
 }

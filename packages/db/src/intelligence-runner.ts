@@ -4,6 +4,7 @@ import { saveReceipt } from "./checkpoint";
 import type { AnalysisContext } from "./intelligence";
 
 type Claim = {
+  attempts: number;
   due_at: Date | null;
   id: string;
   lease: string;
@@ -33,15 +34,21 @@ export function intelligenceRunner({ db }: Database) {
     due_at=case when attempts<3 then now()+interval '10 minutes' end,
     error=case when attempts>=3 then 'Analysis was interrupted. Check the call history before restarting.' end
    WHERE id=${id} AND due_at<=now()
-   RETURNING id,lease,context,profile,due_at`);
+   RETURNING id,lease,context,profile,due_at,attempts`);
     const job = rows[0];
     return job?.due_at ? job : null;
   }
   async function active(grant: string) {
     return (
       await db.execute<{ id: string; profile: object; ready: boolean }>(sql`
-    SELECT id,profile,discovery is not null as ready FROM content_intelligence WHERE grant_id=${grant}`)
+    SELECT id,profile,discovery is not null as ready FROM content_intelligence WHERE grant_id=${grant} AND error IS NULL`)
     ).rows[0];
+  }
+  async function retry(job: Claim) {
+    const { rowCount } = await db.execute(sql`UPDATE content_intelligence
+       SET due_at=now()+interval '15 seconds' * attempts,lease=null
+       WHERE id=${job.id} AND lease=${job.lease} AND due_at>now() AND attempts<3`);
+    return rowCount === 1;
   }
   async function profile(job: Claim, result: object) {
     const { rowCount } =
@@ -104,5 +111,5 @@ export function intelligenceRunner({ db }: Database) {
     if (!rows[0]?.ok)
       throw new Error("Analysis receipt could not be recorded.");
   }
-  return { due, claim, active, profile, finish, reserve, settle };
+  return { due, claim, retry, active, profile, finish, reserve, settle };
 }
