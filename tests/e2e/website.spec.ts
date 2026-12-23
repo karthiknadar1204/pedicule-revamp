@@ -187,6 +187,11 @@ test("25 · a reviewed profile still requires domain verification to crawl", asy
   });
   expect(denied.status()).toBe(409);
   expect(await denied.json()).toMatchObject({ code: "DOMAIN_UNVERIFIED" });
+  const preview = new URL(owner.url()).searchParams;
+  preview.set("page", "https://" + host + "/");
+  expect((await owner.request.get("/page-preview?" + preview)).status()).toBe(
+    404,
+  );
   const report = await owner.request.get(endpoint);
   await expect(report).toBeOK();
   expect(await report.json()).toMatchObject({

@@ -179,10 +179,20 @@ test("30 · Opportunities group related buyer questions with saved demand and ve
         "/api/v1/workspaces/" + w + "/projects/" + project + "/opportunities";
       const content = (project: string) =>
         "/content?workspace=" + w + "&project=" + project;
+      const preview = (url: string) =>
+        "/page-preview?workspace=" + w + "&project=" + p + "&page=" + url;
       expect((await request.get(endpoint(p))).status()).toBe(401);
       await withSession(outsider, async () => {
         expect((await outsider.request.get(endpoint(p))).status()).toBe(404);
+        const response = await outsider.request.get(
+          preview("https://dawn.invalid/product-photo-editor"),
+        );
+        expect(response.status()).toBe(404);
+        expect(response.headers()["cache-control"]).toContain("no-store");
       });
+      for (const url of ["http://127.0.0.1/", "https://dawn.invalid/other"]) {
+        expect((await page.request.get(preview(url))).status()).toBe(404);
+      }
       expect(
         (await page.request.get(endpoint(p) + "?country=USA")).status(),
       ).toBe(400);
@@ -718,6 +728,20 @@ async function verifyAgentWriting(
     drawer.getByText(article.introduction, { exact: true }),
   ).toBeVisible();
   const draft = drawer.getByRole("tabpanel", { name: "Draft" });
+  const sideBySide = draft.getByRole("button", { name: "View side by side" });
+  const comparison = page.getByRole("dialog", {
+    name: "Current page and proposed copy",
+  });
+  await sideBySide.click();
+  await expect(
+    comparison.getByText(revised.title, { exact: true }),
+  ).toBeVisible();
+  await expect(
+    comparison.getByRole("link", { name: "dawn.invalid/product-photo-editor" }),
+  ).toHaveAttribute("href", "https://dawn.invalid/product-photo-editor");
+  await page.keyboard.press("Escape");
+  await expect(comparison).toBeHidden();
+  await expect(drawer).toBeVisible();
   await expect(
     draft.getByRole("link", { name: "studio.invalid" }).first(),
   ).toHaveAttribute("href", "https://studio.invalid/composition");
@@ -728,6 +752,13 @@ async function verifyAgentWriting(
   await expect(drawer.getByText(article.title, { exact: true })).toBeVisible();
   await expect(versions).toHaveAttribute("aria-expanded", "false");
   await page.setViewportSize({ width: 390, height: 844 });
+  await sideBySide.click();
+  await expect(
+    comparison.getByText(article.title, { exact: true }),
+  ).toBeVisible();
+  await fitsPhone(page);
+  await page.keyboard.press("Escape");
+  await expect(comparison).toBeHidden();
   await fitsPhone(page);
   await versions.click();
   await page.getByRole("option", { name: "Revision 2" }).click();
