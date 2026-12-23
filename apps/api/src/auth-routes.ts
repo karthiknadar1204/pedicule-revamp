@@ -20,7 +20,6 @@ export function authRoutes(
   auth: ReturnType<typeof createAuth>,
   database: Database,
   vaultKey?: string,
-  suppliers?: readonly string[],
   credentials?: Reporting,
   slack?: SlackConfig | null,
   channels?: { email: boolean; slack: boolean },
@@ -80,15 +79,12 @@ export function authRoutes(
     return next();
   };
   routes.route("/", agentOAuth(database, auth.options.baseURL));
-  routes.route(
-    "/",
-    agentAPI(database, auth.options.baseURL, vaultKey, suppliers ?? []),
-  );
+  routes.route("/", agentAPI(database, auth.options.baseURL, vaultKey));
   routes.use("/api/v1/*", protect);
   const github = githubFlow(database, auth.options.baseURL, process.env);
   routes.route("/api/v1", github.routes);
   routes.route("/api/v1", contentRoutes(database, github));
-  routes.route("/api/v1/agents", agentConsent(database, vaultKey));
+  routes.route("/api/v1/agents", agentConsent(database));
   routes.use("/api/integrations/google/*", protect);
   routes.use("/api/integrations/slack/*", protect);
   routes.route(
@@ -129,7 +125,6 @@ export function authRoutes(
     workspaceRoutes(
       database,
       vaultKey,
-      suppliers ?? [],
       credentials ?? null,
       channels ?? { email: false, slack: false },
     ),
