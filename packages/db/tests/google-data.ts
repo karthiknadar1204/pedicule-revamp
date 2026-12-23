@@ -22,7 +22,13 @@ import {
   openDatabase,
   reportService,
 } from "../src";
-import { answers, checks, observations, syncCursors } from "../src/schema";
+import {
+  answers,
+  checks,
+  challenges,
+  observations,
+  syncCursors,
+} from "../src/schema";
 import { required } from "../src/tenant";
 
 const config = readDatabaseConfig(process.env);
@@ -47,8 +53,11 @@ const owner = openDatabase({
 const worker = openDatabase(workerConfig);
 const key = randomBytes(32).toString("base64");
 const runner = googleRunner(worker, key);
-const from = "2026-01-02",
-  to = "2026-01-04";
+const citationDate = process.argv[5];
+const from = citationDate
+  ? new Date(Date.parse(citationDate) - 86400000).toISOString().slice(0, 10)
+  : "2026-01-02";
+const to = citationDate ?? "2026-01-04";
 const siteUrl = "https://reports.invalid/";
 const page = siteUrl + "accounting";
 
@@ -63,7 +72,10 @@ async function repeatCitation() {
         eq(checks.ownerId, actorId),
         eq(checks.projectId, projectId),
         eq(checks.workspaceId, workspaceId),
-        eq(checks.createdAt, new Date("2026-01-03T12:00:00Z")),
+        eq(
+          checks.createdAt,
+          new Date((citationDate ?? "2026-01-03") + "T12:00:00Z"),
+        ),
       ),
     );
   const { check, observation, answer } = required(template);
@@ -145,6 +157,15 @@ try {
   const user = required(actor);
   const store = googleService(api, user, workspaceId, projectId, key);
   await store.requireManager();
+  if (citationDate)
+    await owner.db.insert(challenges).values({
+      workspaceId,
+      projectId,
+      hostname: "reports.invalid",
+      method: "dns",
+      value: randomUUID(),
+      verifiedAt: new Date(),
+    });
   await repeatCitation();
   const { snapshotId } = await reportService(
     api,

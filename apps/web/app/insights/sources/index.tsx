@@ -30,6 +30,7 @@ type Props = {
   canManage: boolean;
   canExport: boolean;
   googleSettings: string | null;
+  collectorSettings: string | null;
 };
 
 const views = {
@@ -58,6 +59,7 @@ export async function Sources({
   canManage,
   canExport,
   googleSettings,
+  collectorSettings,
 }: Props) {
   const filters = sourceFilters.parse(query);
   const view = filters.view ?? "domains";
@@ -84,6 +86,7 @@ export async function Sources({
           path={path}
           report={report}
           settings={googleSettings}
+          collector={collectorSettings}
           base={home + "&view=traffic"}
           batch={query.batch}
         />

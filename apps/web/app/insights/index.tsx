@@ -253,6 +253,11 @@ export async function Dashboard({
             {...props}
             canManage={status.reviewed && can(workspace.role, "sites.manage")}
             canExport={can(workspace.role, "exports.sensitive")}
+            collectorSettings={
+              can(workspace.role, "connections.manage")
+                ? settings + "&collector=1"
+                : null
+            }
             googleSettings={
               can(workspace.role, "connections.manage")
                 ? settings + "&view=google"

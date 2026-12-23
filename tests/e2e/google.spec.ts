@@ -1,7 +1,6 @@
-import { execFileSync } from "node:child_process";
-import { env } from "node:process";
+import { fixture, project, fitsPhone } from "./traffic-fixtures.js";
 import { URL, URLSearchParams } from "node:url";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { baseURL, startApi, withSession } from "./api.js";
 
 const headers = { Origin: baseURL };
@@ -11,53 +10,6 @@ const scopes = {
   search: "https://www.googleapis.com/auth/webmasters.readonly",
   analytics: "https://www.googleapis.com/auth/analytics.readonly",
 };
-
-function fixture(script: "report-data" | "google-data", ...args: string[]) {
-  return JSON.parse(
-    execFileSync("bun", ["--no-env-file", "tests/" + script + ".ts", ...args], {
-      cwd: new URL("../../packages/db/", import.meta.url),
-      encoding: "utf8",
-      env: {
-        PATH: env.PATH,
-        DATABASE_URL: env.DATABASE_URL,
-        DATABASE_URL_UNPOOLED: env.DATABASE_URL_UNPOOLED,
-        WORKER_DATABASE_URL: env.WORKER_DATABASE_URL,
-      },
-    }),
-  );
-}
-
-function project(userId: string) {
-  const {
-    workspaceId,
-    projectId,
-    otherId,
-  }: {
-    workspaceId: string;
-    projectId: string;
-    otherId: string;
-  } = fixture("report-data", userId, "sources");
-  const workspace = "/api/v1/workspaces/" + workspaceId;
-  const params = new URLSearchParams({
-    workspace: workspaceId,
-    project: projectId,
-  });
-  return {
-    workspaceId,
-    projectId,
-    otherId,
-    workspace,
-    api: workspace + "/projects/" + projectId,
-    settings: "/dashboard?" + params + "&view=google",
-    sources: "/sources?" + params,
-  };
-}
-
-async function fitsPhone(page: Page) {
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth),
-  ).toBeLessThanOrEqual(390);
-}
 
 let stop: () => Promise<void>;
 test.beforeAll(async () => {

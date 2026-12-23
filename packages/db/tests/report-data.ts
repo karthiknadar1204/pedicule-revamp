@@ -470,7 +470,10 @@ async function catalog(
   return library.freeze();
 }
 
-async function initializeSources(actor: CurrentUser) {
+async function initializeSources(
+  actor: CurrentUser,
+  citationDate: string | undefined,
+) {
   const agency = workspaceService(api, actor);
   const workspaceId = (await agency.createWorkspace("Source test")).id;
   const projectId = (await agency.createProject(workspaceId, "Accounting")).id;
@@ -506,7 +509,7 @@ async function initializeSources(actor: CurrentUser) {
       returned: ["https://uncited.invalid/promotion", article],
     },
     {
-      date: "2026-01-03T12:00:00Z",
+      date: (citationDate ?? "2026-01-03") + "T12:00:00Z",
       prompt: 1,
       text: "Acme and Orbit support bank reconciliation.",
       citations: [targetUrl, "https://orbit.invalid/pricing"],
@@ -810,7 +813,7 @@ try {
   const actor = required(user);
   if (workspaceId === "sources") {
     if (projectId && action) await finishSource(actor, projectId, action);
-    else console.log(JSON.stringify(await initializeSources(actor)));
+    else console.log(JSON.stringify(await initializeSources(actor, projectId)));
   } else if (workspaceId && projectId) {
     const scope = { workspaceId, projectId };
     if (action === "late") await lateAnswer(actor, scope);

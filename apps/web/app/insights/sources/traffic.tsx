@@ -1,5 +1,6 @@
 import {
   googleTraffic,
+  siteTraffic,
   type GoogleTraffic,
   type VisibilityReport,
 } from "@repo/contracts";
@@ -7,6 +8,16 @@ import { Activity, ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { buttonVariants } from "@/components/ui/button";
+import { Card, CardHeader, CardDescription } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { requestSummary, SiteRequests } from "./site-traffic";
 import { read } from "../../dashboard/api";
 import {
   importing,
@@ -60,7 +71,7 @@ function Overview({ data }: { data: GoogleTraffic }) {
         const partial =
           link.from && link.to && (link.from > data.from || link.to < data.to);
         return (
-          <section className={ui.panel} key={link.id}>
+          <Card className={ui.panel} key={link.id}>
             <div className={ui.spread}>
               <h2>{serviceNames[link.property.service]}</h2>
               <SyncStatus link={link} />
@@ -94,14 +105,14 @@ function Overview({ data }: { data: GoogleTraffic }) {
                 </p>
               )}
             </div>
-          </section>
+          </Card>
         );
       })}
     </div>
   );
 }
 
-function Table({
+function ReportTable({
   title,
   description,
   label,
@@ -117,43 +128,45 @@ function Table({
   children?: ReactNode;
 }) {
   return (
-    <section className={ui.card + " " + css.report}>
-      <div className="grid gap-1 px-5 py-4">
+    <Card className={"min-w-0 gap-0 py-0 " + css.report}>
+      <CardHeader className="px-5 py-4">
         <h2>{title}</h2>
-        <p className={ui.muted}>{description}</p>
-      </div>
+        <CardDescription>{description}</CardDescription>
+      </CardHeader>
       {rows.length ? (
         <div className={css.scroll}>
-          <table className={ui.table + " " + css.table} aria-label={title}>
-            <thead>
-              <tr>
-                <th scope="col">{label}</th>
+          <Table className={ui.table + " " + css.table} aria-label={title}>
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">{label}</TableHead>
                 {columns.map((column) => (
-                  <th scope="col" key={column}>
+                  <TableHead scope="col" key={column}>
                     {column}
-                  </th>
+                  </TableHead>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {rows.map((row) => (
-                <tr key={row.key}>
-                  <th scope="row">{row.name}</th>
+                <TableRow key={row.key}>
+                  <TableHead scope="row" className="whitespace-normal">
+                    {row.name}
+                  </TableHead>
                   {row.values.map((value, index) => (
-                    <td key={columns[index]} data-label={columns[index]}>
+                    <TableCell key={columns[index]} data-label={columns[index]}>
                       {value}
-                    </td>
+                    </TableCell>
                   ))}
-                </tr>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       ) : (
         <p className={ui.detail}>No results for these dates.</p>
       )}
       {children}
-    </section>
+    </Card>
   );
 }
 
@@ -161,12 +174,14 @@ export async function Traffic({
   path,
   report,
   settings,
+  collector,
   base,
   batch,
 }: {
   path: string;
   report: VisibilityReport;
   settings: string | null;
+  collector: string | null;
   base: string;
   batch: string | undefined;
 }) {
@@ -176,8 +191,19 @@ export async function Traffic({
     to,
     snapshotId: report.snapshotId,
   });
-  const data = await read(path + "/traffic?" + params, googleTraffic);
-  if (!data.links.length)
+  const dates = new URLSearchParams({ from, to, timeZone });
+  const [data, traffic] = await Promise.all([
+    read(path + "/traffic?" + params, googleTraffic),
+    read(path + "/site-events/report?" + dates, siteTraffic),
+  ]);
+  const requests = requestSummary(traffic, data.pages);
+  const collected = traffic.rows.length > 0;
+  if (
+    !data.links.length &&
+    !traffic.collectors.some((site) => site.collection) &&
+    !collected &&
+    !traffic.gaps.length
+  )
     return (
       <section className={ui.start}>
         <Activity size={27} aria-hidden />
@@ -187,22 +213,33 @@ export async function Traffic({
           shows where visitors came from and what they did next.
         </p>
         {settings ? (
-          <Link href={settings} prefetch={false} className={buttonVariants()}>
-            Connect Google <ArrowRight />
-          </Link>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Link href={settings} prefetch={false} className={buttonVariants()}>
+              Connect Google <ArrowRight />
+            </Link>
+            {collector && (
+              <Link
+                href={collector}
+                prefetch={false}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                Set up site traffic
+              </Link>
+            )}
+          </div>
         ) : (
           <p>Ask a project administrator to link a Google property.</p>
         )}
       </section>
     );
   const pageSize = 25;
-  const maxPage = Math.ceil(data.pages.length / pageSize);
+  const maxPage = Math.ceil(requests.pages.length / pageSize);
   const page = Math.max(
     1,
     Math.min(maxPage, Number.parseInt(batch ?? "1", 10) || 1),
   );
   const start = (page - 1) * pageSize;
-  const rows = data.pages.slice(start, start + pageSize);
+  const rows = requests.pages.slice(start, start + pageSize);
   const hasSearch = data.links.some((l) => l.property.service === "search");
   const hasAnalytics = data.links.some(
     (l) => l.property.service === "analytics",
@@ -216,11 +253,23 @@ export async function Traffic({
         </p>
         {settings && (
           <Link href={settings} prefetch={false}>
-            Manage connections <ArrowRight size={13} />
+            {data.links.length ? "Manage connections" : "Connect Google"}{" "}
+            <ArrowRight size={13} />
           </Link>
         )}
       </div>
-      <Overview data={data} />
+      {(collector ||
+        traffic.collectors.some((site) => site.collection) ||
+        collected ||
+        traffic.gaps.length > 0) && (
+        <SiteRequests
+          traffic={traffic}
+          settings={collector}
+          timeZone={timeZone}
+          total={requests.total}
+        />
+      )}
+      {!!data.links.length && <Overview data={data} />}
       {data.links.some((link) => link.property.timeZone !== timeZone) && (
         <p className={ui.muted}>
           Each property uses its own reporting time zone. The same calendar
@@ -232,18 +281,21 @@ export async function Traffic({
           Showing a limited set of rows. Narrow the date range for more detail.
         </p>
       )}
-      <Table
+      <ReportTable
         title="Page performance"
-        description="Question filters apply only to AI citations. Google reports cover the linked properties. A citation alone cannot explain a visit. A dash means data is unavailable."
+        description="Question filters apply only to AI citations. A dash means data is unavailable. A citation alone cannot explain a visit."
         label="Page"
         columns={[
           "AI citations",
+          ...(collected ? ["Bots", "Failures", "AI referrals"] : []),
           ...(hasSearch ? searchColumns : []),
           ...(hasAnalytics ? analyticsColumns : []),
         ]}
         rows={rows.map((row) => ({
           key: row.page,
-          name: (
+          name: row.page.includes("[redacted]") ? (
+            row.page.replace(/^https?:\/\//, "")
+          ) : (
             <Outside
               href={row.page}
               label={row.page.replace(/^https?:\/\//, "")}
@@ -251,6 +303,13 @@ export async function Traffic({
           ),
           values: [
             count(row.citations),
+            ...(collected
+              ? [
+                  count(row.requests?.bots ?? null),
+                  count(row.requests?.failures ?? null),
+                  count(row.requests?.referrals ?? null),
+                ]
+              : []),
             ...(hasSearch ? searchMetrics(row) : []),
             ...(hasAnalytics ? analyticsMetrics(row) : []),
           ],
@@ -259,7 +318,7 @@ export async function Traffic({
         {maxPage > 1 && (
           <div className={ui.bar}>
             <p className={ui.muted}>
-              {start + 1}–{start + rows.length} of {data.pages.length}
+              {start + 1}–{start + rows.length} of {requests.pages.length}
             </p>
             <div className={ui.row}>
               {page > 1 && (
@@ -283,9 +342,9 @@ export async function Traffic({
             </div>
           </div>
         )}
-      </Table>
+      </ReportTable>
       {hasAnalytics && (
-        <Table
+        <ReportTable
           title="Session sources"
           description="GA4 uses the selected web stream and its configured hostname when available. Signups and purchases count sign_up and purchase events separately. Some may also count as key events."
           label="Source"
@@ -298,7 +357,7 @@ export async function Traffic({
         />
       )}
       {hasSearch && (
-        <Table
+        <ReportTable
           title="Search queries"
           description="Search Console omits anonymized queries. These rows may add up to less than the property totals."
           label="Query"

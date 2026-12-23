@@ -65,6 +65,14 @@ async function analyticsRows(
   return result.rows;
 }
 
+function pagePath(value: string) {
+  const page = (canonicalPage(value) ?? value).split(/[?#]/, 1)[0]!;
+  const url = URL.parse(page);
+  if (!url) return page || "(not set)";
+  if (!["https:", "http:"].includes(url.protocol)) return "(not set)";
+  return url.origin + (url.pathname.replace(/\/+$/, "") || "/");
+}
+
 function landingPage(key: string, siteUrl: string | null) {
   const origin = siteUrl && URL.parse(siteUrl)?.origin;
   if (
@@ -73,8 +81,8 @@ function landingPage(key: string, siteUrl: string | null) {
     key.startsWith("//") ||
     key.includes("\\")
   )
-    return key || "(not set)";
-  return canonicalPage(origin + key) ?? key;
+    return pagePath(key);
+  return pagePath(origin + key);
 }
 
 function mergeSearch(page: Page, values: Search) {
@@ -129,7 +137,6 @@ export function googleReport(
         pages: [],
         truncated: false,
       };
-      if (!links.length) return result;
       const pages = new Map<string, Page>();
       function find(page: string): Page {
         const existing = pages.get(page);
@@ -153,10 +160,11 @@ export function googleReport(
       const seen = new Set<string>();
       for (const citation of evidence.citations) {
         if (!citation.owned) continue;
-        const key = citation.answerId + " " + citation.page;
+        const page = pagePath(citation.page);
+        const key = citation.answerId + " " + page;
         if (seen.has(key)) continue;
         seen.add(key);
-        find(citation.page).citations++;
+        find(page).citations++;
       }
       const search = links.find((l) => l.property.service === "search");
       if (search?.lastSyncedAt) {
@@ -173,8 +181,7 @@ export function googleReport(
           if (report === "totals") result.search = values;
           if (report === "queries")
             result.queries.push({ query: key, ...values });
-          if (report === "pages")
-            mergeSearch(find(canonicalPage(key) ?? key), values);
+          if (report === "pages") mergeSearch(find(pagePath(key)), values);
         }
       }
       const analytics = links.find((l) => l.property.service === "analytics");

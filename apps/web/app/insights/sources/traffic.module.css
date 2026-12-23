@@ -1,7 +1,7 @@
 .report {
   container-type: inline-size;
 }
-.scroll {
+.scroll [data-slot="table-container"] {
   max-height: 30rem;
   overflow: auto;
 }
