@@ -225,6 +225,13 @@
       "when": 1798023246343,
       "tag": "0031_collector_deadline",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798029963052,
+      "tag": "0032_agent_access",
+      "breakpoints": true
     }
   ]
 }
