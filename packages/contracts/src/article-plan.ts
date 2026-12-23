@@ -131,42 +131,82 @@ export function planArticle(brief: ContentBrief): WritingPlan | null {
   };
 }
 
-function preflight(task: WritingTask, article: ArticleBody) {
-  const { brief } = task;
-  const facts = brief.research!.facts;
+function figures(text: string) {
+  return (
+    text.match(
+      /(?:[$£€₹¥]\s*)?\d+(?:[.,]\d+)*(?:%|\s*(?:USD|EUR|GBP|INR))?/gi,
+    ) ?? []
+  ).map((v) => v.replace(/\s/g, "").toLowerCase());
+}
+
+export function articleChecks(brief: ContentBrief, article: ArticleBody) {
+  const research = brief.research;
+  if (!research) return ["Recheck this revision against the current research."];
+  const { facts } = research;
   const issues = new Set<string>();
+  const owned = new Set(
+    research.sources.filter((s) => s.kind === "owned").map((s) => s.url),
+  );
   const used = new Set<string>();
   const seen = new Set<string>();
+  const opening = [
+    article.title,
+    article.description,
+    article.introduction,
+  ].join(" ");
+  const allText = [
+    opening,
+    ...article.sections.flatMap((s) => [s.heading, ...s.paragraphs]),
+  ]
+    .join(" ")
+    .toLowerCase();
+  if (
+    facts.some(
+      (f) => f.quote.length > 85 && allText.includes(f.quote.toLowerCase()),
+    )
+  )
+    issues.add("Rewrite long passages shared with a source.");
+  const checkFigures = (text: string, evidence: string) => {
+    const supported = new Set(figures(evidence));
+    if (figures(text).some((v) => !supported.has(v)))
+      issues.add("Check numbers against the cited evidence.");
+  };
   for (const section of article.sections) {
-    const refs = section.factIds.map((id) => facts[id - 1]!);
+    const refs = section.factIds.flatMap((id) => facts[id - 1] ?? []);
     refs.forEach((f) => used.add(f.url));
+    if (refs.length !== section.factIds.length)
+      issues.add("Check missing evidence for this section.");
+    if (
+      brief.topic.action !== "create" &&
+      refs.some(
+        (f) =>
+          !owned.has(f.url) && ["capability", "price", "step"].includes(f.kind),
+      )
+    ) {
+      issues.add(
+        "Check for features attributed to this product using another provider’s documentation.",
+      );
+    }
     const heading = section.heading.toLowerCase();
     if (seen.has(heading)) issues.add("Check repeated section headings.");
     seen.add(heading);
-    const text = [section.heading, ...section.paragraphs].join(" ");
-    const evidence = refs
-      .map((f) => f.quote)
-      .join(" ")
-      .toLowerCase();
-    const figures =
-      text.match(
-        /(?:[$£€₹¥]\s*)?\d+(?:[.,]\d+)*(?:%|\s*(?:USD|EUR|GBP|INR))?/gi,
-      ) ?? [];
-    if (figures.some((value) => !evidence.includes(value.toLowerCase())))
-      issues.add("Check numbers against the cited evidence.");
-    if (
-      refs.some(
-        (f) =>
-          f.quote.length > 85 &&
-          text.toLowerCase().includes(f.quote.toLowerCase()),
-      )
-    )
-      issues.add("Rewrite long passages shared with a source.");
+    checkFigures(
+      [section.heading, ...section.paragraphs].join(" "),
+      refs.map((f) => f.quote).join(" "),
+    );
   }
+  const cited = new Set(article.sections.flatMap((s) => s.factIds));
+  checkFigures(
+    opening,
+    facts
+      .filter((_, i) => cited.has(i + 1))
+      .map((f) => f.quote)
+      .join(" "),
+  );
   if (used.size < 2) issues.add("Cite at least two supporting pages.");
   if (
     brief.topic.action !== "create" &&
-    !brief.research!.sources.some((s) => s.kind === "owned" && used.has(s.url))
+    ![...used].some((url) => owned.has(url))
   )
     issues.add("Check the proposed changes against the existing website.");
   return [...issues];
@@ -211,7 +251,7 @@ export function prepareRevision(
     article,
     sources,
     links: brief.internalLinks,
-    checks: preflight(task, article),
+    checks: articleChecks(brief, article),
     researchAt: research.createdAt,
     receipt,
   });

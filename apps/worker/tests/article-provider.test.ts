@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { articleBody, prepareRevision, writingTask } from "@repo/contracts";
+import {
+  planArticle,
+  articleBody,
+  prepareRevision,
+  writingTask,
+} from "@repo/contracts";
 import {
   articleResult,
   batchResult,
@@ -249,4 +254,57 @@ test("malformed copy preserves a confirmed charge and uncertain usage cannot fre
       id,
     ),
   ).toThrow();
+});
+
+test("page improvements exclude other vendors' feature descriptions and flag incorrect source use", () => {
+  const edited = structuredClone(task);
+  const facts = edited.brief.research!.facts;
+  facts[10] = {
+    url: guide,
+    kind: "capability",
+    quote: "Camera provides a portrait preset for every product.",
+  };
+  facts[11] = {
+    url: guide,
+    kind: "guidance",
+    quote: "Apply the Camera portrait preset to the photo.",
+  };
+  const { body } = prepareArticle(edited, id);
+  expect(body.input).not.toContain("portrait preset");
+  const candidate = structuredClone(article);
+  candidate.introduction += " The product costs $97.";
+  const checks = prepareRevision(edited, candidate, "agent", null)?.checks;
+  expect(checks).toContain(
+    "Check for features attributed to this product using another provider’s documentation.",
+  );
+  expect(checks).toContain("Check numbers against the cited evidence.");
+});
+
+test("planning matches reader intent and requires first-party measurements for an original study", () => {
+  const { brief } = structuredClone(task);
+  expect(planArticle(brief)?.format).toBe("Page improvement");
+  brief.topic.action = "create";
+  for (const [title, format] of [
+    ["How to photograph a lamp", "Tutorial"],
+    ["Product photo editor", "Product guide"],
+    ["Studio vs Camera", "Comparison"],
+    ["Alternatives to Camera", "Alternatives"],
+    ["Image dimensions", "Reference"],
+    ["Photo checklist", "Checklist"],
+    ["Photo FAQ", "Frequently asked questions"],
+    ["What is focus", "Educational article"],
+  ] as const) {
+    brief.topic.title = title;
+    expect(planArticle(brief)?.format).toBe(format);
+  }
+  brief.topic.title = "Photo quality study";
+  expect(planArticle(brief)).toBeNull();
+  brief.research!.facts[0] = {
+    url: site,
+    kind: "statistic",
+    quote: "We measured focus on 210 images in our 2026 study.",
+  };
+  expect(planArticle(brief)?.format).toBe("Original study");
+  brief.topic.action = "external";
+  expect(planArticle(brief)).toBeNull();
 });

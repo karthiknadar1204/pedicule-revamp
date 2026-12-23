@@ -1,8 +1,9 @@
-import type {
-  ArticleRevision,
-  ContentBrief,
-  WritingReport,
-  WritingRun,
+import {
+  articleChecks,
+  type ArticleRevision,
+  type ContentBrief,
+  type WritingReport,
+  type WritingRun,
 } from "@repo/contracts";
 import { FileText, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useState } from "react";
@@ -162,10 +163,11 @@ function Preview({
   value: ArticleRevision;
   brief: ContentBrief;
 }) {
-  const { article, plan, receipt, sources, links, checks, researchAt } = value;
+  const { article, plan, receipt, sources, links, researchAt } = value;
   const outdated =
     brief.research?.createdAt !== researchAt ||
     brief.research.status !== "ready";
+  const checks = outdated ? value.checks : articleChecks(brief, article);
   return (
     <>
       <div className="grid gap-1.5 text-[13px]">
@@ -185,9 +187,11 @@ function Preview({
             ))}
           </>
         ) : (
-          <p className="text-muted-foreground">
-            Initial checks passed. Editorial review is pending.
-          </p>
+          !outdated && (
+            <p className="text-muted-foreground">
+              Initial checks passed. Editorial review is pending.
+            </p>
+          )
         )}
       </div>
       <article className="grid min-w-0 grid-cols-1 gap-6 border-t pt-5 text-[15px] leading-7">

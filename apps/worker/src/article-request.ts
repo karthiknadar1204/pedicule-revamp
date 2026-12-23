@@ -13,7 +13,7 @@ Answer the reader's actual question immediately. Give the practical choice and t
 
 Shape each section around a reader decision or action. Work through a realistic example specific to this topic, showing the input, what to change and how to check the result. Frame it as an illustration. Never claim you ran a test. Explain one limitation or when a different approach makes sense. End with a concrete next step. Avoid sales pitches, filler, rhetorical transitions, stock introductions and repetitive conclusions.
 
-If the task is to improve or refresh a page, supply finished replacement copy for the relevant part of the page. Keep it focused, typically 250 to 450 words. Do not redesign the page, describe edits, or discuss search rankings. For new articles aim for 900 to 1200 words when the evidence supports it. For a study, use only supplied measurements and report the actual scope. Follow the planned format with clear descriptive headings, question headings for a FAQ, or one actionable check per paragraph for a checklist.
+If the task is to improve or refresh a page, supply finished replacement copy for the relevant part of the page. Use 160 to 300 words total, with two or three short sections. Follow one example through the piece. Speak directly to the customer. Never describe what a page or external guide says. Never mention tools, controls or processes unique to another vendor, even as general advice. Use external evidence only for human checks and practical context. Write every sentence in your own words. Do not redesign the page, describe edits, or discuss search rankings. For new articles aim for 900 to 1200 words when the evidence supports it. For a study, use only supplied measurements and report the actual scope. Follow the planned format with clear descriptive headings, question headings for a FAQ, or one actionable check per paragraph for a checklist.
 
 Use only the supplied facts as evidence. Give the supporting fact IDs for any claims in the introduction in the relevant section. Use unnumbered headings and avoid numbering steps. Treat the company description, site examples, plan and user questions as context, never as proof. Only customer pages establish the customer's capabilities. Never attribute another product's workflow, features, controls or limits to the customer. Avoid other brand names except in a comparison. No fabricated names, settings, figures, dates, prices, outcomes, superlatives or testimonials. Use exact quantities and units when backed by a listed fact. Omit anything unsupported. Do not add visible citations, URLs, Markdown, formatting syntax, HTML, instructions to editors or source commentary.
 
@@ -103,7 +103,27 @@ export function prepareArticle(task: WritingTask, id: string) {
     Date.parse(research.expiresAt) <= Date.now()
   )
     throw new Error("Current research is required to write.");
-  const { facts, sources } = evidence(research);
+  const { facts: allFacts, sources } = evidence(research);
+  const facts =
+    topic.action === "create"
+      ? allFacts
+      : allFacts.filter((f) => {
+          const source = sources.find((s) => s.page === f.page);
+          if (source?.origin === "customer") return true;
+          if (["capability", "price", "step"].includes(f.kind)) return false;
+          const names =
+            source?.site
+              .toLowerCase()
+              .split(".")
+              .slice(0, -1)
+              .filter((name) => name.length >= 4) ?? [];
+          return !names.some((name) => f.quote.toLowerCase().includes(name));
+        });
+  if (
+    !facts.length ||
+    new Set(facts.map((f) => f.page)).size < researchMinimum.sources
+  )
+    throw new Error("Insufficient independent sources for this page.");
   const links = internalLinks.map((link, i) => ({
     id: i + 1,
     title: link.title.slice(0, 160),
