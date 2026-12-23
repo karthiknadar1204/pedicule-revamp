@@ -125,6 +125,53 @@ const issues = {
   irrelevant: "Unrelated",
 };
 
+function PlanReview({ reviews }: Pick<ResearchDetails, "reviews">) {
+  const [history, setHistory] = useState(false);
+  const current = reviews.at(-1);
+  if (!current) return null;
+  const earlier = reviews.slice(0, -1);
+  return (
+    <Section
+      title="Plan review"
+      caption={earlier.length ? "Revised after review" : "Independent review"}
+    >
+      <p>{current.reason}</p>
+      {!!current.problems.length && (
+        <ul className="list-disc pl-5 text-muted-foreground">
+          {current.problems.map((problem, i) => (
+            <li key={i}>{problem}</li>
+          ))}
+        </ul>
+      )}
+      {!!earlier.length && (
+        <Button
+          className="w-fit"
+          size="xs"
+          variant="secondary"
+          aria-expanded={history}
+          onClick={() => setHistory((open) => !open)}
+        >
+          {history ? "Hide earlier feedback" : "Show earlier feedback"}
+        </Button>
+      )}
+      {history &&
+        earlier.map((review, i) => (
+          <div
+            key={i}
+            className="grid gap-1 border-l-2 pl-3 text-muted-foreground"
+          >
+            <p>{review.reason}</p>
+            <ul className="list-disc pl-5">
+              {review.problems.map((problem, index) => (
+                <li key={index}>{problem}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+    </Section>
+  );
+}
+
 function Analysis({ details }: { details: ResearchDetails }) {
   const [expanded, setExpanded] = useState(false);
   const {
@@ -135,26 +182,9 @@ function Analysis({ details }: { details: ResearchDetails }) {
     peopleAlsoAsk,
     relatedSearches,
   } = details;
-  const last = reviews.at(-1);
   return (
     <>
-      {last && (
-        <Section
-          title="Plan review"
-          caption={
-            reviews.length === 2 ? "Revised after review" : "Independent review"
-          }
-        >
-          <p>{last.reason}</p>
-          {last.problems.length > 0 && (
-            <ul className="list-disc pl-5 text-muted-foreground">
-              {last.problems.map((p, i) => (
-                <li key={i}>{p}</li>
-              ))}
-            </ul>
-          )}
-        </Section>
-      )}
+      <PlanReview reviews={reviews} />
       {!!coverage.length && (
         <Section
           title="External coverage"
