@@ -32,7 +32,12 @@ export const tasks = pgTable(
     requestKey: uuid("request_key").notNull(),
     kind: text("kind")
       .$type<
-        "summary" | "site_read" | "verification" | "page_audit" | "site_crawl"
+        | "summary"
+        | "site_read"
+        | "verification"
+        | "page_audit"
+        | "site_crawl"
+        | "content_launch"
       >()
       .notNull()
       .default("summary"),
@@ -50,7 +55,7 @@ export const tasks = pgTable(
   (t) => [
     check(
       "task_kind",
-      sql`${t.kind} in ('summary','site_read','verification','page_audit','site_crawl') and (${t.kind} = 'verification') = (${t.challengeId} is not null)`,
+      sql`${t.kind} in ('summary','site_read','verification','page_audit','site_crawl','content_launch') and (${t.kind} = 'verification') = (${t.challengeId} is not null)`,
     ),
     uniqueIndex("one_active_site_crawl")
       .on(t.workspaceId, t.projectId)

@@ -29,3 +29,4 @@ export * from "./slack-schema";
 export * from "./notification-schema";
 export * from "./agent-schema";
 export * from "./crawl-schema";
+export * from "./content-schema";

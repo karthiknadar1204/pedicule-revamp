@@ -35,6 +35,82 @@ export class DuplicateDomain extends WorkspaceError {
   }
 }
 
+async function queueSite(
+  tx: Tx,
+  workspaceId: string,
+  projectId: string,
+  proof: string | null,
+) {
+  const { rows } = await tx.execute<{ status: string }>(
+    sql`select pedicule.queue_site(${workspaceId},${projectId},${proof}) as status`,
+  );
+  const status = required(rows[0]).status;
+  if (status === "limited") throw new WorkspaceError(429, "WEBSITE_LIMIT");
+  if (status !== "queued" && status !== "pending")
+    throw new WorkspaceError(404, "NOT_FOUND");
+}
+
+async function existingSite(tx: Tx, workspaceId: string, hostname: string) {
+  const base = hostname.replace(/^www\./, "");
+  const [other] = await tx
+    .select({ id: siteProfiles.projectId })
+    .from(siteProfiles)
+    .where(
+      and(
+        eq(siteProfiles.workspaceId, workspaceId),
+        inArray(siteProfiles.hostname, [base, "www." + base]),
+      ),
+    )
+    .orderBy(
+      desc(
+        sql`pedicule.host_verified(${workspaceId},${siteProfiles.projectId},${siteProfiles.hostname})`,
+      ),
+      desc(eq(siteProfiles.hostname, hostname)),
+      siteProfiles.projectId,
+    )
+    .limit(1);
+  return other;
+}
+
+async function createSite(
+  tx: Tx,
+  workspaceId: string,
+  projectId: string,
+  url: URL,
+) {
+  const scope = { workspaceId, projectId, hostname: url.hostname };
+  await tx.insert(siteProfiles).values({ ...scope, url: url.href });
+  await tx.insert(projectDomains).values(scope);
+  await queueSite(tx, workspaceId, projectId, null);
+}
+
+export async function startWebsite(
+  database: Database,
+  actor: CurrentUser,
+  workspaceId: string,
+  url: string,
+) {
+  const site = normalizeWebsite(url);
+  if (!site) throw new WorkspaceError(400, "INVALID_WEBSITE");
+  const { scoped, audit } = tenant(database, actor);
+  return scoped(workspaceId, null, "write", async (tx, role) => {
+    authorize(role, "sites.manage");
+    const existing = await existingSite(tx, workspaceId, site.hostname);
+    if (existing) return { workspaceId, projectId: existing.id };
+    authorize(role, "projects.create");
+    const name = site.hostname.slice(0, 80);
+    const [project] = await tx
+      .insert(projects)
+      .values({ workspaceId, name })
+      .returning({ id: projects.id });
+    const projectId = required(project).id;
+    await setScope(tx, actor.id, workspaceId, projectId, "");
+    await audit(tx, workspaceId, projectId, "project.created", name);
+    await createSite(tx, workspaceId, projectId, site);
+    return { workspaceId, projectId };
+  });
+}
+
 export function siteService(
   database: Database,
   actor: CurrentUser,
@@ -183,16 +259,6 @@ export function siteService(
     });
   }
 
-  async function queue(tx: Tx, proof: string | null) {
-    const { rows } = await tx.execute<{ status: string }>(
-      sql`select pedicule.queue_site(${workspaceId},${projectId},${proof}) as status`,
-    );
-    const status = required(rows[0]).status;
-    if (status === "limited") throw new WorkspaceError(429, "WEBSITE_LIMIT");
-    if (status !== "queued" && status !== "pending")
-      throw new WorkspaceError(404, "NOT_FOUND");
-  }
-
   function add(input: DomainInput) {
     const url = required(normalizeWebsite(input.url));
     const hostname = url.hostname;
@@ -205,25 +271,11 @@ export function siteService(
       }
       if (!input.separate) {
         await setScope(tx, actor.id, workspaceId, "portfolio", "");
-        const base = hostname.replace(/^www\./, "");
-        const [other] = await tx
-          .select({ id: siteProfiles.projectId })
-          .from(siteProfiles)
-          .where(
-            and(
-              eq(siteProfiles.workspaceId, workspaceId),
-              inArray(siteProfiles.hostname, [base, "www." + base]),
-            ),
-          )
-          .limit(1);
+        const other = await existingSite(tx, workspaceId, hostname);
         if (other) throw new DuplicateDomain(other.id);
         await setScope(tx, actor.id, workspaceId, projectId, "");
       }
-      await tx
-        .insert(siteProfiles)
-        .values({ ...scope, hostname, url: url.href });
-      await tx.insert(projectDomains).values({ ...scope, hostname });
-      await queue(tx, null);
+      await createSite(tx, workspaceId, projectId, url);
       return required(await state(tx, true));
     });
   }
@@ -310,7 +362,7 @@ export function siteService(
 
   function request(proof: string | null) {
     return access("write", async (tx) => {
-      await queue(tx, proof);
+      await queueSite(tx, workspaceId, projectId, proof);
       return required(await state(tx, true));
     });
   }

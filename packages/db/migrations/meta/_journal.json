@@ -239,6 +239,13 @@
       "when": 1798031992665,
       "tag": "0033_website_intelligence",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798033466859,
+      "tag": "0034_content_onboarding",
+      "breakpoints": true
     }
   ]
 }

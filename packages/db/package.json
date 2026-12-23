@@ -10,7 +10,7 @@
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
     "db:provision": "bun src/provision.ts",
-    "test:migrations": "bun test tests/migrations.test.ts && bun test tests/isolation.test.ts && bun test tests/tasks.test.ts && bun test tests/sites.test.ts && bun test tests/library.test.ts && bun test tests/providers.test.ts && bun test tests/checks.test.ts && bun test tests/google.test.ts && bun test tests/site-events.test.ts && bun test tests/insight-rules.test.ts && bun test tests/insight-signals.test.ts && bun test tests/insights.test.ts && bun test tests/verify-delivery.test.ts && bun test tests/outcome-metrics.test.ts && bun test tests/actions.test.ts && bun test tests/slack.test.ts && bun test tests/report-editions.test.ts && bun test tests/alert-analysis.test.ts && bun test tests/notification-alerts.test.ts && bun test tests/notification-delivery.test.ts"
+    "test:migrations": "bun test tests/migrations.test.ts && bun test tests/isolation.test.ts && bun test tests/tasks.test.ts && bun test tests/sites.test.ts && bun test tests/content.test.ts && bun test tests/library.test.ts && bun test tests/providers.test.ts && bun test tests/checks.test.ts && bun test tests/google.test.ts && bun test tests/site-events.test.ts && bun test tests/insight-rules.test.ts && bun test tests/insight-signals.test.ts && bun test tests/insights.test.ts && bun test tests/verify-delivery.test.ts && bun test tests/outcome-metrics.test.ts && bun test tests/actions.test.ts && bun test tests/slack.test.ts && bun test tests/report-editions.test.ts && bun test tests/alert-analysis.test.ts && bun test tests/notification-alerts.test.ts && bun test tests/notification-delivery.test.ts"
   },
   "dependencies": {
     "@repo/config": "workspace:*",

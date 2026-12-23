@@ -1,4 +1,6 @@
 import {
+  connectedRepository,
+  type ConnectedRepository,
   crawlPage,
   crawlState,
   supportedFacts,
@@ -16,10 +18,12 @@ const taskQueues = {
   page_audit: "website",
   site_read: "website",
   site_crawl: "website",
+  content_launch: "website",
   verification: "website",
 } as const;
 
 type SiteInput =
+  | { kind: "content_launch"; repository: ConnectedRepository }
   | { kind: "site_crawl"; state: CrawlState; previous: CrawlPage[] }
   | { kind: "page_audit"; page: PageAuditInput }
   | { kind: "site_read"; url: string }
@@ -79,6 +83,8 @@ export function taskRunner({ db }: Database) {
       input.state = crawlState.parse(input.state);
       input.previous = input.previous.map((page) => crawlPage.parse(page));
     }
+    if (input?.kind === "content_launch")
+      input.repository = connectedRepository.parse(input.repository);
     return input ?? null;
   }
 
@@ -101,6 +107,17 @@ export function taskRunner({ db }: Database) {
       : [];
     const { rows } = await db.execute<{ saved: boolean }>(
       sql`select pedicule.advance_crawl(${id},${claim},${JSON.stringify(config)}::jsonb,${JSON.stringify(batch)}::jsonb,${done}) as saved`,
+    );
+    return rows[0]?.saved === true;
+  }
+
+  async function completeLaunch(
+    id: string,
+    claim: number,
+    outcome: "ready" | "revoked" | "changed",
+  ) {
+    const { rows } = await db.execute<{ saved: boolean }>(
+      sql`select pedicule.finish_launch(${id},${claim},${outcome}) as saved`,
     );
     return rows[0]?.saved === true;
   }
@@ -139,6 +156,7 @@ export function taskRunner({ db }: Database) {
     saveCrawl,
     completeSite,
     completePage,
+    completeLaunch,
     failAttempt,
   };
 }
