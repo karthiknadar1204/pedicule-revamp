@@ -1,3 +1,4 @@
+import { checkContents } from "./contents";
 import { chromium, type Page } from "playwright-core";
 import { z } from "zod";
 import type { Designer, Proposal, Reader } from "./design";
@@ -180,7 +181,13 @@ export async function validatePage(
     const checks = ["Production build"];
     if (proposal.index) {
       const listing = await visit(proposal.index);
-      if (!listing.links.some((url) => new URL(url).pathname === proposal.path))
+      if (
+        !listing.links.some(
+          (url) =>
+            new URL(url).origin === origin &&
+            new URL(url).pathname === proposal.path,
+        )
+      )
         issues.push("Missing article link on " + proposal.index);
       const map = await resource("/sitemap.xml");
       if (map.status !== 200 || !map.body.toString().includes(proposal.path))
@@ -188,7 +195,11 @@ export async function validatePage(
       checks.push("Listing and sitemap");
     }
     const ref = await visit(proposal.reference);
-    const example = await page.screenshot({ type: "jpeg", quality: 80 });
+    const example = await page.screenshot({
+      type: "jpeg",
+      quality: 80,
+      fullPage: !proposal.index,
+    });
     if (proposal.path === proposal.reference && !proposal.index) {
       const original = job.brief.research?.details?.plan?.passage;
       if (!original || !clean(ref.text).includes(clean(original)))
@@ -240,9 +251,17 @@ export async function validatePage(
       if (r.status < 200 || r.status >= 400)
         issues.push("Broken internal link " + path + " (" + r.status + ")");
     }
+    const newTemplate = Object.keys(proposal.setup).length > 0;
+    if (newTemplate && !(await checkContents(page, false)))
+      issues.push(
+        "The desktop contents must link to each article heading, include a product link and stay pinned while scrolling.",
+      );
     const wide = await shot(page);
     await page.setViewportSize({ width: 390, height: 844 });
     const mobile = await visit(proposal.path);
+    if (newTemplate && !(await checkContents(page, true)))
+      issues.push("Hide the contents sidebar on mobile.");
+    if (newTemplate) checks.push("Responsive table of contents");
     for (const [layout, width] of [
       [desktop, 1440],
       [mobile, 390],
@@ -262,7 +281,7 @@ export async function validatePage(
     const small = await shot(page);
     const verdict = await ask(
       judgment,
-      "Compare the existing site reference (first image, top of a representative page), proposed desktop and mobile renders. Inspect the actual typography, spacing, legibility, navigation, branding, CTA, and whether the proposed text fits its component. Look for overlap, clipping, missing assets, inaccessible text, and unrelated styling. Verify every new claim against the original passage or the supplied reviewed article. For an update, only the short passage is meant to change. Do not demand a full article inside a short description. Report only concrete regressions or unsupported claims in problems. Return an empty array for a pass and summarize in one short sentence.",
+      "Compare the existing site reference (first image, top of a representative page), proposed desktop and mobile renders. Flag placeholder text, generic CTA labels or unfinished UI. Inspect the actual typography, spacing, legibility, navigation, branding, CTA, and whether the proposed text fits its component. Look for overlap, clipping, missing assets, inaccessible text, and unrelated styling. Verify every new claim against the original passage or the supplied reviewed article. For an update, only the short passage is meant to change. Verify that the new sentence gives visitors a concrete reason, decision or action relevant to the article. Reject edits that merely append filler or restate the original without helping the visitor. Do not demand a full article inside a short description. Report only concrete regressions or unsupported claims in problems. Return an empty array for a pass and summarize in one short sentence.",
       {
         design: proposal.design,
         path: proposal.path,

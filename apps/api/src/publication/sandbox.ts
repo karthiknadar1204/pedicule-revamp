@@ -74,7 +74,14 @@ function docker(args: string[], input?: Uint8Array | string, timeout = 30000) {
       killSignal: "SIGKILL",
       stdio: "pipe",
     });
-    child.on("error", () => reject(new PreviewError("SANDBOX_UNAVAILABLE")));
+    const deadline = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new PreviewError("BUILD_FAILED", "Container command timed out."));
+    }, timeout + 1000);
+    child.on("error", () => {
+      clearTimeout(deadline);
+      reject(new PreviewError("SANDBOX_UNAVAILABLE"));
+    });
     child.stdout.on("data", (data: Buffer) => {
       size += data.length;
       if (size > 12000000) child.kill("SIGKILL");
@@ -86,6 +93,7 @@ function docker(args: string[], input?: Uint8Array | string, timeout = 30000) {
     child.stdin.on("error", () => {});
     child.stdin.end(input);
     child.on("close", (code) => {
+      clearTimeout(deadline);
       if (code === 0) resolve(Buffer.concat(out));
       else
         reject(
@@ -124,9 +132,8 @@ export async function sandbox(repo: ConnectedRepository, archive: Uint8Array) {
     timeout?: number,
   ) => docker(["exec", "-i", "-w", cwd, name, ...args], stdin, timeout);
   const cleanup = async () => {
-    await Promise.allSettled(
-      [name, gateway, postgres].map((id) => docker(["rm", "-f", id])),
-    );
+    for (const id of [name, gateway, postgres])
+      await docker(["rm", "-f", id]).catch(() => undefined);
     await docker(["network", "rm", network]).catch(() => undefined);
   };
   try {

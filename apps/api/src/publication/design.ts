@@ -341,17 +341,89 @@ export async function inspectSite(job: Reader, source: Source, ask: Designer) {
     files[path] = value;
     remaining -= value.length;
   }
+  if (brief.topic.action !== "create") {
+    const passage = passageOf(job);
+    const contains = (text: string) => text.split(passage).length === 2;
+    const pending = paths
+      .filter((p) => !files[p] && safePublicationPath(p, repo.report.root))
+      .slice(0, 96);
+    for (
+      let i = 0;
+      i < pending.length && !Object.values(files).some(contains);
+      i += 8
+    ) {
+      const batch = await source.read(pending.slice(i, i + 8));
+      for (const [path, text] of Object.entries(batch)) {
+        if (contains(text) && safeSourceText(text)) files[path] = text;
+      }
+    }
+    if (!Object.values(files).some(contains))
+      throw new PreviewError("MISSING_PASSAGE");
+  }
   if (!Object.keys(files).length) throw new PreviewError("DESIGN_FAILED");
   return { files, reason: selected.reason };
 }
 const instructions = `You are editing a website repository. Use the supplied public source as the authority on design and file conventions. Identify actual typography, colors, spacing, card/button treatments, metadata and shared shell. List concrete design evidence with its source paths in design. Summary is one plain sentence for the user. All route fields are URL pathnames starting with /. Use a single pathname like / for reference, never a file path or a URL. Reference is an existing, comparable, public page (the homepage is acceptable). Do not change global styles, shared components, runtime configuration, scripts, dependencies, authentication, or unrelated content. Provide small literal find and replace edits. Each find must match exactly once, including whitespace, in the named file. Use empty find exclusively for a new file. Preserve existing formats. Never add executable scripts, code comments, raw HTML injection, client effects, actions, remote assets or requests. Only safe static content and presentation. Preserve the original language.
 For create: use the site's real article collection if one exists. Inspect neighboring files and metadata. Reuse the existing renderer, URL scheme and SEO fields. Follow layout and content conventions. Never add a competing content system. When no general editorial surface exists, create only the necessary reusable listing, article template and sitemap support as phase setup. Existing specialized datasets are not a general blog. Use actual site header, footer, typography, spacing, colors, buttons, and metadata helpers. New templates should have cards with description, date and reading time, a responsive sticky desktop contents rail linking to H2s, a small product link, and no rail on mobile. Setup must build independently with empty content. Then add this article in a separate content phase. For existing surfaces only use content phase. Include every heading and paragraph of the reviewed draft verbatim, without fact IDs. Use the supplied slug. Ensure the real listing links to the page, the sitemap includes it and internal links work. Return path and index for testing. When fixing a problem always return the full revised plan relative to original files.`;
+type Feedback = { code: string; message: string; prior: Proposal | null };
+
+async function repairTemplate(
+  job: Reader,
+  originals: Files,
+  ask: Designer,
+  feedback: Feedback,
+  prior: Proposal,
+) {
+  const editable = Object.keys(prior.setup).filter(
+    (file) => !Object.hasOwn(prior.files, file),
+  );
+  const { edits } = await ask(
+    z.strictObject({
+      edits: z
+        .array(
+          z.strictObject({
+            file: z.enum(editable),
+            find: z.string().min(1),
+            replace: z.string(),
+          }),
+        )
+        .min(1)
+        .max(16),
+    }),
+    "Fix the specific build or layout errors in the proposed files, preserving the design, article data, and routes. Return minimal, exact string replacements against the supplied current files, not entire files. Each find must occur exactly once. When fixing widened literal types in maps with a spread use a const assertion on the property value. Do not insert comments, placeholders, new dependencies, scripts or remote resources. Ensure CTAs are useful product copy, not labels for the developer. Do not advertise a nonexistent alternate page.",
+    {
+      error: feedback.message,
+      category: feedback.code,
+      files: prior.setup,
+      article: job.draft.article,
+      site: job.site,
+    },
+    [],
+    4500,
+  );
+  const setup = { ...prior.setup };
+  for (const { file, find, replace } of edits) {
+    const source = setup[file]!;
+    if (
+      find === replace ||
+      source.split(find).length !== 2 ||
+      !safeSourceText(replace) ||
+      replace.length > 80000
+    )
+      throw new PreviewError("UNSAFE_EDIT");
+    setup[file] = source.replace(find, () => replace);
+  }
+  const repaired = { ...prior, setup };
+  validateSourceChanges(job, originals, repaired);
+  return repaired;
+}
+
 export async function propose(
   job: Reader,
   source: Source,
   context: Awaited<ReturnType<typeof inspectSite>>,
   ask: Designer,
-  feedback: unknown,
+  feedback: Feedback | null,
 ) {
   const { brief, draft, repository } = job;
   const create = brief.topic.action === "create";
@@ -376,7 +448,7 @@ export async function propose(
         summary: z.string(),
         design: z.array(z.string()),
       }),
-      "Edit only the given passage in the public component which supplies it. Return a concise, useful improvement supported by the reviewed article, preserving the product capabilities, tone, voice, approximate length and format. Use plain text only without quotation marks, markup, apostrophes or URLs. Preserve the general purpose of the existing component, without overfitting one example. List the concrete design evidence and source paths that informed the edit. Summarize the change in one sentence.",
+      "Edit only the given passage in the public component which supplies it. Return a concise, useful improvement supported by the reviewed article, preserving the product capabilities, tone, voice, approximate length and format. Use plain text only without quotation marks, markup, apostrophes or URLs. Extract a specific decision, action, tradeoff or practical reason from the article that was missing from the original. A cosmetic rewrite or vague modifier is a failure. Lead with the benefit to the reader. Preserve the general purpose of the existing component, without overfitting one example. List the concrete design evidence and source paths that informed the edit. Summarize the change in one sentence.",
       {
         currentSentence: find,
         publicComponent: candidates.map((file) => {
@@ -393,7 +465,9 @@ export async function propose(
         layout: context.reason,
         destination: brief.destination,
         article: draft.article,
-        feedback,
+        feedback: feedback
+          ? { reason: feedback.message, rejectedCopy: feedback.prior?.expected }
+          : null,
       },
       [],
       1400,
@@ -420,6 +494,8 @@ export async function propose(
     !repository.report.store;
 
   if (scaffold) {
+    if (feedback?.prior && Object.keys(feedback.prior.setup).length)
+      return repairTemplate(job, context.files, ask, feedback, feedback.prior);
     const article = {
       slug: draft.article.slug,
       title: draft.article.title,
@@ -456,7 +532,7 @@ export async function propose(
         index: pathname,
       }),
       `Implement a minimal, fully working public editorial section inside this site's framework. The site has no general-purpose articles. A specialized data-only section, legal pages and FAQs must remain untouched. Choose an appropriate route name in the language of this website. Write a real native listing, article template and sitemap integration as complete setup changes with phase setup. Provide collection, the repository path of a NEW JSON data file inside this new route directory. The system creates this file containing [] during setup, then inserts [article] for the content phase. Do not return changes to that file yourself. Import it from your listing, detail template and sitemap. The supplied article is the EXACT schema. Use only supplied fields, no additional fields. Import the actual JSON file including extension and consume its data. Never create a hardcoded empty array. When using TypeScript, assign the JSON via a type assertion through unknown to handle an empty collection. Use distinct names for JSON and source modules. Never hardcode a date, a slug or examples. Do not use overflow-hidden on sticky ancestors. Make the aside itself sticky with self-start. Never invent a markdown alternate or asset. Render title, introduction, all headings and paragraphs verbatim. No visible evidence IDs. Use the actual layout, colors, typography, UI components, shared header and footer, existing public metadata patterns, proper authored card presentation, date and reading time. Provide a table of contents linked to heading IDs, sticky on desktop and hidden on mobile, with a relevant product link. Use generateStaticParams for Next App Router, async params on Next 15+, and render real public pages from the imported data. Reuse existing sitemap logic, extending it to include your index and each entry. Setup must compile with zero articles. No scripts, events, auth, new dependencies, new configuration, comments, or runtime requests.
- Return actual proposed full changes as repository-relative files. New files have empty find and all code in replace. Existing files require one short unique literal find per edit (preserve old logic). For a short sitemap (<4000 characters) use precisely its FULL original file in find and the FULL replacement in replace, preserving literal TypeScript types. Explicitly annotate both original and new sitemap arrays as MetadataRoute.Sitemap when using Next, to avoid widened changeFrequency strings. No unused imports. All navigation must be real. 'path' is the final article URL pathname ending with the provided slug. 'index' is its listing URL pathname. 'reference' is a comparable existing URL pathname, e.g. /. Summarize briefly. List design evidence tied to actual file paths. Use the exact same route name everywhere. When fixing errors use original inputs and return all files even unchanged ones. Do not reuse a metadata helper that requires an unavailable markdown alternate. No template may depend on an additional file not in the supplied repository or in your changes.`,
+ Return actual proposed full changes as repository-relative files. New files have empty find and all code in replace. Existing files require one short unique literal find per edit (preserve old logic). For a short sitemap (<4000 characters) use precisely its FULL original file in find and the FULL replacement in replace, preserving literal TypeScript types. Explicitly annotate both original and new sitemap arrays as MetadataRoute.Sitemap when using Next, to avoid widened changeFrequency strings. In every spread map use const assertions for any literal such as changeFrequency. For a product promo write real, helpful copy and link to the actual product. Never show placeholder labels or a self link. No unused imports. All navigation must be real. 'path' is the final article URL pathname ending with the provided slug. 'index' is its listing URL pathname. 'reference' is a comparable existing URL pathname, e.g. /. Summarize briefly. List design evidence tied to actual file paths. Use the exact same route name everywhere. When fixing errors use original inputs and return all files even unchanged ones. Do not reuse a metadata helper that requires an unavailable markdown alternate. No template may depend on an additional file not in the supplied repository or in your changes.`,
       {
         framework: repository.report.framework,
         root: repository.report.root,

@@ -66,7 +66,7 @@ function correction(error: unknown, proposal: Proposal | undefined) {
   return {
     code,
     message: safeSourceText(message) ? message : "",
-    prior: proposal ? { files: proposal.files, setup: proposal.setup } : null,
+    prior: proposal ?? null,
   };
 }
 async function build(app: App, store: Store, job: PageJob, ask: Designer) {
@@ -124,6 +124,8 @@ async function build(app: App, store: Store, job: PageJob, ask: Designer) {
       }
     } catch (error) {
       feedback = correction(error, proposal);
+      if (feedback.code === "VISUAL_REVIEW" && feedback.message)
+        await save({ checks: feedback.message.split("\n") });
       if (
         round === 2 ||
         ![
