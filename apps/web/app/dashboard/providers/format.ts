@@ -1,9 +1,4 @@
-import type {
-  Funding,
-  Supplier,
-  RouteSupplier,
-  ObservationRoute,
-} from "@repo/contracts";
+import type { Funding, Supplier, ObservationRoute } from "@repo/contracts";
 
 export const payers = {
   trial: "Trial credits",
@@ -17,17 +12,16 @@ export const suppliers = {
   google: "Google",
   perplexity: "Perplexity",
   openrouter: "OpenRouter",
+  dataforseo: "DataForSEO",
 } satisfies Record<Supplier, string>;
 
-export const routeSuppliers = {
-  ...suppliers,
-  dataforseo: "DataForSEO",
-} satisfies Record<RouteSupplier, string>;
+export const routeSuppliers = suppliers;
 
 export const logins = {
   "api-key": "API key",
   "signed-in": "Signed in",
   "signed-out": "Signed out",
+  unknown: "Supplier session unknown",
 };
 
 const channels = { api: "Direct API", router: "Router", app: "App" };

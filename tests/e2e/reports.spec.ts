@@ -381,8 +381,8 @@ test("visibility metrics keep the same evidence across filters, comparisons and 
           assistant: "Google AI Overviews",
           target: "google-overview",
           supplier: "dataforseo",
-          login: "signed-out",
-          version: "1",
+          login: "unknown",
+          version: "2",
           cohort: "discovery",
         };
         for (const [period, filters, total] of [

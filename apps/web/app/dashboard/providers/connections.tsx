@@ -1,5 +1,15 @@
 import type { ProviderConnection, ProviderState } from "@repo/contracts";
-import { useRef } from "react";
+import { useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import type { Actions } from ".";
 import { suppliers, time } from "./format";
 import ui from "../workspace.module.css";
@@ -11,6 +21,11 @@ export type KeyAction =
       type: "Rotate key" | "Verify key" | "Revoke key";
       connection: ProviderConnection;
     };
+
+const options = Object.entries(suppliers).map(([value, label]) => ({
+  value,
+  label,
+}));
 
 const statuses = {
   verified: "Verified",
@@ -73,7 +88,11 @@ export function Connections({
               {time(connection.updatedAt)}
             </p>
             {connection.verifiedModels.length > 0 && (
-              <p>{connection.verifiedModels.join(", ")}</p>
+              <p>
+                {connection.supplier === "dataforseo"
+                  ? "Account verified. Choose Your API key under Funding for US English checks."
+                  : connection.verifiedModels.join(", ")}
+              </p>
             )}
           </div>
           {connection.status !== "revoked" && (
@@ -116,16 +135,27 @@ export function ConnectionForm({
   const input = useRef<HTMLInputElement>(null);
   const connection = "connection" in action ? action.connection : null;
   const path = "/connections/" + connection?.id;
+  const [supplier, setSupplier] = useState<string>(
+    connection?.supplier ?? "openai",
+  );
+  const collector = supplier === "dataforseo";
 
   if (connection && action.type === "Verify key")
     return (
       <>
-        <p>
-          Check {connection.masked} with {suppliers[connection.supplier]} for
-          access. Verification reads account and model information. The supplier
-          may charge for validation. A live check needs separate approval and
-          available credit.
-        </p>
+        {collector ? (
+          <p>
+            Verify your DataForSEO login with a free account lookup. Paid checks
+            require a separate spending approval.
+          </p>
+        ) : (
+          <p>
+            Check {connection.masked} with {suppliers[connection.supplier]} for
+            access. Verification reads account and model information. The
+            supplier may charge for validation. A live check needs separate
+            approval and available credit.
+          </p>
+        )}
         <button
           className={ui.primary}
           onClick={() =>
@@ -169,7 +199,9 @@ export function ConnectionForm({
       className={styles.stack}
       onSubmit={(event) => {
         event.preventDefault();
-        const key = input.current!.value;
+        const login = new FormData(event.currentTarget).get("login");
+        const key =
+          (collector ? String(login).trim() + ":" : "") + input.current!.value;
         input.current!.value = "";
         if (connection)
           return save(
@@ -178,7 +210,6 @@ export function ConnectionForm({
             { key, version: connection.version },
             "Key rotated. Verify the new version before use.",
           );
-        const supplier = new FormData(event.currentTarget).get("supplier");
         save(
           "/connections",
           "POST",
@@ -193,38 +224,74 @@ export function ConnectionForm({
           version. Verify the new key separately.
         </p>
       ) : (
+        <div className="grid gap-2">
+          <Label htmlFor="provider-supplier">Supplier</Label>
+          <Select
+            items={options}
+            value={supplier}
+            onValueChange={(value) => value && setSupplier(value)}
+          >
+            <SelectTrigger id="provider-supplier" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {options.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+      {collector && (
         <label>
-          Supplier
-          <select name="supplier">
-            {Object.entries(suppliers).map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
+          API login
+          <Input
+            name="login"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            pattern="[^: ]+"
+            required
+          />
         </label>
       )}
       <label>
-        API key
-        <input
+        {collector ? "API password" : "API key"}
+        <Input
+          key={supplier}
           type="password"
           ref={input}
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
-          minLength={16}
+          minLength={collector ? 1 : 16}
           maxLength={512}
-          pattern="[!-~]{16,512}"
+          pattern={collector ? "[!-~]+" : "[!-~]{16,512}"}
           required
         />
       </label>
       <p>
-        Use the supplier’s API key. Saving a key makes no request to the
-        supplier.
+        {collector ? (
+          <>
+            Use the login and password from{" "}
+            <a
+              className="underline"
+              href="https://app.dataforseo.com/api-access"
+              target="_blank"
+              rel="noreferrer"
+            >
+              DataForSEO API Access
+            </a>
+            .
+          </>
+        ) : (
+          "Use the supplier’s API key."
+        )}{" "}
+        Saving a key makes no request to the supplier.
       </p>
-      <button className={ui.primary}>
-        {connection ? "Rotate key" : "Save key"}
-      </button>
+      <Button type="submit">{connection ? "Rotate key" : "Save key"}</Button>
     </form>
   );
 }

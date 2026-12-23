@@ -292,7 +292,7 @@ async function store(
       queriesCaptured: true,
       citationsComplete: true,
       observedMarket: market,
-      observedLogin: route.login,
+      observedLogin: route.login === "unknown" ? null : route.login,
       domains: [],
       ...sample.capture,
     };

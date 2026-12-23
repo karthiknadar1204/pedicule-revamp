@@ -55,7 +55,13 @@ function references(
   return {
     citations: [...citations.values()],
     domains: [...domains],
-    incomplete,
+    complete: incomplete
+      ? false
+      : Array.isArray(answer[field]) ||
+          (items.length > 0 &&
+            items.every((item) => Array.isArray(item[field])))
+        ? true
+        : null,
   };
 }
 
@@ -149,7 +155,7 @@ export function observation(
     searchRan: searches.length ? true : null,
     queriesCaptured: searches.some((s) => s.queries !== null) ? true : null,
     citationsComplete: null,
-    observedMarket: null,
+    observedMarket: google ? input.market : null,
     observedLogin: null,
     domains: [],
   };
@@ -171,7 +177,7 @@ export function observation(
         .filter(nonblank)
         .join("\n\n");
   if (!text.trim()) throw new Error("Missing response text");
-  const { citations, domains, incomplete } = references(
+  const { citations, domains, complete } = references(
     block,
     items,
     google ? "references" : "sources",
@@ -182,7 +188,7 @@ export function observation(
     capture: {
       ...capture,
       domains,
-      citationsComplete: incomplete ? false : null,
+      citationsComplete: complete,
     },
     answer: {
       text,

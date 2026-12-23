@@ -34,9 +34,11 @@ function identity(row: Identity) {
 }
 
 function seal(row: Identity, key: string, vaultKey: string | undefined) {
+  if (row.supplier === "dataforseo" && !/^[^:\s]+:\S+$/.test(key))
+    throw new WorkspaceError(400, "INVALID_INPUT");
   return {
     sealed: sealSecret(identity(row), key, vaultKey),
-    masked: "••••" + key.slice(-4),
+    masked: "••••" + (row.supplier === "dataforseo" ? row.id : key).slice(-4),
     verifiedModels: [],
     status: "unverified" as const,
   };
@@ -176,6 +178,25 @@ async function validateRouter(headers: Record<string, string>) {
 async function validate(supplier: Supplier, key: string) {
   const bearer = { Authorization: "Bearer " + key };
   switch (supplier) {
+    case "dataforseo": {
+      const account = await metadata(
+        "https://api.dataforseo.com/v3/appendix/user_data",
+        { Authorization: "Basic " + Buffer.from(key).toString("base64") },
+      );
+      const task = Array.isArray(account?.tasks) ? account.tasks[0] : null;
+      if (
+        account?.status_code !== 20000 ||
+        account.tasks_error !== 0 ||
+        !object(task) ||
+        task.status_code !== 20000 ||
+        !Array.isArray(task.result) ||
+        !object(task.result[0]) ||
+        typeof task.result[0].login !== "string" ||
+        task.result[0].login.toLowerCase() !== key.split(":")[0]?.toLowerCase()
+      )
+        return null;
+      return ["Web app", "Google Search"];
+    }
     case "anthropic": {
       const model = "claude-haiku-4-5-20251001";
       const result = await metadata(

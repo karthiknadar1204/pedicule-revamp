@@ -211,6 +211,13 @@
       "when": 1798021475574,
       "tag": "0029_search_activity_labels",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798021873163,
+      "tag": "0030_dataforseo_customer",
+      "breakpoints": true
     }
   ]
 }

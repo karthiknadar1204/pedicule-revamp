@@ -498,13 +498,24 @@ test("rotation and revocation hide credentials and cannot silently change the pa
   await page.goto(dashboard + "&view=providers");
   await button(page, "Connections").click();
   await button(page, "Add connection").click();
-  await expect(dialog.getByLabel("Supplier").locator("option")).toHaveText([
+  const supplier = dialog.getByRole("combobox", { name: "Supplier" });
+  await supplier.click();
+  await expect(page.getByRole("option")).toHaveText([
     "OpenAI",
     "Anthropic",
     "Google",
     "Perplexity",
     "OpenRouter",
+    "DataForSEO",
   ]);
+  await page.getByRole("option", { name: "DataForSEO" }).click();
+  await expect(dialog.getByLabel("API login")).toBeVisible();
+  await expect(dialog.getByLabel("API password")).toHaveAttribute(
+    "type",
+    "password",
+  );
+  await supplier.click();
+  await page.getByRole("option", { name: "OpenAI" }).click();
   const secret = dialog.getByLabel("API key", { exact: true });
   await expect(secret).toHaveAttribute("type", "password");
   await secret.fill(firstKey);

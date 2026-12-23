@@ -22,8 +22,9 @@ export const supplier = z.enum([
   "google",
   "perplexity",
   "openrouter",
+  "dataforseo",
 ]);
-export const routeSupplier = z.enum([...supplier.options, "dataforseo"]);
+export const routeSupplier = supplier;
 export type RouteSupplier = z.infer<typeof routeSupplier>;
 
 const fees = {
@@ -42,7 +43,7 @@ export const observationRoute = z.object({
   channel: z.enum(["api", "router", "app"]),
   supplier: routeSupplier,
   model,
-  login: z.enum(["api-key", "signed-out"]),
+  login: z.enum(["api-key", "signed-out", "unknown"]),
   search: z.boolean(),
   capabilityVersion: positive,
 });

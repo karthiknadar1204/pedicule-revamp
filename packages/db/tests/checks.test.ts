@@ -382,7 +382,7 @@ test("an unavailable app cannot be replaced by a model API or bought as partial 
     expect(app).toMatchObject({
       channel: "app",
       supplier: "dataforseo",
-      login: "signed-out",
+      login: id === "google-mode" ? "signed-out" : "unknown",
       price: null,
     });
     expect(app?.unavailable).toBeTruthy();
@@ -1176,78 +1176,98 @@ test("topic variations use one funded request and only selected unique questions
   });
 });
 
-test("verified project keys unlock only the matching customer route, never trial or another project", async () => {
-  const { w, p, checks, plan, spending } = fixture;
-  const routes = [
-    ["anthropic", "claude", "claude-haiku-4-5-20251001", 6656],
-    ["google", "gemini-api", "gemini-3.1-flash-lite", 1792],
-    ["perplexity", "perplexity", "perplexity/sonar", 2304],
-    ["openrouter", "router", "openai/gpt-5.4-mini", 5376],
-  ] as const;
-  const other = await agency.createProject(w, "Unconnected");
-  const isolated = spendingService(api, owner, w, other.id, vault);
-  const all = checkService(
-    api,
-    owner,
-    w,
-    p,
-    vault,
-    routes.map(([name]) => name),
+for (const [supplier, target, model, amount] of [
+  ["anthropic", "claude", "claude-haiku-4-5-20251001", 6656],
+  ["google", "gemini-api", "gemini-3.1-flash-lite", 1792],
+  ["perplexity", "perplexity", "perplexity/sonar", 2304],
+  ["openrouter", "router", "openai/gpt-5.4-mini", 5376],
+  ["dataforseo", "app", "Web app", 4000],
+  ["dataforseo", "gemini-app", "Web app", 4000],
+  ["dataforseo", "google-overview", "Google Search", 4000],
+] as const) {
+  test(
+    "verified project keys unlock " + target + " only for the paying project",
+    async () => {
+      const { w, p, checks, plan, spending } = fixture;
+      const other = await agency.createProject(w, "Unconnected");
+      const isolated = spendingService(api, owner, w, other.id, vault);
+      const all = checkService(api, owner, w, p, vault, [supplier]);
+      await spending.budget({
+        funding: "customer",
+        limitMicros: 50_000,
+        limitUnits: 8,
+      });
+      const collector = supplier === "dataforseo";
+      const key =
+        (collector ? "login@example.org:" : "") +
+        randomBytes(32).toString("base64url");
+      const saved = await spending.credentials.add({ supplier, key });
+      expect(saved.status).toBe("unverified");
+      expect(JSON.stringify(saved)).not.toContain(key);
+      const trial = {
+        ...plan,
+        targetIds: [target],
+        markets: collector ? ["United States"] : plan.markets,
+      };
+      const customer = {
+        ...trial,
+        funding: "customer" as const,
+        connectionId: saved.id,
+      };
+      await expect(spending.preview(customer)).rejects.toMatchObject({
+        code: "CONNECTION_UNAVAILABLE",
+      });
+      await db`update provider_connections set status='verified', verified_models=jsonb_build_array(${model}::text) where id=${saved.id}`;
+      expect(
+        (await isolated.targets()).find((t) => t.id === target)?.price,
+      ).toBeNull();
+      expect((await all.settings()).platformTargets).toEqual([]);
+      expect((await spending.preview(trial)).eligible).toBe(0);
+      expect(
+        (await spending.preview({ ...customer, targetIds: ["nano"] })).eligible,
+      ).toBe(0);
+      if (collector) {
+        expect(
+          (await spending.preview({ ...customer, markets: ["India"] }))
+            .eligible,
+        ).toBe(0);
+        expect(
+          (await spending.preview({ ...customer, targetIds: ["google-mode"] }))
+            .eligible,
+        ).toBe(0);
+      }
+      const { quote, input } = await request(customer);
+      expect(quote).toMatchObject({
+        eligible: 1,
+        connectionVersion: 1,
+        cost: { total: amount },
+      });
+      const { id } = await checks.start(input);
+      const job = await runner.claim(id);
+      expect(job?.input).toMatchObject({
+        funding: "customer",
+        model,
+        maximumMicros: amount,
+        route: {
+          supplier,
+          id: target,
+          login: collector ? "unknown" : "api-key",
+        },
+      });
+      expect(runner.key(job!.credential, undefined, vault)).toBe(key);
+      await runner.record(id, job!.lease, {
+        state: "rejected",
+        error: "PROVIDER_UNAVAILABLE",
+      });
+      expect((await hold(quote.id)).status).toBe("released");
+      await spending.credentials.revoke(saved.id, { version: saved.version });
+      expect(
+        (await spending.targets()).find((t) => t.id === target)?.price,
+      ).toBeNull();
+    },
+    30000,
   );
-  await spending.budget({
-    funding: "customer",
-    limitMicros: 50_000,
-    limitUnits: 8,
-  });
-  for (const [supplier, target, model, amount] of routes) {
-    const key = randomBytes(32).toString("base64url");
-    const saved = await spending.credentials.add({ supplier, key });
-    expect(saved.status).toBe("unverified");
-    expect(JSON.stringify(saved)).not.toContain(key);
-    const trial = { ...plan, targetIds: [target] };
-    const customer = {
-      ...trial,
-      funding: "customer" as const,
-      connectionId: saved.id,
-    };
-    await expect(spending.preview(customer)).rejects.toMatchObject({
-      code: "CONNECTION_UNAVAILABLE",
-    });
-    await db`update provider_connections set status='verified', verified_models=jsonb_build_array(${model}::text) where id=${saved.id}`;
-    expect(
-      (await isolated.targets()).find((t) => t.id === target)?.price,
-    ).toBeNull();
-    expect((await all.settings()).platformTargets).toEqual([]);
-    expect((await spending.preview(trial)).eligible).toBe(0);
-    expect(
-      (await spending.preview({ ...customer, targetIds: ["nano"] })).eligible,
-    ).toBe(0);
-    const { quote, input } = await request(customer);
-    expect(quote).toMatchObject({
-      eligible: 1,
-      connectionVersion: 1,
-      cost: { total: amount },
-    });
-    const { id } = await checks.start(input);
-    const job = await runner.claim(id);
-    expect(job?.input).toMatchObject({
-      funding: "customer",
-      model,
-      maximumMicros: amount,
-      route: { supplier, id: target },
-    });
-    expect(runner.key(job!.credential, undefined, vault)).toBe(key);
-    await runner.record(id, job!.lease, {
-      state: "rejected",
-      error: "PROVIDER_UNAVAILABLE",
-    });
-    expect((await hold(quote.id)).status).toBe("released");
-    await spending.credentials.revoke(saved.id, { version: saved.version });
-    expect(
-      (await spending.targets()).find((t) => t.id === target)?.price,
-    ).toBeNull();
-  }
-});
+}
 
 async function retain(w: string, p: string, id: string, text: string) {
   const answerId = crypto.randomUUID();
