@@ -49,6 +49,16 @@ test("22A/C · one grouped email, quiet hours, membership, opt-out, expiry and u
         key: request.headers.get("Idempotency-Key"),
         body: await request.json(),
       });
+      if (messages.length === 1) {
+        const delivery = request.headers.get("Idempotency-Key")!.split("/")[1]!;
+        const locked = Promise.withResolvers<void>();
+        void db.begin(async (tx) => {
+          await tx`select id from deliveries where id=${delivery} for update`;
+          locked.resolve();
+          await Bun.sleep(2300);
+        });
+        await locked.promise;
+      }
       return Response.json({ id });
     },
   });

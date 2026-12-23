@@ -15,6 +15,7 @@ import type {
   Proposals,
 } from "@repo/contracts";
 import { sql } from "drizzle-orm";
+import { saveReceipt } from "./checkpoint";
 import type { Database } from "./index";
 import { processDetection } from "./insights";
 import { openCredential, type EncryptedKey } from "./provider-credentials";
@@ -126,8 +127,10 @@ export function checkRunner({ db }: Database) {
     const receipt = "id" in result ? result.id : null;
     const raw = result.state === "final" ? result.raw : null;
     const failure = "error" in result ? result.error : null;
-    const { rows } = await db.execute<{ saved: boolean }>(
-      sql`select pedicule.record_response(${id},${lease},${result.state},${receipt},${raw},${failure}) as saved`,
+    const { rows } = await saveReceipt(() =>
+      db.execute<{ saved: boolean }>(
+        sql`select pedicule.record_response(${id},${lease},${result.state},${receipt},${raw},${failure}) as saved`,
+      ),
     );
     return rows[0]?.saved === true;
   }

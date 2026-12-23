@@ -184,26 +184,24 @@ export function notificationService(
           ),
         );
       if (input.settings)
-        await tx
-          .insert(subscriptions)
-          .values({
-            workspaceId,
-            projectId: target,
-            userId: actor.id,
-            settings: input.settings,
-          });
+        await tx.insert(subscriptions).values({
+          workspaceId,
+          projectId: target,
+          userId: actor.id,
+          settings: input.settings,
+        });
       return dashboard(tx);
     });
   }
   function refresh() {
-    return access("write", async (tx, role) => {
+    return access("read", async (tx, role) => {
       authorize(role, "actions.manage");
       const [workspace] = await tx
         .select({ owner: workspaces.ownerId })
         .from(workspaces)
         .where(eq(workspaces.id, workspaceId));
       await setScope(tx, required(workspace).owner, workspaceId, projectId, "");
-      await planNotifications(tx, scope, new Date());
+      await planNotifications(tx, scope, new Date(), "manual");
       await setScope(tx, actor.id, workspaceId, projectId, "");
       return dashboard(tx);
     });

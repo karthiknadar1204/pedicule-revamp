@@ -1,10 +1,11 @@
 import type { NotificationSettings } from "@repo/contracts";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { user } from "./auth-schema";
+import { saveReceipt } from "./checkpoint";
 import type { Database } from "./index";
 import { currentInsights } from "./insights";
 import { planNotifications, preferences } from "./notification-planner";
-import { alertEvents, deliveries, reportQueue } from "./notification-schema";
+import { alertEvents, deliveries } from "./notification-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { readSlackConfig, sendSlack } from "./slack";
 import { tenant, type Tx } from "./tenant";
@@ -252,15 +253,11 @@ async function processJob(db: Database, config: Config, job: Job) {
   const message = await scoped(
     workspaceId,
     projectId,
-    "write",
+    deliveryId ? "write" : "read",
     async (tx, role) => {
       if (role !== "owner") return;
       if (deliveryId) return claim(tx, scope, deliveryId, config);
-      const [pending] = await tx
-        .select()
-        .from(reportQueue)
-        .where(and(matches(scope, reportQueue), sql`due_at<=now()`));
-      if (pending) await planNotifications(tx, scope, new Date());
+      await planNotifications(tx, scope, new Date(), "timer");
     },
   );
   if (!message) return;
@@ -272,21 +269,23 @@ async function processJob(db: Database, config: Config, job: Job) {
           ...message,
           text: message.subject + "\n" + message.text,
         });
-  await scoped(workspaceId, projectId, "write", (tx) =>
-    tx
-      .update(deliveries)
-      .set(
-        receipt.status === "sent"
-          ? { ...receipt, sentAt: new Date() }
-          : receipt,
-      )
-      .where(
-        and(
-          matches(scope, deliveries),
-          eq(deliveries.id, message.id),
-          eq(deliveries.status, "sending"),
+  await saveReceipt(() =>
+    scoped(workspaceId, projectId, "read", (tx) =>
+      tx
+        .update(deliveries)
+        .set(
+          receipt.status === "sent"
+            ? { ...receipt, sentAt: new Date() }
+            : receipt,
+        )
+        .where(
+          and(
+            matches(scope, deliveries),
+            eq(deliveries.id, message.id),
+            eq(deliveries.status, "sending"),
+          ),
         ),
-      ),
+    ),
   );
 }
 

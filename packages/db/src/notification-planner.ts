@@ -261,9 +261,23 @@ export async function planNotifications(
   tx: Tx,
   scope: ProviderScope,
   now: Date,
+  trigger: "timer" | "manual",
 ) {
+  const lock = sql`hashtextextended(${scope.projectId},2)`;
+  if (trigger === "manual") {
+    await tx.execute(sql`select pg_advisory_xact_lock(${lock})`);
+  } else {
+    const { rows } = await tx.execute<{ acquired: boolean }>(
+      sql`select pg_try_advisory_xact_lock(${lock}) as acquired`,
+    );
+    if (!rows[0]?.acquired) return;
+  }
+  const [pending] = await tx
+    .select({ dueAt: reportQueue.dueAt, version: sql<string>`xmin::text` })
+    .from(reportQueue)
+    .where(matches(scope, reportQueue));
+  if (trigger === "timer" && (!pending || pending.dueAt > now)) return;
   await tx.execute(sql`set local statement_timeout = '15s'`);
-  await tx.delete(reportQueue).where(matches(scope, reportQueue));
   const due = await finalizeReports(tx, scope, now);
   const alerts = await scanAlerts(tx, scope, now);
   await tx.execute(sql`set local statement_timeout = default`);
@@ -297,11 +311,19 @@ export async function planNotifications(
     due?.getTime() ?? Infinity,
     now.getTime() + (recipients.length ? 15 * 60000 : 86400000),
   );
+  const dueAt = new Date(wake);
+  if (!pending) {
+    await tx
+      .insert(reportQueue)
+      .values({ ...scope, dueAt })
+      .onConflictDoNothing();
+    return;
+  }
+  // A newer check may have requested another pass while this report was being built.
   await tx
-    .insert(reportQueue)
-    .values({ ...scope, dueAt: new Date(wake) })
-    .onConflictDoUpdate({
-      target: [reportQueue.workspaceId, reportQueue.projectId],
-      set: { dueAt: sql`least(report_queue.due_at,excluded.due_at)` },
-    });
+    .update(reportQueue)
+    .set({ dueAt })
+    .where(
+      and(matches(scope, reportQueue), sql`xmin::text=${pending.version}`),
+    );
 }

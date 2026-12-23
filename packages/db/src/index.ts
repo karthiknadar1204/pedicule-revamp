@@ -4,6 +4,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { connectRuntime, type Endpoint } from "./connection";
 import { apiBuilds } from "./schema";
 export * as authSchema from "./auth-schema";
+export { temporaryDatabaseError } from "./checkpoint";
 
 async function measure<T>(operation: string, query: PromiseLike<T>) {
   const start = performance.now();
