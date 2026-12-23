@@ -528,6 +528,7 @@ test("search opportunities require sustained page evidence, respect subdomains a
       ...performance("photo editor", 4, 2, "", 2),
       ...performance("photo crop", 2, 4, "", 12),
       ...performance("account login", 4, 10, "", 8),
+      ...performance("previous page", 2, 4, "", 8),
       row(dates[55]!, { key: "single burst", impressions: 90, position: 12 }),
     ],
   });
@@ -537,6 +538,7 @@ test("search opportunities require sustained page evidence, respect subdomains a
     ...performance("photo crop", 1, 2, page, 12),
     ...performance("photo crop", 1, 2, other, 12),
     ...performance("account login", 4, 10, secondary, 8),
+    ...performance("previous page", 2, 0, page, 8).slice(0, 28),
     row(dates[55]!, {
       key: "single burst",
       source: other,
@@ -604,12 +606,26 @@ test("search opportunities require sustained page evidence, respect subdomains a
   ).toEqual(["photo filters"]);
   expect(
     report.opportunities.some(
-      (r) => r.query === "single burst" || r.query === "account login",
+      (r) =>
+        r.query === "single burst" ||
+        r.query === "account login" ||
+        r.query === "previous page",
     ),
   ).toBe(false);
   await expect(searchReport(api, viewer, w, q, {})).rejects.toMatchObject({
     status: 404,
   });
+  await db`insert into search_daily (workspace_id,project_id,link_id,date,report,key,source,country,device,dimension,clicks,impressions,position,published)
+    select ${w},${p},${id},${dates[55]},'pairs','additional search '||n,'https://photos.invalid/guide','usa','MOBILE',n::text,0,1,20,true
+    from generate_series(1,250) n`;
+  const capped = await searchReport(api, viewer, w, p, {});
+  expect(capped.truncated).toBe(true);
+  expect(capped.pairs).toHaveLength(250);
+  expect(
+    capped.opportunities.find(
+      (r) => r.query === "photo filters" && r.kind === "no_clicks",
+    )?.evidence,
+  ).toContain("on this page");
   await db`delete from search_daily where link_id=${id} and date=${dates[40]} and report='totals'`;
   expect(await searchReport(api, viewer, w, p, {})).toMatchObject({
     partial: true,

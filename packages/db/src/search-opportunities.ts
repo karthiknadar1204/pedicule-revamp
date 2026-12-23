@@ -67,11 +67,15 @@ export function opportunities(
       });
     }
   }
-  for (const { query, current, previous } of result.queries) {
+  for (const keyword of result.queries) {
+    const { query } = keyword;
     const pairs = mapped.get(query);
     if (!pairs?.length || pairs.some((p) => hostname(p.page) !== primary))
       continue;
-    const best = pairs[0]!;
+    const best = pairs.find((p) => p.current.days > 0);
+    if (!best) continue;
+    const { current, previous } = result.truncated ? best : keyword;
+    const scope = result.truncated ? " on this page" : "";
     const target = { query, page: best.page, otherPage: null };
     if (previous && current.days && previous.days) {
       if (
@@ -82,7 +86,7 @@ export function opportunities(
         findings.push({
           ...target,
           kind: "growing",
-          evidence: `Query impressions rose from ${previous.impressions} to ${current.impressions}.`,
+          evidence: `Query impressions${scope} rose from ${previous.impressions} to ${current.impressions}.`,
           action:
             "Check that this page still answers the growing query directly.",
         });
@@ -95,7 +99,7 @@ export function opportunities(
         findings.push({
           ...target,
           kind: "declining_query",
-          evidence: `Query impressions fell from ${previous.impressions} to ${current.impressions}.`,
+          evidence: `Query impressions${scope} fell from ${previous.impressions} to ${current.impressions}.`,
           action:
             "Compare search positions across the two periods and check the page for outdated information.",
         });
@@ -106,7 +110,7 @@ export function opportunities(
       findings.push({
         ...target,
         kind: "no_clicks",
-        evidence: `${current.impressions} query impressions across ${current.days} days without a click.`,
+        evidence: `${current.impressions} query impressions${scope} across ${current.days} days without a click.`,
         action:
           "Compare the title and snippet with the question the searcher is asking.",
       });
