@@ -26,6 +26,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { id, json } from "./validation";
+import { batchBytes, siteEventRoutes } from "./site-event-routes";
 import { googleRoutes, type Reporting } from "./google-routes";
 import { reportRoutes } from "./report-routes";
 import { providerRoutes } from "./provider-routes";
@@ -64,9 +65,12 @@ export function workspaceRoutes(
     });
   const ordinary = limit(32 * 1024);
   const csv = limit(3 * 1024 * 1024);
-  api.use((c, next) =>
-    c.req.path.endsWith("/prompts/import") ? csv(c, next) : ordinary(c, next),
-  );
+  const events = limit(batchBytes);
+  api.use((c, next) => {
+    if (c.req.path.endsWith("/prompts/import")) return csv(c, next);
+    if (c.req.path.endsWith("/site-events/import")) return events(c, next);
+    return ordinary(c, next);
+  });
   api.use(async (c, next) => {
     c.set("summaries", taskService(database, c.var.actor));
     c.set("service", workspaceService(database, c.var.actor));
@@ -258,6 +262,10 @@ export function workspaceRoutes(
   workspace.route(
     "/projects/:projectId",
     googleRoutes(database, vaultKey, credentials),
+  );
+  workspace.route(
+    "/projects/:projectId/site-events",
+    siteEventRoutes(database),
   );
   workspace.route("/projects/:projectId/reports", reports);
   workspace.route("/projects/:projectId", libraryRoutes(database));

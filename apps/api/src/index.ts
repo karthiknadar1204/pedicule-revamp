@@ -1,6 +1,7 @@
 import { readApiConfig, readAuthConfig, readGoogleConfig } from "@repo/config";
 import { openDatabase } from "@repo/db";
 import { providerWebhooks } from "./provider-webhooks";
+import { siteIngest } from "./site-event-routes";
 import { createApp } from "./app";
 import { authRoutes } from "./auth-routes";
 import { createAuth } from "./auth";
@@ -13,6 +14,7 @@ export const checkSuppliers =
     ? (config.CHECK_PLATFORM_SUPPLIERS ?? ["openai"])
     : [];
 export default createApp(config.BUILD_REVISION, database)
+  .route("/api/ingest", siteIngest(database))
   .route(
     "/api/webhooks",
     providerWebhooks(database, config.OPENAI_WEBHOOK_SECRET),

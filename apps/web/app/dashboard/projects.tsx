@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Modal } from "./modal";
+import { TrafficCollection } from "./collector";
 import { ProjectSummary } from "./summary";
 import { Website } from "./website";
 import { useMutation } from "./mutation";
@@ -269,6 +270,11 @@ export function ProjectDetails({
     <>
       <h1>{saved.name}</h1>
       <Website path={path} workspace={workspace} projectId={selected.id} />
+      {can(workspace.role, "connections.manage") && (
+        <section className={styles.settings}>
+          <TrafficCollection path={path + "/site-events"} />
+        </section>
+      )}
       {(can(workspace.role, "projects.edit") ||
         can(workspace.role, "schedules.manage")) && (
         <section className={styles.settings}>
