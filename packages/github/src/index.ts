@@ -30,6 +30,7 @@ export {
   safePublicationPath,
 } from "./native-source";
 export { publishRepository } from "./publish";
+export { validateSourceChanges } from "./source-validation";
 
 export async function authorizedRepositories(
   config: Config,
