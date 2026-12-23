@@ -71,3 +71,4 @@ export * from "./repository";
 export * from "./content";
 export * from "./search-intelligence";
 export * from "./keywords";
+export * from "./opportunities";

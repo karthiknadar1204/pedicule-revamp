@@ -10,7 +10,13 @@ import type { Tx } from "./tenant";
 
 type Scope = ProviderScope & { country: KeywordCountry };
 type Discovery = Pick<KeywordResearch, "domain" | "competitors" | "seeds">;
-const markets = { US: "usa", GB: "gbr", IN: "ind", CA: "can", AU: "aus" };
+export const keywordMarkets = {
+  US: "usa",
+  GB: "gbr",
+  IN: "ind",
+  CA: "can",
+  AU: "aus",
+};
 
 function normalize(text: string) {
   return text
@@ -54,7 +60,7 @@ async function searchTerms(tx: Tx, scope: Scope) {
       and l.service='search' and l.unlinked_at is null and pedicule.google_connection_error(l.id) is null
       and d.published and d.report='pairs' and d.impressions>0
       and d.date between l.date_to-27 and l.date_to and l.date_to>=current_date-35
-      and d.country=${markets[country]}
+      and d.country=${keywordMarkets[country]}
     group by d.key order by sum(d.impressions) desc,d.key limit 100`);
   return rows;
 }

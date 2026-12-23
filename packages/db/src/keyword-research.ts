@@ -18,7 +18,7 @@ import { keywordSeeds } from "./keyword-seeds";
 import { usableConnection } from "./provider-credentials";
 import { connections } from "./provider-schema";
 import { matches, type ProviderScope } from "./provider-targets";
-import { authorize, required, tenant, WorkspaceError } from "./tenant";
+import { authorize, required, tenant, type Tx, WorkspaceError } from "./tenant";
 import { projects } from "./workspace-schema";
 
 const settings = "dataforseo:google:en:suggestions20:related10:desktop10:v1";
@@ -198,6 +198,51 @@ function evidence(runs: KeywordRun[], seeds: Seeds) {
   return { keywords, strength };
 }
 
+async function loadResearch(
+  tx: Tx,
+  scope: ProviderScope,
+  country: KeywordCountry,
+) {
+  const profile = await keywordSeeds(tx, { ...scope, country });
+  const { domain } = profile;
+
+  const runs = domain
+    ? await tx
+        .select()
+        .from(keywordRuns)
+        .where(
+          and(
+            matches(scope, keywordRuns),
+            eq(keywordRuns.domain, domain),
+            eq(keywordRuns.country, country),
+            eq(keywordRuns.settings, settings),
+          ),
+        )
+        .orderBy(desc(keywordRuns.createdAt))
+        .limit(90)
+    : [];
+
+  return { profile, runs };
+}
+
+export async function savedResearch(
+  tx: Tx,
+  scope: ProviderScope,
+  country: KeywordCountry,
+) {
+  const { profile, runs } = await loadResearch(tx, scope, country);
+  const completed = runs.filter((r) =>
+    r.steps.some((s) =>
+      s.receipts.some((receipt) => receipt.status === "complete"),
+    ),
+  );
+  return {
+    ...profile,
+    ...evidence(completed, profile.seeds),
+    researchedAt: completed[0]?.createdAt.toISOString() ?? null,
+  };
+}
+
 export function keywordResearchService(
   database: Database,
   actor: CurrentUser,
@@ -225,25 +270,10 @@ export function keywordResearchService(
           );
         required(project);
         authorize(role, "reports.read");
-        const profile = await keywordSeeds(tx, { ...scope, country });
-        const { domain, seeds } = profile;
         const now = new Date();
         const period = periodOf(now);
-        const runs = domain
-          ? await tx
-              .select()
-              .from(keywordRuns)
-              .where(
-                and(
-                  matches(scope, keywordRuns),
-                  eq(keywordRuns.domain, domain),
-                  eq(keywordRuns.country, country),
-                  eq(keywordRuns.settings, settings),
-                ),
-              )
-              .orderBy(desc(keywordRuns.createdAt))
-              .limit(90)
-          : [];
+        const { profile, runs } = await loadResearch(tx, scope, country);
+        const { domain, seeds } = profile;
         const latest = runs[0];
         const { steps, ...plan } = researchPlan(
           runs,
