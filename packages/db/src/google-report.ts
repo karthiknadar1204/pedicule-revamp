@@ -31,6 +31,7 @@ async function searchRows(
         sum(position*impressions)/nullif(sum(impressions) filter (where position is not null),0) as position
       from search_daily where workspace_id=${scope.workspaceId} and project_id=${scope.projectId}
         and link_id=${link.id} and published and date between ${period.from} and ${period.to}
+        and report in ('totals','pages','queries')
       group by report,key
     )
     select * from (

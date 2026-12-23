@@ -21,7 +21,7 @@ import {
 } from "../src";
 import { connect } from "../src/connection";
 import { setScope } from "../src/tenant";
-import { searchDaily } from "../src/google-schema";
+import { searchDaily, searchInspections } from "../src/google-schema";
 
 const runtime = readDatabaseConfig(process.env);
 const workerConfig = readWorkerDatabaseConfig(process.env);
@@ -212,7 +212,7 @@ test("Search Console pagination resumes across lost leases and quotas, then publ
   const totals = (a ?? b)!;
   const day = totals.request.to;
   expect(totals.request.report).toBe("totals");
-  expect(Date.parse(day) - Date.parse(totals.request.from)).toBe(29 * 86400000);
+  expect(Date.parse(day) - Date.parse(totals.request.from)).toBe(57 * 86400000);
   const summary = {
     ...empty,
     rows: [row(day, { clicks: 11, impressions: 112, position: 8.4 })],
@@ -261,6 +261,13 @@ test("Search Console pagination resumes across lost leases and quotas, then publ
     ...empty,
     rows: [row(day, { key: "photo tools", clicks: 2, impressions: 12 })],
   });
+  const pairs = (await runner.claim(link))!;
+  expect(pairs.request).toMatchObject({
+    report: "pairs",
+    inspectionPages: ["https://photos.invalid/new"],
+  });
+  expect(await read(p)).toHaveLength(0);
+  await runner.complete(pairs, empty);
   expect((await main.status()).links[0]).toMatchObject({
     status: "ready",
     limited: true,
@@ -277,6 +284,7 @@ test("Search Console pagination resumes across lost leases and quotas, then publ
     rows: [row(day, { clicks: 9, impressions: 110 })],
   });
   expect(await read(p)).toHaveLength(3);
+  await runner.complete((await runner.claim(link))!, empty);
   await runner.complete((await runner.claim(link))!, empty);
   await runner.complete((await runner.claim(link))!, empty);
   expect(await read(p)).toMatchObject([
@@ -297,6 +305,125 @@ test("Search Console pagination resumes across lost leases and quotas, then publ
     to: null,
   });
   expect(await read(p)).toMatchObject([{ linkId: link, clicks: 9 }]);
+}, 30000);
+
+test("Search backfill keeps page, country and device distinct and caches inspections within project scope", async () => {
+  const { main, p, w, q } = await setup();
+  const grant = await main.connect(tokens(), ["search"]);
+  const link = await main.link(grant, search);
+  await db`update property_links set date_from=current_date-30,date_to=current_date-1 where id=${link}`;
+  const page = "https://photos.invalid/tools";
+  const other = page + "/crop";
+  const inspected = (project: string) =>
+    api.db.transaction(async (tx) => {
+      await setScope(tx, viewer.id, w, project, "");
+      return tx.select().from(searchInspections);
+    });
+  const claimPairs = async () => {
+    const totals = (await runner.claim(link))!;
+    const day = totals.request.to;
+    await runner.complete(totals, empty);
+    await runner.complete((await runner.claim(link))!, {
+      ...empty,
+      rows: [
+        row(day, { key: other, impressions: 3 }),
+        row(day, { key: page, impressions: 10 }),
+      ],
+    });
+    await runner.complete((await runner.claim(link))!, empty);
+    return (await runner.claim(link))!;
+  };
+
+  const first = await claimPairs();
+  const { from, to } = first.request;
+  expect(Date.parse(to) - Date.parse(from)).toBe(57 * 86400000);
+  expect(first.request.inspectionPages).toEqual([page, other]);
+  const query = {
+    key: "photo editing",
+    source: page,
+    country: "ind",
+    device: "MOBILE",
+    impressions: 4,
+    clicks: 1,
+  };
+  const rows = [
+    row(to, query),
+    row(to, { ...query, source: other }),
+    row(to, { ...query, country: "usa" }),
+    row(to, { ...query, device: "DESKTOP" }),
+  ];
+  const checkedAt = new Date().toISOString();
+  const success = {
+    page,
+    verdict: "PASS",
+    coverage: "Indexed",
+    lastCrawledAt: checkedAt,
+    checkedAt,
+    error: null,
+  };
+  const unavailable = {
+    page: other,
+    verdict: null,
+    coverage: null,
+    lastCrawledAt: null,
+    checkedAt,
+    error: "quota",
+  };
+  expect(
+    await runner.complete(first, {
+      rows,
+      next: 4,
+      limited: true,
+      inspections: [success, unavailable],
+    }),
+  ).toBe(true);
+  const totals = () =>
+    db`select count(*)::int as total,sum(clicks)::int as clicks from search_daily where published and report='pairs' and link_id=${link}`;
+  expect((await totals())[0].total).toBe(0);
+  const next = (await runner.claim(link))!;
+  expect(next.request.offset).toBe(4);
+  expect(next.request.inspectionPages).toBeUndefined();
+  expect(await runner.complete(next, { ...empty, rows })).toBe(true);
+  expect((await totals())[0]).toEqual({ total: 4, clicks: 4 });
+  const coverage = () =>
+    db`select pairs_from::text as start,pairs_to::text as stop,pairs_limited_through::text as cutoff,limited from property_links where id=${link}`;
+  expect((await coverage())[0]).toEqual({
+    start: from,
+    stop: to,
+    cutoff: to,
+    limited: false,
+  });
+  expect((await inspected(p)).map((i) => i.page).sort()).toEqual([page, other]);
+  expect(await inspected(q)).toHaveLength(0);
+
+  await main.requestSync(link);
+  const duplicate = await claimPairs();
+  expect(duplicate.request.inspectionPages).toEqual([]);
+  await runner.complete(duplicate, { ...empty, rows });
+  expect((await totals())[0]).toEqual({ total: 4, clicks: 4 });
+  expect((await coverage())[0]).toEqual({
+    start: from,
+    stop: to,
+    cutoff: null,
+    limited: false,
+  });
+
+  await db`update search_inspections set checked_at=now()-interval '2 days' where link_id=${link}`;
+  await main.requestSync(link);
+  const retry = await claimPairs();
+  expect(retry.request.inspectionPages).toEqual([other]);
+  await runner.complete(retry, {
+    ...empty,
+    inspections: [{ ...success, page: other }],
+  });
+  expect((await inspected(p)).map((i) => i.verdict)).toEqual(["PASS", "PASS"]);
+  expect((await totals())[0].total).toBe(0);
+  expect((await coverage())[0]).toEqual({
+    start: from,
+    stop: to,
+    cutoff: null,
+    limited: false,
+  });
 }, 30000);
 
 test("GA4 stores fractional key events separately from sessions and stops workers after an administrator loses project access", async () => {

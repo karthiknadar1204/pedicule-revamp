@@ -255,6 +255,40 @@ try {
     ],
     null,
   );
+  await publish(
+    searchId,
+    "pairs",
+    [
+      row({
+        key: "accounting software",
+        source: page,
+        country: "usa",
+        device: "DESKTOP",
+        clicks: 4,
+        impressions: 40,
+        position: 3,
+      }),
+      row({
+        key: "accounting software",
+        source: page,
+        country: "ind",
+        device: "MOBILE",
+        clicks: 2,
+        impressions: 20,
+        position: 6,
+      }),
+      row({
+        key: "budget tools",
+        source: siteUrl,
+        country: "ind",
+        device: "DESKTOP",
+        clicks: 2,
+        impressions: 20,
+        position: 5,
+      }),
+    ],
+    null,
+  );
   const referral = {
     key: "/accounting?private=omit",
     source: "chatgpt.com?private=omit",

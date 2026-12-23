@@ -78,6 +78,9 @@ export const propertyLinks = pgTable(
     syncedAt: time("synced_at"),
     from: date("date_from"),
     to: date("date_to"),
+    pairsFrom: date("pairs_from"),
+    pairsTo: date("pairs_to"),
+    pairsLimitedThrough: date("pairs_limited_through"),
     limited: boolean("limited").notNull().default(false),
   },
   (t) => [
@@ -99,6 +102,10 @@ export const propertyLinks = pgTable(
     check(
       "google_link_property",
       sql`service in ('search','analytics') and service is not distinct from property->>'service' and coalesce(property->>'id','') <> '' and coalesce(property->>'timeZone','') <> ''`,
+    ),
+    check(
+      "google_pair_range",
+      sql`(pairs_from is null)=(pairs_to is null) and pairs_from<=pairs_to and (service='search' or pairs_from is null) and (pairs_limited_through is null or (pairs_from is not null and pairs_limited_through between pairs_from and pairs_to))`,
     ),
     check(
       "google_link_range",
@@ -138,6 +145,7 @@ export const syncCursors = pgTable(
     to: date("date_to"),
     report: text("report").$type<GoogleReportKind>(),
     offset: integer("next_offset").notNull().default(0),
+    pairsLimited: boolean("pairs_limited").notNull().default(false),
     limited: boolean("limited").notNull().default(false),
   },
   (t) => [
@@ -183,14 +191,36 @@ export const searchDaily = pgTable(
     clicks: count("clicks"),
     impressions: count("impressions"),
     position: doublePrecision("position"),
+    country: text("country").notNull().default(""),
+    device: text("device").notNull().default(""),
   },
   (t) => [
     linkKey("google_search_scope", t),
     dailyKey(t),
     check(
       "google_search_report",
-      sql`report in ('totals','pages','queries') and clicks>=0 and impressions>=0 and source='' and (report='totals')=(key='')`,
+      sql`clicks>=0 and impressions>=0 and (report='totals')=(key='') and (
+        (report in ('totals','pages','queries') and source='' and country='' and device='') or
+        (report='pairs' and source<>'' and country ~ '^[a-z]{3}$' and device ~ '^[A-Z]+$')
+      )`,
     ),
+  ],
+).enableRLS();
+
+export const searchInspections = pgTable(
+  "search_inspections",
+  {
+    ...linkFields(),
+    page: text("page").notNull(),
+    verdict: text("verdict"),
+    coverage: text("coverage"),
+    lastCrawledAt: time("last_crawled_at"),
+    checkedAt: time("checked_at").notNull(),
+    error: text("error"),
+  },
+  (t) => [
+    linkKey("google_inspection_scope", t),
+    primaryKey({ columns: [t.linkId, t.page] }),
   ],
 ).enableRLS();
 
