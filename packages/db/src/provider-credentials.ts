@@ -1,9 +1,4 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  randomBytes,
-  randomUUID,
-} from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { routerMaxPrice, routerModel } from "@repo/contracts";
 import type {
   ConnectionInput,
@@ -18,18 +13,12 @@ import type { Database } from "./index";
 import { connections } from "./provider-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
+import { sealSecret, openSecret } from "./vault";
 import { projects } from "./workspace-schema";
 
 type Identity = ProviderScope &
   Pick<ProviderConnection, "id" | "ownerId" | "supplier" | "version">;
 type Credential = typeof connections.$inferSelect;
-
-function vault(value: string | undefined) {
-  const bytes = Buffer.from(value ?? "", "base64");
-  if (bytes.length !== 32 || bytes.toString("base64") !== value)
-    throw new WorkspaceError(409, "VAULT_UNAVAILABLE");
-  return bytes;
-}
 
 function identity(row: Identity) {
   return Buffer.from(
@@ -45,12 +34,8 @@ function identity(row: Identity) {
 }
 
 function seal(row: Identity, key: string, vaultKey: string | undefined) {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", vault(vaultKey), iv);
-  cipher.setAAD(identity(row));
-  const bytes = Buffer.concat([cipher.update(key, "utf8"), cipher.final()]);
   return {
-    sealed: Buffer.concat([iv, cipher.getAuthTag(), bytes]).toString("base64"),
+    sealed: sealSecret(identity(row), key, vaultKey),
     masked: "••••" + key.slice(-4),
     verifiedModels: [],
     status: "unverified" as const,
@@ -63,22 +48,7 @@ export function openCredential(
   vaultKey: string | undefined,
 ) {
   if (!row.sealed) throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
-  const data = Buffer.from(row.sealed, "base64");
-  try {
-    const decipher = createDecipheriv(
-      "aes-256-gcm",
-      vault(vaultKey),
-      data.subarray(0, 12),
-    );
-    decipher.setAAD(identity(row));
-    decipher.setAuthTag(data.subarray(12, 28));
-    return Buffer.concat([
-      decipher.update(data.subarray(28)),
-      decipher.final(),
-    ]).toString("utf8");
-  } catch {
-    throw new WorkspaceError(409, "VAULT_UNAVAILABLE");
-  }
+  return openSecret(identity(row), row.sealed, vaultKey);
 }
 
 const publicFields = {

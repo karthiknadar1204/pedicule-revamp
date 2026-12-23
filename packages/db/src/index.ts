@@ -98,3 +98,6 @@ export { reportService, reportWorkspace } from "./reports";
 export { investigationService } from "./investigations";
 export { competitorService } from "./competitors";
 export { dispatchAssessments } from "./assessment-dispatch";
+export { googleService } from "./google-service";
+export { googleRunner, type GoogleJob } from "./google-runner";
+export { googleReport } from "./google-report";
