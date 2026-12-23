@@ -36,7 +36,11 @@ export async function processKeywords(runner: KeywordRunner, id: string) {
       (ranks?.receipts ?? []).map(async (receipt) => {
         if (!receipt.id || receipt.status !== "pending") return;
         try {
-          const result = await collectRank(credential, receipt.id);
+          const result = await collectRank(
+            credential,
+            receipt.id,
+            receipt.costMicros,
+          );
           Object.assign(receipt, result, { costMicros: receipt.costMicros });
         } catch {
           console.warn(JSON.stringify({ event: "keyword_collection_delayed" }));

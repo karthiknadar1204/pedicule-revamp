@@ -25,6 +25,7 @@ type Plan = {
   path: string;
   tasks: (ObjectFields & { tag: string })[];
   id?: string;
+  postedMicros?: number;
 };
 
 const taskId = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -111,12 +112,13 @@ export function keywordPlan({
   );
 }
 
-export function rankPlan(id: string): Plan {
+export function rankPlan(id: string, postedMicros: number): Plan {
   if (!taskId.test(id)) throw new Error("Invalid ranking task");
   return {
     operation: "rank",
     path: organic + "/task_get/regular/" + id,
     id,
+    postedMicros,
     tasks: [],
   };
 }
@@ -265,10 +267,10 @@ export function keywordReceipts(plan: Plan, data: unknown): KeywordResponse[] {
   if (
     new Set(receipts.map((row) => row.id)).size !== rows.length ||
     receipts.reduce((sum, row) => sum + row.costMicros, 0) !== total ||
-    (plan.id && total !== 0)
+    (plan.id && total !== 0 && total !== plan.postedMicros)
   )
     throw new Error("Inconsistent DataForSEO charges");
-  return receipts;
+  return plan.id ? receipts.map((r) => ({ ...r, costMicros: 0 })) : receipts;
 }
 
 async function dispatch(credential: string, plan: Plan) {
@@ -302,8 +304,9 @@ export async function submitKeywords(
 export async function collectRank(
   credential: string,
   taskId: string,
+  postedMicros: number,
 ): Promise<KeywordResponse> {
-  const [result] = await dispatch(credential, rankPlan(taskId));
+  const [result] = await dispatch(credential, rankPlan(taskId, postedMicros));
   if (!result) throw new Error("Missing ranking task");
   return result;
 }

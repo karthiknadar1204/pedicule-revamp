@@ -172,8 +172,8 @@ test("Ranking requests reject higher-priced operators and preserve submission or
 });
 
 test("Rank collection only accepts the saved task, never bills twice and keeps organic positions", () => {
-  const get = rankPlan(id);
-  expect(() => rankPlan("../task_post")).toThrow();
+  const get = rankPlan(id, 600);
+  expect(() => rankPlan("../task_post", 600)).toThrow();
   for (const code of [40601, 40602])
     expect(keywordReceipts(get, receipt(get, code, 0, []))[0]).toEqual({
       id,
@@ -212,12 +212,15 @@ test("Rank collection only accepts the saved task, never bills twice and keeps o
       url: "https://www.google.com/goto?url=x",
     },
   ]);
+  expect(
+    keywordReceipts(get, receipt(get, 20000, 0.0006, [result]))[0],
+  ).toMatchObject({ status: "complete", costMicros: 0 });
   expect(() =>
-    keywordReceipts(get, receipt(get, 20000, 0.0006, [result])),
+    keywordReceipts(get, receipt(get, 20000, 0.0012, [result])),
   ).toThrow();
   expect(() =>
     keywordReceipts(
-      rankPlan(crypto.randomUUID()),
+      rankPlan(crypto.randomUUID(), 600),
       receipt(get, 20000, 0, [result]),
     ),
   ).toThrow();
