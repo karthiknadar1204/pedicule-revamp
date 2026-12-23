@@ -10,6 +10,9 @@ export const pages = {
 };
 export type Page = keyof typeof pages;
 export const channels = { app: "App", api: "Direct API", router: "Router" };
+export function insightsPath(workspace: string, project: string) {
+  return "/insights?" + new URLSearchParams({ workspace, project });
+}
 export function carry(base: string, query: Query, keys: string[]) {
   const args = new URLSearchParams();
   for (const key of keys) if (query[key]) args.set(key, query[key]!);

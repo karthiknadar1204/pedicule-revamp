@@ -11,7 +11,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { read } from "../../dashboard/api";
 import { Icon } from "../glyph";
-import { carry, channels, type Query } from "../links";
+import { carry, channels, insightsPath, type Query } from "../links";
 import { OriginalAnswer, Repeats } from "./question";
 import { Questions, type PromptRow } from "./questions";
 import ui from "../insights.module.css";
@@ -31,6 +31,8 @@ type Props = {
 
 const listKeys = ["by", "variants", "misses", "unmeasured", "promptCursor"];
 const originKeys = [
+  "proposal",
+  "history",
   "mode",
   "tab",
   ...Object.keys(sourceFilters.shape),
@@ -50,6 +52,15 @@ const originKeys = [
 
 function backLink(base: string, query: Query) {
   const { origin } = query;
+  if (origin === "insights" && query.workspace && query.project) {
+    return {
+      href: carry(insightsPath(query.workspace, query.project), query, [
+        "proposal",
+        "history",
+      ]),
+      label: "Back to insights",
+    };
+  }
   if (
     origin === "sources" ||
     origin === "competitors" ||

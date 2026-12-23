@@ -10,7 +10,8 @@ import { portfolio, workspacePath } from "./paths";
 import ui from "./workspace.module.css";
 import styles from "./activity.module.css";
 
-const trafficLabels: Record<string, string> = {
+const actionLabels: Record<string, string> = {
+  "insight.review": "Reviewed insight",
   "site.key_issued": "Enabled traffic collection for",
   "site.key_rotated": "Rotated traffic key for",
   "site.key_revoked": "Revoked traffic key for",
@@ -134,8 +135,8 @@ export async function History({
                 <div>
                   <strong>
                     {entry.label.replace(
-                      /^site\.\w+/,
-                      (action) => trafficLabels[action] ?? action,
+                      /^(?:site|insight)\.\w+/,
+                      (action) => actionLabels[action] ?? action,
                     )}
                   </strong>
                   <p>

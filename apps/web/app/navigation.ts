@@ -10,6 +10,7 @@ import {
   Gauge,
   Globe,
   House,
+  Lightbulb,
   MessagesSquare,
   Plug,
   Settings2,
@@ -19,7 +20,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { portfolio } from "./dashboard/paths";
-import { pages, type Page } from "./insights/links";
+import { insightsPath, pages, type Page } from "./insights/links";
 
 export type Destination = {
   name: string;
@@ -106,6 +107,13 @@ export function destinations({
   const sources = dashboard("sources", Globe);
   const primary = [
     home,
+    {
+      key: "insights",
+      name: "Insights",
+      icon: Lightbulb,
+      href: insightsPath(workspace.id, project.id),
+      keywords: "actions recommendations evidence opportunities",
+    },
     visibility,
     prompts,
     dashboard("competitors", Swords),

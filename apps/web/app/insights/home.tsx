@@ -26,6 +26,7 @@ import {
 } from "../dashboard/providers/format";
 import { Icon } from "./glyph";
 import { channels } from "./links";
+import { InsightStatus } from "./recommendations";
 import { Rate, Summary } from "./summary";
 import ui from "./insights.module.css";
 import css from "./home.module.css";
@@ -239,7 +240,10 @@ export async function Home({
   );
   return (
     <>
-      {(status.latest || status.running > 0 || paused) && (
+      {(status.latest ||
+        status.running > 0 ||
+        paused ||
+        (status.reviewed && !query.snapshotId)) && (
         <div className={ui.overview}>
           {m.eligible > 0 && (
             <span>
@@ -259,6 +263,15 @@ export async function Home({
           )}
           {stale && <span className={ui.loss}>Stale · Over 7 days</span>}
           {status.latest && <Coverage report={report} base={base} />}
+          {!query.snapshotId && (
+            <Suspense fallback={null}>
+              <InsightStatus
+                path={path}
+                workspace={workspace}
+                project={project}
+              />
+            </Suspense>
+          )}
         </div>
       )}
       {!status.latest && (

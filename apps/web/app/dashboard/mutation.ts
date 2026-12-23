@@ -22,7 +22,7 @@ async function write(
   }
   if (response.status === 409) {
     throw new Error(
-      "This change conflicts with existing access. Check the member and pending invitations.",
+      "This change conflicts with the current record. Refresh and try again.",
     );
   }
   if (response.status === 400)

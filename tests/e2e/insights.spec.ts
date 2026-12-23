@@ -642,6 +642,7 @@ test("16.5 · Project navigation keeps report dates and opens workspace tools an
     const primary = page.getByRole("navigation", { name: "Primary" });
     await expect(primary.getByRole("link")).toHaveText([
       "Home",
+      "Insights",
       "Visibility",
       "Prompts",
       "Competitors",
@@ -696,5 +697,89 @@ test("16.5 · Project navigation keeps report dates and opens workspace tools an
     await expect(dialog).toHaveCount(0);
     await expect(primary).toBeHidden();
     await fitsPhone(page);
+  });
+});
+
+test("20 · A single miss stays on watch, links to the original answer and keeps its review across refreshes", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await withSession(page.context(), async ({ user }) => {
+    const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const { workspaceId, projectId, otherId } = JSON.parse(
+      seed(user.id, "single-miss", day),
+    );
+    const params = new URLSearchParams({
+      workspace: workspaceId,
+      project: projectId,
+    });
+    const endpoint =
+      "/api/v1/workspaces/" +
+      workspaceId +
+      "/projects/" +
+      projectId +
+      "/reports/insights";
+    await page.goto(
+      "/home?" + params + "&from=" + day + "&to=" + day + "&timeZone=UTC",
+    );
+    await page.getByRole("link", { name: /^Insights ·/ }).click();
+    await expect(
+      page.getByRole("heading", { name: "Insights", exact: true }),
+    ).toBeVisible();
+    expect(new URL(page.url()).searchParams.has("from")).toBe(false);
+    async function refresh() {
+      const refreshed = page.waitForResponse(
+        (response) =>
+          response.url().endsWith(endpoint + "/refresh") &&
+          response.request().method() === "POST",
+      );
+      await button(page, "Refresh insights").click();
+      expect((await refreshed).ok()).toBe(true);
+      await expect(button(page, "Refresh insights")).toBeEnabled();
+    }
+    await refresh();
+    const row = page.getByRole("article").filter({ hasText: "Watchlist" });
+    await expect(row).toHaveCount(1);
+    await expect(
+      page.getByText("Recommended action", { exact: true }),
+    ).toHaveCount(0);
+    const id = await row.getAttribute("aria-labelledby");
+    await refresh();
+    await expect(row).toHaveAttribute("aria-labelledby", id!);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fitsPhone(page);
+    await row.getByRole("button", { name: "View evidence" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText(/Still needed/)).toBeVisible();
+    await fitsPhone(page);
+    await dialog.locator('a[href^="/prompts?"]').first().click();
+    await expect(
+      page.getByRole("heading", { name: "Original answer" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/offers bookkeeping for freelancers/),
+    ).toBeVisible();
+    await link(page, "Back to insights").click();
+    await expect(dialog).toBeVisible();
+    await button(page, "Dismiss").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(row).toHaveCount(0);
+    await refresh();
+    const tabs = page.getByRole("navigation", { name: "Insights" });
+    await tabs.getByRole("link", { name: /History/ }).click();
+    await expect(row).toHaveAttribute("aria-labelledby", id!);
+    await row.getByRole("button", { name: "View evidence" }).click();
+    await button(page, "Reopen").click();
+    await expect(row).toHaveCount(0);
+    await tabs.getByRole("link", { name: /For review/ }).click();
+    await expect(row).toHaveAttribute("aria-labelledby", id!);
+    await expect(row).toContainText("reopened");
+    params.set("project", otherId);
+    await page.goto("/insights?" + params + "&proposal=" + id);
+    await expect(
+      page.getByRole("heading", { name: "Insights", exact: true }),
+    ).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText(/Orbit|Acme|freelancers/)).toHaveCount(0);
   });
 });

@@ -32,6 +32,7 @@ import { Sources } from "./sources";
 import { Competitors } from "./competitors";
 import { Prompts } from "./prompts";
 import { Home } from "./home";
+import { Recommendations } from "./recommendations";
 import { Visibility, Evidence } from "./visibility";
 import ui from "./insights.module.css";
 
@@ -130,7 +131,7 @@ async function dashboardContext(query: Query) {
 export async function Dashboard({
   page,
   searchParams,
-}: PageProps & { page: Page }) {
+}: PageProps & { page: Page | "insights" }) {
   const query: Query = Object.create(null);
   for (const [key, value] of Object.entries(await searchParams)) {
     if (Array.isArray(value)) notFound();
@@ -145,6 +146,28 @@ export async function Dashboard({
   if (!comparison.success || !sources.success) notFound();
   const { user, workspace, selected, path, status, choices, available } =
     await dashboardContext(query);
+  if (page === "insights")
+    return (
+      <AppShell
+        user={user}
+        workspace={workspace}
+        project={selected}
+        view={page}
+        picker={null}
+        choices={choices}
+        workspaces={available}
+        reviewed={status.reviewed}
+        filters=""
+      >
+        <Recommendations
+          path={path}
+          workspace={workspace}
+          project={selected}
+          history={query.history === "1"}
+          proposalId={query.proposal}
+        />
+      </AppShell>
+    );
   const settings = portfolio(workspace.id) + "&project=" + selected.id;
   const params = reportParams(query, status);
   const reset =
