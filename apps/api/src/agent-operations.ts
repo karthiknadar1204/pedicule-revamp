@@ -22,6 +22,7 @@ import {
   actionService,
   checkService,
   competitorService,
+  contentQueueService,
   googleReport,
   insightService,
   investigationService,
@@ -403,6 +404,21 @@ export const operations = [
       ).report();
       return { ...summary, ...slice(proposals, args) };
     },
+  ),
+  operation(
+    "get_content_queue",
+    "List content work in priority order. Use an item id with get_content_brief.",
+    page,
+    "read",
+    async (c, args) =>
+      slice((await contentQueueService(...scope(c)).report()).items, args),
+  ),
+  operation(
+    "get_content_brief",
+    "Read the saved content brief, including its evidence, destination and measurement plan.",
+    byId,
+    "read",
+    (c, { id }) => contentQueueService(...scope(c)).brief(id),
   ),
   operation(
     "get_outcomes",

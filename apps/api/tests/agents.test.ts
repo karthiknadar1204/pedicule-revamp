@@ -217,6 +217,18 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
   expect(
     (await get(apiToken, "get_project?projectId=" + other.id)).status,
   ).toBe(400);
+  const queue = await (await get(apiToken, "get_content_queue")).json();
+  expect(queue).toEqual({ offset: 0, total: 0, rows: [] });
+  expect(
+    (await get(apiToken, "get_content_queue?projectId=" + other.id)).status,
+  ).toBe(400);
+  expect((await get(apiToken, "get_content_brief?id=invalid")).status).toBe(
+    400,
+  );
+  const missingBrief = randomUUID();
+  expect(
+    (await get(apiToken, "get_content_brief?id=" + missingBrief)).status,
+  ).toBe(404);
   const report = (await (await get(apiToken, "get_report")).json()) as {
     snapshotId: string;
   };
@@ -250,7 +262,28 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
   );
   try {
     await client.connect(transport);
-    const tools = (await client.listTools()).tools.map((tool) => tool.name);
+    const listing = await client.listTools();
+    const tools = listing.tools.map((tool) => tool.name);
+    for (const name of ["get_content_queue", "get_content_brief"]) {
+      expect(listing.tools.find((tool) => tool.name === name)).toMatchObject({
+        annotations: { readOnlyHint: true },
+      });
+    }
+    const exported = await client.callTool({
+      name: "get_content_queue",
+      arguments: {},
+    });
+    expect(exported.content).toEqual([
+      { type: "text", text: JSON.stringify(queue) },
+    ]);
+    const absent = await client.callTool({
+      name: "get_content_brief",
+      arguments: { id: missingBrief },
+    });
+    expect(absent.isError).toBe(true);
+    expect(absent.content).toEqual([
+      { type: "text", text: JSON.stringify({ code: "NOT_FOUND" }) },
+    ]);
     expect(tools).toContain("get_report");
     expect(tools).not.toContain("create_prompt");
     expect(tools).not.toContain("start_check");
@@ -307,6 +340,7 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     200,
   );
   expect((await get(next, "get_project")).status).toBe(401);
+  expect((await get(next, "get_content_queue")).status).toBe(401);
   expect(
     (await form("/token", { ...refresh, refresh_token: next.refresh_token }))
       .status,

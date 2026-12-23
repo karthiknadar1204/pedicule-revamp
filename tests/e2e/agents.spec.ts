@@ -81,6 +81,11 @@ test("24 · approve a read-only CLI connection, inspect activity and revoke it",
         id: projectId,
         name,
       });
+      expect(JSON.parse(cli("get_content_queue").stdout)).toEqual({
+        rows: [],
+        total: 0,
+        offset: 0,
+      });
       expect(JSON.parse(cli("list").stdout)).toMatchObject({
         workspaceId,
         projectId,
