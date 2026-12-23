@@ -279,7 +279,7 @@ function WritingForm({
               brief and <code>submit_article_draft</code> to save a revision.
             </p>
             {data.mode === "monthly" && (
-              <p>Switching to agent writing stops new paid drafts.</p>
+              <p>Switching to agent writing stops automatic OpenAI drafts.</p>
             )}
             <div className="flex flex-wrap gap-2">
               {data.mode !== "agent" && (

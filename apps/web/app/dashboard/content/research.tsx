@@ -313,8 +313,8 @@ function Results({ sheet, active }: { sheet: ResearchSheet; active: boolean }) {
       {!expired && sheet.details && <Analysis details={sheet.details} />}
       {!expired && !sheet.details && sheet.status === "ready" && (
         <p className="text-muted-foreground">
-          These preliminary quotes can be sent to a connected agent. Managed
-          writing needs a reviewed plan from an authorized AI analysis.
+          Your agent can use these preliminary quotes. OpenAI writing requires a
+          reviewed plan from AI analysis.
         </p>
       )}
       {!expired && sheet.contribution && (

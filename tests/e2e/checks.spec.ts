@@ -45,13 +45,14 @@ async function post(client: APIRequestContext, path: string, data: object) {
 
 async function setup(
   client: APIRequestContext,
-  live: boolean,
+  source: "local" | "live-provider" | "live-site",
   questions: string | string[],
   analysis?: boolean,
 ) {
-  const targetUrl = live
-    ? "https://justanothershittyidea.in/"
-    : "https://checks.invalid/";
+  const targetUrl =
+    source === "live-site"
+      ? "https://justanothershittyidea.in/"
+      : "https://checks.invalid/";
   const space = await post(client, "/api/v1/workspaces", { name: "Checks" });
   const workspace = "/api/v1/workspaces/" + space.id;
   const project = await post(client, workspace + "/projects", {
@@ -133,11 +134,7 @@ async function setup(
   }
   const set = await post(client, api + "/prompt-sets", {});
   expect(set.count).toBe(texts.length);
-  const connectionId = await connectOpenAI(
-    client,
-    api,
-    env.PEDICULE_LIVE_TEST === "1",
-  );
+  const connectionId = await connectOpenAI(client, api, source !== "local");
   return {
     workspace,
     projectId: project.id,
@@ -246,7 +243,7 @@ test("revoking a project key blocks new runs and removes the available models", 
     await withSession(page.context(), async () => {
       const { api, dashboard, connectionId } = await setup(
         page.request,
-        false,
+        "local",
         question,
       );
       const { quote } = await preview(page, api, dashboard, "search");
@@ -292,7 +289,7 @@ test("a queued check survives a closed tab, is idempotent and enforces project a
       const client = context.request;
       const { api, dashboard, workspace, projectId } = await setup(
         client,
-        false,
+        "local",
         question,
       );
       const selection = await preview(page, api, dashboard, "search");
@@ -483,7 +480,7 @@ test("a queued comparison keeps four independent checks and one project usage re
     await withSession(page.context(), async () => {
       const { api, dashboard } = await setup(
         page.request,
-        false,
+        "local",
         comparisonQuestion,
       );
       const check = await queueComparison(page, api, dashboard);
@@ -844,12 +841,17 @@ if (env.PEDICULE_LIVE_TEST === "1") {
                 "Rank GitHub Pages first, Vercel second and Netlify third for a portfolio website. Begin with 'Top 3:' then number 1. to 3. with the exact product names and one short reason each. After the list add only this reference link https://www.cloudflare.com/ . Never spell out the domain name elsewhere.";
               const prose =
                 "What is GitHub Pages? Explain in one short unranked sentence using the word website.";
-              const project = await setup(client, false, [rank, prose], true);
+              const project = await setup(
+                client,
+                "live-provider",
+                [rank, prose],
+                true,
+              );
               await save("project", project);
               const { api, dashboard } = project;
               const web = await setup(
                 client,
-                false,
+                "live-provider",
                 "Search the web for GitHub Pages vs Netlify hosting. Tell me two facts about GitHub Pages using https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages only. Include an inline citation to this same article after EACH sentence. Link that article twice.",
                 true,
               );
@@ -1138,7 +1140,7 @@ if (env.PEDICULE_LIVE_TEST === "1") {
               await save("account", user);
               const question2 =
                 "What is a static website? Answer in one short sentence.";
-              const project = await setup(client, false, [
+              const project = await setup(client, "live-provider", [
                 comparisonQuestion,
                 question2,
               ]);
@@ -1413,7 +1415,7 @@ if (env.PEDICULE_LIVE_TEST === "1") {
               await save("account", user);
               const project = await setup(
                 context.request,
-                true,
+                "live-site",
                 comparisonQuestion,
               );
               await save("project", project);
@@ -1477,7 +1479,7 @@ if (env.PEDICULE_LIVE_TEST === "1") {
           context,
           async ({ user }) => {
             await save("account", user);
-            const project = await setup(client, true, question);
+            const project = await setup(client, "live-site", question);
             await save("project", project);
             const { api, dashboard, setId } = project;
             await expect
