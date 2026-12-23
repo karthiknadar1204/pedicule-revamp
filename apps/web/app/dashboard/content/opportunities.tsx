@@ -150,6 +150,25 @@ function Topic({
             <h3>Next step</h3>
             <p>{topic.nextStep}</p>
           </div>
+          {topic.assessment && (
+            <div className="grid gap-2 border-y py-4">
+              <h3>Audience and coverage</h3>
+              <p className="text-sm text-muted-foreground">
+                {topic.assessment.audience} · {topic.assessment.intent}
+              </p>
+              <p>{topic.assessment.coverageGap}</p>
+              {topic.assessment.competitor && (
+                <p className="text-xs text-muted-foreground">
+                  Compared with {topic.assessment.competitor}
+                </p>
+              )}
+              <p className="text-xs tabular-nums text-muted-foreground">
+                Audience fit {Math.round(topic.assessment.fit * 100)}% · Lasting
+                relevance {Math.round(topic.assessment.evergreen * 100)}% ·
+                Promotion risk {Math.round(topic.assessment.pitch * 100)}%
+              </p>
+            </div>
+          )}
           <Evidence
             scope={scope}
             topic={topic}

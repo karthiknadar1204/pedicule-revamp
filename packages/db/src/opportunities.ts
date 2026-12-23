@@ -9,8 +9,10 @@ import {
 } from "@repo/contracts";
 import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
+import { readDiscovery, applyDiscovery } from "./discovery";
 import { savedResearch } from "./keyword-research";
 import { keywordMarkets } from "./keyword-seeds";
+import { expansion } from "./search-opportunities";
 import { planTopics } from "./opportunity-planner";
 import { opportunitySignals } from "./opportunity-signals";
 import type { ProviderScope } from "./provider-targets";
@@ -111,7 +113,7 @@ export function discoverOpportunities(
   );
 }
 
-export async function opportunityData(tx: Tx, scope: Scope) {
+export async function discoveryInputs(tx: Tx, scope: Scope) {
   const { workspaceId, projectId, country } = scope;
   const research = await savedResearch(tx, { workspaceId, projectId }, country);
   const { domain, researchedAt, seeds, competitors } = research;
@@ -121,7 +123,10 @@ export async function opportunityData(tx: Tx, scope: Scope) {
   );
   const questions = await opportunitySignals(tx, scope);
   const keywords: KeywordResearch["keywords"] = [...research.keywords];
-  for (const { keyword, source } of seeds) {
+  const additional = search
+    .filter((row) => row.complete && expansion(row.query, row))
+    .map((row) => ({ keyword: row.query, source: "Search Console" }));
+  for (const { keyword, source } of [...seeds, ...additional]) {
     if (
       source === "Search Console" &&
       !keywords.some((k) => k.keyword === keyword)
@@ -162,5 +167,18 @@ export async function opportunityData(tx: Tx, scope: Scope) {
     keywordCount: research.keywords.length,
     topics,
   };
-  return { report, pages: site.pages };
+  return { report, pages: site.pages, truncated: site.truncated };
+}
+
+export async function opportunityData(tx: Tx, scope: Scope) {
+  const inputs = await discoveryInputs(tx, scope);
+  const review = await readDiscovery(tx, scope);
+  if (review)
+    inputs.report.topics = applyDiscovery(
+      inputs.report,
+      inputs.pages,
+      inputs.truncated,
+      review,
+    );
+  return inputs;
 }

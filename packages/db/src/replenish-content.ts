@@ -8,7 +8,8 @@ import { buildContentBrief } from "./content-brief";
 import { contentConnections } from "./content-schema";
 import { insightPeriod } from "./detect-insights";
 import type { Database } from "./index";
-import { opportunityData } from "./opportunities";
+import { briefProgress, progress } from "./queue-progress";
+import { opportunityData, discoveryInputs } from "./opportunities";
 import { matches, type ProviderScope } from "./provider-targets";
 import { required, setScope, type Tx } from "./tenant";
 
@@ -27,6 +28,15 @@ async function market(tx: Tx, { workspaceId: w, projectId: p }: ProviderScope) {
    case lower(s.market) when 'india' then 'IN' when 'united kingdom' then 'GB' when 'canada' then 'CA' when 'australia' then 'AU' else 'US' end
   ) as country from site_profiles s where s.workspace_id=${w} and s.project_id=${p}`);
   return keywordCountry.parse(required(rows[0]).country);
+}
+
+export async function getDiscovery(tx: Tx, scope: ProviderScope) {
+  const country = await market(tx, scope);
+  const {
+    report: { topics },
+    pages,
+  } = await discoveryInputs(tx, { ...scope, country });
+  return { country, topics, pages };
 }
 
 async function fill(
@@ -48,24 +58,68 @@ async function fill(
   const existing = await tx.execute<{
     topic: string;
     position: number;
-    active: boolean;
+    phase: string | null;
+    googleOnly: boolean;
+    title: string;
   }>(sql`
-   select b.topic_id as topic,b.position,a.status in ('accepted','paused') as active
-   from content_briefs b join actions a on a.id=b.action_id
+   select b.topic_id as topic,b.position,${progress} as phase,
+    b.data#>>'{topic,title}' as title,
+    b.data#>>'{topic,action}'='create' and jsonb_array_length(b.data#>'{topic,search}')>0
+      and not exists (select from jsonb_array_elements(b.data#>'{topic,keywords}') k where k->>'volume' is not null)
+      as "googleOnly"
+   ${briefProgress}
    where b.workspace_id=${w} and b.project_id=${p} and b.grant_id=${grantId}`);
-  const room = 6 - existing.rows.filter((row) => row.active).length;
-  if (room <= 0) return 0;
+  let room =
+    6 -
+    existing.rows.filter(
+      ({ phase }) =>
+        phase &&
+        ["queued", "researching", "planned", "writing"].includes(phase),
+    ).length;
+  let otherRoom =
+    6 - existing.rows.filter((row) => row.phase === "other").length;
+  if (room <= 0 && otherRoom <= 0) return 0;
   const country = await market(tx, scope);
   const {
     report: { topics, ...context },
     pages,
   } = await opportunityData(tx, { ...scope, country });
   const seen = new Set(existing.rows.map((r) => r.topic));
+  let googleRoom =
+    Math.floor((existing.rows.length + 6) / 2) -
+    existing.rows.filter((row) => row.googleOnly).length;
+  const titles = new Set(
+    existing.rows.map((row) => row.title.trim().toLowerCase()),
+  );
   const selections = topics
-    .filter(
-      (t) => !seen.has(t.id) && t.action !== "gap" && t.action !== "defer",
-    )
-    .slice(0, room);
+    .filter((t) => {
+      const title = t.title.trim().toLowerCase();
+      if (
+        seen.has(t.id) ||
+        titles.has(title) ||
+        t.action === "gap" ||
+        t.action === "defer"
+      )
+        return false;
+      if (["create", "improve", "refresh"].includes(t.action)) {
+        if (room <= 0) return false;
+        if (
+          t.action === "create" &&
+          t.search.length &&
+          !t.keywords.some((k) => k.volume !== null)
+        ) {
+          if (googleRoom <= 0) return false;
+          googleRoom--;
+        }
+        room--;
+      } else {
+        if (otherRoom <= 0) return false;
+        otherRoom--;
+      }
+      titles.add(title);
+      return true;
+    })
+    .slice(0, 6);
   if (!selections.length) return 0;
   const { rows } = await tx.execute<{ id: string; name: string }>(sql`
    select p.id,b.name from prompts p join prompt_revisions r on (r.prompt_id,r.revision)=(p.id,p.revision)
@@ -93,18 +147,16 @@ async function fill(
       topic,
     );
     const actionId = await createContentAction(tx, scope, ownerId, brief);
-    await tx
-      .insert(contentBriefs)
-      .values({
-        ...scope,
-        id: brief.id,
-        grantId,
-        position: ++position,
-        topicId: topic.id,
-        actionId,
-        createdAt: new Date(brief.createdAt),
-        data: brief,
-      });
+    await tx.insert(contentBriefs).values({
+      ...scope,
+      id: brief.id,
+      grantId,
+      position: ++position,
+      topicId: topic.id,
+      actionId,
+      createdAt: new Date(brief.createdAt),
+      data: brief,
+    });
   }
   return selections.length;
 }

@@ -14,11 +14,16 @@ import { updateContentAction } from "./content-action";
 import { contentAuthorization } from "./content-authorization";
 import { contentConnections as connections } from "./content-schema";
 import type { Database } from "./index";
+import { briefProgress, progress } from "./queue-progress";
 import { briefResearch } from "./research-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { authorize, required, tenant, type Tx, WorkspaceError } from "./tenant";
 
-export { replenishContent, dispatchContent } from "./replenish-content";
+export {
+  replenishContent,
+  dispatchContent,
+  getDiscovery,
+} from "./replenish-content";
 
 function conflict() {
   return new WorkspaceError(409, "QUEUE_CHANGED");
@@ -29,15 +34,14 @@ async function ordered(tx: Tx, scope: ProviderScope, grantId: string | null) {
     select b.id,b.action_id as "actionId",a.proposal_id as "proposalId",b.position,
       b.data->>'createdAt' as "createdAt",b.data->>'country' as country,
       b.data#>>'{topic,title}' as title,b.data#>>'{topic,action}' as category,
-      (b.data#>>'{topic,score}')::int as score,a.revision,
+      (b.data#>>'{topic,score}')::int as score,a.revision,${progress} as phase,
       case when r.brief_id is null then 'pending'
         when r.sheet is null then 'researching'
         when (r.sheet->>'expiresAt')::timestamptz<=now() then 'expired'
         else r.sheet->>'status' end as research,
       case a.status when 'accepted' then 'selected' when 'returned' then 'dismissed'
         when 'verified' then 'live' when 'tracking' then 'measuring' else a.status end as state
-    from content_briefs b join actions a on b.action_id=a.id
-    left join brief_research r on r.brief_id=b.id
+    ${briefProgress}
     where b.workspace_id=${scope.workspaceId} and b.project_id=${scope.projectId} and b.grant_id=${grantId}
     order by case a.status when 'accepted' then 0 when 'paused' then 1 when 'returned' then 3 else 2 end, b.position,b.id`);
   return rows.map((row, i) => ({

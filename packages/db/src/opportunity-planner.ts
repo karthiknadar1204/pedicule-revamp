@@ -35,7 +35,7 @@ type Evidence = ReturnType<typeof examine>;
 type Decision = Pick<Opportunity, "action" | "reason" | "nextStep">;
 type Index = ReturnType<typeof pageIndex>;
 
-function authority(rating: number | null) {
+export function authority(rating: number | null) {
   const strength = rating ?? 0;
   if (strength >= 35) return 35;
   if (strength >= 20) return 25;

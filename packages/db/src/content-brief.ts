@@ -128,6 +128,11 @@ export function buildContentBrief(
   const audience = [
     ...new Set(topic.questions.flatMap((q) => buyers.get(q.id) ?? [])),
   ];
+  if (
+    topic.assessment?.audience &&
+    !audience.includes(topic.assessment.audience)
+  )
+    audience.push(topic.assessment.audience);
   if (!audience.length)
     audience.push(
       `people searching for “${topic.keywords[0]?.keyword ?? topic.title}”`,
@@ -146,7 +151,9 @@ export function buildContentBrief(
     topic,
     audience,
     destination,
-    outline: structure(topic, audience),
+    outline: topic.assessment?.outline.length
+      ? topic.assessment.outline
+      : structure(topic, audience),
     measurement: measurement(topic),
     estimatedCostMicros: 0,
     ...references(pages, topic, destination),

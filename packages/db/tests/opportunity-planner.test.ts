@@ -1,3 +1,11 @@
+import { createHash } from "node:crypto";
+import {
+  discoveryEvidence,
+  type TopicDecision,
+  type OpportunityReport,
+} from "@repo/contracts";
+import { applyDiscovery } from "../src/discovery";
+
 import { expect, test } from "bun:test";
 import type {
   CrawlPage,
@@ -277,4 +285,82 @@ test("search-only recommendations require a complete window and sustained demand
   expect(decide({ position: 10 })).toBe("defer");
   expect(decide({ days: 4 })).toBe("defer");
   expect(decide({ impressions: 29 })).toBe("defer");
+});
+
+test("a qualifying Search Console query can become a new article only with reviewed fit, a verbatim capability and current demand", () => {
+  const query = "invoice export tutorial";
+  const input = {
+    ...research,
+    keywords: [{ ...keyword, keyword: query, volume: null, difficulty: null }],
+    search: [
+      {
+        query,
+        position: 17,
+        days: 9,
+        complete: true,
+        impressions: 85,
+        clicks: 1,
+        page: home.url,
+      },
+    ],
+  };
+  const topics = planTopics(input);
+  const report: OpportunityReport = {
+    domain: research.domain,
+    pages: 1,
+    rating: null,
+    country: "US",
+    crawledAt: null,
+    researchedAt: null,
+    searchThrough: null,
+    questionCount: 0,
+    keywordCount: 0,
+    topics,
+  };
+  const candidate = topics[0]!;
+  const choice: TopicDecision = {
+    id: candidate.id,
+    action: "create",
+    reason: "The home page states a capability but omits steps.",
+    nextStep: "Explain exporting an invoice.",
+    url: home.url,
+    quote: "Export invoices and track expenses.",
+    fit: 0.9,
+    evergreen: 0.8,
+    pitch: 0.1,
+    intent: "informational",
+    audience: "Accountants",
+    pillar: "Invoicing",
+    outline: ["Export an invoice", "Check the PDF"],
+    coverageGap: "Checking downloaded files",
+    competitor: null,
+    evidence: createHash("sha256")
+      .update(discoveryEvidence(candidate))
+      .digest("hex"),
+  };
+  const decide = (changes: Partial<TopicDecision>) =>
+    applyDiscovery(report, [home], false, {
+      country: "US",
+      language: "en",
+      choices: [{ ...choice, ...changes }],
+      seeds: [],
+      assessedAt: new Date().toISOString(),
+    })[0];
+  expect(decide({})).toMatchObject({
+    action: "create",
+    assessment: { fit: 0.9 },
+    pages: [{ url: home.url }],
+  });
+  for (const invalid of [
+    { fit: 0.69 },
+    { evergreen: 0.49 },
+    { pitch: 0.5 },
+    { quote: "Free invoices for life" },
+    { intent: "transactional" },
+    { evidence: "stale" },
+  ])
+    expect(decide(invalid)?.action).toBe("defer");
+  expect(applyDiscovery(report, [home], false, "pending")[0]?.action).toBe(
+    "defer",
+  );
 });

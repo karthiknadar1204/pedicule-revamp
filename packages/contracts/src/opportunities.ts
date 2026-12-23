@@ -31,6 +31,37 @@ const action = z.enum([
   "defer",
 ]);
 export type OpportunityAction = z.infer<typeof action>;
+const probability = z.number().check(z.minimum(0), z.maximum(1));
+const assessment = z.object({
+  fit: probability,
+  evergreen: probability,
+  pitch: probability,
+  intent: z.string(),
+  coverageGap: z.string(),
+  pillar: z.string(),
+  audience: z.string(),
+  outline: texts,
+  competitor: z.nullable(z.string()),
+});
+const choice = z.object({
+  ...assessment.shape,
+  id: z.string(),
+  evidence: z.string(),
+  action,
+  reason: z.string(),
+  nextStep: z.string(),
+  url: z.nullable(z.string()),
+  quote: z.nullable(z.string()),
+});
+export const discovery = z.object({
+  country: keywordCountry,
+  language: z.string(),
+  assessedAt: z.iso.datetime({ offset: true }),
+  choices: z.array(choice),
+  seeds: texts,
+});
+export type Discovery = z.infer<typeof discovery>;
+export type TopicDecision = Discovery["choices"][number];
 const metric = z.nullable(z.number());
 export const opportunity = z.object({
   id: z.string(),
@@ -67,6 +98,9 @@ export const opportunity = z.object({
     }),
   ),
   score: z.number(),
+  assessment: z.optional(assessment),
+  peopleAlsoAsk: z.optional(texts),
+  relatedSearches: z.optional(texts),
   factors: z.array(
     z.object({ label: z.string(), points: z.number(), reason: z.string() }),
   ),
@@ -85,3 +119,38 @@ export const opportunityReport = z.object({
   topics: z.array(opportunity),
 });
 export type OpportunityReport = z.infer<typeof opportunityReport>;
+
+export function discoveryEvidence(topic: Opportunity) {
+  return JSON.stringify([
+    topic.title,
+    topic.questions.map((q) => [
+      q.id,
+      q.text,
+      q.targetUrl,
+      q.answers,
+      q.misses,
+      q.lostCitations,
+      q.recommended,
+      q.comparisons,
+    ]),
+    topic.keywords.map((k) => [
+      k.keyword,
+      k.volume,
+      k.difficulty,
+      k.intent,
+      k.position,
+      k.checkedAt,
+    ]),
+    topic.pages.map((p) => [p.url, p.evidence]),
+    topic.search.map((s) => [
+      s.query,
+      s.page,
+      s.days,
+      s.complete,
+      s.position,
+      s.clicks,
+      s.impressions,
+    ]),
+    topic.sources.map((s) => [s.title, s.url, s.position]),
+  ]);
+}

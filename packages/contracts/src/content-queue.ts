@@ -61,6 +61,20 @@ export const queueItem = z.object({
   country: keywordCountry,
   category: opportunity.shape.action,
   state,
+  phase: z.optional(
+    z.nullable(
+      z.enum([
+        "queued",
+        "researching",
+        "planned",
+        "writing",
+        "verifying",
+        "ready",
+        "blocked",
+        "other",
+      ]),
+    ),
+  ),
   research: z.optional(
     z.enum(["pending", "researching", "ready", "insufficient", "expired"]),
   ),
