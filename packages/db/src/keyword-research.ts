@@ -166,7 +166,10 @@ function evidence(runs: KeywordRun[], seeds: Seeds, now: number) {
   for (const run of runs) {
     const date = run.createdAt.toISOString();
     const age = now - run.createdAt.getTime();
-    for (const step of [...run.steps].reverse()) {
+    const steps = [...run.steps].sort(
+      (a, b) => (b.depth ?? 0) - (a.depth ?? 0),
+    );
+    for (const step of steps) {
       const { operation, keywords } = step;
       const expansion = operation === "ideas" || operation === "related";
       const source = operation + ":" + keywords[0];

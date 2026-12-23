@@ -129,7 +129,9 @@ test("keyword reservations, checkpoints, cache, history and account limits survi
           metrics:
             step.operation === "overview"
               ? [{ keyword: seed, volume: 0, difficulty: null, intent: null }]
-              : [],
+              : step.operation === "related"
+                ? [{ keyword: seed, volume: 250, difficulty: 36, intent: null }]
+                : [],
         },
       ];
     const taskId = randomUUID();
