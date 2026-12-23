@@ -5,9 +5,36 @@ import {
   type GoogleProperty,
   type GoogleService,
 } from "@repo/contracts";
-import { useState } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { useId, useState } from "react";
+import {
+  ArrowUpRight,
+  ChartColumn,
+  CircleUserRound,
+  Globe,
+  TriangleAlert,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxTrigger,
+} from "@/components/ui/combobox";
+import { DialogClose, DialogDescription } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { propertyName, serviceNames } from "./status";
 
 export function AccessForm({
@@ -26,23 +53,22 @@ export function AccessForm({
         authorize(services);
       }}
     >
-      <p>
-        Choose what Pedicule can read. After signing in to Google, select the
-        properties you want to share with this project.
-      </p>
+      <DialogDescription>
+        Choose which reports Pedicule can read. You’ll select the properties
+        after signing in to Google.
+      </DialogDescription>
       <div className="grid gap-2">
         {googleServiceName.options.map((service) => (
-          <label
+          <Label
             key={service}
-            className="flex cursor-pointer items-center gap-3 rounded-lg border p-3 hover:bg-muted"
+            className="cursor-pointer gap-3 rounded-lg border p-3 leading-5 transition-colors hover:bg-muted has-data-checked:border-primary/70 has-data-checked:bg-primary/5"
           >
-            <input
-              type="checkbox"
+            <Checkbox
               aria-label={serviceNames[service]}
               checked={services.includes(service)}
-              onChange={(event) =>
+              onCheckedChange={(checked) =>
                 setServices(
-                  event.target.checked
+                  checked
                     ? [...services, service]
                     : services.filter((s) => s !== service),
                 )
@@ -56,13 +82,37 @@ export function AccessForm({
                   : "Landing pages, traffic sources and key events"}
               </span>
             </span>
-          </label>
+          </Label>
         ))}
       </div>
       <Button type="submit" disabled={!services.length}>
         Continue to Google <ArrowUpRight />
       </Button>
     </form>
+  );
+}
+
+function propertyTitle(property: GoogleProperty) {
+  return property.service === "search"
+    ? property.id.replace(/^sc-domain:/, "")
+    : property.name;
+}
+
+function PropertyDetails({ property }: { property: GoogleProperty }) {
+  if (property.service === "search")
+    return property.id.startsWith("sc-domain:")
+      ? "Domain property"
+      : "URL prefix";
+  return (
+    <>
+      {property.siteUrl && (
+        <span className="block wrap-anywhere">{property.siteUrl}</span>
+      )}
+      <span className="flex flex-wrap gap-x-3">
+        <span>Property {property.id}</span>
+        <span>Stream {property.streamId}</span>
+      </span>
+    </>
   );
 }
 
@@ -85,96 +135,175 @@ export function PropertyForm({
   discover: (grantId: string) => void;
   link: (property: GoogleProperty) => void;
 }) {
-  const [selected, setSelected] = useState("");
+  const accountId = useId();
+  const propertyId = useId();
+  const [choice, setChoice] = useState<GoogleProperty | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const matches = (item: GoogleProperty) => googleMatch(siteUrl, item);
   const options = properties
-    ?.map((property) => ({
-      property,
-      match: googleMatch(siteUrl, property),
-    }))
-    .sort((a, b) => Number(b.match) - Number(a.match));
-  const choice = selected && options ? options[Number(selected)] : null;
+    ?.slice()
+    .sort((a, b) => Number(matches(b)) - Number(matches(a)));
+  const mismatch = choice && siteUrl && !matches(choice);
+  const canLink = choice && (!mismatch || confirmed);
+  const Icon = service === "search" ? Globe : ChartColumn;
   return (
     <form
-      className="grid gap-4"
+      className="grid min-w-0 grid-cols-1 gap-5"
       onSubmit={(event) => {
         event.preventDefault();
-        if (choice) link(choice.property);
+        if (choice && canLink) link(choice);
       }}
     >
-      <p>
-        Choose a {serviceNames[service]} property for <strong>{project}</strong>
-        {siteUrl && <> ({siteUrl})</>}.
-      </p>
-      <label className="grid gap-1.5">
-        Google account
-        <select
-          aria-label="Google account"
+      <DialogDescription className="-mt-2 text-[13px]">
+        {serviceNames[service]} for{" "}
+        <strong className="text-foreground">{project}</strong>
+        {siteUrl && <> · {new URL(siteUrl).hostname}</>}
+      </DialogDescription>
+      <div className="grid min-w-0 grid-cols-1 gap-2">
+        <Label htmlFor={accountId}>Google account</Label>
+        <Select
+          items={accounts.map(({ id, email }) => ({ value: id, label: email }))}
           value={grantId}
-          onChange={(e) => discover(e.target.value)}
+          onValueChange={(id) => {
+            if (id && id !== grantId) discover(id);
+          }}
         >
-          {accounts.map((account) => (
-            <option value={account.id} key={account.id}>
-              {account.email}
-            </option>
-          ))}
-        </select>
-      </label>
+          <SelectTrigger
+            id={accountId}
+            className="w-full min-w-0 gap-2 data-[size=default]:h-9"
+          >
+            <CircleUserRound aria-hidden className="text-muted-foreground" />
+            <SelectValue className="min-w-0 truncate" />
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false}>
+            <SelectGroup>
+              {accounts.map((account) => (
+                <SelectItem
+                  value={account.id}
+                  key={account.id}
+                  className="cursor-pointer py-2"
+                >
+                  <span className="whitespace-normal wrap-anywhere">
+                    {account.email}
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </div>
       {options &&
         (options.length ? (
           <>
-            {siteUrl && !options.some(({ match }) => match) && (
-              <p className="text-[13px] text-chart-4" role="status">
-                No {service === "analytics" ? "web stream" : "property"} matches{" "}
-                {new URL(siteUrl).hostname}. Check the Google account before
-                linking a different address.
+            <div className="grid min-w-0 grid-cols-1 gap-2">
+              <Label htmlFor={propertyId}>Property</Label>
+              <Combobox<GoogleProperty>
+                items={options}
+                itemToStringLabel={propertyName}
+                value={choice}
+                onValueChange={(property) => {
+                  setChoice(property);
+                  setConfirmed(false);
+                }}
+                autoHighlight
+              >
+                <ComboboxTrigger
+                  id={propertyId}
+                  render={<Button variant="outline" type="button" />}
+                  className="h-9 w-full min-w-0 gap-2 text-sm font-normal data-placeholder:text-muted-foreground"
+                >
+                  <Icon aria-hidden className="text-muted-foreground" />
+                  <span className="flex-1 truncate text-left">
+                    {choice ? propertyTitle(choice) : "Select a property"}
+                  </span>
+                </ComboboxTrigger>
+                <ComboboxContent className="min-w-0 shadow-xl">
+                  <ComboboxInput
+                    aria-label="Search properties"
+                    placeholder={
+                      service === "search"
+                        ? "Search by domain or URL"
+                        : "Search by name, URL or ID"
+                    }
+                    showTrigger={false}
+                  />
+                  <ComboboxEmpty>No matching properties</ComboboxEmpty>
+                  <ComboboxList>
+                    {(property: GoogleProperty) => (
+                      <ComboboxItem
+                        key={property.streamId ?? property.id}
+                        value={property}
+                        className="cursor-pointer py-2 pl-2"
+                      >
+                        <span className="grid min-w-0 flex-1 gap-1 wrap-anywhere">
+                          <span className="flex flex-wrap items-center gap-x-2 font-medium">
+                            {propertyTitle(property)}
+                            {matches(property) && (
+                              <Badge
+                                variant="secondary"
+                                className="text-chart-3"
+                              >
+                                Suggested
+                              </Badge>
+                            )}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            <PropertyDetails property={property} />
+                          </span>
+                        </span>
+                      </ComboboxItem>
+                    )}
+                  </ComboboxList>
+                </ComboboxContent>
+              </Combobox>
+              {choice && (
+                <div className="grid gap-1 text-xs text-muted-foreground">
+                  <PropertyDetails property={choice} />
+                  <span>{choice.timeZone}</span>
+                </div>
+              )}
+            </div>
+            {mismatch ? (
+              <Label className="cursor-pointer items-start gap-2.5 rounded-lg border border-chart-4/25 bg-chart-4/5 p-3 text-[13px] font-normal leading-5">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={confirmed}
+                  onCheckedChange={setConfirmed}
+                  required
+                />
+                <span>
+                  The address differs from this website. I confirm this property
+                  belongs to {project}.
+                </span>
+              </Label>
+            ) : siteUrl && !options.some(matches) ? (
+              <p
+                className="flex items-start gap-2 text-[13px] text-chart-4"
+                role="status"
+              >
+                <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+                No {service === "analytics"
+                  ? "web stream"
+                  : "property"} matches {new URL(siteUrl).hostname}. Check the
+                Google account before linking.
+              </p>
+            ) : (
+              <p className="text-[13px] text-muted-foreground">
+                Project members can view reports after the first import. Data
+                refreshes daily.
               </p>
             )}
-            <label className="grid gap-1.5">
-              Property
-              <select
-                aria-label="Property"
-                required
-                value={selected}
-                onChange={(e) => setSelected(e.target.value)}
-              >
-                <option value="" disabled>
-                  Select a property
-                </option>
-                {options.map(({ property, match }, i) => (
-                  <option key={i} value={i}>
-                    {match && "Suggested · "}
-                    {propertyName(property)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {choice && (
-              <div className="grid gap-2 text-[13px]">
-                <p>
-                  {propertyName(choice.property)} · {choice.property.timeZone}
-                </p>
-                {!choice.match && siteUrl && (
-                  <label
-                    className="flex items-start gap-2 text-chart-4"
-                    key={selected}
-                  >
-                    <input type="checkbox" required className="mt-1" />
-                    The address differs from this website. I confirm this
-                    property belongs to {project}.
-                  </label>
-                )}
-                <p className="text-muted-foreground">
-                  Linking starts daily imports. Project members can view the
-                  reports.
-                </p>
-              </div>
-            )}
-            <Button type="submit" disabled={!choice}>
-              Link property
-            </Button>
+            <div className="flex justify-end gap-2 border-t pt-4">
+              <DialogClose render={<Button type="button" variant="outline" />}>
+                Cancel
+              </DialogClose>
+              <Button type="submit" disabled={!canLink}>
+                Link property
+              </Button>
+            </div>
           </>
         ) : (
-          <p>
+          <p role="status" className="text-sm text-muted-foreground">
             No accessible {serviceNames[service]}{" "}
             {service === "analytics" ? "web streams" : "properties"} found.
             Check your access or connect another account.
