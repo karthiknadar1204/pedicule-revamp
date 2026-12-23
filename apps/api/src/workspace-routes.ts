@@ -20,6 +20,7 @@ import {
   WorkspaceError,
   DuplicateDomain,
   keywordResearchService,
+  discoverOpportunities,
   siteService,
   crawlService,
   taskService,
@@ -294,6 +295,17 @@ export function workspaceRoutes(
       vaultKey,
     );
   }
+  workspace.get("/projects/:projectId/opportunities", async (c) => {
+    const country = keywordCountry.safeParse(c.req.query("country") ?? "US");
+    if (!country.success) return c.json({ code: "INVALID_INPUT" }, 400);
+    return c.json(
+      await discoverOpportunities(database, c.var.actor, {
+        workspaceId: c.var.workspaceId,
+        projectId: id(c.req.param("projectId"), resourceId),
+        country: country.data,
+      }),
+    );
+  });
   workspace.get("/projects/:projectId/keywords", async (c) => {
     const country = keywordCountry.safeParse(c.req.query("country") ?? "US");
     if (!country.success) return c.json({ code: "INVALID_INPUT" }, 400);

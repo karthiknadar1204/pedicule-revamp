@@ -1,0 +1,240 @@
+import { expect, test } from "bun:test";
+import type {
+  CrawlPage,
+  KeywordResearch,
+  OpportunityQuestion,
+} from "@repo/contracts";
+import { planTopics } from "../src/opportunity-planner";
+
+const home: CrawlPage = {
+  url: "https://ledger.example/",
+  title: "Ledger for small businesses",
+  description: null,
+  canonical: null,
+  language: "en",
+  purpose: "home",
+  subject: null,
+  headings: [],
+  links: [],
+  fingerprint: "a".repeat(64),
+  text: "Export invoices and track expenses. Our invoice export saves each document as a PDF.",
+  facts: [],
+};
+const guide: CrawlPage = {
+  ...home,
+  url: home.url + "guide",
+  purpose: "article",
+  title: "Invoice export",
+};
+const keyword: KeywordResearch["keywords"][number] = {
+  keyword: "invoice export",
+  source: "Keyword idea",
+  difficulty: 10,
+  volume: 150,
+  intent: "commercial",
+  position: null,
+  checkedAt: null,
+  history: [],
+  results: [],
+};
+const question: OpportunityQuestion = {
+  id: "1",
+  text: "Which tools help with invoice export?",
+  topic: "Billing",
+  intent: "Purchase",
+  targetUrl: null,
+  answers: 5,
+  misses: 3,
+  targets: 3,
+  lostCitations: 1,
+  recommended: ["Rival"],
+  comparisons: [],
+  observationIds: [],
+  markets: ["US"],
+};
+const research: Parameters<typeof planTopics>[0] = {
+  pages: [home],
+  questions: [],
+  keywords: [keyword],
+  search: [],
+  domain: "ledger.example",
+  competitors: [],
+  rating: null,
+  truncated: false,
+  year: 2026,
+};
+
+test("new articles need an uncovered need, a confirmed feature, demand and a complete scan", () => {
+  const request = {
+    ...research,
+    keywords: [{ ...keyword, keyword: "invoice export tutorial" }],
+  };
+  const [topic] = planTopics(request);
+  expect(topic).toMatchObject({
+    action: "create",
+    pages: [
+      {
+        url: home.url,
+        evidence: "Export invoices and track expenses.",
+      },
+    ],
+  });
+  expect(planTopics({ ...request, truncated: true })[0]?.action).not.toBe(
+    "create",
+  );
+  expect(planTopics({ ...request, pages: [] })[0]?.action).toBe("defer");
+  expect(
+    planTopics({
+      ...request,
+      pages: [{ ...home, text: "Invoice export is not supported." }],
+    })[0]?.action,
+  ).not.toBe("create");
+  expect(
+    planTopics({
+      ...request,
+      pages: [{ ...guide, title: "Invoice export tutorial" }],
+    })[0]?.action,
+  ).toBe("improve");
+  expect(
+    planTopics({
+      ...research,
+      keywords: [
+        { ...keyword, keyword: "invoice export tutorial", difficulty: 65 },
+      ],
+    })[0]?.action,
+  ).toBe("defer");
+});
+
+test("credit the leading query once and explain how demand, omissions and effort count", () => {
+  const ctx = {
+    ...research,
+    questions: [question],
+    keywords: [keyword, { ...keyword, keyword: "export invoices" }],
+  };
+  const [topic] = planTopics(ctx);
+  expect(topic?.action).toBe("improve");
+  expect(topic?.factors.map((f) => f.points)).toEqual([20, 17, 10, 0, 10, 8]);
+  expect(topic?.score).toBe(65);
+  expect(topic?.factors[0]?.reason).toContain("= 100.");
+  expect(
+    planTopics({
+      ...ctx,
+      keywords: [...ctx.keywords].reverse(),
+      questions: [question, question],
+    }),
+  ).toEqual([topic!]);
+  expect(
+    planTopics({ ...ctx, keywords: [{ ...keyword, difficulty: null }] })[0]
+      ?.factors[0]?.reason,
+  ).toContain("difficulty unknown");
+});
+
+test("prefer consolidation, freshness checks and internal links to duplicate articles", () => {
+  const second = { ...guide, url: home.url + "example" };
+  expect(planTopics({ ...research, pages: [guide, second] })[0]?.action).toBe(
+    "consolidate",
+  );
+  expect(
+    planTopics({
+      ...research,
+      pages: [guide, { ...second, canonical: guide.url }],
+    })[0]?.action,
+  ).toBe("improve");
+  expect(
+    planTopics({
+      ...research,
+      pages: [{ ...guide, title: "Invoice export in 2023" }],
+    })[0]?.action,
+  ).toBe("refresh");
+  expect(planTopics({ ...research, pages: [home, guide] })[0]?.action).toBe(
+    "link",
+  );
+  expect(
+    planTopics({ ...research, pages: [home, guide], truncated: true })[0]
+      ?.action,
+  ).toBe("improve");
+  expect(
+    planTopics({
+      ...research,
+      pages: [{ ...home, links: [guide.url + "/?ref=header"] }, guide],
+    })[0]?.action,
+  ).toBe("improve");
+});
+
+test("two independent tools in search results support evaluating a tool, a single site does not", () => {
+  const results = ["one.example", "two.example"].map((domain, i) => ({
+    domain,
+    position: i + 1,
+    title: "Invoice export converter",
+    url: "https://" + domain + "/",
+  }));
+  const ctx = { ...research, keywords: [{ ...keyword, results }] };
+  expect(planTopics(ctx)[0]?.action).toBe("tool");
+  expect(planTopics({ ...ctx, domain: "one.example" })[0]?.action).toBe(
+    "improve",
+  );
+  expect(
+    planTopics({
+      ...ctx,
+      keywords: [{ ...keyword, results, difficulty: 63 }],
+    })[0]?.action,
+  ).toBe("tool");
+});
+
+test("defer hard keywords without direct demand even when the site missed the sampled results", () => {
+  const search = {
+    ...keyword,
+    difficulty: 25,
+    results: [
+      {
+        domain: "billing.example",
+        position: 1,
+        title: "Billing",
+        url: "https://billing.example/",
+      },
+    ],
+  };
+  const ctx = { ...research, keywords: [search] };
+  expect(planTopics(ctx)[0]?.action).toBe("defer");
+  expect(planTopics({ ...ctx, rating: 20 })[0]?.action).toBe("improve");
+  expect(
+    planTopics({
+      ...ctx,
+      keywords: [{ ...search, volume: null, difficulty: null }],
+    })[0]?.action,
+  ).toBe("defer");
+  expect(
+    planTopics({
+      ...ctx,
+      search: [
+        {
+          query: keyword.keyword,
+          page: home.url,
+          impressions: 25,
+          clicks: 1,
+          position: 4,
+        },
+      ],
+    })[0]?.action,
+  ).toBe("improve");
+});
+
+test("a verified omission supports publisher outreach while missing capabilities block claims", () => {
+  const request = {
+    ...question,
+    comparisons: ["https://reviews.example/billing"],
+  };
+  const ctx = { ...research, questions: [request] };
+  expect(planTopics(ctx)[0]).toMatchObject({
+    action: "external",
+    sources: [{ url: request.comparisons[0] }],
+  });
+  for (const text of [
+    "Which tools can export invoices and add digital signatures?",
+    "Which tools support batch invoice export?",
+    "Which tools support offline invoice export?",
+  ]) {
+    const [topic] = planTopics({ ...ctx, questions: [{ ...request, text }] });
+    expect(topic).toMatchObject({ action: "gap", score: 0, factors: [] });
+  }
+});

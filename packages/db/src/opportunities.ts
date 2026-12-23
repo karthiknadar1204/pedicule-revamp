@@ -1,0 +1,154 @@
+import {
+  ownsSourcePage,
+  type CrawlPage,
+  type CurrentUser,
+  type KeywordCountry,
+  type Opportunity,
+  type OpportunityReport,
+  type KeywordResearch,
+} from "@repo/contracts";
+import { and, eq, sql } from "drizzle-orm";
+import type { Database } from "./index";
+import { savedResearch } from "./keyword-research";
+import { keywordMarkets } from "./keyword-seeds";
+import { planTopics } from "./opportunity-planner";
+import { opportunitySignals } from "./opportunity-signals";
+import type { ProviderScope } from "./provider-targets";
+import { authorize, required, tenant, type Tx } from "./tenant";
+import { projects } from "./workspace-schema";
+
+type Scope = ProviderScope & { country: KeywordCountry };
+type Search = Opportunity["search"][number];
+
+async function website(
+  tx: Tx,
+  { workspaceId, projectId }: Scope,
+  domain: string | null,
+) {
+  const { rows } = await tx.execute<{
+    finished: string;
+    truncated: boolean;
+    data: CrawlPage;
+    exclusions: string[];
+  }>(sql`
+   with latest as (
+     select c.task_id,t.finished_at,s.exclusions,(c.checkpoint->>'truncated')::boolean as truncated
+     from site_profiles s join site_crawls c using(workspace_id,project_id)
+       join tasks t on t.id=c.task_id
+     where s.workspace_id=${workspaceId} and s.project_id=${projectId} and s.reviewed
+       and pedicule.host_verified(s.workspace_id,s.project_id,s.hostname)
+       and t.status='completed' and c.checkpoint->>'url'=s.url and c.checkpoint->'exclusions'=s.exclusions
+     order by c.created_at desc,c.task_id limit 1
+   )
+   select l.finished_at::text as finished,l.truncated,l.exclusions,v.data
+   from latest l join site_crawl_pages p using(task_id)
+     join site_content_versions v using(workspace_id,project_id,url,version)
+   where p.workspace_id=${workspaceId} and p.project_id=${projectId} order by p.url`);
+  const domains = new Set(domain ? [domain] : []);
+  const exclusions = rows[0]?.exclusions ?? [];
+  const owned = (url: string) => ownsSourcePage(url, domains, exclusions);
+  const pages = rows
+    .map((r) => r.data)
+    .filter((p) => owned(p.url) && (!p.canonical || owned(p.canonical)));
+  return {
+    pages,
+    owned,
+    crawledAt: rows[0]?.finished
+      ? new Date(rows[0].finished).toISOString()
+      : null,
+    truncated: rows[0]?.truncated ?? false,
+  };
+}
+
+async function performance(tx: Tx, { workspaceId, projectId, country }: Scope) {
+  const { rows } = await tx.execute<Search & { through: string }>(sql`
+  select d.key as query,regexp_replace(d.source,'[?#].*$','') as page,l.date_to::text as through,
+    sum(d.clicks)::int as clicks,sum(d.impressions)::int as impressions,
+    sum(d.position*d.impressions)/nullif(sum(d.impressions) filter(where d.position is not null),0) as position
+  from property_links l join search_daily d on d.link_id=l.id
+  where l.workspace_id=${workspaceId} and l.project_id=${projectId} and l.service='search'
+    and l.unlinked_at is null and pedicule.google_connection_error(l.id) is null
+    and d.published and d.report='pairs' and d.country=${keywordMarkets[country]}
+    and d.date between l.date_to-27 and l.date_to and l.date_to>=current_date-35 and d.impressions>0
+  group by 1,2,3 order by impressions desc,query,page limit 250`);
+  return rows;
+}
+
+export function discoverOpportunities(
+  database: Database,
+  actor: CurrentUser,
+  scope: Scope,
+): Promise<OpportunityReport> {
+  const { workspaceId, projectId, country } = scope;
+  return tenant(database, actor).scoped(
+    workspaceId,
+    projectId,
+    "read",
+    async (tx, role) => {
+      const [project] = await tx
+        .select({ id: projects.id })
+        .from(projects)
+        .where(
+          and(
+            eq(projects.workspaceId, workspaceId),
+            eq(projects.id, projectId),
+          ),
+        );
+      required(project);
+      authorize(role, "reports.read");
+      const research = await savedResearch(
+        tx,
+        { workspaceId, projectId },
+        country,
+      );
+      const { domain, researchedAt, seeds, competitors } = research;
+      const site = await website(tx, scope, domain);
+      const search = (await performance(tx, scope)).filter((s) =>
+        site.owned(s.page),
+      );
+      const questions = await opportunitySignals(tx, scope);
+      const keywords: KeywordResearch["keywords"] = [...research.keywords];
+      for (const { keyword, source } of seeds) {
+        if (
+          source === "Search Console" &&
+          !keywords.some((k) => k.keyword === keyword)
+        )
+          keywords.push({
+            keyword,
+            source,
+            volume: null,
+            difficulty: null,
+            intent: null,
+            position: null,
+            checkedAt: null,
+            results: [],
+            history: [],
+          });
+      }
+      const rating = research.strength?.rating ?? null;
+      const topics = planTopics({
+        questions,
+        keywords,
+        search,
+        pages: site.pages,
+        domain,
+        competitors,
+        rating,
+        truncated: site.truncated,
+        year: new Date().getUTCFullYear(),
+      });
+      return {
+        country,
+        domain,
+        rating,
+        crawledAt: site.crawledAt,
+        pages: site.pages.length,
+        researchedAt,
+        searchThrough: search[0]?.through ?? null,
+        questionCount: questions.length,
+        keywordCount: research.keywords.length,
+        topics,
+      };
+    },
+  );
+}

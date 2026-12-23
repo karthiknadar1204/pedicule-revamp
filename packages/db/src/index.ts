@@ -143,3 +143,4 @@ export { crawlService } from "./crawls";
 export { contentService, invalidateGithub } from "./content";
 export { keywordResearchService } from "./keyword-research";
 export { keywordRunner, type KeywordJob } from "./keyword-runner";
+export { discoverOpportunities } from "./opportunities";
