@@ -7,7 +7,10 @@ const config: NextConfig = {
   devIndicators: false,
   logging: {
     incomingRequests: {
-      ignore: [/^\/api\/auth\//, /^\/api\/integrations\/google\/callback/],
+      ignore: [
+        /^\/api\/auth\//,
+        /^\/api\/integrations\/(google|slack)\/callback/,
+      ],
     },
   },
   async rewrites() {

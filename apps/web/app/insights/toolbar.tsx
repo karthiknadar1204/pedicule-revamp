@@ -15,6 +15,7 @@ import { useOptimistic, useState, useTransition } from "react";
 import { Modal } from "../dashboard/modal";
 import { useRefresh } from "../dashboard/refresh";
 import { useMutation } from "../dashboard/mutation";
+import { ReportsLink } from "../reports/link";
 import {
   Bookmark,
   CalendarDays,
@@ -219,6 +220,9 @@ export function Toolbar(props: Props) {
         )}
         <h1 className={ui.title}>{props.title}</h1>
         <div className={ui.row}>
+          {page === "home" && (
+            <ReportsLink workspace={workspace} project={project} />
+          )}
           <label className={ui.selector}>
             <select
               aria-label="Question type"

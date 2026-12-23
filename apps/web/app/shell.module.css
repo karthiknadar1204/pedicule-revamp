@@ -218,6 +218,28 @@
   padding: clamp(26px, 3vw, 44px) clamp(20px, 3.5vw, 54px) 72px;
   overflow-wrap: anywhere;
 }
+@media print {
+  .shell:has([data-print-report]) {
+    display: block;
+    --foreground: #111;
+    --card-foreground: #111;
+    --muted-foreground: #444;
+    --chart-3: #111;
+    --chart-4: #111;
+    --border: #bbb;
+    --secondary: #eee;
+    --secondary-foreground: #111;
+    --card: white;
+    color: #111;
+    background: white;
+  }
+  .shell:has([data-print-report]) :is(.sidebar, .header, .backdrop) {
+    display: none;
+  }
+  .content:has([data-print-report]) {
+    padding: 0;
+  }
+}
 .matches {
   max-height: min(55dvh, 440px);
   overflow: auto;

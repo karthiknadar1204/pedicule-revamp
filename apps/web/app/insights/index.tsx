@@ -33,6 +33,7 @@ import { Competitors } from "./competitors";
 import { Prompts } from "./prompts";
 import { Home } from "./home";
 import { Recommendations } from "./recommendations";
+import { ReportsAndAlerts } from "../reports/updates";
 import { Visibility, Evidence } from "./visibility";
 import ui from "./insights.module.css";
 
@@ -131,7 +132,7 @@ async function dashboardContext(query: Query) {
 export async function Dashboard({
   page,
   searchParams,
-}: PageProps & { page: Page | "insights" }) {
+}: PageProps & { page: Page | "insights" | "updates" }) {
   const query: Query = Object.create(null);
   for (const [key, value] of Object.entries(await searchParams)) {
     if (Array.isArray(value)) notFound();
@@ -146,7 +147,7 @@ export async function Dashboard({
   if (!comparison.success || !sources.success) notFound();
   const { user, workspace, selected, path, status, choices, available } =
     await dashboardContext(query);
-  if (page === "insights")
+  if (page === "insights" || page === "updates")
     return (
       <AppShell
         user={user}
@@ -159,19 +160,29 @@ export async function Dashboard({
         reviewed={status.reviewed}
         filters=""
       >
-        <Recommendations
-          path={path}
-          workspace={workspace}
-          project={selected}
-          tab={
-            query.actions === "1"
-              ? "actions"
-              : query.history === "1"
-                ? "history"
-                : "review"
-          }
-          proposalId={query.proposal}
-        />
+        {page === "updates" ? (
+          <ReportsAndAlerts
+            key={selected.id}
+            workspace={workspace}
+            project={selected}
+            endpoint={path + "/reports/notifications"}
+            query={query}
+          />
+        ) : (
+          <Recommendations
+            path={path}
+            workspace={workspace}
+            project={selected}
+            tab={
+              query.actions === "1"
+                ? "actions"
+                : query.history === "1"
+                  ? "history"
+                  : "review"
+            }
+            proposalId={query.proposal}
+          />
+        )}
       </AppShell>
     );
   const settings = portfolio(workspace.id) + "&project=" + selected.id;

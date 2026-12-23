@@ -1,6 +1,7 @@
 import { can, type Project, type Workspace } from "@repo/contracts";
 import {
   Activity,
+  Bell,
   BookOpen,
   ChartNoAxesCombined,
   ChartColumn,
@@ -20,7 +21,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { portfolio } from "./dashboard/paths";
-import { insightsPath, pages, type Page } from "./insights/links";
+import { insightsPath, pages, reportsPath, type Page } from "./insights/links";
 
 export type Destination = {
   name: string;
@@ -164,11 +165,19 @@ export function destinations({
     icon: Files,
     keywords: "metrics snapshots",
   };
+  const notifications = {
+    key: "notifications",
+    name: "Notifications",
+    href: reportsPath(workspace.id, project.id) + "&tab=preferences",
+    icon: Bell,
+    keywords: "reports alerts email Slack delivery quiet hours",
+  };
   const search: Destination[] = [
     ...primary,
     ...(reviewed ? [library] : []),
     checks,
     reports,
+    notifications,
     settings,
     providers,
     ...google,
@@ -203,6 +212,7 @@ export function destinations({
         { key: "projects", ...settings, name: "Brand" },
         providers,
         ...google,
+        notifications,
         ...workspaceLinks,
       ],
     },
@@ -214,7 +224,9 @@ export function destinations({
   ];
   const group = groups.find((g) => g.tabs.some((tab) => tab.key === view));
   const active =
-    group?.parent.name ?? primary.find((item) => item.key === view)?.name;
+    view === "updates"
+      ? "Reports & alerts"
+      : (group?.parent.name ?? primary.find((item) => item.key === view)?.name);
   const tabs =
     group && (group.parent !== prompts || reviewed)
       ? group.tabs.map((tab) => ({ ...tab, current: tab.key === view }))

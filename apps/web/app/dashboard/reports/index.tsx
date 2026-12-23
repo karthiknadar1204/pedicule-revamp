@@ -9,6 +9,7 @@ import {
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { read } from "../api";
+import { ReportsLink } from "../../reports/link";
 import styles from "../library/library.module.css";
 import { portfolio, workspacePath } from "../paths";
 import ui from "../workspace.module.css";
@@ -142,9 +143,12 @@ export async function Reports({
       <div className={styles.stack}>
         <div className={ui.row}>
           <h1>Reports</h1>
-          <Link className={ui.secondary} prefetch={false} href={snapshot}>
-            Snapshot link
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <ReportsLink workspace={workspace.id} project={project.id} />
+            <Link className={ui.secondary} prefetch={false} href={snapshot}>
+              Snapshot link
+            </Link>
+          </div>
         </div>
         <p>
           Metrics v{report.filters.version} · Snapshot{" "}
