@@ -8,6 +8,7 @@ import {
   contentSetup,
   keywordCountry,
   keywordResearch,
+  opportunityReport,
   searchFilters,
   searchIntelligence,
   googleStatus,
@@ -21,6 +22,7 @@ import {
   resourceId,
   siteState,
   workspaces,
+  type KeywordCountry,
   type Project,
 } from "@repo/contracts";
 import Link from "next/link";
@@ -30,6 +32,7 @@ import { account, read, readLibrary } from "./api";
 import { History } from "./activity";
 import { ContentSetupView } from "./content";
 import { KeywordDashboard } from "./content/keywords";
+import { Opportunities } from "./content/opportunities";
 import { SearchDashboard } from "./content/search";
 import { Agents } from "./agents";
 import { OperatorDashboard } from "./operations";
@@ -125,6 +128,7 @@ export default async function Dashboard({
     accessible.find((item) => item.id === requested) ?? null;
   if (requested !== undefined && !selected) notFound();
   let reviewed = true;
+  let researchCountry: KeywordCountry | undefined;
   let content;
   if (query.project !== undefined) {
     if (
@@ -140,6 +144,7 @@ export default async function Dashboard({
         "content",
         "search",
         "keywords",
+        "opportunities",
       ].includes(view) ||
       !resourceId.safeParse(query.project).success
     )
@@ -206,19 +211,29 @@ export default async function Dashboard({
           />
         );
       }
-    } else if (view === "keywords") {
+    } else if (view === "keywords" || view === "opportunities") {
       const country = keywordCountry.safeParse(query.country ?? "US");
       if (!country.success) notFound();
-      content = (
-        <KeywordDashboard
-          key={selected.id + country.data}
-          {...details}
-          data={await read(
-            path + "/keywords?country=" + country.data,
-            keywordResearch,
-          )}
-        />
-      );
+      researchCountry = country.data;
+      const resource = path + "/" + view + "?country=" + researchCountry;
+      const key = selected.id + researchCountry;
+      content =
+        view === "opportunities" ? (
+          <Opportunities
+            key={key}
+            scope={new URLSearchParams({
+              workspace: workspace.id,
+              project: selected.id,
+            }).toString()}
+            data={await read(resource, opportunityReport)}
+          />
+        ) : (
+          <KeywordDashboard
+            key={key}
+            {...details}
+            data={await read(resource, keywordResearch)}
+          />
+        );
     } else if (view === "search") {
       const filters = searchFilters.safeParse({
         country: query.country,
@@ -395,6 +410,7 @@ export default async function Dashboard({
       workspaces={distinguishNames(available)}
       filters={params.size ? "&" + params : ""}
       reviewed={reviewed}
+      researchCountry={researchCountry}
       picker={
         <WorkspacePicker
           key={workspace.id}

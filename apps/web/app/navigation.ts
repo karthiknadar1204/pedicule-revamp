@@ -1,4 +1,9 @@
-import { can, type Project, type Workspace } from "@repo/contracts";
+import {
+  can,
+  type KeywordCountry,
+  type Project,
+  type Workspace,
+} from "@repo/contracts";
 import {
   Activity,
   Bell,
@@ -7,6 +12,7 @@ import {
   ChartNoAxesCombined,
   ChartColumn,
   ClipboardCheck,
+  Crosshair,
   Files,
   FolderKanban,
   FilePenLine,
@@ -38,6 +44,7 @@ export type Navigation = {
   project: Project | null;
   view: string;
   filters: string;
+  researchCountry?: KeywordCountry;
   reviewed: boolean;
   user: { name: string; email: string; operator?: true };
 };
@@ -47,6 +54,7 @@ export function destinations({
   project,
   view,
   filters,
+  researchCountry,
   reviewed,
   user,
 }: Navigation) {
@@ -125,13 +133,21 @@ export function destinations({
     icon: ChartColumn,
     keywords: "google gsc queries rankings opportunities indexing",
   };
+  const country = researchCountry ? "&country=" + researchCountry : "";
   const keywords = {
     key: "keywords",
     name: "Keywords",
-    href: content.href + "&view=keywords",
+    href: content.href + "&view=keywords" + country,
     icon: Search,
     keywords:
       "keyword research dataforseo volume difficulty intent competitors rankings",
+  };
+  const opportunities = {
+    key: "opportunities",
+    name: "Opportunities",
+    href: content.href + "&view=opportunities" + country,
+    icon: Crosshair,
+    keywords: "topic clusters recommendations priorities content gaps product",
   };
   const primary = [
     home,
@@ -216,6 +232,7 @@ export function destinations({
     ...primary,
     intelligence,
     keywords,
+    opportunities,
     ...(reviewed ? [library] : []),
     checks,
     reports,
@@ -251,7 +268,12 @@ export function destinations({
   const groups = [
     {
       parent: content,
-      tabs: [{ ...content, name: "Setup" }, intelligence, keywords],
+      tabs: [
+        { ...content, name: "Setup" },
+        intelligence,
+        keywords,
+        opportunities,
+      ],
     },
     {
       parent: settings,

@@ -2,15 +2,14 @@
 
 import {
   can,
-  type KeywordCountry,
   type KeywordResearch,
   type Project,
   type Workspace,
 } from "@repo/contracts";
-import { Database, Globe, LoaderCircle, Search } from "lucide-react";
+import { Database, LoaderCircle, Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -22,59 +21,12 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useMutation } from "../mutation";
 import { portfolio, workspacePath } from "../paths";
 import { usd } from "../providers/format";
 import { useRefresh } from "../refresh";
+import { Country, countries } from "./country";
 import { KeywordResults, ResearchStatus } from "./keyword-results";
-
-const countries = [
-  { value: "US", label: "United States" },
-  { value: "GB", label: "United Kingdom" },
-  { value: "IN", label: "India" },
-  { value: "CA", label: "Canada" },
-  { value: "AU", label: "Australia" },
-] satisfies { value: KeywordCountry; label: string }[];
-
-function Country({ value }: { value: KeywordCountry }) {
-  const [pending, start] = useTransition();
-  const router = useRouter();
-
-  function change(next: string | null) {
-    if (!next || next === value) return;
-    const url = new URL(window.location.href);
-    url.searchParams.set("country", next);
-    start(() => router.replace(url.pathname + url.search, { scroll: false }));
-  }
-
-  return (
-    <Select
-      items={countries}
-      value={value}
-      disabled={pending}
-      onValueChange={change}
-    >
-      <SelectTrigger aria-label="Country" className="min-w-40 text-[13px]">
-        <Globe aria-hidden className="text-muted-foreground" />
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent alignItemWithTrigger={false}>
-        {countries.map(({ value, label }) => (
-          <SelectItem value={value} key={value}>
-            {label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
 
 function StartingTerms({ seeds }: Pick<KeywordResearch, "seeds">) {
   return (
