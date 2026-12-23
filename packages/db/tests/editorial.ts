@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 import {
   prepareRevision,
+  editorialStatements,
   verifyArticle,
   type ArticleBody,
   type CurrentUser,
@@ -98,17 +99,32 @@ export async function verifyEditorial({
   const evidence = {
     model: "editorial-test",
     summary: "A sequence for portfolio photographs.",
-    claims: [
-      {
-        location: "Introduction",
-        statement:
-          "Choose a consistent theme before uploading your photographs.",
-        verdict: "advice" as const,
-        confidence: 1,
-        reason: "A suggested approach to visual selection.",
-        sources: [],
+    claims: editorialStatements(article, task.language).map(
+      ({ location, statement }) => {
+        const citation = statement.startsWith("Open the portfolio builder")
+          ? [1, 2]
+          : statement.startsWith("Preview the portfolio")
+            ? [5]
+            : statement.startsWith("Add a caption")
+              ? [4, 10]
+              : [];
+        return {
+          location,
+          statement,
+          verdict: citation.length
+            ? ("supported" as const)
+            : ("advice" as const),
+          confidence: 1,
+          reason: citation.length
+            ? "Portfolio builder instructions."
+            : "An editorial suggestion for selecting photographs.",
+          sources: citation.map((id) => {
+            const source = draft.sources[id - 1]!;
+            return { url: source.url, quote: source.quote! };
+          }),
+        };
       },
-    ],
+    ),
     findings: [],
   };
   const passed = check(first);
@@ -120,6 +136,24 @@ export async function verifyEditorial({
   expect(retry.lease).not.toBe(first.lease);
   expect(await reviews.finish(first, canonical, passed)).toBe(false);
   expect(await reviews.finish(retry, canonical, check(retry))).toBe(false);
+  for (const claims of [
+    evidence.claims.slice(1),
+    evidence.claims.toReversed(),
+    evidence.claims.map((c) => ({
+      ...c,
+      sources: c.sources.map((s) => ({
+        ...s,
+        quote: "Unrelated source material.",
+      })),
+    })),
+  ]) {
+    expect(
+      await reviews.finish(retry, canonical, {
+        ...check(retry),
+        evidence: { ...evidence, claims },
+      }),
+    ).toBe(false);
+  }
   expect(
     await reviews.finish(retry, canonical, {
       ...check(retry),

@@ -330,6 +330,13 @@ export function BriefSheet({
   const [label, Icon] = topicActions[item.category];
   const selected = item.state === "selected";
   const draft = draftFor(writing, item.id);
+  const latest = draft.revisions[0];
+  const phase =
+    selected && latest
+      ? (latest.review?.status ?? "checking")
+      : item.phase && item.phase !== "other"
+        ? item.phase
+        : item.state;
   return (
     <DetailSheet
       open={open}
@@ -385,8 +392,7 @@ export function BriefSheet({
               {label}
             </Badge>
             <span className="text-xs text-muted-foreground first-letter:uppercase">
-              {item.phase && item.phase !== "other" ? item.phase : item.state} ·{" "}
-              {item.score} pts
+              {phase} · {item.score} pts
             </span>
           </div>
           <SheetTitle ref={heading} tabIndex={-1}>

@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   articleRevision,
   editorialReview,
+  editorialStatements,
   prepareRevision,
   planArticle,
   writingTask,
@@ -61,21 +62,44 @@ export function editorialRunner({ db }: Database) {
     const research = task.brief.research;
     if (!research || !passes.length || passes.length > 3) return false;
     const blocked = !!passes.at(-1)?.length;
-    if (
-      !blocked &&
-      (!evidence?.claims.length ||
+    if (!blocked) {
+      const rows = editorialStatements(article, task.language);
+      if (
+        !evidence ||
         evidence.findings.length ||
-        evidence.claims.some(
-          (c) =>
-            c.confidence < 0.75 ||
-            c.confidence > 1 ||
-            !(
-              c.verdict === "advice" ||
-              (c.verdict === "supported" && c.sources.length > 0)
-            ),
-        ))
-    )
-      return false;
+        !rows.length ||
+        rows.length !== evidence.claims.length
+      )
+        return false;
+      for (const [index, claim] of evidence.claims.entries()) {
+        const row = rows[index]!;
+        if (
+          claim.statement !== row.statement ||
+          claim.location !== row.location ||
+          claim.confidence < 0.75 ||
+          claim.confidence > 1
+        )
+          return false;
+        if (claim.verdict === "advice") continue;
+        if (claim.verdict !== "supported" || !claim.sources.length)
+          return false;
+        for (const ref of claim.sources) {
+          if (
+            !row.facts.some((id) => {
+              const fact = research.facts[id - 1];
+              if (!fact || fact.quote !== ref.quote) return false;
+              return research.sources.some(
+                (s) =>
+                  !s.error &&
+                  s.url === fact.url &&
+                  (s.finalUrl ?? s.url) === ref.url,
+              );
+            })
+          )
+            return false;
+        }
+      }
+    }
     const changed =
       !blocked &&
       (draft.researchAt !== research.createdAt ||

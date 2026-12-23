@@ -109,7 +109,11 @@ async function verifySources(
           let current = await read();
           if (current.error && retryableRead(current.error))
             current = await read();
-          if (current.error && !/HTTP (?:404|410)\./.test(current.error)) {
+          if (
+            internal &&
+            current.error &&
+            !/HTTP (?:404|410)\./.test(current.error)
+          ) {
             unavailable.push(
               new URL(target.url).hostname + " · " + current.error,
             );
@@ -176,6 +180,7 @@ export async function checkDraft(
   const changed = brief.research!.createdAt !== draft.researchAt;
   const checked = new Map<string, string>();
   const passes: string[][] = [];
+  const failedSources = new Set<string>();
   let evidence: EditorialEvidence | undefined;
   let originalEvidence: EditorialEvidence | undefined;
   for (let i = 0; i < 3; i++) {
@@ -185,6 +190,10 @@ export async function checkDraft(
       checked,
     );
     if (unavailable.length) return blocked([...new Set(unavailable)].join(" "));
+    for (const url of invalidUrls) {
+      const source = brief.research!.sources.find((s) => s.url === url);
+      failedSources.add(source?.finalUrl ?? url);
+    }
     const technical = verifyArticle({
       task: context,
       article,
@@ -194,7 +203,29 @@ export async function checkDraft(
       invalidUrls,
       semantic: true,
     }).passes[0]!;
-    evidence = await judgeArticle(ai, context, article);
+    if (invalidUrls.length) {
+      const removed = brief.research!.facts.flatMap((f, i) =>
+        invalidUrls.includes(f.url) ? [i + 1] : [],
+      );
+      if (removed.length)
+        technical.push(
+          "Replace inaccessible or changed source IDs: " + removed.join(", "),
+        );
+    }
+    try {
+      evidence = await judgeArticle(ai, context, article);
+    } catch (error) {
+      if (
+        !originalEvidence ||
+        !(error instanceof Error) ||
+        error.message !== "Analysis budget reached."
+      )
+        throw error;
+      passes.push([
+        "Analysis budget reached before the repair could be verified.",
+      ]);
+      break;
+    }
     originalEvidence ??= evidence;
     const findings = [...new Set([...technical, ...evidence.findings])];
     if (!i && changed) {
@@ -204,18 +235,22 @@ export async function checkDraft(
     }
     passes.push(findings);
     if (!findings.length || i === 2) break;
-    const patch = await repairArticle(ai, context, article, findings).catch(
-      (error) => {
-        if (
-          error instanceof Error &&
-          error.message === "Analysis budget reached."
-        ) {
-          findings.push("Analysis budget reached before another repair.");
-          return null;
-        }
-        throw error;
-      },
-    );
+    const patch = await repairArticle(
+      ai,
+      context,
+      article,
+      findings,
+      failedSources,
+    ).catch((error) => {
+      if (
+        error instanceof Error &&
+        error.message === "Analysis budget reached."
+      ) {
+        findings.push("Analysis budget reached before another repair.");
+        return null;
+      }
+      throw error;
+    });
     if (!patch) break;
     article = patch;
   }

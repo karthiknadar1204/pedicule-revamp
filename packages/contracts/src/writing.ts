@@ -194,3 +194,31 @@ export type ArticleRevision = z.infer<typeof articleRevision>;
 export type ArticleReceipt = z.infer<typeof articleReceipt>;
 export type WritingRun = z.infer<typeof writingRun>;
 export type WritingReport = z.infer<typeof writingReport>;
+
+type Row = { location: string; statement: string; facts: number[] };
+export function editorialStatements(article: ArticleBody, language: string) {
+  let locale: string | undefined;
+  try {
+    locale = Intl.getCanonicalLocales(language)[0];
+  } catch {
+    locale = undefined;
+  }
+  const segmenter = new Intl.Segmenter(locale, { granularity: "sentence" });
+  const rows: Row[] = [];
+  function add(location: string, text: string, facts: number[]) {
+    for (const part of segmenter.segment(text))
+      if (part.segment.trim())
+        rows.push({ location, statement: part.segment.trim(), facts });
+  }
+  const facts = [...new Set(article.sections.flatMap((s) => s.factIds))];
+  add("Title", article.title, facts);
+  add("Description", article.description, facts);
+  add("Introduction", article.introduction, facts);
+  article.sections.forEach((s, i) => {
+    add("Heading " + (i + 1), s.heading, s.factIds);
+    s.paragraphs.forEach((p, j) =>
+      add("Section " + (i + 1) + ", paragraph " + (j + 1), p, s.factIds),
+    );
+  });
+  return rows;
+}

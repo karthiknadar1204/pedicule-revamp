@@ -50,9 +50,14 @@ export function AnalysisSettings({
   const { run, pending, error } = useMutation();
   const { profile, active, calls, id } = data;
   const spent = calls.reduce((sum, c) => sum + c.spentMicros, 0);
+  const used = calls.filter((call) => call.status !== "rejected").length;
+  const exhausted = active && used >= data.limitUnits;
   const held = calls.reduce((sum, c) => sum + c.reservedMicros, 0);
   const limitMicros = Math.round(Number(amount) * 1000000);
-  useRefresh(active && (open || data.status !== "ready"), open ? 3500 : 12000);
+  useRefresh(
+    active && (held > 0 || (!exhausted && (open || data.status !== "ready"))),
+    open ? 5000 : 12000,
+  );
   function update(body: AnalysisUpdate) {
     run(async (send) => {
       await send(endpoint + "/intelligence", "POST", body, {
@@ -95,7 +100,8 @@ export function AnalysisSettings({
                 <div className="flex items-baseline gap-2 tabular-nums">
                   <strong className="text-xl">{usd(spent)}</strong>
                   <span className="text-muted-foreground">
-                    of {usd(data.limitMicros)} · {calls.length} requests
+                    of {usd(data.limitMicros)} · {used} of {data.limitUnits}{" "}
+                    requests
                   </span>
                 </div>
                 {held > 0 && (
@@ -113,8 +119,16 @@ export function AnalysisSettings({
             {active && id && (
               <>
                 <p className="text-muted-foreground">
-                  Analysis runs through {data.expiresAt && time(data.expiresAt)}{" "}
-                  or until the limit is reached. Stopping releases unused funds.
+                  {exhausted ? (
+                    "Request limit reached."
+                  ) : (
+                    <>
+                      Analysis runs through{" "}
+                      {data.expiresAt && time(data.expiresAt)} or until the
+                      limit is reached.
+                    </>
+                  )}{" "}
+                  Stopping releases unused funds.
                 </p>
                 {manage && (
                   <Button
