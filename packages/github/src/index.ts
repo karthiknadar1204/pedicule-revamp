@@ -1,4 +1,4 @@
-import { createHmac, sign, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod/mini";
 import { articleFiles, discoverStore, livePosts } from "./article-storage";
 import { GithubError, readJson } from "./http";
@@ -11,64 +11,25 @@ import {
   type RepositoryOption,
 } from "@repo/contracts";
 
-type Environment = Record<string, string | undefined>;
-export function appCredentials(env: Environment) {
-  const id = env.GITHUB_APP_ID;
-  const key = env.GITHUB_APP_PRIVATE_KEY_BASE64;
-  return id && /^\d+$/.test(id) && key ? { id, key } : null;
-}
-export function githubConfig(env: Environment) {
-  const app = appCredentials(env);
-  const slug = env.GITHUB_APP_SLUG;
-  const clientId = env.GITHUB_APP_CLIENT_ID;
-  const clientSecret = env.GITHUB_APP_CLIENT_SECRET;
-  if (!app || !slug || !/^[\w-]+$/.test(slug) || !clientId || !clientSecret)
-    return null;
-  return { ...app, slug, clientId, clientSecret };
-}
-type App = NonNullable<ReturnType<typeof appCredentials>>;
-type Config = NonNullable<ReturnType<typeof githubConfig>>;
-
+import {
+  openRepository,
+  request,
+  type App,
+  type Config,
+} from "./repository-client";
+export {
+  appCredentials,
+  githubConfig,
+  repositoryAccess,
+} from "./repository-client";
 export { GithubError };
-
-function bearer(app: App) {
-  const now = Math.floor(Date.now() / 1000);
-  const part = (v: object) =>
-    Buffer.from(JSON.stringify(v)).toString("base64url");
-  const body =
-    part({ alg: "RS256", typ: "JWT" }) +
-    "." +
-    part({ iss: app.id, iat: now - 60, exp: now + 480 });
-  const signature = sign(
-    "RSA-SHA256",
-    Buffer.from(body),
-    Buffer.from(app.key, "base64"),
-  );
-  return body + "." + signature.toString("base64url");
-}
-
-function request(
-  endpoint: "installation" | "resource",
-  path: string,
-  token: string,
-  body?: object,
-) {
-  return readJson(
-    endpoint,
-    fetch("https://api.github.com" + path, {
-      method: body ? "POST" : "GET",
-      redirect: "error",
-      signal: AbortSignal.timeout(10000),
-      headers: {
-        Authorization: "Bearer " + token,
-        Accept: "application/vnd.github+json",
-        "User-Agent": "Pedicule",
-        "Content-Type": "application/json",
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    }),
-  );
-}
+export {
+  repositoryArchive,
+  repositorySource,
+  safeSourceText,
+  safePublicationPath,
+} from "./native-source";
+export { publishRepository } from "./publish";
 
 export async function authorizedRepositories(
   config: Config,
@@ -165,83 +126,9 @@ export async function authorizedRepositories(
   return { options, login };
 }
 
-export async function repositoryAccess(app: App, option: RepositoryOption) {
-  try {
-    const { id, suspended_at } = z
-      .object({ id: z.int(), suspended_at: z.nullable(z.string()) })
-      .parse(
-        await request(
-          "installation",
-          "/repos/" + option.fullName + "/installation",
-          bearer(app),
-        ),
-      );
-    return id === option.installationId && suspended_at === null
-      ? "active"
-      : "revoked";
-  } catch (error) {
-    return error instanceof GithubError && error.code === "GITHUB_ACCESS"
-      ? "revoked"
-      : "unknown";
-  }
-}
-
-async function openRepository(app: App, option: RepositoryOption) {
-  const grant = await repositoryAccess(app, option);
-  if (grant !== "active")
-    throw new GithubError(
-      grant === "revoked" ? "GITHUB_ACCESS" : "GITHUB_UNAVAILABLE",
-    );
-  const { token } = z.object({ token: z.string() }).parse(
-    await request(
-      "resource",
-      "/app/installations/" + option.installationId + "/access_tokens",
-      bearer(app),
-      {
-        repository_ids: [option.repositoryId],
-        permissions: {
-          contents: "read",
-          metadata: "read",
-          deployments: "read",
-        },
-      },
-    ),
-  );
-  const base = "/repos/" + option.fullName;
-  const get = (path: string) => request("resource", base + path, token);
-  const repo = z
-    .object({
-      id: z.int(),
-      full_name: z.string(),
-      default_branch: z.string(),
-      homepage: z.nullable(z.string()),
-      archived: z.boolean(),
-      disabled: z.boolean(),
-    })
-    .parse(await get(""));
-  if (
-    repo.id !== option.repositoryId ||
-    repo.full_name !== option.fullName ||
-    repo.archived ||
-    repo.disabled
-  )
-    throw new GithubError("GITHUB_ACCESS");
-  const branch = repo.default_branch;
-  const info = z
-    .object({ protected: z.boolean(), commit: z.object({ sha: z.string() }) })
-    .parse(await get("/branches/" + encodeURIComponent(branch)));
-  return {
-    get,
-    homepage: repo.homepage,
-    branch,
-    sha: info.commit.sha,
-    protectedBranch: info.protected,
-  };
-}
-
 export async function checkRepository(app: App, repo: ConnectedRepository) {
   try {
-    const head = await openRepository(app, repo);
+    const head = await openRepository(app, repo, "read");
     return head.branch === repo.branch &&
       head.sha === repo.sha &&
       head.protectedBranch === repo.report.protectedBranch
@@ -284,6 +171,7 @@ export async function inspectRepository(
   const { get, branch, sha, protectedBranch, homepage } = await openRepository(
     app,
     option,
+    "inspect",
   );
   if (
     login &&
@@ -364,7 +252,12 @@ export async function inspectRepository(
   const report = candidates.length
     ? analyzeRepository({ ...context, store: store ?? undefined })
     : initial;
-  if (report.status === "ready" && posts.length && !store) {
+  if (
+    report.status === "ready" &&
+    posts.length &&
+    !store &&
+    report.format !== "Page routes"
+  ) {
     report.status = "attention";
     report.reason =
       "The article folder could not be matched to live URLs and titles. Check the collection before publishing.";
