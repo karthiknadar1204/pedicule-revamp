@@ -9,7 +9,7 @@
     "start": "next start --port 3100",
     "lint": "eslint --max-warnings 0",
     "check-types": "next typegen && tsc --noEmit",
-    "test": "bun test app/page-preview"
+    "test": "bun test app/page-preview app/dashboard/api.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",

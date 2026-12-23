@@ -4,18 +4,22 @@ import { setTimeout as delay } from "node:timers/promises";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 
-async function get(url: URL, cookie: string) {
+export async function get(url: URL, cookie: string) {
   const options = {
     method: "GET",
     headers: { cookie },
     cache: "no-store",
     redirect: "error",
+    signal: AbortSignal.timeout(45_000),
   } satisfies RequestInit;
-  const response = await fetch(url, options).catch(() => null);
-  if (response && response.status !== 503) return response;
-  await response?.arrayBuffer().catch(() => undefined);
-  await delay(250);
-  return fetch(url, { ...options, signal: AbortSignal.timeout(45_000) });
+  for (const backoff of [250, 1000]) {
+    const response = await fetch(url, options).catch(() => null);
+    if (response && ![500, 502, 503, 504].includes(response.status))
+      return response;
+    await response?.body?.cancel().catch(() => undefined);
+    await delay(backoff, undefined, { signal: options.signal });
+  }
+  return fetch(url, options);
 }
 
 export async function request(path: string) {
