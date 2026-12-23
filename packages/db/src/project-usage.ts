@@ -28,6 +28,13 @@ export async function projectUsage(
       JOIN content_intelligence i ON i.id=a.analysis_id
       WHERE i.workspace_id=${workspaceId} AND i.project_id=${projectId}
         AND to_char(a.created_at AT TIME ZONE 'UTC','YYYY-MM')=${period}
+      UNION ALL
+      SELECT (build.report->>'spentMicros')::bigint, (build.report->>'spentUnits')::int
+      FROM page_builds build
+      JOIN article_revisions d ON d.id=build.revision_id
+      JOIN content_briefs b ON b.id=d.brief_id AND b.grant_id=build.launch_id
+      WHERE b.workspace_id=${workspaceId} AND b.project_id=${projectId}
+        AND left(build.report->>'generatedAt',7)=${period}
     )
     SELECT coalesce(sum(amount_micros),0) micros, coalesce(sum(units),0) units FROM usage`);
   const result = required(rows[0]);

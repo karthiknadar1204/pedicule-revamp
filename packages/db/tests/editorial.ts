@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import { sql } from "drizzle-orm";
 import {
   prepareRevision,
   editorialStatements,
@@ -9,12 +10,15 @@ import {
 import {
   contentQueueService,
   editorialRunner,
+  publicationStore,
+  nextPageBuild,
+  spendingService,
   writingRunner,
   writingService,
   type Database,
 } from "../src";
 import type { connect } from "../src/connection";
-import { required } from "../src/tenant";
+import { required, setScope } from "../src/tenant";
 
 const article: ArticleBody = {
   title: "Use a portfolio builder to arrange a photo series",
@@ -173,6 +177,66 @@ export async function verifyEditorial({
     passes: [[]],
   });
 
+  const pages = publicationStore(api, owner, w, p, draft.id, vault);
+  const { sha } = await pages.get();
+  const usage = async () =>
+    (await spendingService(api, owner, w, p, vault).get()).usage;
+  const before = await usage();
+  await expect(
+    publicationStore(api, admin, w, p, draft.id, vault).enqueue(
+      "preview",
+      false,
+      sha,
+    ),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(
+    pages.enqueue("preview", false, "invalid"),
+  ).rejects.toMatchObject({ code: "QUEUE_CHANGED" });
+  await pages.enqueue("preview", true, sha);
+  expect(await nextPageBuild(api)).toMatchObject({
+    w,
+    p,
+    revision: draft.id,
+    actor: owner.id,
+  });
+  await api.db.transaction(async (tx) => {
+    await setScope(tx, admin.id, w, p, "");
+    await tx.execute(sql`select * from pedicule.next_page_build()`);
+    const { rows } = await tx.execute(sql`select pedicule.actor() as actor`);
+    expect(rows[0]?.actor).toBe(admin.id);
+  });
+  const pageClaims = await Promise.all([pages.claim(), pages.claim()]);
+  expect(pageClaims.filter(Boolean)).toHaveLength(1);
+  const page = required(pageClaims.find(Boolean));
+  const report = {
+    spentMicros: 2250,
+    spentUnits: 2,
+    generatedAt: new Date().toISOString(),
+  };
+  const artifact = crypto.randomUUID();
+  const desktop = Buffer.from("desktop").toString("base64");
+  const mobile = Buffer.from("mobile").toString("base64");
+  await pages.checkpoint(page, {
+    status: "preview",
+    report,
+    artifact,
+    desktop,
+    mobile,
+  });
+  expect(await nextPageBuild(api)).toBeUndefined();
+  expect(await usage()).toMatchObject({
+    spentMicros: before.spentMicros + 2250,
+    spentUnits: before.spentUnits + 2,
+  });
+  expect((await pages.image("desktop")).toString()).toBe("desktop");
+  expect((await pages.image("mobile")).toString()).toBe("mobile");
+  expect(
+    (await db`select artifact from page_builds where id=${page.id}`)[0]!
+      .artifact,
+  ).not.toContain(artifact);
+  await expect(
+    pages.checkpoint(page, { status: "preview", report }),
+  ).rejects.toMatchObject({ code: "STALE_DRAFT" });
   const policy = { op: "policy", requireApproval: true } as const;
   const approval = { op: "approve", revisionId: draft.id } as const;
   const edited = structuredClone(article);
@@ -197,10 +261,53 @@ export async function verifyEditorial({
   expect((await writing.update(policy)).revisions[0]?.review?.status).toBe(
     "approval",
   );
+  await expect(pages.enqueue("pull_request", false, sha)).rejects.toMatchObject(
+    { code: "REVIEW_REQUIRED" },
+  );
   expect((await writing.update(approval)).revisions[0]?.review?.status).toBe(
     "approved",
   );
+  await pages.enqueue("pull_request", false, sha);
+  await writing.update({ op: "recheck", revisionId: draft.id });
+  expect(await nextPageBuild(api)).toBeUndefined();
+  expect(await pages.claim()).toBeNull();
+  const refreshed = required(await reviews.claim(draft.id));
+  expect(
+    await reviews.finish(refreshed, canonical, {
+      ...check(refreshed),
+      evidence,
+    }),
+  ).toBe(true);
+  expect(await nextPageBuild(api)).toBeUndefined();
+  await writing.update(approval);
+  expect(await nextPageBuild(api)).toMatchObject({ revision: draft.id });
+  const rebuilt = required(await pages.claim());
+  expect(rebuilt).toMatchObject({ kind: "preview", artifact: null, report });
+  expect(await pages.get()).toMatchObject({ images: false });
+  const refreshedArtifact = crypto.randomUUID();
+  await pages.checkpoint(rebuilt, {
+    status: "preview",
+    artifact: refreshedArtifact,
+    desktop,
+    mobile,
+    report,
+  });
+  await pages.enqueue("pull_request", false, sha);
+  const promotion = required(await pages.claim());
+  expect(promotion).toMatchObject({
+    kind: "pull_request",
+    artifact: refreshedArtifact,
+    report,
+  });
+  await pages.checkpoint(promotion, { status: "publishing", report: {} });
+  expect(await usage()).toMatchObject({
+    spentMicros: before.spentMicros + 2250,
+    spentUnits: before.spentUnits + 2,
+  });
   const manual = required((await writing.update(edit)).revisions[0]);
+  await expect(
+    pages.checkpoint(promotion, { status: "opened", report: {} }),
+  ).rejects.toMatchObject({ code: "STALE_DRAFT" });
   expect(manual).toMatchObject({
     method: "manual",
     revision: 2,
@@ -252,8 +359,33 @@ export async function verifyEditorial({
   expect(saved.spentMicros).toBe(0);
   expect(await reviews.due()).not.toContain(manual.id);
 
+  const revisedPages = publicationStore(api, owner, w, p, repaired.id, vault);
+  await writing.update({ ...approval, revisionId: repaired.id });
+  await revisedPages.enqueue("pull_request", false, sha);
+  expect(await nextPageBuild(api)).toMatchObject({ revision: repaired.id });
+  const ready = required(await revisedPages.claim());
+  const opened = { pr: "https://github.com/studio/site/pull/7" };
+  await revisedPages.checkpoint(ready, { status: "opened", report: opened });
   const recheck = { op: "recheck", revisionId: repaired.id } as const;
   await writing.update(recheck);
+  expect(await revisedPages.get()).toMatchObject({
+    status: "opened",
+    report: opened,
+  });
+  const dateResearch = (date: string) =>
+    db`update brief_research set sheet=jsonb_set(sheet,'{createdAt}',to_jsonb(${date}::text)) where brief_id=${repaired.briefId}`;
+  await dateResearch(
+    new Date(Date.parse(repaired.researchAt) + 1000).toISOString(),
+  );
+  await expect(
+    revisedPages.enqueue("preview", false, sha),
+  ).rejects.toMatchObject({ code: "STALE_DRAFT" });
+  expect(await nextPageBuild(api)).toBeUndefined();
+  expect(await revisedPages.get()).toMatchObject({
+    status: "opened",
+    report: opened,
+  });
+  await dateResearch(repaired.researchAt);
   for (let attempt = 0; attempt < 3; attempt++) {
     expect(await reviews.claim(repaired.id)).not.toBeNull();
     await expireLease(repaired.id);

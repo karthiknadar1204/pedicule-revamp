@@ -74,10 +74,12 @@ export function publicationStore(
       brief: unknown;
       draft: unknown;
       site: string;
+      current_research: boolean;
       can_publish: boolean;
       repository: unknown;
     }>(sql`
    select b.data||jsonb_build_object('research',r.sheet) as brief,d.data||jsonb_build_object('review',d.review) as draft,s.url as site,c.repository,
+     d.data->>'researchAt'=r.sheet->>'createdAt' as current_research,
      (d.review->>'status'='ready' and d.due_at is null and d.data->>'researchAt'=r.sheet->>'createdAt' and
      jsonb_array_length(d.review#>'{evidence,claims}')>0 and (not c.require_approval or d.approved_by is not null)) as can_publish
    from content_briefs b join article_revisions d on d.brief_id=b.id join brief_research r on r.brief_id=b.id
@@ -100,6 +102,7 @@ export function publicationStore(
       draft: articleRevision.parse(row.draft),
       site: row.site,
       repository,
+      currentResearch: row.current_research === true,
       publish: row.can_publish === true,
     };
   }
@@ -133,6 +136,8 @@ export function publicationStore(
       if (sha !== expected) throw new WorkspaceError(409, "QUEUE_CHANGED");
       if (mode !== "off") {
         const active = await source(tx, grant);
+        if (!active.currentResearch)
+          throw new WorkspaceError(409, "STALE_DRAFT");
         if (!automatic && mode === "pull_request" && !active.publish)
           throw new WorkspaceError(409, "REVIEW_REQUIRED");
       }
@@ -154,14 +159,17 @@ export function publicationStore(
   function claim() {
     return scoped("write", async (tx, grant, sha) => {
       const data = await source(tx, grant);
+      if (!data.currentResearch) return null;
       if (data.publish)
         await tx.execute(sql`insert into page_builds(launch_id,revision_id,sha,kind)
      select launch_id,${revision},sha,mode from publication_settings where launch_id=${grant} and mode<>'off'
-     on conflict(launch_id,revision_id,sha) do update set kind='pull_request',status='queued',due=now(),attempts=0
-      where page_builds.status='preview' and excluded.kind='pull_request'`);
+     on conflict(launch_id,revision_id,sha) do update set kind=excluded.kind,status='queued',due=now(),attempts=0,report=page_builds.report-'error'
+      where (page_builds.status='preview' and excluded.kind='pull_request')
+         or (page_builds.status='failed' and page_builds.attempts=0 and page_builds.report->>'error'='STALE_DRAFT')`);
       const { rows } =
         await tx.execute<Build>(sql`update page_builds set lease=gen_random_uuid(),attempts=attempts+1,due=now()+interval '18 minutes',status='building'
     where revision_id=${revision} and launch_id=${grant} and sha=${sha} and status in ('queued','building','publishing') and due<=now()
+    and (kind='preview' or ${data.publish})
     and not exists(select from page_builds j where j.launch_id=${grant} and j.lease is not null and j.due>now())
     returning id,lease,attempts,kind,artifact,report`);
       const build = rows[0];

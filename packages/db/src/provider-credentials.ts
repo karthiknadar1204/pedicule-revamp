@@ -1,10 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  assessmentModel,
-  articleModel,
-  routerMaxPrice,
-  routerModel,
-} from "@repo/contracts";
+import { assessmentModel, articleModel, routerModel } from "@repo/contracts";
 import type {
   ConnectionInput,
   CurrentUser,
@@ -17,7 +12,14 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { connections } from "./provider-schema";
 import { matches, type ProviderScope } from "./provider-targets";
-import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
+import {
+  authorize,
+  required,
+  setScope,
+  tenant,
+  WorkspaceError,
+  type Tx,
+} from "./tenant";
 import { sealSecret, openSecret } from "./vault";
 import { projects } from "./workspace-schema";
 
@@ -132,30 +134,30 @@ export async function openAIConnection(
 
 export function projectOpenAIKey(
   database: Database,
-  actor: CurrentUser,
+  actor: Pick<CurrentUser, "id">,
   workspaceId: string,
   projectId: string,
   vaultKey: string | undefined,
 ) {
   const scope = { workspaceId, projectId };
-  return tenant(database, actor).scoped(
-    workspaceId,
-    projectId,
-    "read",
-    async (tx, role) => {
-      authorize(role, "spend");
-      const key = await openAIConnection(tx, scope, articleModel);
-      if (!key) throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
-      const { connection, granted } = await find(tx, scope, key.id);
-      if (
-        !granted ||
-        key.version !== connection.version ||
-        connection.status !== "verified"
-      )
-        throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
-      return openCredential(connection, vaultKey);
-    },
-  );
+  return database.db.transaction(async (tx) => {
+    await setScope(tx, actor.id, workspaceId, projectId, "");
+    const { rows } = await tx.execute<{ owner: boolean }>(
+      sql`select pedicule.owns(${workspaceId}) as owner from projects
+         where workspace_id=${workspaceId} and id=${projectId}`,
+    );
+    if (!rows[0]?.owner) throw new WorkspaceError(403, "FORBIDDEN");
+    const key = await openAIConnection(tx, scope, articleModel);
+    if (!key) throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
+    const { connection, granted } = await find(tx, scope, key.id);
+    if (
+      !granted ||
+      key.version !== connection.version ||
+      connection.status !== "verified"
+    )
+      throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
+    return openCredential(connection, vaultKey);
+  });
 }
 
 export async function usableConnection(
@@ -201,12 +203,6 @@ function listed(data: unknown, id: string) {
   return object(match) ? match : null;
 }
 
-function withinRate(rate: unknown, maximum: number) {
-  if (typeof rate !== "string" || !rate.trim()) return false;
-  const perToken = Number(rate);
-  return perToken >= 0 && perToken <= maximum / 1_000_000;
-}
-
 async function validateRouter(headers: Record<string, string>) {
   const base = "https://openrouter.ai/api/v1";
   const data = (await metadata(base + "/key", headers))?.data;
@@ -218,16 +214,7 @@ async function validateRouter(headers: Record<string, string>) {
   )
     return null;
   const models = await metadata(base + "/models/user", headers);
-  const price = listed(models?.data, routerModel)?.pricing;
-  if (
-    !object(price) ||
-    !withinRate(price.prompt, routerMaxPrice.prompt) ||
-    !withinRate(price.completion, routerMaxPrice.completion) ||
-    (price.request !== undefined &&
-      !withinRate(price.request, routerMaxPrice.request))
-  )
-    return null;
-  return [routerModel];
+  return listed(models?.data, routerModel) ? [routerModel] : null;
 }
 
 async function validate(supplier: Supplier, key: string) {

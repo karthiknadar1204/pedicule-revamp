@@ -330,6 +330,13 @@
       "when": 1798055085644,
       "tag": "0046_native_publishing",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798055855050,
+      "tag": "0047_publication_scope",
+      "breakpoints": true
     }
   ]
 }
