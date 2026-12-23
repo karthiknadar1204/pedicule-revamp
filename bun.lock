@@ -18,6 +18,7 @@
         "@repo/config": "workspace:*",
         "@repo/contracts": "workspace:*",
         "@repo/db": "workspace:*",
+        "@repo/github": "workspace:*",
         "@repo/google": "workspace:*",
         "better-auth": "1.7.31",
         "hono": "5.0.4",
@@ -102,6 +103,7 @@
         "@repo/config": "workspace:*",
         "@repo/contracts": "workspace:*",
         "@repo/db": "workspace:*",
+        "@repo/github": "workspace:*",
         "@repo/google": "workspace:*",
         "bullmq": "5.81.6",
         "cheerio": "1.2.0",
@@ -180,6 +182,20 @@
         "eslint-plugin-react-hooks": "7.1.1",
         "eslint-plugin-turbo": "2.10.12",
         "globals": "17.12.0",
+      },
+    },
+    "packages/github": {
+      "name": "@repo/github",
+      "dependencies": {
+        "@repo/contracts": "workspace:*",
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@repo/eslint-config": "workspace:*",
+        "@repo/typescript-config": "workspace:*",
+        "@types/bun": "1.3.3",
+        "eslint": "10.9.1",
+        "typescript": "7.0.2",
       },
     },
     "packages/google": {
@@ -574,6 +590,8 @@
     "@repo/e2e": ["@repo/e2e@workspace:tests/e2e"],
 
     "@repo/eslint-config": ["@repo/eslint-config@workspace:packages/eslint-config"],
+
+    "@repo/github": ["@repo/github@workspace:packages/github"],
 
     "@repo/google": ["@repo/google@workspace:packages/google"],
 

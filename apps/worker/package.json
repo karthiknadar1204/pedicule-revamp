@@ -14,6 +14,7 @@
     "@repo/config": "workspace:*",
     "@repo/contracts": "workspace:*",
     "@repo/db": "workspace:*",
+    "@repo/github": "workspace:*",
     "@repo/google": "workspace:*",
     "bullmq": "5.81.6",
     "cheerio": "1.2.0",
