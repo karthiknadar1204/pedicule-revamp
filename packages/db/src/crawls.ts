@@ -86,7 +86,14 @@ export function crawlService(
     const status = latest.status === "review" ? "failed" : latest.status;
     if (writing && status !== "completed") return empty;
     const [complete, prior] = await history()
-      .where(and(scope, current, eq(tasks.status, "completed")))
+      .where(
+        and(
+          scope,
+          current,
+          eq(tasks.status, "completed"),
+          sql`pedicule.usable_crawl(${workspaceId},${projectId}) IS NOT NULL`,
+        ),
+      )
       .limit(2);
     const snapshot = complete ?? latest;
     const filter = (id: string) =>
@@ -130,7 +137,11 @@ export function crawlService(
           old === undefined ? "new" : old === version ? "unchanged" : "changed",
       };
     });
-    const { sitemaps, sitemapUrls, skipped, truncated } = snapshot.checkpoint;
+    const { sitemaps, sitemapUrls, truncated } = snapshot.checkpoint;
+    const skipped =
+      status === "failed"
+        ? latest.checkpoint.skipped
+        : snapshot.checkpoint.skipped;
     return {
       status,
       startedAt: latest.startedAt.toISOString(),

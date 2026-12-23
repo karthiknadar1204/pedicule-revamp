@@ -351,7 +351,9 @@ async function verifyWriting(
   });
 }
 
-async function contentScenario(scenario: Scenario | "analysis" | "turnover") {
+async function contentScenario(
+  scenario: Scenario | "analysis" | "turnover" | "crawl",
+) {
   const runtime = readDatabaseConfig(process.env);
   const background = readWorkerDatabaseConfig(process.env);
   const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
@@ -597,6 +599,51 @@ async function contentScenario(scenario: Scenario | "analysis" | "turnover") {
       exclusions: [],
       subdomains: [],
     });
+    if (scenario === "crawl") {
+      const recovered = input.state.pages;
+      const crawls = crawlService(api, owner, w, p);
+      async function rescan(reason: string | null, active: boolean) {
+        await crawls.start();
+        expect((await main.get()).launch).toBe(
+          active ? "completed" : "cancelled",
+        );
+        const task = await claim();
+        const scan = await runner.siteInput(task, 1);
+        if (scan?.kind !== "site_crawl")
+          throw new Error("Missing website rescan");
+        expect(
+          await runner.saveCrawl(
+            task,
+            1,
+            {
+              ...scan.state,
+              initialized: true,
+              pages: reason ? [] : recovered,
+              skipped: reason ? [{ url, reason }] : [],
+            },
+            0,
+            true,
+          ),
+        ).toBe(true);
+      }
+      await rescan("http_503", true);
+      expect((await main.get()).launch).toBe("completed");
+      expect(await crawls.get()).toMatchObject({
+        status: "failed",
+        pages: [{ url }],
+        skipped: [{ url, reason: "http_503" }],
+      });
+      await rescan("robots_denied", true);
+      expect((await main.get()).launch).toBe("cancelled");
+      expect((await crawls.get()).pages).toEqual([]);
+      await rescan("network_error", false);
+      expect((await main.get()).launch).toBe("cancelled");
+      expect((await crawls.get()).pages).toEqual([]);
+      await rescan(null, false);
+      expect((await main.get()).launch).toBe("completed");
+      expect((await crawls.get()).pages).toHaveLength(1);
+      return;
+    }
     const query = "portfolio builder";
     await db`update property_links set date_from=current_date-27,date_to=current_date,pairs_from=current_date-27,pairs_to=current_date where id=${link}`;
     await db`insert into search_daily(workspace_id,project_id,link_id,date,report,key,source,dimension,published,clicks,impressions,position)
@@ -973,4 +1020,10 @@ test(
   "a full backlog automatically admits a seventh and eighth brief after paused and blocked work",
   () => contentScenario("turnover"),
   30_000,
+);
+
+test(
+  "temporary outages keep approved crawl data while access restrictions suspend work until a successful rescan",
+  () => contentScenario("crawl"),
+  30000,
 );

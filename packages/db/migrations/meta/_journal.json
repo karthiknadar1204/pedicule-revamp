@@ -302,6 +302,13 @@
       "when": 1798052073458,
       "tag": "0042_content_intelligence",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798052703805,
+      "tag": "0043_respect_crawl_restrictions",
+      "breakpoints": true
     }
   ]
 }
