@@ -18,6 +18,8 @@ const speculative =
   /\b(?:might|could|would|coming soon|planned|rumou?red|reportedly|upcoming|discontinued|retired|unverified|best|leading|guarantee[ds]?|effortless(?:ly)?|stunning|revolutionary|most famous|most advanced|check out|next level|high-quality|huge difference|cannot be emphasized|easy way|our guide|in seconds|game.chang\w*|sign up|try now)\b|[!?]/i;
 const recommendation =
   /^choose .{0,48}\b(?:if|when)\b|\b(?:our guide|our pillar|should be showcased|rules|instead when)\b/i;
+const promotion =
+  /\b(?:everything you need|instantly|perfectly|the alternative|is easier with|is essential for|(?:the|an?) (?:\w+ ){1,3}to start with|(?:build|improve|boost|increase)\w* (?:buyer |customer |shopper )?(?:confidence|trust|engagement|loyalty)|professional (?:quality|product)|studio-grade|without (?:any )?watermarks?|from just (?:one|a single)|for free|without losing|try (?:our|it))\b/i;
 const action =
   /^(?:\d+[.)] |to start, |first, |next, |finally, )?(?:use|keep|add|adjust|avoid|apply|place|choose|check|inspect|upload|import|drop|drag|open|select|click|tap|pick|edit|enter|compare|save|download|export|position|remove|set|resize|ensure|create|turn|show|capture|include|move|start|test|shoot|match|prepare|review)\b/i;
 const money =
@@ -92,15 +94,14 @@ function factKind(
     )
   )
     return "guidance";
-  if (/\b(?:example|such as|for instance|use cases?)\b/i.test(quote))
-    return "example";
+  if (/\b(?:example|for instance|use cases?)\b/i.test(quote)) return "example";
   if (
     /\b(?:must be|should be|cannot|instead of|at least|no more than)\b/i.test(
       quote,
     )
   )
     return "limitation";
-  if (/\b(?:refers to|means|is defined as)\b/i.test(quote)) return "definition";
+  if (/\b(?:refers to|is defined as)\b/i.test(quote)) return "definition";
   if (official && /\bis (?:an? |the )/i.test(quote)) return "definition";
   if (
     official &&
@@ -164,13 +165,28 @@ function* passages(
     if (context.size < Math.min(2, related.size)) continue;
     for (const { segment } of sentences.segment(line)) {
       const quote = segment.trim();
-      if (quote.length < 25 || quote.length > 400 || !page.text.includes(quote))
+      if (quote.length < 25 || quote.length > 300 || !page.text.includes(quote))
         continue;
       if (!/[.。]$/.test(quote) && !money.test(quote)) continue;
-      if (speculative.test(quote) || recommendation.test(quote)) continue;
+      if (
+        speculative.test(quote) ||
+        recommendation.test(quote) ||
+        promotion.test(quote)
+      )
+        continue;
       const words = new Set(topicTerms(quote));
       const common = [...words].filter((word) => related.has(word));
       if (!common.length) continue;
+      if (page.kind !== "owned" && !common.some((word) => primary.has(word)))
+        continue;
+      if (
+        page.kind !== "owned" &&
+        /^turn .+ into /i.test(quote) &&
+        !topicTerms(quote.split(/ into /i).at(-1)!).some((word) =>
+          primary.has(word),
+        )
+      )
+        continue;
       if (
         action.test(quote) ||
         (common.some((word) => primary.has(word)) &&
@@ -263,6 +279,27 @@ function reconcile(candidates: ResearchFact[], issues: ResearchIssue[]) {
   return facts;
 }
 
+function originalExample(
+  brief: ContentBrief,
+  facts: ResearchFact[],
+  owned: ResearchPage | undefined,
+) {
+  if (!facts.length) return null;
+  const title = brief.topic.title;
+  if (!owned)
+    return `Compare the guidance on “${title}” in a worked example. Show where the sources agree and what the example adds.`;
+  const terms = new Set(topicTerms(title));
+  const overlap = (fact: ResearchFact) =>
+    [...new Set(topicTerms(fact.quote))].filter((word) => terms.has(word))
+      .length;
+  const step = facts
+    .filter((f) => f.url === owned.url && f.kind === "step")
+    .sort((a, b) => overlap(b) - overlap(a))[0];
+  if (!step)
+    return `Show a worked example for “${title}” using the documented product workflow. Compare the input and output and record the limitations.`;
+  return `The product page says “${step.quote}” For “${title}”, show the same input before and after this step. Record the settings and one limitation.`;
+}
+
 export function assembleResearch(
   brief: ContentBrief,
   pages: ResearchPage[],
@@ -334,11 +371,7 @@ export function assembleResearch(
         "This brief requires relevant evidence from the verified site.",
       );
   }
-  const contribution = facts.length
-    ? owned
-      ? `Show a worked example for “${brief.topic.title}” using the documented product workflow. Compare the input and output and record the limitations.`
-      : `Compare the guidance on “${brief.topic.title}” in a worked example. Record where the sources agree and what the example adds.`
-    : null;
+  const contribution = originalExample(brief, facts, owned);
   const expires = Math.min(
     now.getTime() + 45 * 86400000,
     ...pages.map((p) => researchExpiry(p).getTime()),

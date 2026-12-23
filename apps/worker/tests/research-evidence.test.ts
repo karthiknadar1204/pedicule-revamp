@@ -174,3 +174,33 @@ test("third-party sources alone can support a general guide but cannot authorize
     sheet.issues.some((issue) => issue.reason.includes("Omit claims")),
   ).toBe(true);
 });
+
+test("quoted promotions, unsupported comparisons and off-topic directions stay out of the source list", () => {
+  const copy = read("https://studio-tools.example/guide", [
+    "Create professional product photos instantly from just one image.",
+    "Show product photos to boost buyer confidence.",
+    "Turn product photos into a dynamic video campaign.",
+    "This product photo editor is the image model to start with for most businesses.",
+    "Use an even light source when photographing a product for a listing.",
+  ]);
+  const result = assemble(own, copy);
+  expect(
+    result.facts.filter((f) => f.url === copy.url).map((f) => f.quote),
+  ).toEqual([
+    "Use an even light source when photographing a product for a listing.",
+  ]);
+  expect(result.status).toBe("insufficient");
+});
+
+test("stable guidance lasts 45 days while documentation and prices expire sooner", () => {
+  const stable = assemble(guide);
+  expect(stable.expiresAt).toBe("2027-02-06T00:00:00.000Z");
+  expect(assemble(own).expiresAt).toBe("2026-12-30T00:00:00.000Z");
+  expect(
+    assemble({
+      ...guide,
+      url: "https://guide.example/pricing",
+      finalUrl: "https://guide.example/pricing",
+    }).expiresAt,
+  ).toBe("2026-12-24T00:00:00.000Z");
+});

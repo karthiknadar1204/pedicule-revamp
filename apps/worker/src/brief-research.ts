@@ -64,8 +64,10 @@ export async function processResearch(runner: ResearchRunner, id: string) {
   const pages: ResearchPage[] = [];
   let receipt: ResearchPage | null = null;
   let external = 0;
+  const assemble = () =>
+    assembleResearch(job.brief, pages, new Date(), job.brands);
   for (const target of researchTargets(job)) {
-    if (external === 4) break;
+    if (external >= 4 && assemble().status === "ready") break;
     const current = await runner.step(job, target.url, receipt);
     if (!current) return;
     const page = current.page
@@ -79,6 +81,5 @@ export async function processResearch(runner: ResearchRunner, id: string) {
     if (!page.error && page.kind !== "owned") external++;
   }
   if (receipt && !(await runner.step(job, null, receipt))) return;
-  const sheet = assembleResearch(job.brief, pages, new Date(), job.brands);
-  await runner.finish(job, sheet);
+  await runner.finish(job, assemble());
 }
