@@ -4,7 +4,10 @@ import { hostname } from "./sites";
 const collection = z.enum(["worker", "logs"]);
 export type SiteSource = z.infer<typeof collection>;
 const id = z.string().check(z.regex(/^[a-zA-Z0-9_-]{8,96}$/));
-const at = z.iso.datetime();
+const at = z.iso.datetime().check(
+  z.maxLength(32),
+  z.refine((value) => !value.startsWith("0000")),
+);
 const count = z.int().check(z.nonnegative());
 const path = z
   .string()

@@ -62,7 +62,11 @@ function reportParams(query: Query, status: DashboardStatus) {
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
-    }).format(status.latest ? new Date(status.latest) : new Date());
+    }).format(
+      query.view !== "traffic" && status.latest
+        ? new Date(status.latest)
+        : new Date(),
+    );
     const before = (days: number) =>
       new Date(Date.parse(to) - days * 86400000).toISOString().slice(0, 10);
     params.set("from", before(29));

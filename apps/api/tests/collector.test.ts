@@ -96,6 +96,9 @@ test("canonical paths redact identifiers while retaining the public page", () =>
     ["/go/a%40b.test", "/go/[redacted]"],
     ["/verify/5beb12ee-e50d-4621-bc6f-b31891580732", "/verify/[redacted]"],
     ["/go/123456789", "/go/[redacted]"],
+    ["/visit/192.0.2.1", "/visit/[redacted]"],
+    ["/access_token/value", "/access_token/[redacted]"],
+    ["/go/ped_site_abcdefghijklmnop", "/go/[redacted]"],
     ["/products/F%C3%A4hre", "/products/F%C3%A4hre"],
   ] as const) {
     expect(cleanPath(path)).toBe(expected);

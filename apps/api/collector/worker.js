@@ -129,9 +129,9 @@ function pageUrl(path) {
 }
 
 const privatePrefix =
-  /^(?:users?|profile|accounts?|auth|login|confirm|verify|reset[-_]?password|reset|invite|token|session|password|secret|callback|orders?)$/i;
+  /^(?:users?|profile|accounts?|auth|login|confirm|verify|reset[-_]?password|reset|invite|(?:access[-_]?)?token|api[-_]?key|session|password|secret|callback|orders?)$/i;
 const identifier =
-  /(?:\d{6,}|^[a-f\d-]{16,}$|^[a-z\d_]{24,}$|[a-z\d_-]{32,}.*\d|[@%:;/\\?#=\p{Cc}])/iu;
+  /(?:^(?:\d{1,3}\.){3}\d{1,3}$|^(?:sk-|ped_site_|ghp_|eyJ)[a-z\d._-]{12,}$|\d{6,}|^[a-f\d-]{16,}$|^[a-z\d_]{24,}$|[a-z\d_-]{32,}.*\d|[@%:;/\\?#=\p{Cc}])/iu;
 
 export function cleanPath(path) {
   return canonicalPath(pageUrl(path));

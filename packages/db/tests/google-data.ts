@@ -229,7 +229,13 @@ try {
     searchId,
     "pages",
     [
-      row({ date: to, key: page, clicks: 6, impressions: 60, position: 6 }),
+      row({
+        date: to,
+        key: page + "/?private=omit",
+        clicks: 6,
+        impressions: 60,
+        position: 6,
+      }),
       row({ key: siteUrl, clicks: 3, impressions: 30, position: 4.5 }),
     ],
     null,
@@ -249,7 +255,10 @@ try {
     ],
     null,
   );
-  const referral = { key: "/accounting", source: "chatgpt.com" };
+  const referral = {
+    key: "/accounting?private=omit",
+    source: "chatgpt.com?private=omit",
+  };
   const organic = { key: "/accounting", source: "google" };
   await publish(
     analyticsId,
@@ -284,7 +293,7 @@ try {
   );
   assert.deepEqual(data.sources, [
     {
-      source: referral.source,
+      source: "chatgpt.com",
       sessions: 5,
       keyEvents: 2,
       signups: 1,
@@ -312,6 +321,7 @@ try {
   );
   assert.equal(data.pages.find((p) => p.page === siteUrl)?.sessions, null);
   assert.equal(data.truncated, false);
+  assert.ok(!JSON.stringify(data).includes("private=omit"));
   console.log(
     JSON.stringify({ snapshotId, from, to, grantId, searchId, analyticsId }),
   );

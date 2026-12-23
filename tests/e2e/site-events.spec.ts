@@ -96,6 +96,11 @@ test("18A–C · Verified sites can collect, retry and reconcile sanitized reque
     expect(
       (await send(first, { ...worker, hostname: "other.invalid" })).status(),
     ).toBe(403);
+    const tooLarge = await send(first, {
+      ...worker,
+      unexpected: "x".repeat(96 * 1024),
+    });
+    expect(tooLarge.status()).toBe(413);
     const delivered = await send(first, worker);
     await expect(delivered).toBeOK();
     expect(await delivered.json()).toEqual({

@@ -53,8 +53,11 @@ async function analyticsRows(
     with grouped as (
       select key,source,sum(sessions)::float8 as sessions,sum(key_events) as "keyEvents",
         sum(signups) as signups,sum(purchases) as purchases
-      from analytics_daily where workspace_id=${scope.workspaceId} and project_id=${scope.projectId}
-        and link_id=${link.id} and published and date between ${period.from} and ${period.to}
+      from (
+        select key, regexp_replace(source,'[?#].*$','') as source, sessions,key_events,signups,purchases
+        from analytics_daily where workspace_id=${scope.workspaceId} and project_id=${scope.projectId}
+          and link_id=${link.id} and published and date between ${period.from} and ${period.to}
+      ) as traffic
       group by grouping sets ((key),(source),()) having count(*)>0
     )
     select * from (
