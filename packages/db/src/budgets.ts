@@ -88,6 +88,11 @@ export async function balances(
       SELECT id,'customer',project_id=${projectId},spent_micros+reserved_micros,
         spent_units+reserved_units,true,spent_micros,spent_units
       FROM keyword_runs WHERE workspace_id=${workspaceId} AND period=${period}
+      UNION ALL
+      SELECT r.id,'trial',g.project_id=${projectId},r.spent_micros+r.reserved_micros,
+        (r.receipt is not null or r.reserved_micros>0)::int,true,r.spent_micros,(r.receipt is not null)::int
+      FROM writing_runs r JOIN writing_grants g ON g.id=r.grant_id
+      WHERE g.workspace_id=${workspaceId} AND r.period=${period}
     )
     SELECT funding,local,sum(spent) AS spent,sum(observations) AS observations,
       sum(CASE WHEN active THEN greatest(0,amount_micros-spent) ELSE 0 END) AS held,

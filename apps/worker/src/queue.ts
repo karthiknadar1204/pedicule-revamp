@@ -13,6 +13,7 @@ import {
   type CheckKeys,
   type CheckRunner,
 } from "./check-processor";
+import { processWriting, type Writer } from "./writing";
 import { processResearch, type ResearchRunner } from "./brief-research";
 import { processKeywords, type KeywordRunner } from "./keyword-processor";
 import { importGoogle, type GoogleImport } from "./google";
@@ -35,6 +36,7 @@ const jobNames = {
   google: "google-report-v1",
   keywords: "keyword-research-v1",
   research: "brief-research-v1",
+  writing: "article-writing-v1",
 } as const;
 type QueueName = keyof typeof jobNames;
 type Delivery = Awaited<ReturnType<Runner["leaseDeliveries"]>>[number];
@@ -111,6 +113,7 @@ export function startDispatcher(
   google?: GoogleImport,
   keywords?: KeywordRunner,
   research?: ResearchRunner,
+  writer?: Writer,
 ) {
   const redis = new Redis(config.REDIS_URL, {
     maxRetriesPerRequest: 1,
@@ -135,6 +138,7 @@ export function startDispatcher(
     checks: producer("checks"),
   };
 
+  const writingQueue = writer ? producer("writing") : null;
   const researchQueue = research ? producer("research") : null;
   const keywordQueue = keywords ? producer("keywords") : null;
   const googleQueue = google ? producer("google") : null;
@@ -223,15 +227,19 @@ export function startDispatcher(
       );
   }
 
-  async function dispatchResearch() {
-    if (!research || !researchQueue) return;
-    const ids = await research.due();
+  async function dispatchBriefs(
+    name: "writing" | "research",
+    runner: ResearchRunner | Writer["runner"] | undefined,
+    queue: Queue | null,
+  ) {
+    if (!runner || !queue) return;
+    const ids = await runner.due();
     if (ids.length)
-      await researchQueue.addBulk(
+      await queue.addBulk(
         ids.map((id) => ({
-          name: jobNames.research,
+          name: jobNames[name],
           data: { id },
-          opts: { jobId: "research-" + id },
+          opts: { jobId: name + "-" + id },
         })),
       );
   }
@@ -253,7 +261,12 @@ export function startDispatcher(
   function scan() {
     if (pending) return;
     pending = Promise.all([
-      dispatchResearch().catch(() => warn("research_dispatch_failed")),
+      dispatchBriefs("writing", writer?.runner, writingQueue).catch(() =>
+        warn("writing_dispatch_failed"),
+      ),
+      dispatchBriefs("research", research, researchQueue).catch(() =>
+        warn("research_dispatch_failed"),
+      ),
       dispatchKeywords().catch(() => warn("keyword_dispatch_failed")),
       dispatchGoogle().catch(() => warn("google_dispatch_failed")),
       dispatchTasks().catch(() => warn("dispatch_scan_failed")),
@@ -277,6 +290,7 @@ export function startDispatcher(
           googleQueue,
           keywordQueue,
           researchQueue,
+          writingQueue,
         ].map((queue) => queue?.close()),
       );
       redis.disconnect();
@@ -464,6 +478,23 @@ export function startResearchConsumer(runner: ResearchRunner, config: Config) {
       )
         throw new Error("Invalid research message");
       await processResearch(runner, id.data);
+    },
+    config,
+  );
+}
+
+export function startWritingConsumer(writer: Writer, config: Config) {
+  return consume(
+    "writing",
+    async (job) => {
+      const id = resourceId.safeParse(job.data?.id);
+      if (
+        job.name !== jobNames.writing ||
+        !id.success ||
+        Object.keys(job.data).length !== 1
+      )
+        throw new Error("Invalid writing message");
+      await processWriting(writer, id.data);
     },
     config,
   );

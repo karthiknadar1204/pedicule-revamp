@@ -1,0 +1,57 @@
+import {
+  articleReceipt,
+  articleRevision,
+  writingTask,
+  type ArticleReceipt,
+  type ArticleRevision,
+  type WritingTask,
+  type WritingRun,
+} from "@repo/contracts";
+import { sql } from "drizzle-orm";
+import type { Database } from "./index";
+
+type WritingJob = {
+  method: WritingRun["method"];
+  task: WritingTask | null;
+  batchId: string | null;
+};
+
+export function writingRunner({ db }: Database) {
+  async function due() {
+    const { rows } = await db.execute<{ id: string }>(
+      sql`select pedicule.due_writing() as id`,
+    );
+    return rows.map((r) => r.id);
+  }
+  async function claim(id: string) {
+    const { rows } = await db.execute<{ job: WritingJob | null }>(
+      sql`select pedicule.claim_writing(${id}) job`,
+    );
+    const job = rows[0]?.job;
+    if (!job) return null;
+    const task = job.task && writingTask.parse(job.task);
+    if (task && !task.language) task.language = "en";
+    return { ...job, task };
+  }
+  async function register(id: string, batchId: string) {
+    const { rows } = await db.execute<{ ok: boolean }>(
+      sql`select pedicule.register_batch(${id},${batchId}) ok`,
+    );
+    return rows[0]?.ok === true;
+  }
+  async function finish(
+    id: string,
+    receipt: ArticleReceipt | null,
+    revision: ArticleRevision | null,
+    error: string | null,
+    uncertain: boolean,
+  ) {
+    const usage = receipt && articleReceipt.parse(receipt);
+    const draft = revision && articleRevision.parse(revision);
+    const { rows } = await db.execute<{ ok: boolean }>(
+      sql`select pedicule.finish_writing(${id},${usage && JSON.stringify(usage)}::jsonb,${draft && JSON.stringify(draft)}::jsonb,${error},${uncertain}) ok`,
+    );
+    return rows[0]?.ok === true;
+  }
+  return { due, claim, register, finish };
+}

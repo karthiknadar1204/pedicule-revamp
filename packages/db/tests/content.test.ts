@@ -6,6 +6,8 @@ import {
   readWorkerDatabaseConfig,
 } from "@repo/config";
 import type {
+  ContentBrief,
+  CurrentUser,
   ResearchPage,
   ResearchSheet,
   ConnectedRepository,
@@ -17,6 +19,7 @@ import {
   contentQueueService,
   contentService,
   crawlService,
+  dispatchWriting,
   googleService,
   insightService,
   invalidateGithub,
@@ -24,9 +27,13 @@ import {
   replenishContent,
   researchRunner,
   siteService,
+  spendingService,
   startWebsite,
   taskRunner,
   workspaceService,
+  writingRunner,
+  writingService,
+  type Database,
 } from "../src";
 import { connect } from "../src/connection";
 import { required } from "../src/tenant";
@@ -66,6 +73,214 @@ function user(name: string) {
     emailVerified: true,
     createdAt: new Date(),
   };
+}
+
+async function verifyWriting(
+  db: ReturnType<typeof connect>,
+  api: Database,
+  worker: Database,
+  owner: CurrentUser,
+  admin: CurrentUser,
+  brief: ContentBrief,
+) {
+  const {
+    workspaceId: w,
+    projectId: p,
+    id,
+    policy: { grantId },
+  } = brief;
+  const writing = writingService(api, owner, w, p, true);
+  const jobs = writingRunner(worker);
+  const billing = spendingService(api, owner, w, p, undefined);
+  const trial = async () =>
+    required((await billing.budgets()).find((b) => b.funding === "trial"));
+  const cap = (limitMicros: number) =>
+    billing.budget({ funding: "trial", limitUnits: 1, limitMicros });
+  const once = {
+    op: "once",
+    method: "managed",
+    grantId,
+    requestId: randomUUID(),
+    limitMicros: 50_000,
+  } as const;
+  await expect(
+    writingService(api, admin, w, p, true).update(once),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(
+    writingService(api, owner, w, p, false).update(once),
+  ).rejects.toMatchObject({ code: "WRITING_UNAVAILABLE" });
+  await expect(writing.update(once)).rejects.toMatchObject({
+    code: "NO_READY_BRIEF",
+  });
+  expect(await writing.report()).toMatchObject({
+    mode: "off",
+    runs: [],
+    nextId: null,
+  });
+
+  await db`update brief_research set due_at=now() where brief_id=${id}`;
+  const reader = researchRunner(worker);
+  const job = required(await reader.claim(id));
+  const createdAt = new Date().toISOString();
+  const sources: ResearchPage[] = [
+    {
+      url: required(brief.destination),
+      kind: "owned" as const,
+      title: "Studio",
+      text: [
+        "Choose the portfolio builder from the project menu.",
+        "Upload the photographs for your new portfolio.",
+        "Select the first image visitors will see.",
+        "Add captions to describe each photograph.",
+        "Preview the completed portfolio on a phone.",
+      ].join("\n"),
+    },
+    {
+      url: "https://guide.example.org/portfolio",
+      kind: "search" as const,
+      title: "Portfolio composition",
+      text: [
+        "Choose a consistent theme for your portfolio.",
+        "Start the sequence with a strong composition.",
+        "Review each pair of photographs for visual balance.",
+        "Avoid including several versions of the same scene.",
+        "Finish with a memorable image that fits the theme.",
+      ].join("\n"),
+    },
+  ].map((source) => ({
+    ...source,
+    finalUrl: source.url,
+    position: null,
+    error: null,
+    retrievedAt: createdAt,
+  }));
+  for (const page of sources)
+    expect(await reader.step(job, null, page)).not.toBeNull();
+  const evidence: ResearchSheet = {
+    status: "ready",
+    createdAt,
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    sources,
+    facts: sources.flatMap(({ url, kind, text }) =>
+      text.split("\n").map((quote) => ({
+        url,
+        quote,
+        kind: kind === "owned" ? ("step" as const) : ("guidance" as const),
+      })),
+    ),
+    reasons: [],
+    issues: [],
+    contribution: "Show how to sequence photographs for a small portfolio.",
+  };
+  expect(await reader.finish(job, evidence)).toBe(true);
+  expect((await writing.report()).nextId).toBe(id);
+  await cap(0);
+  await expect(writing.update(once)).rejects.toMatchObject({
+    code: "BUDGET_EXCEEDED",
+  });
+  const monthly = {
+    ...once,
+    op: "monthly",
+    method: "batch",
+    requestId: randomUUID(),
+    limitMicros: 25_000,
+  } as const;
+  expect((await writing.update(monthly)).runs).toHaveLength(0);
+  await cap(50_000);
+  const tick = async () => {
+    await db`update writing_grants set next_at=now() where id=${monthly.requestId}`;
+    await Promise.all([dispatchWriting(api), dispatchWriting(api)]);
+  };
+  await tick();
+  await tick();
+  const scheduled = await writing.report();
+  expect(scheduled.runs).toHaveLength(1);
+  const batch = required(scheduled.runs[0]);
+  expect(batch).toMatchObject({
+    method: "batch",
+    briefId: id,
+    status: "planned",
+  });
+  expect(await trial()).toMatchObject({ heldMicros: 25_000, heldUnits: 1 });
+  expect((await jobs.claim(batch.id))?.task?.brief.id).toBe(id);
+  const batchId = "batch_" + randomUUID();
+  expect(await jobs.register(batch.id, batchId)).toBe(true);
+  expect(await jobs.register(batch.id, "batch_other")).toBe(false);
+  await db`update writing_runs set next_at=now() where id=${batch.id}`;
+  const restarted = openDatabase(readWorkerDatabaseConfig(process.env));
+  try {
+    const resumed = writingRunner(restarted);
+    expect(await resumed.claim(batch.id)).toMatchObject({
+      method: "batch",
+      batchId,
+      task: { brief: { id } },
+    });
+    expect(
+      await resumed.finish(
+        batch.id,
+        null,
+        null,
+        "Batch expired without a response.",
+        false,
+      ),
+    ).toBe(true);
+    expect(await resumed.finish(batch.id, null, null, null, true)).toBe(false);
+  } finally {
+    await restarted.close();
+  }
+  await tick();
+  expect((await writing.report()).runs).toMatchObject([
+    { id: batch.id, status: "failed" },
+  ]);
+  expect((await trial()).heldMicros).toBe(0);
+
+  const approvals = await Promise.all([
+    writing.update(once),
+    writing.update(once),
+  ]);
+  const run = required(approvals[0].runs.find((r) => r.status === "planned"));
+  expect(approvals[1].runs).toEqual(approvals[0].runs);
+  await expect(
+    writing.update({ ...once, op: "monthly" }),
+  ).rejects.toMatchObject({ code: "QUEUE_CHANGED" });
+  await expect(
+    writing.update({ ...once, requestId: randomUUID() }),
+  ).rejects.toMatchObject({ code: "WRITING_ACTIVE" });
+  expect(await trial()).toMatchObject({
+    heldMicros: 50_000,
+    availableUnits: 0,
+  });
+  await expect(cap(0)).rejects.toMatchObject({ code: "CAP_BELOW_USAGE" });
+  expect((await writing.update({ op: "stop", grantId })).mode).toBe("off");
+  expect(await jobs.claim(run.id)).toBeNull();
+  expect((await writing.update(once)).mode).toBe("off");
+  expect((await trial()).heldMicros).toBe(0);
+
+  const started = await writing.update({ ...once, requestId: randomUUID() });
+  const send = required(started.runs.find((r) => r.status === "planned"));
+  expect(await jobs.due()).toContain(send.id);
+  const claimed = await Promise.all([jobs.claim(send.id), jobs.claim(send.id)]);
+  expect(claimed.filter(Boolean)).toHaveLength(1);
+  expect(claimed.find(Boolean)?.task).toMatchObject({
+    brief: { id },
+    company: "Studio",
+    baseRevision: 0,
+  });
+  await db`update writing_runs set next_at=now() where id=${send.id}`;
+  expect(await writingRunner(worker).claim(send.id)).toBeNull();
+  expect(await jobs.due()).not.toContain(send.id);
+  expect(await writing.report()).toMatchObject({
+    reservedMicros: 50_000,
+    spentMicros: 0,
+    revisions: [],
+  });
+  expect(
+    (await writing.report()).runs.find((r) => r.id === send.id)?.status,
+  ).toBe("uncertain");
+  expect(await trial()).toMatchObject({
+    heldMicros: 50_000,
+    availableMicros: 0,
+  });
 }
 
 test("verified sites activate once, prepare one Google-only brief and stop work after access is removed", async () => {
@@ -478,6 +693,7 @@ test("verified sites activate once, prepare one Google-only brief and stop work 
     ).rejects.toMatchObject({ code: "42501" });
     expect(await research.claim(item.id)).toBeNull();
     expect(await research.finish(first, sheet)).toBe(false);
+    await verifyWriting(db, api, worker, owner, admin, brief);
     await db`update brief_research set due_at=now()-interval '1 second', sheet=jsonb_set(sheet,'{expiresAt}',to_jsonb(now()-interval '1 second')) where brief_id=${item.id}`;
     await db`update research_pages set expires_at=now()-interval '1 second' where grant_id=${job}`;
     expect((await queue.report()).items[0]?.research).toBe("expired");

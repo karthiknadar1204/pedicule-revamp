@@ -3,6 +3,7 @@ import {
   googleRunner,
   keywordRunner,
   researchRunner,
+  writingRunner,
   checkRunner,
   openDatabase,
   purgeSiteEvents,
@@ -17,6 +18,7 @@ import {
   startGoogleConsumer,
   startKeywordConsumer,
   startResearchConsumer,
+  startWritingConsumer,
   startWebsiteConsumer,
   summaryProcessor,
 } from "./queue";
@@ -34,6 +36,9 @@ const google =
 const keywords = config.CHECK_VAULT_KEY
   ? keywordRunner(database, config.CHECK_VAULT_KEY)
   : undefined;
+const writer = config.CHECK_OPENAI_KEY
+  ? { key: config.CHECK_OPENAI_KEY, runner: writingRunner(database) }
+  : undefined;
 const research = researchRunner(database);
 const dispatcher = startDispatcher(
   runner,
@@ -42,7 +47,9 @@ const dispatcher = startDispatcher(
   google,
   keywords,
   research,
+  writer,
 );
+const writingConsumer = writer && startWritingConsumer(writer, config);
 const researchConsumer = startResearchConsumer(research, config);
 const keywordConsumer = keywords && startKeywordConsumer(keywords, config);
 const googleConsumer = google && startGoogleConsumer(google, config);
@@ -111,6 +118,7 @@ async function stop() {
       googleConsumer?.close(),
       keywordConsumer?.close(),
       researchConsumer.close(),
+      writingConsumer?.close(),
       checkConsumer.close(),
     ]);
     await database.close();
