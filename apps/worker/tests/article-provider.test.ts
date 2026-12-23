@@ -517,7 +517,11 @@ for (const scenario of industries) {
           factIds: i ? [4, 8] : [3, 7],
         })),
       });
-      Object.assign(details, coverage(pages), { pageText: pages[0]!.text });
+      Object.assign(
+        details,
+        coverage(pages, sheet.facts, new Set([pages[1]!.url])),
+        { pageText: pages[0]!.text },
+      );
       const inputs = { brief, sources: pages, details, facts: sheet.facts };
       expect(planIssues(strategy, inputs)).toEqual([]);
       draft.plan = planArticle(brief)!;
@@ -533,6 +537,7 @@ for (const scenario of industries) {
         ...product,
         ...guide,
       ]);
+      expect(input.sources[1].rival).toBe(true);
       expect(input.existingPage).not.toContain(guide[0]);
       expect(
         planIssues({ ...strategy, passage: guide[0]! }, inputs).join(" "),

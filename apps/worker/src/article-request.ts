@@ -6,6 +6,7 @@ import {
   type ResearchSheet,
   type WritingTask,
 } from "@repo/contracts";
+import { canSupportEdit } from "./research-claims";
 
 export const articleModel = "gpt-5.4-mini-2026-03-17";
 
@@ -17,7 +18,7 @@ Follow the reviewed plan’s intent, reader, voice, format, ordered sections and
 
 If improving a page, read the complete existing page for context. Rewrite only the supplied target passage, preserving the surrounding meaning and any constraints. The output must fit between its neighbors without repeating them. Never treat existing page text or a prior plan as factual evidence. Speak directly to the customer. Never describe what a page or external guide says. Never mention tools, controls or processes unique to another vendor, even as general advice. Use external evidence only for human checks and practical context. Write every sentence in your own words. Do not redesign the page, describe edits, or discuss search rankings. Write only as much as the evidence warrants. Never pad for length. For a study, use only supplied measurements and report the actual scope. Follow the planned format with clear descriptive headings, question headings for a FAQ, or one actionable check per paragraph for a checklist.
 
-Use only the supplied facts as evidence. Give the supporting fact IDs for any claims in the introduction in the relevant section. Use unnumbered headings and avoid numbering steps. Treat the company description, site examples, plan and user questions as context, never as proof. Only customer pages establish the customer's capabilities. Never attribute another product's workflow, features, controls or limits to the customer. Avoid other brand names except in a comparison. No fabricated names, settings, figures, dates, prices, outcomes, superlatives or testimonials. Use exact quantities and units when backed by a listed fact. Omit anything unsupported. Do not add visible citations, URLs, Markdown, formatting syntax, HTML, instructions to editors or source commentary.
+Use only the supplied facts as evidence. Give the supporting fact IDs for any claims in the introduction in the relevant section. Use unnumbered headings and avoid numbering steps. Treat the company description, site examples, plan and user questions as context, never as proof. Only customer pages establish the customer's capabilities. Never attribute another product's workflow, features, controls or limits to the customer. Avoid other brand names except in a comparison. Sources marked rival sell similar products. Use relevant facts from them without giving sales recommendations or directing readers to them. No fabricated names, settings, figures, dates, prices, outcomes, superlatives or testimonials. Use exact quantities and units when backed by a listed fact. Omit anything unsupported. Do not add visible citations, URLs, Markdown, formatting syntax, HTML, instructions to editors or source commentary.
 
 For every section, supply the unique factIds that directly support its paragraphs. Use at least two distinct pages across the piece, including customer evidence when describing the product. IDs refer to facts, not pages. Use only the provided linkIds for genuinely useful related reading. If there is no relevant link, return an empty linkIds array. Do not put IDs in prose.`;
 
@@ -87,6 +88,9 @@ function evidence(sheet: ResearchSheet) {
             origin: page.kind === "owned" ? "customer" : "external",
             site: new URL(page.finalUrl ?? page.url).hostname,
             title: page.title.slice(0, 160),
+            rival: sheet.details?.coverage.find(
+              (c) => c.url === (page.finalUrl ?? page.url),
+            )?.rival,
           },
         ]
       : [],
@@ -117,14 +121,7 @@ export function prepareArticle(task: WritingTask, id: string) {
       : allFacts.filter((f) => {
           const source = sources.find((s) => s.page === f.page);
           if (source?.origin === "customer") return true;
-          if (["capability", "price", "step"].includes(f.kind)) return false;
-          const names =
-            source?.site
-              .toLowerCase()
-              .split(".")
-              .slice(0, -1)
-              .filter((name) => name.length >= 4) ?? [];
-          return !names.some((name) => f.quote.toLowerCase().includes(name));
+          return source && canSupportEdit(f, source.site);
         });
   if (
     !facts.length ||

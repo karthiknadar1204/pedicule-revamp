@@ -6,7 +6,7 @@ import {
   balanceEvidence,
 } from "../src/research-claims";
 import { coverage, researchTargets } from "../src/brief-research";
-import { planIssues } from "../src/research-plan";
+import { competitiveDepth, planIssues } from "../src/research-plan";
 import { assembleResearch } from "../src/research-evidence";
 
 const now = new Date("2026-12-23T00:00:00.000Z");
@@ -294,6 +294,7 @@ test("facts must be affirmatively supported, disputed pairs are withheld and cor
     facts,
     {
       approved: [1, 2, 3, 4],
+      rivalSources: [],
       rejected: [
         {
           ids: [1, 2],
@@ -324,15 +325,27 @@ test("facts must be affirmatively supported, disputed pairs are withheld and cor
   ).toEqual([facts[1]!, saturated[0]!, facts[0]!]);
 });
 
-test("competitor depth excludes customer pages and inaccessible results", () => {
+test("competitive depth counts only external pages with supported claims", () => {
   const first = { ...guide, words: 1200, headings: ["Techniques"] };
   const second = read("https://answers.example/photography", tips);
-  const score = coverage([
-    { ...own, words: 28 },
-    first,
-    { ...second, words: 500 },
-    { ...guide, error: "Denied", words: 4 },
-  ]);
+  const score = coverage(
+    [
+      { ...own, words: 28 },
+      first,
+      { ...second, words: 500 },
+      { ...guide, error: "Denied", words: 4 },
+      { ...read("https://unrelated.example/", tips), words: 10000 },
+    ],
+    [own, first, second].map((p) => ({
+      url: p.url,
+      quote: p.text,
+      kind: "guidance",
+    })),
+    new Set([second.url]),
+  );
+  expect(score.coverage.map((p) => p.rival)).toEqual([false, true]);
+  expect(competitiveDepth(score.coverage)).toBe(1320);
+  expect(competitiveDepth([])).toBeNull();
   expect(score.medianWords).toBe(850);
   expect(score.coverage.map((p) => p.url)).toEqual([first.url, second.url]);
   expect(score.coverage[0]?.headings).toEqual(["Techniques"]);
@@ -362,6 +375,48 @@ test("the actual page is always first and sibling projects cannot become sources
   ]);
 });
 
+test("research prioritizes primary documentation and respects purchase intent", () => {
+  const job = {
+    site,
+    brief,
+    lease: crypto.randomUUID(),
+    brands: [],
+    exclusions: [],
+    citations: [],
+  };
+  const shop = "https://supply.example/products/reflector";
+  const resources = [
+    guide.url,
+    "https://help.studio.example/product",
+    shop,
+    "https://www.reddit.com/r/photos",
+    "https://docs.market.example/examples",
+    "https://lighting.edu/reflectors",
+    "https://unrelatedstudio.example/equipment",
+  ];
+  const selected = researchTargets(job, resources).filter(
+    (t) => t.kind !== "owned",
+  );
+  expect(selected.map((r) => r.url)).toEqual([
+    resources[4]!,
+    resources[5]!,
+    guide.url,
+    resources[6]!,
+  ]);
+  const buyer = structuredClone(job);
+  buyer.brief.topic.keywords.push({
+    keyword: "buy a reflector",
+    volume: null,
+    difficulty: null,
+    intent: "transactional",
+    position: null,
+    checkedAt: null,
+  });
+  expect(researchTargets(buyer, resources).some((t) => t.url === shop)).toBe(
+    true,
+  );
+});
+
 test("only distinct target passages and traceable section evidence can pass planning", () => {
   const sheet = assemble(own, guide);
   const plan = {
@@ -388,7 +443,7 @@ test("only distinct target passages and traceable section evidence can pass plan
     faq: [],
   };
   const details = {
-    ...coverage([own, guide]),
+    ...coverage([own, guide], sheet.facts, new Set()),
     search: "web" as const,
     peopleAlsoAsk: [],
     relatedSearches: [],

@@ -157,10 +157,10 @@ function Analysis({ details }: { details: ResearchDetails }) {
       )}
       {!!coverage.length && (
         <Section
-          title="Competing pages"
+          title="External coverage"
           caption={
             coverage.length +
-            " read" +
+            (coverage.length === 1 ? " supporting page" : " supporting pages") +
             (medianWords
               ? " · " +
                 medianWords.toLocaleString("en-US") +
@@ -189,6 +189,11 @@ function Analysis({ details }: { details: ResearchDetails }) {
               <div className="grid gap-1" key={page.url}>
                 <div>
                   <Outside href={page.url} label={page.title} />
+                  {page.rival && (
+                    <Badge variant="secondary" className="ml-2">
+                      Competitor
+                    </Badge>
+                  )}
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {page.words.toLocaleString("en-US")} words

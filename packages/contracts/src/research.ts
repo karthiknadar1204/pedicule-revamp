@@ -73,6 +73,7 @@ const details = z.object({
       title: z.string(),
       headings: z.array(z.string()),
       words: z.int(),
+      rival: z.optional(z.boolean()),
     }),
   ),
   medianWords: z.nullable(z.int()),
