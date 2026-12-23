@@ -3,6 +3,7 @@ import type {
   KeywordOperation,
   KeywordResearch,
   KeywordResponse,
+  RankDepth,
 } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import {
@@ -21,6 +22,9 @@ import { projects } from "./workspace-schema";
 
 export type KeywordStep = {
   operation: KeywordOperation;
+  language?: string;
+  depth?: RankDepth;
+  verifyDrop?: string[];
   keywords: string[];
   estimate: number;
   receipts: KeywordResponse[];

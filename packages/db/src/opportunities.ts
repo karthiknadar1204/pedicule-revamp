@@ -1,5 +1,6 @@
 import {
   ownsSourcePage,
+  keywordLocations,
   type CrawlPage,
   type CurrentUser,
   type KeywordCountry,
@@ -11,7 +12,6 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { readDiscovery, applyDiscovery } from "./discovery";
 import { savedResearch } from "./keyword-research";
-import { keywordMarkets } from "./keyword-seeds";
 import { expansion } from "./search-opportunities";
 import { planTopics } from "./opportunity-planner";
 import { opportunitySignals } from "./opportunity-signals";
@@ -80,7 +80,7 @@ async function performance(tx: Tx, { workspaceId, projectId, country }: Scope) {
     count(distinct d.date)::int as days,sum(d.clicks)::int as clicks,sum(d.impressions)::int as impressions,
     sum(d.position*d.impressions)/nullif(sum(d.impressions) filter(where d.position is not null),0) as position
   from eligible l join search_daily d on d.link_id=l.id
-  where d.published and d.report='pairs' and d.country=${keywordMarkets[country]}
+  where d.published and d.report='pairs' and d.country=${keywordLocations[country].country}
     and d.date between l.through-27 and l.through and d.impressions>0
   group by 1,2,3,4 order by impressions desc,query,page limit 250`);
   return rows;

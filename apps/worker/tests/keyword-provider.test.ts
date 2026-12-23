@@ -8,6 +8,8 @@ import {
 const market = {
   domain: "example.com",
   locationCode: 2840,
+  language: "en",
+  depth: 30 as const,
   keywords: ["photo editor"],
 };
 const id = "11151456-0696-0066-0000-002a5915da37";
@@ -140,9 +142,9 @@ test("Ranking requests reject higher-priced operators and preserve submission or
   const plan = rank(["photo editor", "image editor"]);
   expect(plan.tasks[0]).toMatchObject({
     priority: 1,
-    depth: 10,
-    max_crawl_pages: 1,
-    resolve_poisoned_results: false,
+    depth: 30,
+    max_crawl_pages: 3,
+    resolve_poisoned_results: true,
   });
   const rows = plan.tasks.map((data, i) => ({
     data,
@@ -224,4 +226,48 @@ test("Rank collection only accepts the saved task, never bills twice and keeps o
       receipt(get, 20000, 0, [result]),
     ),
   ).toThrow();
+});
+
+test("country-specific checks recover page-one questions, related queries and deeper rankings", () => {
+  const plan = keywordPlan({
+    ...market,
+    language: "fr",
+    locationCode: 2250,
+    depth: 100,
+    operation: "rank",
+  });
+  expect(plan.tasks[0]).toMatchObject({
+    depth: 100,
+    max_crawl_pages: 10,
+    language_code: "fr",
+    location_code: 2250,
+  });
+  const get = rankPlan(id, 6600);
+  expect(get.path).toBe("serp/google/organic/task_get/advanced/" + id);
+  const data = receipt(get, 20000, 0, [
+    {
+      items: [
+        {
+          type: "people_also_ask",
+          items: [{ title: "Comment retoucher une photo ?" }],
+        },
+        { type: "related_searches", items: ["logiciel photo"] },
+        { type: "discussions_and_forums" },
+        { type: "ai_overview" },
+        {
+          type: "organic",
+          url: "https://exemple.fr/",
+          rank_absolute: 32,
+          title: "Studio",
+        },
+      ],
+    },
+  ]);
+  expect(keywordReceipts(get, data)[0]).toMatchObject({
+    peopleAlsoAsk: ["Comment retoucher une photo ?"],
+    relatedSearches: ["logiciel photo"],
+    forumBlocks: 1,
+    aiOverview: true,
+    results: [{ position: 32, domain: "exemple.fr" }],
+  });
 });

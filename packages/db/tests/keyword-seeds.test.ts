@@ -203,6 +203,7 @@ test("research uses current owned pages, approved questions, confirmed rivals an
     ]);
     expect(us.seeds[1]?.source).toBe("Website");
     expect(await discover("US", other)).toEqual({
+      language: "en",
       domain: null,
       competitors: [],
       seeds: [],

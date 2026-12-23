@@ -157,7 +157,9 @@ export function clusterTopics(
     ...fingerprint(k.keyword),
     k,
     pages: new Set(
-      k.results.flatMap((result) => canonicalPage(result.url) ?? []),
+      k.results
+        .filter((r) => r.position <= 10)
+        .flatMap((result) => canonicalPage(result.url) ?? []),
     ),
   }));
   const groups = partition(prompts, sameNeed).map((members) => ({

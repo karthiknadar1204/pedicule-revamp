@@ -3,6 +3,7 @@ import type {
   KeywordOperation,
   KeywordResponse,
   OrganicResult,
+  RankDepth,
 } from "@repo/contracts";
 import {
   count,
@@ -19,6 +20,8 @@ type Research = {
   keywords: string[];
   domain: string;
   locationCode: number;
+  language: string;
+  depth: RankDepth;
 };
 type Plan = {
   operation: KeywordOperation;
@@ -36,6 +39,8 @@ export function keywordPlan({
   operation,
   keywords,
   locationCode,
+  language,
+  depth,
   domain,
 }: Research): Plan {
   const batch = (path: string, rows: ObjectFields[]) => ({
@@ -68,7 +73,7 @@ export function keywordPlan({
     )
   )
     throw new Error("Invalid research parameters");
-  const market = { language_code: "en", location_code: locationCode };
+  const market = { language_code: language, location_code: locationCode };
   if (operation === "rank") {
     if (
       keywords.length > 3 ||
@@ -81,10 +86,10 @@ export function keywordPlan({
         ...market,
         keyword: keyword.replaceAll("+", "%2B"),
         device: "desktop",
-        depth: 10,
-        max_crawl_pages: 1,
+        depth,
+        max_crawl_pages: depth / 10,
         priority: 1,
-        resolve_poisoned_results: false,
+        resolve_poisoned_results: depth !== 10,
       })),
     );
   }
@@ -116,7 +121,7 @@ export function rankPlan(id: string, postedMicros: number): Plan {
   if (!taskId.test(id)) throw new Error("Invalid ranking task");
   return {
     operation: "rank",
-    path: organic + "/task_get/regular/" + id,
+    path: organic + "/task_get/advanced/" + id,
     id,
     postedMicros,
     tasks: [],
@@ -173,12 +178,37 @@ function organicResults(items: ObjectFields[]): OrganicResult[] {
     }
     results.push({
       position: item.rank_absolute,
+      ...(nonblank(item.timestamp) &&
+      Number.isFinite(Date.parse(item.timestamp))
+        ? { publishedAt: item.timestamp }
+        : {}),
       url: item.url,
       domain: domain.replace(/^www\./, ""),
       title: nonblank(item.title) ? item.title : domain,
     });
   }
   return results.sort((a, b) => a.position - b.position);
+}
+
+function features(items: ObjectFields[]) {
+  function entries(type: string) {
+    const values = items
+      .flatMap((row) =>
+        row.type === type && Array.isArray(row.items) ? row.items : [],
+      )
+      .flatMap((item: unknown) => {
+        const label = object(item) ? item.title : item;
+        return nonblank(label) ? [label.trim().slice(0, 300)] : [];
+      });
+    return [...new Set(values)].slice(0, 16);
+  }
+  return {
+    peopleAlsoAsk: entries("people_also_ask"),
+    relatedSearches: entries("related_searches"),
+    aiOverview: items.some((item) => item.type === "ai_overview"),
+    forumBlocks: items.filter((item) => item.type === "discussions_and_forums")
+      .length,
+  };
 }
 
 function micros(cost: unknown) {
@@ -226,7 +256,7 @@ function readTask(task: ObjectFields, plan: Plan): KeywordResponse {
   const items = result?.items ?? [];
   if (!Array.isArray(items) || !items.every(object)) return failed;
   return plan.operation === "rank"
-    ? { ...complete, results: organicResults(items) }
+    ? { ...complete, ...features(items), results: organicResults(items) }
     : { ...complete, metrics: metrics(items) };
 }
 

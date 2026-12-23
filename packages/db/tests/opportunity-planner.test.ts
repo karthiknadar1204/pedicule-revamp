@@ -364,3 +364,40 @@ test("a qualifying Search Console query can become a new article only with revie
     "defer",
   );
 });
+
+test("only page-one results affect competition and actual follow-up questions remain on the brief", () => {
+  const first = {
+    domain: "docs.example",
+    title: "Billing help",
+    url: "https://docs.example/help",
+    position: 3,
+    publishedAt: "2017-01-01T00:00:00Z",
+  };
+  const deep = {
+    domain: "quora.com",
+    title: "Invoice discussion",
+    url: "https://quora.com/invoices",
+    position: 31,
+    publishedAt: first.publishedAt,
+  };
+  const [topic] = planTopics({
+    ...research,
+    keywords: [
+      {
+        ...keyword,
+        intent: "informational",
+        results: [first, deep],
+        forumBlocks: 1,
+        aiOverview: true,
+        peopleAlsoAsk: ["How can I export invoices?"],
+        relatedSearches: ["export billing history"],
+      },
+    ],
+  });
+  expect(
+    topic?.factors.find((f) => f.label === "Page-one competition")?.points,
+  ).toBe(1);
+  expect(topic?.sources.map((s) => s.url)).toEqual([first.url]);
+  expect(topic?.peopleAlsoAsk).toEqual(["How can I export invoices?"]);
+  expect(topic?.relatedSearches).toEqual(["export billing history"]);
+});

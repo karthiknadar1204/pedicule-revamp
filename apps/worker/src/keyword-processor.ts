@@ -1,8 +1,8 @@
+import { keywordLocations } from "@repo/contracts";
 import type { keywordRunner } from "@repo/db";
 import { collectRank, submitKeywords } from "./keyword-provider";
 
 export type KeywordRunner = ReturnType<typeof keywordRunner>;
-const locations = { US: 2840, GB: 2826, IN: 2356, CA: 2124, AU: 2036 };
 
 export async function processKeywords(runner: KeywordRunner, id: string) {
   const job = await runner.claim(id);
@@ -15,7 +15,9 @@ export async function processKeywords(runner: KeywordRunner, id: string) {
         operation: next.operation,
         keywords: next.keywords,
         domain,
-        locationCode: locations[country],
+        locationCode: keywordLocations[country].location,
+        language: next.language ?? "en",
+        depth: next.depth ?? 10,
       });
     } catch {
       await runner.save(job, "uncertain");
@@ -31,9 +33,11 @@ export async function processKeywords(runner: KeywordRunner, id: string) {
     }
   } else {
     const expired = Date.now() - Date.parse(job.createdAt) > 24 * 3600_000;
-    const ranks = steps.find((s) => s.operation === "rank");
+    const ranks = steps
+      .filter((s) => s.operation === "rank")
+      .flatMap((s) => s.receipts);
     await Promise.all(
-      (ranks?.receipts ?? []).map(async (receipt) => {
+      ranks.map(async (receipt) => {
         if (!receipt.id || receipt.status !== "pending") return;
         try {
           const result = await collectRank(

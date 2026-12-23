@@ -126,7 +126,7 @@ export async function opportunitySignals(
     join prompt_revisions r on (r.workspace_id,r.project_id,r.prompt_id,r.revision)=(p.workspace_id,p.project_id,p.id,p.revision)
     join topics t on (t.workspace_id,t.project_id,t.id)=(r.workspace_id,r.project_id,r.topic_id)
     where p.workspace_id=${workspaceId} and p.project_id=${projectId} and s.reviewed
-      and p.status='approved' and r.data->>'track'='monitoring' and lower(r.data->>'language') like 'en%'
+      and p.status='approved' and r.data->>'track'='monitoring' and split_part(lower(r.data->>'language'),'-',1)=split_part(lower(s.language),'-',1)
       and r.data->>'productId'=p.product_id::text
     order by p.created_at,p.id`);
   if (!questions.length) return [];

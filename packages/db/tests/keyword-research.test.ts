@@ -189,12 +189,74 @@ test("keyword reservations, checkpoints, cache, history and account limits survi
     await db`update keyword_runs set created_at=now()-interval '2 days' where id=${run}`;
     expect(await report()).toMatchObject({
       tasks: 2,
-      cached: 4,
-      estimateMicros: 1200,
+      rankDepth: 30,
+      confirmation: true,
+      cached: 5,
+      estimateMicros: 9000,
     });
-    await db`update keyword_runs set created_at=now()-interval '31 days' where id=${run}`;
-    expect((await report()).tasks).toBe(quote.tasks);
     await spending.budget({ ...budget, limitUnits: 100, limitMicros: 1000000 });
+    const recheck = (await submit((await report()).quote)).run!.id;
+    const shallow = (await runner.claim(recheck))!;
+    expect(shallow.steps).toHaveLength(1);
+    expect(shallow.steps[0]).toMatchObject({
+      depth: 30,
+      keywords: [seed],
+      verifyDrop: [seed],
+    });
+    shallow.steps[0]!.receipts = [
+      {
+        id: randomUUID(),
+        code: 20000,
+        costMicros: 2400,
+        status: "complete",
+        results: [],
+      },
+    ];
+    expect(await runner.save(shallow)).toBeTrue();
+    expect((await report()).run).toMatchObject({
+      reservedMicros: 6600,
+      spentMicros: 2400,
+      status: "running",
+    });
+    const deep = (await runner.claim(recheck))!;
+    expect(deep.steps[1]).toMatchObject({ depth: 100, keywords: [seed] });
+    deep.steps[1]!.receipts = [
+      {
+        id: randomUUID(),
+        code: 20000,
+        costMicros: 6600,
+        status: "complete",
+        results: [
+          {
+            domain: "studio.invalid",
+            title: "Studio",
+            url: "https://studio.invalid/",
+            position: 32,
+          },
+        ],
+        peopleAlsoAsk: ["Which editor helps sellers?"],
+      },
+    ];
+    expect(await runner.save(deep)).toBeTrue();
+    const found = (await report()).keywords.find((k) => k.keyword === seed);
+    expect(found?.position).toBe(32);
+    expect(found?.peopleAlsoAsk).toEqual(["Which editor helps sellers?"]);
+    expect(found?.history.map((h) => h.position)).toEqual([32, 4]);
+    expect((await report()).run).toMatchObject({
+      reservedMicros: 0,
+      spentMicros: 9000,
+      status: "complete",
+    });
+    await db`update keyword_runs set created_at=created_at-interval '31 days' where project_id=${p}`;
+    expect((await report()).tasks).toBe(quote.tasks);
+    expect(
+      (await report()).keywords.find((k) => k.keyword === seed),
+    ).toMatchObject({
+      volume: null,
+      position: null,
+      checkedAt: null,
+      results: [],
+    });
     const restarted = (await submit((await report()).quote)).run!.id;
     expect(await runner.claim(restarted)).toBeTruthy();
     await db`update keyword_runs set next_at=now() where id=${restarted}`;

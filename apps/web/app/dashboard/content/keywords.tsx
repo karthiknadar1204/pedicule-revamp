@@ -179,7 +179,10 @@ function RunResearch({
           <DialogTitle>Review keyword research</DialogTitle>
           <DialogDescription>
             {project} ·{" "}
-            {countries.find((item) => item.value === country)?.label} · English
+            {countries.find((item) => item.value === country)?.label} ·{" "}
+            {new Intl.DisplayNames(["en"], { type: "language" }).of(
+              data.language,
+            )}
           </DialogDescription>
           <StartingTerms seeds={data.seeds} />
           <div className="grid gap-1 border-t pt-4">
@@ -188,10 +191,14 @@ function RunResearch({
               <strong>{usd(estimateMicros)} USD</strong>
             </div>
             <p className="text-[13px] text-muted-foreground">
-              DataForSEO will receive {tasks} new{" "}
+              DataForSEO will receive up to {tasks} new{" "}
               {tasks === 1 ? "task" : "tasks"}.{" "}
               {cached > 0 &&
                 `Pedicule will reuse ${cached} cached ${cached === 1 ? "result" : "results"} at no charge. `}
+              {data.rankDepth &&
+                `Rank checks request up to ${data.rankDepth} results. `}
+              {data.confirmation &&
+                "This limit includes a top-100 check for possible ranking drops. "}
               No recurring checks.
             </p>
           </div>
@@ -243,7 +250,11 @@ export function KeywordDashboard({
         <div className="grid gap-1">
           <h1>Keyword research</h1>
           <p className="text-[13px] text-muted-foreground">
-            DataForSEO · Google · English{data.domain && " · " + data.domain}
+            DataForSEO · Google ·{" "}
+            {new Intl.DisplayNames(["en"], { type: "language" }).of(
+              data.language,
+            )}
+            {data.domain && " · " + data.domain}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

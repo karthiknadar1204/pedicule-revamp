@@ -1,6 +1,33 @@
 import { z } from "zod/mini";
 
-export const keywordCountry = z.enum(["US", "GB", "IN", "CA", "AU"]);
+export const keywordLocations = {
+  US: { country: "usa", location: 2840, languages: ["en", "es"] },
+  GB: { country: "gbr", location: 2826, languages: ["en"] },
+  IN: { country: "ind", location: 2356, languages: ["en", "hi"] },
+  CA: { country: "can", location: 2124, languages: ["en", "fr"] },
+  AU: { country: "aus", location: 2036, languages: ["en"] },
+  DE: { country: "deu", location: 2276, languages: ["de", "en"] },
+  FR: { country: "fra", location: 2250, languages: ["fr", "en"] },
+  ES: { country: "esp", location: 2724, languages: ["es", "en"] },
+  IT: { country: "ita", location: 2380, languages: ["it", "en"] },
+  NL: { country: "nld", location: 2528, languages: ["nl", "en"] },
+  IL: { country: "isr", location: 2376, languages: ["he", "en"] },
+  BR: { country: "bra", location: 2076, languages: ["pt", "en"] },
+  PL: { country: "pol", location: 2616, languages: ["pl", "en"] },
+  SE: { country: "swe", location: 2752, languages: ["sv", "en"] },
+};
+export const keywordCountry = z.enum(
+  Object.keys(keywordLocations) as (keyof typeof keywordLocations)[],
+);
+export function keywordLanguage(
+  country: KeywordCountry,
+  language: string | null,
+) {
+  const codes = keywordLocations[country].languages;
+  const code = language?.split("-")[0]?.toLowerCase();
+  return code && codes.includes(code) ? code : codes[0]!;
+}
+export type RankDepth = 10 | 30 | 100;
 export type KeywordCountry = z.infer<typeof keywordCountry>;
 export const keywordRequest = z.strictObject({
   country: keywordCountry,
@@ -26,11 +53,22 @@ const organic = z.object({
   url: z.string(),
   title: z.string(),
   domain: z.string(),
+  publishedAt: z.optional(z.string()),
 });
 export type OrganicResult = z.infer<typeof organic>;
 const operation = z.enum(["ideas", "related", "overview", "domain", "rank"]);
 export type KeywordOperation = z.infer<typeof operation>;
+const features = {
+  peopleAlsoAsk: z.optional(z.array(z.string())),
+  relatedSearches: z.optional(z.array(z.string())),
+  aiOverview: z.optional(z.boolean()),
+  forumBlocks: z.optional(z.number()),
+};
 export type KeywordResponse = {
+  peopleAlsoAsk?: string[];
+  relatedSearches?: string[];
+  aiOverview?: boolean;
+  forumBlocks?: number;
   id: string | null;
   costMicros: number;
   code: number;
@@ -40,6 +78,9 @@ export type KeywordResponse = {
   results?: OrganicResult[];
 };
 export const keywordResearch = z.object({
+  language: z.string(),
+  rankDepth: z.nullable(z.number()),
+  confirmation: z.boolean(),
   country: keywordCountry,
   domain: z.nullable(z.string()),
   competitors: z.array(z.string()),
@@ -83,6 +124,8 @@ export const keywordResearch = z.object({
   keywords: z.array(
     z.object({
       ...metric.shape,
+      ...features,
+      depth: z.optional(z.number()),
       source: z.string(),
       checkedAt: z.nullable(z.string()),
       position: z.nullable(z.number()),

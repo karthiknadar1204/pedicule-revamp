@@ -6,7 +6,7 @@ import {
   type KeywordRequest,
   type KeywordResearch,
 } from "@repo/contracts";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql, inArray } from "drizzle-orm";
 import { balances, lockBudget, periodOf } from "./budgets";
 import type { Database } from "./index";
 import {
@@ -14,6 +14,8 @@ import {
   type KeywordRun,
   type KeywordStep,
 } from "./keyword-schema";
+import { readDiscovery } from "./discovery";
+import { rankPosition, rankSchedule, rankMicros } from "./rank-tracking";
 import { keywordSeeds } from "./keyword-seeds";
 import { usableConnection } from "./provider-credentials";
 import { connections } from "./provider-schema";
@@ -21,7 +23,7 @@ import { matches, type ProviderScope } from "./provider-targets";
 import { authorize, required, tenant, type Tx, WorkspaceError } from "./tenant";
 import { projects } from "./workspace-schema";
 
-const settings = "dataforseo:google:en:suggestions20:related10:desktop10:v1";
+const legacy = "dataforseo:google:en:suggestions20:related10:desktop10:v1";
 const day = 86400000;
 type Seeds = KeywordResearch["seeds"];
 type Row = KeywordResearch["keywords"][number];
@@ -29,74 +31,91 @@ type Row = KeywordResearch["keywords"][number];
 function researchPlan(
   runs: KeywordRun[],
   seeds: Seeds,
+  language: string,
   domain: string | null,
   now: number,
 ) {
   const steps: KeywordStep[] = [];
+  const ranks = rankSchedule(runs, seeds, now);
   let cached = 0;
   const fresh = new Map<KeywordStep["operation"], Set<string>>();
   const overview = new Set<string>();
   fresh.set("overview", overview);
   for (const run of runs) {
     for (const { operation, keywords, receipts } of run.steps) {
-      if (
-        now - run.createdAt.getTime() >=
-        (operation === "rank" ? 1 : 30) * day
-      )
+      if (operation === "rank" || now - run.createdAt.getTime() >= 30 * day)
         continue;
       if (receipts[0]?.status === "complete") {
         for (const item of receipts[0].metrics ?? [])
           overview.add(item.keyword);
       }
       const hits = fresh.get(operation) ?? new Set<string>();
-      for (const [i, keyword] of keywords.entries()) {
-        if (receipts[operation === "rank" ? i : 0]?.status === "complete")
-          hits.add(keyword);
+      for (const keyword of keywords) {
+        if (receipts[0]?.status === "complete") hits.add(keyword);
       }
       fresh.set(operation, hits);
     }
   }
   function add(
-    operation: KeywordStep["operation"],
+    operation: Exclude<KeywordStep["operation"], "rank">,
     keywords: string[],
     price: (count: number) => number,
   ) {
     if (!keywords.length) return;
     const missing = keywords.filter((k) => !fresh.get(operation)?.has(k));
-    cached +=
-      operation === "rank"
-        ? keywords.length - missing.length
-        : Number(!missing.length);
+    cached += Number(!missing.length);
     if (missing.length)
       steps.push({
         operation,
         keywords: missing,
+        language,
         estimate: price(missing.length),
         receipts: [],
       });
   }
   if (domain && seeds.length) {
-    const main = seeds.slice(0, 1).map((s) => s.keyword);
+    const main = seeds[0]!.keyword;
+    const wider = seeds.find(
+      (s) => s.source === "Audience research" && s.keyword !== main,
+    );
     add(
       "overview",
       seeds.map((s) => s.keyword),
       (n) => 12000 + 120 * n,
     );
-    add("ideas", main, () => 14400);
-    add("related", main, () => 13200);
+    for (const phrase of wider ? [main, wider.keyword] : [main]) {
+      add("ideas", [phrase], () => 14400);
+      add("related", [phrase], () => 13200);
+    }
     add("domain", [domain], () => 24036);
-    add(
-      "rank",
-      seeds.filter((s) => s.track).map((s) => s.keyword),
-      (n) => 600 * n,
-    );
+    cached += ranks.skipped;
+    if (ranks.due.length)
+      steps.push({
+        operation: "rank",
+        keywords: ranks.due,
+        language,
+        depth: ranks.depth,
+        verifyDrop: ranks.verify,
+        estimate: ranks.due.length * rankMicros(ranks.depth),
+        receipts: [],
+      });
   }
   const tasks = steps.reduce(
     (n, s) => n + (s.operation === "rank" ? s.keywords.length : 1),
-    0,
+    ranks.verify.length,
   );
-  const estimateMicros = steps.reduce((n, s) => n + s.estimate, 0);
-  return { steps, cached, tasks, estimateMicros };
+  const estimateMicros = steps.reduce(
+    (n, s) => n + s.estimate,
+    ranks.verify.length * rankMicros(100),
+  );
+  return {
+    steps,
+    cached,
+    tasks,
+    estimateMicros,
+    rankDepth: ranks.due.length ? ranks.depth : null,
+    confirmation: ranks.confirmation || ranks.verify.length > 0,
+  };
 }
 
 function summary(run: KeywordRun) {
@@ -121,12 +140,12 @@ function summary(run: KeywordRun) {
   };
 }
 
-function evidence(runs: KeywordRun[], seeds: Seeds) {
+function evidence(runs: KeywordRun[], seeds: Seeds, now: number) {
   const rows = new Map<string, Row>();
   let strength: KeywordResearch["strength"] = null;
   const measured = new Set<string>();
   const expanded = new Set<string>();
-  const main = seeds[0]?.keyword;
+
   function entry(keyword: string, source: string) {
     const row = rows.get(keyword) ?? {
       keyword,
@@ -145,26 +164,34 @@ function evidence(runs: KeywordRun[], seeds: Seeds) {
   if (runs.length) for (const seed of seeds) entry(seed.keyword, seed.source);
   for (const run of runs) {
     const date = run.createdAt.toISOString();
-    for (const step of run.steps) {
+    const age = now - run.createdAt.getTime();
+    for (const step of [...run.steps].reverse()) {
       const { operation, keywords } = step;
       const expansion = operation === "ideas" || operation === "related";
-      const includeIdeas =
-        expansion && keywords[0] === main && !expanded.has(operation);
+      const source = operation + ":" + keywords[0];
+      const includeIdeas = expansion && !expanded.has(source);
+      if (operation !== "rank" && age >= 30 * day) continue;
       for (const [i, receipt] of step.receipts.entries()) {
         if (receipt.status !== "complete") continue;
-        if (includeIdeas) expanded.add(operation);
+        if (includeIdeas) expanded.add(source);
         if (receipt.strength) strength ??= receipt.strength;
         for (const metric of receipt.metrics ?? []) {
           if (
             measured.has(metric.keyword) ||
-            (!includeIdeas && !rows.has(metric.keyword))
+            (!includeIdeas &&
+              operation !== "overview" &&
+              !rows.has(metric.keyword))
           )
             continue;
           measured.add(metric.keyword);
           Object.assign(
             entry(
               metric.keyword,
-              operation === "related" ? "Related" : "Keyword idea",
+              operation === "related"
+                ? "Related"
+                : operation === "overview"
+                  ? "Audience research"
+                  : "Keyword idea",
             ),
             metric,
           );
@@ -173,20 +200,24 @@ function evidence(runs: KeywordRun[], seeds: Seeds) {
           for (const term of keywords) measured.add(term);
         const keyword = keywords[i];
         if (!keyword || !receipt.results) continue;
-        const row = rows.get(keyword);
-        if (!row) continue;
-        const position =
-          receipt.results.find(
-            (r) =>
-              r.domain === run.domain || r.domain.endsWith("." + run.domain),
-          )?.position ?? null;
+        const row =
+          rows.get(keyword) ??
+          (age < 7 * day ? entry(keyword, "Rank tracking") : null);
+        if (!row || row.history[0]?.date === date) continue;
+        const position = rankPosition(run.domain, receipt);
         row.history.push({ date, position });
-        if (!row.checkedAt)
+        if (!row.checkedAt && age < 7 * day) {
           Object.assign(row, {
             checkedAt: date,
             position,
             results: receipt.results,
+            depth: step.depth ?? 10,
+            peopleAlsoAsk: receipt.peopleAlsoAsk,
+            relatedSearches: receipt.relatedSearches,
+            aiOverview: receipt.aiOverview,
+            forumBlocks: receipt.forumBlocks,
           });
+        }
       }
     }
   }
@@ -206,6 +237,7 @@ async function loadResearch(
   const profile = await keywordSeeds(tx, { ...scope, country });
   const { domain } = profile;
 
+  const settings = `dataforseo:google:${profile.language}:suggestions20:related10:tracked:v2`;
   const runs = domain
     ? await tx
         .select()
@@ -215,14 +247,17 @@ async function loadResearch(
             matches(scope, keywordRuns),
             eq(keywordRuns.domain, domain),
             eq(keywordRuns.country, country),
-            eq(keywordRuns.settings, settings),
+            inArray(
+              keywordRuns.settings,
+              profile.language === "en" ? [settings, legacy] : [settings],
+            ),
           ),
         )
         .orderBy(desc(keywordRuns.createdAt))
         .limit(90)
     : [];
 
-  return { profile, runs };
+  return { profile, runs, settings };
 }
 
 export async function savedResearch(
@@ -231,14 +266,17 @@ export async function savedResearch(
   country: KeywordCountry,
 ) {
   const { profile, runs } = await loadResearch(tx, scope, country);
+  const now = Date.now();
   const completed = runs.filter((r) =>
-    r.steps.some((s) =>
-      s.receipts.some((receipt) => receipt.status === "complete"),
+    r.steps.some(
+      (s) =>
+        now - r.createdAt.getTime() < (s.operation === "rank" ? 7 : 30) * day &&
+        s.receipts.some((receipt) => receipt.status === "complete"),
     ),
   );
   return {
     ...profile,
-    ...evidence(completed, profile.seeds),
+    ...evidence(completed, profile.seeds, now),
     researchedAt: completed[0]?.createdAt.toISOString() ?? null,
   };
 }
@@ -272,12 +310,39 @@ export function keywordResearchService(
         authorize(role, "reports.read");
         const now = new Date();
         const period = periodOf(now);
-        const { profile, runs } = await loadResearch(tx, scope, country);
-        const { domain, seeds } = profile;
+        const { profile, runs, settings } = await loadResearch(
+          tx,
+          scope,
+          country,
+        );
+        const { domain, language } = profile;
+        const discovery = await readDiscovery(tx, { ...scope, country });
+        const seeds = profile.seeds.slice();
+        if (
+          discovery &&
+          discovery !== "pending" &&
+          discovery.language.split("-")[0] === language
+        ) {
+          const current = new Set(seeds.map((s) => s.keyword));
+          const suggested = discovery.seeds
+            .filter((q) => !current.has(q))
+            .slice(0, 4);
+          seeds.splice(
+            Math.min(3, seeds.length),
+            0,
+            ...suggested.map((keyword) => ({
+              keyword,
+              source: "Audience research",
+              track: false,
+            })),
+          );
+          seeds.splice(10);
+        }
         const latest = runs[0];
         const { steps, ...plan } = researchPlan(
           runs,
           seeds,
+          language,
           domain,
           now.getTime(),
         );
@@ -334,12 +399,13 @@ export function keywordResearchService(
         }
         const data = {
           ...profile,
+          seeds,
           country,
           ...plan,
           quote,
           blocked,
           run: latest ? summary(latest) : null,
-          ...evidence(runs, seeds),
+          ...evidence(runs, seeds, now.getTime()),
         };
         if (!request || active || !plan.tasks) return data;
         if (!permitted) throw new WorkspaceError(403, "FORBIDDEN");

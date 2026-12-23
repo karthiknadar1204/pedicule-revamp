@@ -147,6 +147,7 @@ function Rankings({ item, data }: { item: Entry; data: KeywordResearch }) {
           <SheetDescription className="wrap-anywhere">
             <strong className="text-foreground">{item.keyword}</strong> ·{" "}
             {data.country} · {time(item.checkedAt)}
+            {item.depth && " · Top " + item.depth}
           </SheetDescription>
         </DetailHeader>
         <DetailBody>
@@ -166,6 +167,21 @@ function Rankings({ item, data }: { item: Entry; data: KeywordResearch }) {
               ))}
             </ul>
           </div>
+          {[
+            { title: "People also ask", values: item.peopleAlsoAsk },
+            { title: "Related searches", values: item.relatedSearches },
+          ].map(({ title, values }) =>
+            values?.length ? (
+              <section key={title}>
+                <h3>{title}</h3>
+                <ul className="mt-2 space-y-1 text-[13px] text-muted-foreground">
+                  {values.map((value) => (
+                    <li key={value}>{value}</li>
+                  ))}
+                </ul>
+              </section>
+            ) : null,
+          )}
           {data.competitors.length > 0 && (
             <div>
               <h3>Competitor positions</h3>

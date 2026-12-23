@@ -1,4 +1,8 @@
-import { keywordCountry, type ContentBrief } from "@repo/contracts";
+import {
+  keywordCountry,
+  keywordLocations,
+  type ContentBrief,
+} from "@repo/contracts";
 import { and, eq, sql } from "drizzle-orm";
 import { assignees } from "./action-report";
 import { contentBriefs } from "./brief-schema";
@@ -14,20 +18,34 @@ import { matches, type ProviderScope } from "./provider-targets";
 import { required, setScope, type Tx } from "./tenant";
 
 async function market(tx: Tx, { workspaceId: w, projectId: p }: ProviderScope) {
-  const { rows } = await tx.execute<{ country: string }>(sql`
-  select coalesce(
+  const lookup = Object.entries(keywordLocations).map(
+    ([code, { country }]) => ({ code, country }),
+  );
+  const { rows } = await tx.execute<{
+    country: string | null;
+    market: string | null;
+  }>(sql`
+  select s.market,coalesce(
    (select country from keyword_runs where workspace_id=${w} and project_id=${p}
     and domain=regexp_replace(s.hostname,'^www[.]','') and status in ('complete','partial')
     order by created_at desc,id limit 1),
-   (select case d.country when 'usa' then 'US' when 'gbr' then 'GB' when 'ind' then 'IN' when 'aus' then 'AU' when 'can' then 'CA' end
-    from search_daily d join property_links l on d.link_id=l.id
+   (select k.code from search_daily d join property_links l on d.link_id=l.id
+    join jsonb_to_recordset(${JSON.stringify(lookup)}::jsonb) k(code text,country text) on k.country=d.country
     where l.workspace_id=${w} and l.project_id=${p} and l.service='search' and l.unlinked_at is null
-      and pedicule.google_connection_error(l.id) is null and d.country in ('usa','gbr','ind','aus','can')
+      and pedicule.google_connection_error(l.id) is null
       and d.published and d.report='pairs' and d.impressions>0 and d.date between l.date_to-27 and l.date_to
-      and l.date_to>=current_date-35 group by d.country order by sum(d.impressions) desc,d.country limit 1),
-   case lower(s.market) when 'india' then 'IN' when 'united kingdom' then 'GB' when 'canada' then 'CA' when 'australia' then 'AU' else 'US' end
+      and l.date_to>=current_date-35 group by k.code order by sum(d.impressions) desc,k.code limit 1)
   ) as country from site_profiles s where s.workspace_id=${w} and s.project_id=${p}`);
-  return keywordCountry.parse(required(rows[0]).country);
+  const profile = required(rows[0]);
+  if (profile.country) return keywordCountry.parse(profile.country);
+  const market = profile.market?.trim().toLowerCase();
+  const names = new Intl.DisplayNames(["en"], { type: "region" });
+  return (
+    keywordCountry.options.find(
+      (c) =>
+        names.of(c)?.toLowerCase() === market || c.toLowerCase() === market,
+    ) ?? "US"
+  );
 }
 
 export async function getDiscovery(tx: Tx, scope: ProviderScope) {

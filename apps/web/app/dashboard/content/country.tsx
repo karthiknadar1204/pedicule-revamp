@@ -1,6 +1,6 @@
 "use client";
 
-import type { KeywordCountry } from "@repo/contracts";
+import { keywordCountry, type KeywordCountry } from "@repo/contracts";
 import { Globe } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
@@ -12,13 +12,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-export const countries = [
-  { value: "US", label: "United States" },
-  { value: "GB", label: "United Kingdom" },
-  { value: "IN", label: "India" },
-  { value: "CA", label: "Canada" },
-  { value: "AU", label: "Australia" },
-] satisfies { value: KeywordCountry; label: string }[];
+const regions = new Intl.DisplayNames(["en"], { type: "region" });
+export const countries = keywordCountry.options.map((value) => ({
+  value,
+  label: regions.of(value) ?? value,
+}));
 
 export function Country({ value }: { value: KeywordCountry }) {
   const [pending, start] = useTransition();

@@ -69,6 +69,7 @@ function organic(keywords: Keyword[], domain: string | null) {
   return keywords
     .flatMap((k) => k.results)
     .filter((r) => {
+      if (r.position > 10) return false;
       if (
         r.domain === domain ||
         r.domain.endsWith("." + domain) ||
@@ -328,6 +329,32 @@ function decide(
   );
 }
 
+function competition(key: Keyword | undefined): Opportunity["factors"] {
+  if (!key?.results.length) return [];
+  const top = key.results.filter((row) => row.position <= 10);
+  const forums =
+    (key.forumBlocks ?? 0) +
+    top.filter((row) =>
+      /(^|\.)(reddit\.com|quora\.com|stackexchange\.com|stackoverflow\.com|news\.ycombinator\.com|facebook\.com|medium\.com|substack\.com|dev\.to|hashnode\.dev|github\.io|wordpress\.com|blogspot\.com|tumblr\.com|pinterest\.com)$/i.test(
+        row.domain,
+      ),
+    ).length;
+  const old = top.filter(
+    (row) =>
+      row.publishedAt &&
+      Date.now() - Date.parse(row.publishedAt) > 2 * 365 * 86400000,
+  ).length;
+  const penalty = key.aiOverview && key.intent === "informational" ? 2 : 0;
+  if (!forums && !old && !penalty) return [];
+  return [
+    {
+      label: "Page-one competition",
+      points: Math.min(4, forums * 2) + Math.min(3, old) - penalty,
+      reason: `${forums} community results or discussion blocks and ${old} results over two years old.${penalty ? " Google also showed an AI Overview." : ""}`,
+    },
+  ];
+}
+
 function factors(
   e: Evidence,
   action: OpportunityAction,
@@ -382,6 +409,7 @@ function factors(
       ),
       reason: `${e.impressions ? e.impressions + " impressions from sustained queries outside the top ten." : "No qualifying Search Console demand."}${e.rankMiss ? " The site was absent from a sampled results page." : ""}`,
     },
+    ...competition(e.key),
     {
       label: "Site strength",
       points: kd != null && kd <= e.ceiling ? 10 : 0,
@@ -447,6 +475,12 @@ export function planTopics(ctx: Context): Opportunity[] {
         evidence: p.evidence,
       })),
       sources: sources.slice(0, 12),
+      peopleAlsoAsk: [
+        ...new Set(e.keywords.flatMap((k) => k.peopleAlsoAsk ?? [])),
+      ].slice(0, 12),
+      relatedSearches: [
+        ...new Set(e.keywords.flatMap((k) => k.relatedSearches ?? [])),
+      ].slice(0, 12),
       score: scoreParts.reduce((n, f) => n + f.points, 0),
       factors: scoreParts,
     };

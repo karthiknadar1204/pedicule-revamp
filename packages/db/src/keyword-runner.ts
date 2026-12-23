@@ -2,6 +2,7 @@ import type { KeywordCountry } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import type { Database } from "./index";
 import type { KeywordStep } from "./keyword-schema";
+import { confirmDrops, rankMicros } from "./rank-tracking";
 import { openCredential, type EncryptedKey } from "./provider-credentials";
 
 type Claim = {
@@ -16,7 +17,15 @@ type Claim = {
 export type KeywordJob = Omit<Claim, "key"> & { credential: string };
 type Stop = "uncertain" | "partial";
 
-function checkpoint(steps: KeywordStep[], stop: Stop | undefined) {
+function checkpoint(
+  steps: KeywordStep[],
+  domain: string,
+  stop: Stop | undefined,
+) {
+  if (!stop) confirmDrops(steps, domain);
+  const checks = stop
+    ? 0
+    : steps.reduce((n, s) => n + (s.verifyDrop?.length ?? 0), 0);
   const receipts = steps.flatMap((step) => step.receipts);
   const unpaid = steps.filter((s) => !s.receipts.length);
   const pending = receipts.some((r) => r.status === "pending");
@@ -36,10 +45,13 @@ function checkpoint(steps: KeywordStep[], stop: Stop | undefined) {
   return {
     steps,
     status,
-    reservedMicros: held.reduce((sum, s) => sum + s.estimate, 0),
+    reservedMicros: held.reduce(
+      (sum, s) => sum + s.estimate,
+      checks * rankMicros(100),
+    ),
     reservedUnits: held.reduce(
       (sum, s) => sum + (s.operation === "rank" ? s.keywords.length : 1),
-      0,
+      checks,
     ),
     spentMicros: receipts.reduce((sum, r) => sum + r.costMicros, 0),
     spentUnits: receipts.length,
@@ -55,10 +67,15 @@ export function keywordRunner({ db }: Database, vaultKey: string) {
     return rows.map((row) => row.id);
   }
   async function save(
-    { id, lease, steps }: Pick<Claim, "id" | "lease" | "steps">,
+    {
+      id,
+      lease,
+      steps,
+      domain,
+    }: Pick<Claim, "id" | "lease" | "steps" | "domain">,
     stop?: Stop,
   ) {
-    const state = checkpoint(steps, stop);
+    const state = checkpoint(steps, domain, stop);
     const { rows } = await db.execute<{ ok: boolean }>(
       sql`select pedicule.save_keywords(${id},${lease},${JSON.stringify(state)}::jsonb) as ok`,
     );
