@@ -19,13 +19,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  Children,
-  useEffect,
-  useState,
-  useTransition,
-  type ReactNode,
-} from "react";
+import { Children, useState, useTransition, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -109,63 +103,6 @@ function Step({
 
 function working(status: ContentSetup["launch"]) {
   return status === "queued" || status === "running";
-}
-
-function Discovery({ endpoint }: { endpoint: string }) {
-  const router = useRouter();
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (failed) return;
-    const controller = new AbortController();
-    let attempts = 0;
-    async function discover() {
-      try {
-        const response = await fetch(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: "{}",
-          redirect: "error",
-          signal: AbortSignal.any([
-            controller.signal,
-            AbortSignal.timeout(20000),
-          ]),
-        });
-        if (controller.signal.aborted) return;
-        if (response.ok) return router.refresh();
-        if (
-          ++attempts < 12 &&
-          (await response.json()).code === "SITE_READING"
-        ) {
-          timer = setTimeout(discover, 2500);
-          return;
-        }
-      } catch {
-        if (controller.signal.aborted) return;
-      }
-      setFailed(true);
-    }
-    let timer = setTimeout(discover, 100);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [endpoint, router, failed]);
-  return failed ? (
-    <div className="flex flex-wrap items-center gap-2">
-      <p role="alert">Could not read the public website.</p>
-      <Button size="sm" variant="outline" onClick={() => setFailed(false)}>
-        Retry discovery
-      </Button>
-    </div>
-  ) : (
-    <p
-      role="status"
-      className="flex items-center gap-2 text-[13px] text-muted-foreground"
-    >
-      <LoaderCircle className="size-4 motion-safe:animate-spin" />
-      Finding business details…
-    </p>
-  );
 }
 
 export function ContentSetupView({
@@ -328,7 +265,7 @@ export function ContentSetupView({
             }
             action={website && link(settings, "View website")}
           >
-            {!website && manage ? (
+            {!website && manage && (
               <form
                 className="flex flex-wrap items-end gap-2"
                 onSubmit={(event) => {
@@ -356,25 +293,37 @@ export function ContentSetupView({
                 </div>
                 <Button type="submit">Add website</Button>
               </form>
-            ) : website && manage && !discovered ? (
-              <Discovery endpoint={path + "/content/discover"} />
-            ) : null}
-            {verification?.read &&
-              ["unreadable", "blocked"].includes(verification.read.status) && (
+            )}
+            {verification?.reading ? (
+              <p
+                role="status"
+                className="flex items-center gap-2 text-[13px] text-muted-foreground"
+              >
+                <LoaderCircle className="size-4 motion-safe:animate-spin" />
+                Finding business details…
+              </p>
+            ) : (
+              manage &&
+              verification &&
+              !discovered &&
+              !verified && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-[13px] text-chart-4">
-                    Could not read the homepage. Check public access and retry.
+                  <p className="text-[13px] text-muted-foreground">
+                    Could not read the homepage. Check public access or verify
+                    ownership to try a full crawl.
                   </p>
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={verification.reading}
-                    onClick={() => post("/site-reads", {}, "Reading website…")}
+                    onClick={() =>
+                      post("/content/discover", {}, "Reading website…")
+                    }
                   >
-                    {verification.reading ? "Reading…" : "Retry website check"}
+                    Retry discovery
                   </Button>
                 </div>
-              )}
+              )
+            )}
             {manage && verification && !verified && (
               <Verification
                 expanded

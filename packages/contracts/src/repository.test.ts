@@ -81,6 +81,33 @@ test("the verified crawl can establish site identity across page routes without 
   ).toEqual("unrelated");
 });
 
+test("shared template routes and headings require a matching brand", () => {
+  const files = {
+    "app/layout.tsx": 'export const metadata = {title: "OtherStudio"}',
+    "app/faq/page.tsx": "<h1>Frequently asked questions</h1>",
+    "app/about/page.tsx": "<h1>About our company</h1>",
+  };
+  const paths = Object.keys(files);
+  const sitePages = [
+    {
+      url: "https://studio.example/faq",
+      title: null,
+      headings: ["Frequently asked questions"],
+    },
+    {
+      url: "https://studio.example/about",
+      title: null,
+      headings: ["About our company"],
+    },
+  ];
+  const input = { ...project, paths, files, sitePages };
+  expect(analyzeRepository(input).status).toBe("unrelated");
+  expect(analyzeRepository({ ...input, brand: "" }).status).toBe("unrelated");
+  expect(analyzeRepository({ ...input, brand: "OtherStudio" }).status).toBe(
+    "blog_required",
+  );
+});
+
 test("manual deployment, incomplete listings, route conflicts and protected branches stop unattended publication", () => {
   const paths = Object.keys(site);
   const input = { ...project, paths, files: site };

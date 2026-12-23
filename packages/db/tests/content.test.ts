@@ -80,14 +80,6 @@ test("verified sites can activate once and recover without retaining removed rep
   const hostname = "studio.example.org";
   const url = "https://" + hostname + "/";
 
-  async function claim() {
-    const [job] = await runner.leaseDeliveries();
-    if (!job || job.queue !== "website") throw new Error("Missing website job");
-    expect(await runner.claim(job.taskId, "analysis")).toBeNull();
-    expect(await runner.claim(job.taskId, "website")).toBe(1);
-    return job.taskId;
-  }
-
   try {
     await api.db.insert(authSchema.user).values([owner, admin, viewer]);
     const { id: w } = await org.createWorkspace("Content");
@@ -96,6 +88,20 @@ test("verified sites can activate once and recover without retaining removed rep
       startWebsite(api, owner, w, url + "?tracking=yes"),
     ]);
     const { projectId: p } = created;
+    async function claim() {
+      const [task] = await db<
+        { id: string }[]
+      >`select id from tasks where project_id=${p} and status='queued'`;
+      const job = (await runner.leaseDeliveries()).find(
+        (item) => item.taskId === task?.id,
+      );
+      if (!job || job.queue !== "website")
+        throw new Error("Missing website job");
+      expect(await runner.claim(job.taskId, "analysis")).toBeNull();
+      expect(await runner.claim(job.taskId, "website")).toBe(1);
+      return job.taskId;
+    }
+
     expect(repeated).toEqual(created);
     expect(await startWebsite(api, owner, w, "www." + hostname)).toEqual(
       created,
@@ -124,13 +130,17 @@ test("verified sites can activate once and recover without retaining removed rep
     await expect(
       contentService(api, admin, w, other).get(),
     ).rejects.toMatchObject({ status: 404 });
-    await expect(reader.connect(repository)).rejects.toMatchObject({
+    await expect(reader.connect(repository, null)).rejects.toMatchObject({
       status: 403,
     });
-    await expect(reader.activate()).rejects.toMatchObject({ status: 403 });
-    await expect(reader.disconnect()).rejects.toMatchObject({ status: 403 });
+    await expect(reader.activate(repository)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(reader.disconnect(null)).rejects.toMatchObject({
+      status: 403,
+    });
     await expect(
-      contentService(api, owner, w, other).connect(repository),
+      contentService(api, owner, w, other).connect(repository, null),
     ).rejects.toMatchObject({
       status: 404,
     });
@@ -164,25 +174,28 @@ test("verified sites can activate once and recover without retaining removed rep
       reviewed: false,
     });
     await expect(
-      manager.connect({
-        ...repository,
-        report: { ...repository.report, status: "unrelated" },
-      }),
+      manager.connect(
+        {
+          ...repository,
+          report: { ...repository.report, status: "unrelated" },
+        },
+        null,
+      ),
     ).rejects.toMatchObject({ code: "REPOSITORY_UNRELATED" });
-    await manager.connect(repository);
+    await manager.connect(repository, null);
     expect(await reader.get()).toEqual({ repository, launch: "idle" });
     expect(await contentService(api, owner, w, other).get()).toEqual(empty);
-    const blocked = async () => {
-      await expect(main.activate()).rejects.toMatchObject({
+    const blocked = async (expected: ConnectedRepository) => {
+      await expect(main.activate(expected)).rejects.toMatchObject({
         code: "CONTENT_NOT_READY",
       });
     };
-    await blocked();
+    await blocked(repository);
     const proof = (await site.issue({ hostname, method: "dns" })).domains[0]!
       .challenge!;
     await site.request(proof.id);
     await runner.completeSite(await claim(), 1, { proof: "valid" });
-    await blocked();
+    await blocked(repository);
     const scan = await claim();
     const input = await runner.siteInput(scan, 1);
     if (input?.kind !== "site_crawl") throw new Error("Missing website crawl");
@@ -202,7 +215,7 @@ test("verified sites can activate once and recover without retaining removed rep
       facts: [],
     });
     expect(await runner.saveCrawl(scan, 1, input.state, 0, true)).toBe(true);
-    await blocked();
+    await blocked(repository);
     const google = googleService(
       api,
       owner,
@@ -234,16 +247,30 @@ test("verified sites can activate once and recover without retaining removed rep
       ...property,
       id: "sc-domain:other.example.org",
     });
-    await blocked();
+    await blocked(repository);
     await google.unlink(mismatch);
     const link = await google.link(grant, property);
-    await main.connect({
+    const needsReview: ConnectedRepository = {
       ...repository,
       report: { ...repository.report, status: "attention" },
-    });
-    await blocked();
-    await main.connect(repository);
-    const results = await Promise.all([main.activate(), manager.activate()]);
+    };
+    await main.connect(needsReview, repository);
+    await blocked(needsReview);
+    const stale = { status: 409, code: "GITHUB_CHANGED" };
+    await expect(manager.activate(repository)).rejects.toMatchObject(stale);
+    await expect(manager.disconnect(repository)).rejects.toMatchObject(stale);
+    await expect(manager.connect(repository, null)).rejects.toMatchObject(
+      stale,
+    );
+    await expect(manager.connect(repository, repository)).rejects.toMatchObject(
+      stale,
+    );
+    expect((await main.get()).repository).toEqual(needsReview);
+    await main.connect(repository, needsReview);
+    const results = await Promise.all([
+      main.activate(repository),
+      manager.activate(repository),
+    ]);
     expect(results.map((x) => x.launch)).toEqual(["queued", "queued"]);
     const job = await claim();
     expect(await runner.siteInput(job, 1)).toEqual({
@@ -256,8 +283,10 @@ test("verified sites can activate once and recover without retaining removed rep
     expect(await runner.claim(job, "website")).toBe(2);
     expect(await runner.completeLaunch(job, 1, "revoked")).toBe(false);
     expect(await runner.completeLaunch(job, 2, "ready")).toBe(true);
-    expect((await manager.connect(repository)).launch).toBe("completed");
-    expect((await main.activate()).launch).toBe("completed");
+    expect((await manager.connect(repository, repository)).launch).toBe(
+      "completed",
+    );
+    expect((await main.activate(repository)).launch).toBe("completed");
     expect(
       await db`select id from tasks where project_id=${p} and kind='content_launch'`,
     ).toHaveLength(1);
@@ -265,37 +294,58 @@ test("verified sites can activate once and recover without retaining removed rep
     expect(await crawlService(api, owner, w, p).writingEvidence()).toEqual([]);
     await google.unlink(link);
     expect((await main.get()).launch).toBe("cancelled");
-    await blocked();
+    await blocked(repository);
 
     await google.link(grant, { ...property, id: url });
-    await main.connect({ ...repository, sha: "b".repeat(40) });
-    expect((await main.activate()).launch).toBe("queued");
+    const next = { ...repository, sha: "b".repeat(40) };
+    await main.connect(next, repository);
+    await expect(main.activate(repository)).rejects.toMatchObject(stale);
+    expect((await main.activate(next)).launch).toBe("queued");
     const changed = await claim();
     expect(await runner.completeLaunch(changed, 1, "changed")).toBe(true);
-    expect((await main.get()).repository?.report.status).toBe("attention");
-    await blocked();
-    await main.connect(repository);
-    await main.activate();
+    const updated = (await main.get()).repository;
+    if (!updated) throw new Error("Missing repository");
+    expect(updated.report.status).toBe("attention");
+    await blocked(updated);
+    await main.connect(repository, updated);
+    await main.activate(repository);
     const running = await claim();
     expect(await invalidateGithub(api, 455, [777])).toBe(0);
     expect(await invalidateGithub(api, 456, null)).toBe(0);
     expect(await invalidateGithub(api, 455, [963])).toBe(1);
     expect(await invalidateGithub(api, 455, [963])).toBe(0);
     expect(await runner.completeLaunch(running, 1, "ready")).toBe(false);
+    await expect(main.connect(next, repository)).rejects.toMatchObject(stale);
+    await expect(main.activate(repository)).rejects.toMatchObject(stale);
     expect(await main.get()).toEqual(empty);
-    await main.connect(repository);
-    await main.activate();
+    await main.connect(repository, null);
+    await main.activate(repository);
     expect(await runner.completeLaunch(await claim(), 1, "revoked")).toBe(true);
     expect(await reader.get()).toEqual(empty);
-    await main.connect(repository);
-    await main.activate();
+    await main.connect(repository, null);
+    await main.activate(repository);
     const last = await claim();
     await google.invalidate(grant);
     expect(await runner.completeLaunch(last, 1, "ready")).toBe(false);
     expect((await main.get()).launch).toBe("cancelled");
     expect(await invalidateGithub(api, 455, null)).toBe(1);
-    await main.connect(repository);
-    expect(await manager.disconnect()).toEqual(empty);
+    await main.connect(repository, null);
+    const updates = await Promise.allSettled([
+      main.connect(next, repository),
+      manager.connect(needsReview, repository),
+    ]);
+    expect(
+      updates.filter((result) => result.status === "fulfilled"),
+    ).toHaveLength(1);
+    expect(
+      updates.find((result) => result.status === "rejected"),
+    ).toMatchObject({ reason: stale });
+    const current = (await main.get()).repository;
+    expect(await manager.disconnect(current)).toEqual(empty);
+    await expect(main.connect(repository, current)).rejects.toMatchObject(
+      stale,
+    );
+    expect(await main.get()).toEqual(empty);
   } finally {
     await db`delete from "user" where id in (${owner.id},${admin.id},${viewer.id})`;
     await Promise.all([api.close(), worker.close(), db.close()]);

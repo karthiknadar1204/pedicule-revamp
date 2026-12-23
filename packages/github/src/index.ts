@@ -161,7 +161,32 @@ export async function authorizedRepositories(
   return { options, login };
 }
 
+export async function repositoryAccess(app: App, option: RepositoryOption) {
+  try {
+    const { id, suspended_at } = z
+      .object({ id: z.int(), suspended_at: z.nullable(z.string()) })
+      .parse(
+        await request(
+          "/repos/" + option.fullName + "/installation",
+          bearer(app),
+        ),
+      );
+    return id === option.installationId && suspended_at === null
+      ? "active"
+      : "revoked";
+  } catch (error) {
+    return error instanceof GithubError && error.code === "GITHUB_ACCESS"
+      ? "revoked"
+      : "unknown";
+  }
+}
+
 async function openRepository(app: App, option: RepositoryOption) {
+  const grant = await repositoryAccess(app, option);
+  if (grant !== "active")
+    throw new GithubError(
+      grant === "revoked" ? "GITHUB_ACCESS" : "GITHUB_UNAVAILABLE",
+    );
   const { token } = z.object({ token: z.string() }).parse(
     await request(
       "/app/installations/" + option.installationId + "/access_tokens",

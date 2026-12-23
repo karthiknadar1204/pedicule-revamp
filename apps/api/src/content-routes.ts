@@ -22,7 +22,7 @@ import {
   WorkspaceError,
   type Database,
 } from "@repo/db";
-import { checkRepository, GithubError, inspectRepository } from "@repo/github";
+import { repositoryAccess, GithubError, inspectRepository } from "@repo/github";
 import type { Identity } from "./google-routes";
 import type { GithubFlow } from "./github-routes";
 import { id, json } from "./validation";
@@ -113,12 +113,9 @@ export function contentRoutes(db: Database, github: GithubFlow) {
       });
       if (result.report.status === "unrelated")
         throw new WorkspaceError(409, "UNRELATED_REPOSITORY");
-      return store.connect(result);
+      return result;
     }
     return {
-      user,
-      w,
-      p,
       store,
       site,
       crawls,
@@ -128,7 +125,6 @@ export function contentRoutes(db: Database, github: GithubFlow) {
       manage,
       clear,
       inspect,
-      ready,
     };
   }
   project.use("*", limit, async (c, next) => {
@@ -148,9 +144,22 @@ export function contentRoutes(db: Database, github: GithubFlow) {
       store.get(),
       manage ? options() : null,
     ]);
+    const accessState =
+      current.repository && github.config
+        ? repositoryAccess(github.config, current.repository)
+        : null;
     const [report, status] = website
       ? await Promise.all([crawls.get(), google.status()])
       : [null, null];
+    const grant = await accessState;
+    if (current.repository && grant && grant !== "active") {
+      current.launch = "cancelled";
+      current.repository.report.status = "attention";
+      current.repository.report.reason =
+        grant === "revoked"
+          ? "GitHub access was removed or suspended. Restore access and recheck the repository."
+          : "GitHub access could not be verified. Recheck before activating.";
+    }
     return c.json(
       contentSetup.parse({
         ...current,
@@ -159,7 +168,8 @@ export function contentRoutes(db: Database, github: GithubFlow) {
         reviewed: !!website?.profile.reviewed,
         discovered: !!(
           website?.profile.reviewed ||
-          website?.read ||
+          website?.read?.status === "ready" ||
+          website?.read?.status === "redirected" ||
           report?.pages.length
         ),
         crawl: report?.status ?? "idle",
@@ -177,12 +187,8 @@ export function contentRoutes(db: Database, github: GithubFlow) {
     );
   });
   project.post("/discover", empty, async (c) => {
-    const website = await c.var.setup.site.get();
-    if (!website) throw new WorkspaceError(404, "NOT_FOUND");
-    if (website.reading) throw new WorkspaceError(409, "SITE_READING");
-    if (!website.read && !website.profile.reviewed)
-      throw new WorkspaceError(409, "SETUP_INCOMPLETE");
-    return c.body(null, 204);
+    await c.var.setup.site.request(null);
+    return c.body(null, 202);
   });
   project.post(
     "/github",
@@ -195,7 +201,7 @@ export function contentRoutes(db: Database, github: GithubFlow) {
     },
   );
   project.post("/select", json(repositorySelection), async (c) => {
-    const { options, inspect, clear } = c.var.setup;
+    const { options, inspect, clear, store } = c.var.setup;
     const choice = await options();
     if (!choice) throw new WorkspaceError(409, "GITHUB_EXPIRED");
     const input = c.req.valid("json");
@@ -205,7 +211,11 @@ export function contentRoutes(db: Database, github: GithubFlow) {
         o.installationId === input.installationId,
     );
     if (!selected) throw new WorkspaceError(403, "GITHUB_ACCESS");
-    const current = await inspect(selected, choice.login);
+    const { repository } = await store.get();
+    const current = await store.connect(
+      await inspect(selected, choice.login),
+      repository,
+    );
     await clear();
     return c.json(current);
   });
@@ -214,33 +224,37 @@ export function contentRoutes(db: Database, github: GithubFlow) {
     const { repository } = await store.get();
     if (!repository) throw new WorkspaceError(409, "SETUP_INCOMPLETE");
     try {
-      return c.json(await inspect(repository, null));
+      return c.json(
+        await store.connect(await inspect(repository, null), repository),
+      );
     } catch (error) {
       if (
         (error instanceof GithubError && error.code === "GITHUB_ACCESS") ||
         (error instanceof WorkspaceError &&
           error.code === "UNRELATED_REPOSITORY")
       )
-        await store.disconnect();
+        await store.disconnect(repository);
       throw error;
     }
   });
   project.post("/disconnect", empty, async (c) => {
     const { store, clear } = c.var.setup;
+    const { repository } = await store.get();
     await clear();
-    return c.json(await store.disconnect());
+    return c.json(await store.disconnect(repository));
   });
   project.post("/activate", empty, async (c) => {
-    const { store, ready } = c.var.setup;
+    const { store, inspect } = c.var.setup;
     const { repository } = await store.get();
     if (!repository) throw new WorkspaceError(409, "SETUP_INCOMPLETE");
-    const status = await checkRepository(ready(), repository);
-    if (status === "revoked") {
-      await store.disconnect();
-      throw new GithubError("GITHUB_ACCESS");
-    }
-    if (status === "changed") throw new GithubError("GITHUB_CHANGED");
-    return c.json(await store.activate(), 202);
+    const fresh = await inspect(repository, null);
+    if (
+      fresh.sha !== repository.sha ||
+      fresh.branch !== repository.branch ||
+      fresh.report.status !== repository.report.status
+    )
+      throw new GithubError("GITHUB_CHANGED");
+    return c.json(await store.activate(repository), 202);
   });
   return routes.route(base, project);
 }

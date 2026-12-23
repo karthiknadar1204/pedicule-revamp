@@ -67,16 +67,31 @@ export function contentService(
     });
   }
 
-  function manage(action: (tx: Tx) => Promise<void>) {
+  function manage(
+    expected: ConnectedRepository | null,
+    action: (tx: Tx) => Promise<void>,
+  ) {
     return scoped(workspaceId, projectId, "write", async (tx, role) => {
       authorize(role, "connections.manage");
+      const [row] = await tx
+        .select({
+          matches: sql<boolean>`${connections.repository} = ${JSON.stringify(expected)}::jsonb`,
+        })
+        .from(connections)
+        .where(scope)
+        .for("update");
+      if (row ? !row.matches : expected !== null)
+        throw new WorkspaceError(409, "GITHUB_CHANGED");
       await action(tx);
       return state(tx);
     });
   }
 
-  function connect(input: ConnectedRepository) {
-    return manage(async (tx) => {
+  function connect(
+    input: ConnectedRepository,
+    expected: ConnectedRepository | null,
+  ) {
+    return manage(expected, async (tx) => {
       const repository = connectedRepository.parse(input);
       if (repository.report.status === "unrelated")
         throw new WorkspaceError(409, "REPOSITORY_UNRELATED");
@@ -90,14 +105,14 @@ export function contentService(
     });
   }
 
-  function disconnect() {
-    return manage(async (tx) => {
+  function disconnect(expected: ConnectedRepository | null) {
+    return manage(expected, async (tx) => {
       await tx.delete(connections).where(scope);
     });
   }
 
-  function activate() {
-    return manage(async (tx) => {
+  function activate(expected: ConnectedRepository) {
+    return manage(expected, async (tx) => {
       const { rows } = await tx.execute<{ queued: boolean }>(
         sql`select pedicule.queue_launch(${workspaceId},${projectId}) as queued`,
       );

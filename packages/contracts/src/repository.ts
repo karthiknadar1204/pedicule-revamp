@@ -156,11 +156,15 @@ function assetMatch(paths: string[], assets: string[]) {
   );
 }
 
-function pageIdentity(
-  input: Input,
-  entries: [string, string][],
-  brand: boolean,
-) {
+function words(text: string) {
+  return text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function pageIdentity(input: Input, entries: [string, string][]) {
   const routes = new Map<string, string>();
   for (const [path, source] of entries) {
     if (!/^(?:src\/)?(?:app|pages|routes)\//.test(path)) continue;
@@ -185,7 +189,6 @@ function pageIdentity(
     );
     if (titleMatch) matched.add(route);
     if (
-      brand &&
       route.length > 20 &&
       route.includes("-") &&
       (titleMatch || source.includes(route))
@@ -229,12 +232,13 @@ function inspect(
     return false;
   });
   const assets = assetMatch(paths, input.siteAssets ?? []);
+  const brand = words(input.brand);
   const branded =
-    input.brand.trim().length >= 3 &&
+    brand.length >= 3 &&
     sources.some(([, value]) =>
-      value.toLowerCase().includes(input.brand.trim().toLowerCase()),
+      (" " + words(value) + " ").includes(" " + brand + " "),
     );
-  const matched = pageIdentity(input, sources, branded);
+  const matched = branded && pageIdentity(input, sources);
   const identity = [
     ...(matched ? ["Public routes and headings match the website"] : []),
     ...(cname ? ["Custom domain matches the website"] : []),
