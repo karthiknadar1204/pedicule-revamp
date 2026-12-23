@@ -5,7 +5,12 @@ import {
   readMigrationConfig,
   readWorkerDatabaseConfig,
 } from "@repo/config";
-import type { ConnectedRepository, GoogleProperty } from "@repo/contracts";
+import type {
+  ResearchPage,
+  ResearchSheet,
+  ConnectedRepository,
+  GoogleProperty,
+} from "@repo/contracts";
 import {
   actionService,
   authSchema,
@@ -17,6 +22,7 @@ import {
   invalidateGithub,
   openDatabase,
   replenishContent,
+  researchRunner,
   siteService,
   startWebsite,
   taskRunner,
@@ -397,11 +403,93 @@ test("verified sites activate once, prepare one Google-only brief and stop work 
     const refreshed = await insights.refresh();
     expect(refreshed.proposals).toContainEqual(tracked.proposal);
     expect(await queue.brief(item.id)).toEqual(brief);
+    const research = researchRunner(worker);
+    expect(item.research).toBe("pending");
+    expect(await research.due()).toContain(item.id);
+    const attempts = await Promise.all([
+      research.claim(item.id),
+      research.claim(item.id),
+    ]);
+    expect(attempts.filter(Boolean)).toHaveLength(1);
+    const first = required(attempts.find(Boolean));
+    expect(first.brief).toEqual(brief);
+    expect((await queue.report()).items[0]?.research).toBe("researching");
+    expect(await research.due()).not.toContain(item.id);
+    const page: ResearchPage = {
+      url,
+      finalUrl: url,
+      kind: "owned",
+      position: null,
+      title: "Photo studio",
+      retrievedAt: new Date().toISOString(),
+      error: null,
+      text: "Upload a product photo to start the editor.",
+    };
+    expect(await research.step(first, url, null)).toEqual({ page: null });
+    expect(await research.step(first, null, page)).not.toBeNull();
+    await db`update brief_research set due_at=now()-interval '1 second' where brief_id=${item.id}`;
+    const resumedJob = required(await researchRunner(worker).claim(item.id));
+    expect(resumedJob.lease).not.toBe(first.lease);
+    expect(await research.step(first, null, page)).toBeNull();
+    expect(await research.step(resumedJob, url, null)).toEqual({ page });
+    const sheet: ResearchSheet = {
+      status: "insufficient",
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 3600000).toISOString(),
+      facts: [{ quote: page.text, url, kind: "step" }],
+      reasons: ["Only one source."],
+      issues: [],
+      sources: [page],
+      contribution: null,
+    };
+    expect(
+      await research.finish(resumedJob, {
+        ...sheet,
+        status: "ready",
+        reasons: [],
+      }),
+    ).toBe(false);
+    expect(
+      await research.finish(resumedJob, {
+        ...sheet,
+        facts: [
+          {
+            quote: "This editor supports instant 3D reconstruction.",
+            url,
+            kind: "capability",
+          },
+        ],
+      }),
+    ).toBe(false);
+    expect(await research.finish(resumedJob, sheet)).toBe(true);
+    const saved = await queue.brief(item.id);
+    expect(saved.research?.status).toBe("insufficient");
+    expect(saved.research?.sources[0]).not.toHaveProperty("text");
+    expect(saved.research?.facts[0]?.quote).toBe(page.text);
+    expect((await queue.report()).items[0]?.research).toBe("insufficient");
+    await expect(
+      contentQueueService(api, owner, w, other).brief(item.id),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      api.db.$client.query("select * from research_pages"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      api.db.$client.query("select pedicule.claim_research($1)", [item.id]),
+    ).rejects.toMatchObject({ code: "42501" });
+    expect(await research.claim(item.id)).toBeNull();
+    expect(await research.finish(first, sheet)).toBe(false);
+    await db`update brief_research set due_at=now()-interval '1 second', sheet=jsonb_set(sheet,'{expiresAt}',to_jsonb(now()-interval '1 second')) where brief_id=${item.id}`;
+    await db`update research_pages set expires_at=now()-interval '1 second' where grant_id=${job}`;
+    expect((await queue.report()).items[0]?.research).toBe("expired");
+    const renewed = required(await research.claim(item.id));
+    expect(await research.step(renewed, url, null)).toEqual({ page: null });
     await queue.update({ op: "pause", id: item.id, revision: item.revision });
     const paused = required((await actions.report()).actions[0]);
     expect(paused.status).toBe("paused");
+    expect(await research.step(renewed, null, page)).toBeNull();
     await queue.update({ op: "revoke", grantId: job });
     expect((await queue.report()).automation).toBe("revoked");
+    expect(await research.finish(renewed, sheet)).toBe(false);
     expect(await schedule()).toBe(0);
     expect(await due()).toBe(0);
     await expect(

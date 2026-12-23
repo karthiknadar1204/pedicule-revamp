@@ -1,6 +1,6 @@
 import type { ResearchPage, ResearchTarget } from "@repo/contracts";
 import { passage, sameHost } from "./article";
-import { publicPath } from "./crawl";
+import { excludedPaths, publicPath } from "./crawl";
 import { pageRequest, type PageDocument } from "./document";
 import { SiteError, type Network } from "./network";
 import { safe, visibleCopy } from "./understand";
@@ -46,6 +46,7 @@ function extract({ $, page }: PageDocument) {
 export async function research(
   network: Network,
   target: ResearchTarget,
+  exclusions: string[],
 ): Promise<ResearchPage> {
   const request = pageRequest(network, {
     timeoutMs: 8000,
@@ -53,7 +54,13 @@ export async function research(
     prepare(url, kind) {
       if (!sameHost(target.url, url))
         throw new SiteError("blocked", "external_redirect");
-      publicPath(url, kind);
+      const path = publicPath(url, kind);
+      if (
+        excludedPaths(url, exclusions).some(
+          (p) => path === p || path.startsWith(p + "/"),
+        )
+      )
+        throw new SiteError("blocked", "excluded");
       return url;
     },
   });

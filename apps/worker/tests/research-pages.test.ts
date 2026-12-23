@@ -41,7 +41,7 @@ test("research preserves complete public passages and their final address withou
   });
   try {
     const start = Date.now();
-    const result = researchPage.parse(await research(site.network, target));
+    const result = researchPage.parse(await research(site.network, target, []));
     expect(result).toMatchObject({
       ...target,
       title: "Product photos",
@@ -90,9 +90,12 @@ test("research records blocked, inaccessible and off-site sources without retain
       ["/large", /download limit/],
       ["/missing", /HTTP 503/],
       ["/admin", /permitted/],
+      ["/omitted/page", /permitted/],
     ] as const) {
       const result = researchPage.parse(
-        await research(site.network, { ...target, url: url + path }),
+        await research(site.network, { ...target, url: url + path }, [
+          "/omitted/*",
+        ]),
       );
       expect(result.error).toMatch(message);
       expect(result.text).toBe("");
@@ -100,10 +103,14 @@ test("research records blocked, inaccessible and off-site sources without retain
     expect(paths).not.toContain("/fake");
     expect(paths).not.toContain("/private");
     expect(paths).not.toContain("/admin");
-    const local = await readResearchPage({
-      ...target,
-      url: "http://127.0.0.1/",
-    });
+    expect(paths).not.toContain("/omitted/page");
+    const local = await readResearchPage(
+      {
+        ...target,
+        url: "http://127.0.0.1/",
+      },
+      [],
+    );
     expect(local.error).toMatch(/public network/);
     expect(local.finalUrl).toBeNull();
   } finally {

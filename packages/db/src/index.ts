@@ -150,3 +150,4 @@ export {
   dispatchContent,
 } from "./content-queue";
 export { topicTerms } from "./topic-clustering";
+export { researchRunner, type ResearchJob } from "./research-runner";

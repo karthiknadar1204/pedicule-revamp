@@ -14,6 +14,7 @@ import { updateContentAction } from "./content-action";
 import { contentAuthorization } from "./content-authorization";
 import { contentConnections as connections } from "./content-schema";
 import type { Database } from "./index";
+import { briefResearch } from "./research-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { authorize, required, tenant, type Tx, WorkspaceError } from "./tenant";
 
@@ -29,9 +30,14 @@ async function ordered(tx: Tx, scope: ProviderScope, grantId: string | null) {
       b.data->>'createdAt' as "createdAt",b.data->>'country' as country,
       b.data#>>'{topic,title}' as title,b.data#>>'{topic,action}' as category,
       (b.data#>>'{topic,score}')::int as score,a.revision,
+      case when r.brief_id is null then 'pending'
+        when r.sheet is null then 'researching'
+        when (r.sheet->>'expiresAt')::timestamptz<=now() then 'expired'
+        else r.sheet->>'status' end as research,
       case a.status when 'accepted' then 'selected' when 'returned' then 'dismissed'
         when 'verified' then 'live' when 'tracking' then 'measuring' else a.status end as state
     from content_briefs b join actions a on b.action_id=a.id
+    left join brief_research r on r.brief_id=b.id
     where b.workspace_id=${scope.workspaceId} and b.project_id=${scope.projectId} and b.grant_id=${grantId}
     order by case a.status when 'accepted' then 0 when 'paused' then 1 when 'returned' then 3 else 2 end, b.position,b.id`);
   return rows.map((row, i) => ({
@@ -103,10 +109,23 @@ export function contentQueueService(
     return scoped(workspaceId, projectId, "read", async (tx, role) => {
       authorize(role, "reports.read");
       const [row] = await tx
-        .select({ data: briefs.data })
+        .select({ data: briefs.data, sheet: briefResearch.sheet })
         .from(briefs)
+        .leftJoin(briefResearch, eq(briefResearch.briefId, briefs.id))
         .where(and(matches(scope, briefs), eq(briefs.id, id)));
-      return contentBrief.parse(required(row).data);
+      const { data, sheet } = required(row);
+      if (!sheet) return contentBrief.parse(data);
+      const research =
+        Date.parse(sheet.expiresAt) <= Date.now()
+          ? {
+              ...sheet,
+              status: "insufficient",
+              reasons: [
+                "Research expired. Check the sources again before writing.",
+              ],
+            }
+          : sheet;
+      return contentBrief.parse({ ...data, research });
     });
   }
   function update(input: QueueUpdate) {

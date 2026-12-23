@@ -51,14 +51,18 @@ export function publicPath(url: URL, kind: Kind) {
   return path;
 }
 
-function sitePolicy(state: CrawlState, timeoutMs: number) {
-  const seed = websiteUrl(state.url);
-  const excluded = state.exclusions.flatMap((entry) => {
+export function excludedPaths(seed: URL, exclusions: string[]) {
+  return exclusions.flatMap((entry) => {
     const url = URL.parse(entry.replace(/\*$/, ""), seed.origin);
     if (!url || sourceDomain(url.hostname) !== sourceDomain(seed.hostname))
       return [];
     return [pathKey(url)];
   });
+}
+
+function sitePolicy(state: CrawlState, timeoutMs: number) {
+  const seed = websiteUrl(state.url);
+  const excluded = excludedPaths(seed, state.exclusions);
   let origin = seed.origin;
   let initial = true;
   const policies: Policy["policies"] = new Map();

@@ -2,6 +2,7 @@ import { readGoogleConfig, readWorkerConfig } from "@repo/config";
 import {
   googleRunner,
   keywordRunner,
+  researchRunner,
   checkRunner,
   openDatabase,
   purgeSiteEvents,
@@ -15,6 +16,7 @@ import {
   startDispatcher,
   startGoogleConsumer,
   startKeywordConsumer,
+  startResearchConsumer,
   startWebsiteConsumer,
   summaryProcessor,
 } from "./queue";
@@ -32,7 +34,16 @@ const google =
 const keywords = config.CHECK_VAULT_KEY
   ? keywordRunner(database, config.CHECK_VAULT_KEY)
   : undefined;
-const dispatcher = startDispatcher(runner, config, checks, google, keywords);
+const research = researchRunner(database);
+const dispatcher = startDispatcher(
+  runner,
+  config,
+  checks,
+  google,
+  keywords,
+  research,
+);
+const researchConsumer = startResearchConsumer(research, config);
 const keywordConsumer = keywords && startKeywordConsumer(keywords, config);
 const googleConsumer = google && startGoogleConsumer(google, config);
 const consumer = startConsumer(summaryProcessor(runner), config);
@@ -99,6 +110,7 @@ async function stop() {
       websites.close(),
       googleConsumer?.close(),
       keywordConsumer?.close(),
+      researchConsumer.close(),
       checkConsumer.close(),
     ]);
     await database.close();

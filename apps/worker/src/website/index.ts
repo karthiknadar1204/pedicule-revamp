@@ -28,8 +28,10 @@ const network: Network = {
 };
 
 export const readWebsite = (url: string) => read(network, url);
-export const readResearchPage = (target: ResearchTarget) =>
-  research(network, target);
+export const readResearchPage = (
+  target: ResearchTarget,
+  exclusions: string[],
+) => research(network, target, exclusions);
 export const checkProof = (challenge: Challenge) => verify(network, challenge);
 
 export async function auditPage(input: PageAuditInput): Promise<PageAudit> {

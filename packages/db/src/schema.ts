@@ -32,3 +32,4 @@ export * from "./crawl-schema";
 export * from "./content-schema";
 export * from "./keyword-schema";
 export * from "./brief-schema";
+export * from "./research-schema";
