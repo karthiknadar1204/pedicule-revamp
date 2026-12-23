@@ -4,6 +4,7 @@ import type { NextConfig } from "next";
 const { API_ORIGIN } = readWebConfig(process.env);
 
 const config: NextConfig = {
+  serverExternalPackages: ["playwright-core"],
   devIndicators: false,
   logging: {
     incomingRequests: {

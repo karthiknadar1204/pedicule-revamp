@@ -9,6 +9,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { periodName } from "../../insights/links";
 import { Outside } from "../../insights/sources/common";
+import { PagePreview } from "../page-preview";
 
 function number(value: number | null) {
   return value === null
@@ -182,9 +183,7 @@ export function Evidence({
           {pages.map(({ url, title, evidence }) => (
             <div key={url} className="grid gap-1">
               <strong>{title}</strong>
-              <div>
-                <Outside href={url} />
-              </div>
+              <PagePreview url={url} scope={scope} />
               {evidence && (
                 <p className="border-l-2 pl-3 text-muted-foreground">
                   {evidence}
@@ -221,7 +220,7 @@ export function Evidence({
           title="Keyword demand"
           caption={
             measured
-              ? `DataForSEO · ${country} · English${researchedAt ? " · " + date(researchedAt) : ""} · A dash means the metric is unavailable.`
+              ? `DataForSEO · ${country}${researchedAt ? " · " + date(researchedAt) : ""} · A dash means the metric is unavailable.`
               : `No search volume or difficulty data available for ${country}.`
           }
         >

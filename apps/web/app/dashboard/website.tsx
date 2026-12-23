@@ -592,6 +592,10 @@ export function Website({
                   site.profile.exclusions,
                 ])}
                 path={path + "/site/crawl"}
+                scope={new URLSearchParams({
+                  workspace: workspace.id,
+                  project: projectId,
+                }).toString()}
                 verified={site.monitoringAllowed}
                 manage={manage}
               />

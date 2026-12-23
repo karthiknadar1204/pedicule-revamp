@@ -28,6 +28,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMutation } from "./mutation";
+import { PagePreview } from "./page-preview";
 import { time } from "./providers/format";
 
 type Page = CrawlReport["pages"][number];
@@ -82,7 +83,7 @@ function Source({ url }: { url: string }) {
   );
 }
 
-function PageRow({ page }: { page: Page }) {
+function PageRow({ page, scope }: { page: Page; scope: string }) {
   const [open, setOpen] = useState(false);
   return (
     <li>
@@ -107,7 +108,7 @@ function PageRow({ page }: { page: Page }) {
       </Button>
       {open && (
         <div className="grid min-w-0 gap-3 px-2 pb-4 text-[13px]">
-          <Source url={page.url} />
+          <PagePreview url={page.url} scope={scope} />
           {page.description && <p>{page.description}</p>}
           <dl className="grid gap-2">
             {Object.entries({
@@ -146,6 +147,7 @@ function PageRow({ page }: { page: Page }) {
 }
 
 function rowsFor(
+  scope: string,
   view: View,
   report: CrawlReport,
   facts: Fact[],
@@ -159,7 +161,7 @@ function rowsFor(
       .filter(({ title, url, purpose, subject, change }) =>
         matches(title, url, purpose, subject, change),
       )
-      .map((page) => <PageRow key={page.url} page={page} />);
+      .map((page) => <PageRow key={page.url} page={page} scope={scope} />);
   if (view === "Business details")
     return facts
       .filter(({ kind, value, evidence, source }) =>
@@ -205,12 +207,20 @@ function rowsFor(
     ));
 }
 
-function Findings({ report, facts }: { report: CrawlReport; facts: Fact[] }) {
+function Findings({
+  report,
+  facts,
+  scope,
+}: {
+  report: CrawlReport;
+  facts: Fact[];
+  scope: string;
+}) {
   const [view, setView] = useState<View>(
     report.pages.length ? "Pages" : "Coverage",
   );
   const [search, setSearch] = useState("");
-  const rows = rowsFor(view, report, facts, search);
+  const rows = rowsFor(scope, view, report, facts, search);
   return (
     <>
       <DetailHeader>
@@ -267,7 +277,7 @@ function Findings({ report, facts }: { report: CrawlReport; facts: Fact[] }) {
   );
 }
 
-function Results({ report }: { report: CrawlReport }) {
+function Results({ report, scope }: { report: CrawlReport; scope: string }) {
   const pages = report.pages;
   const facts = new Map<string, Fact>();
   for (const page of pages) {
@@ -307,7 +317,11 @@ function Results({ report }: { report: CrawlReport }) {
             View findings
           </SheetTrigger>
           <DetailContent>
-            <Findings report={report} facts={[...facts.values()]} />
+            <Findings
+              scope={scope}
+              report={report}
+              facts={[...facts.values()]}
+            />
           </DetailContent>
         </DetailSheet>
       </div>
@@ -319,11 +333,13 @@ function Results({ report }: { report: CrawlReport }) {
 }
 
 export function WebsiteIntelligence({
+  scope,
   path,
   verified,
   manage,
 }: {
   path: string;
+  scope: string;
   verified: boolean;
   manage: boolean;
 }) {
@@ -465,7 +481,7 @@ export function WebsiteIntelligence({
               {errors[report.error] ?? "The crawl could not finish. Try again."}
             </p>
           )}
-          {!!hasResults && <Results report={report} />}
+          {!!hasResults && <Results scope={scope} report={report} />}
         </>
       )}
     </div>

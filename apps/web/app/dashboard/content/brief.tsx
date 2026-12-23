@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/detail-sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Outside } from "../../insights/sources/common";
+import { PagePreview } from "../page-preview";
 import { time, usd } from "../providers/format";
 import { topicActions } from "./opportunities";
 import { Evidence, Section } from "./opportunity-evidence";
@@ -64,6 +65,15 @@ function Plan({ brief }: { brief: ContentBrief }) {
         <dt className="text-muted-foreground">Brief cost</dt>
         <dd>{usd(brief.estimatedCostMicros)} · Saved evidence</dd>
       </dl>
+      {destination && (
+        <PagePreview
+          url={destination}
+          scope={new URLSearchParams({
+            workspace: brief.workspaceId,
+            project: brief.projectId,
+          }).toString()}
+        />
+      )}
       <Section title="Proposed outline">
         <ol className="grid list-decimal gap-2 pl-5 marker:text-muted-foreground">
           {outline.map((part, i) => (
