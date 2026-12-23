@@ -390,8 +390,9 @@ async function repairTemplate(
         .min(1)
         .max(16),
     }),
-    "Fix the specific build or layout errors in the proposed files, preserving the design, article data, and routes. Return minimal, exact string replacements against the supplied current files, not entire files. Each find must occur exactly once. When fixing widened literal types in maps with a spread use a const assertion on the property value. Do not insert comments, placeholders, new dependencies, scripts or remote resources. Ensure CTAs are useful product copy, not labels for the developer. Do not advertise a nonexistent alternate page.",
+    "Fix the specific build or layout errors in the proposed files, preserving the design, article data, and routes. Return minimal, exact string replacements against the supplied current files, not entire files. Each find must occur exactly once. When fixing widened literal types in maps with a spread use a const assertion on the property value. Do not insert comments, placeholders, new dependencies, scripts or remote resources. Ensure CTAs describe a concrete benefit using only verified product features. For product links use the supplied productPath as the exact href. Never invent a hostname or reuse a website name as a domain. Do not advertise a nonexistent alternate page.",
     {
+      productPath: new URL(job.site).pathname,
       error: feedback.message,
       category: feedback.code,
       files: prior.setup,
@@ -448,7 +449,7 @@ export async function propose(
         summary: z.string(),
         design: z.array(z.string()),
       }),
-      "Edit only the given passage in the public component which supplies it. Return a concise, useful improvement supported by the reviewed article, preserving the product capabilities, tone, voice, approximate length and format. Use plain text only without quotation marks, markup, apostrophes or URLs. Extract a specific decision, action, tradeoff or practical reason from the article that was missing from the original. A cosmetic rewrite or vague modifier is a failure. Lead with the benefit to the reader. Preserve the general purpose of the existing component, without overfitting one example. List the concrete design evidence and source paths that informed the edit. Summarize the change in one sentence.",
+      "Edit only the given passage in the public component which supplies it. Return a concise, useful improvement supported by the reviewed article, preserving the product capabilities, tone, voice, approximate length and format. Use plain text only without quotation marks, markup, apostrophes or URLs. Extract a specific decision, action, tradeoff or practical reason from the article that was missing from the original. A cosmetic rewrite or vague modifier is a failure. Lead with the benefit to the reader. Preserve every specific option already offered, and match the component scope. Never import a particular example, object, scenario or audience from the article into a broader product description. Keep the benefit general enough to apply to every use of this component. List the concrete design evidence and source paths that informed the edit. Summarize the change in one sentence.",
       {
         currentSentence: find,
         publicComponent: candidates.map((file) => {
@@ -472,6 +473,24 @@ export async function propose(
       [],
       1400,
     );
+    const review = await ask(
+      z.strictObject({ problems: z.array(z.string()) }),
+      "Review a proposed single-sentence change in context. The existing product copy defines the audience and capabilities. Fail any edit that drops a named option, introduces a particular example from the draft into a broader component, gives misleading advice, invents claims, or adds no useful information. Identify concrete issues only. Return no problems when appropriate.",
+      {
+        original: find,
+        proposed: result.copy,
+        destination: brief.destination,
+        evidence: draft.article,
+        component: result.file,
+      },
+      [],
+      600,
+    );
+    if (review.problems.length)
+      throw new PreviewError(
+        "VISUAL_REVIEW",
+        review.problems.join(" ").slice(0, 800),
+      );
     return applyPlan(job, source.paths, context.files, {
       path,
       reference: path,
@@ -531,9 +550,10 @@ export async function propose(
         ...plan.shape,
         index: pathname,
       }),
-      `Implement a minimal, fully working public editorial section inside this site's framework. The site has no general-purpose articles. A specialized data-only section, legal pages and FAQs must remain untouched. Choose an appropriate route name in the language of this website. Write a real native listing, article template and sitemap integration as complete setup changes with phase setup. Provide collection, the repository path of a NEW JSON data file inside this new route directory. The system creates this file containing [] during setup, then inserts [article] for the content phase. Do not return changes to that file yourself. Import it from your listing, detail template and sitemap. The supplied article is the EXACT schema. Use only supplied fields, no additional fields. Import the actual JSON file including extension and consume its data. Never create a hardcoded empty array. When using TypeScript, assign the JSON via a type assertion through unknown to handle an empty collection. Use distinct names for JSON and source modules. Never hardcode a date, a slug or examples. Do not use overflow-hidden on sticky ancestors. Make the aside itself sticky with self-start. Never invent a markdown alternate or asset. Render title, introduction, all headings and paragraphs verbatim. No visible evidence IDs. Use the actual layout, colors, typography, UI components, shared header and footer, existing public metadata patterns, proper authored card presentation, date and reading time. Provide a table of contents linked to heading IDs, sticky on desktop and hidden on mobile, with a relevant product link. Use generateStaticParams for Next App Router, async params on Next 15+, and render real public pages from the imported data. Reuse existing sitemap logic, extending it to include your index and each entry. Setup must compile with zero articles. No scripts, events, auth, new dependencies, new configuration, comments, or runtime requests.
+      `Implement a minimal, fully working public editorial section inside this site's framework. The site has no general-purpose articles. A specialized data-only section, legal pages and FAQs must remain untouched. Choose an appropriate route name in the language of this website. Write a real native listing, article template and sitemap integration as complete setup changes with phase setup. Provide collection, the repository path of a NEW JSON data file inside this new route directory. The system creates this file containing [] during setup, then inserts [article] for the content phase. Do not return changes to that file yourself. Import it from your listing, detail template and sitemap. The supplied article is the EXACT schema. Use only supplied fields, no additional fields. Import the actual JSON file including extension and consume its data. Never create a hardcoded empty array. When using TypeScript, assign the JSON via a type assertion through unknown to handle an empty collection. Use distinct names for JSON and source modules. Never hardcode a date, a slug or examples. Do not use overflow-hidden on sticky ancestors. Make the aside itself sticky with self-start. Never invent a markdown alternate or asset. Render title, introduction, all headings and paragraphs verbatim. No visible evidence IDs. Use the actual layout, colors, typography, UI components, shared header and footer, existing public metadata patterns, proper authored card presentation, date and reading time. Provide a semantic article and an aside with a table of contents linked to heading IDs, sticky on desktop and hidden on mobile, with a useful benefit statement and a link with the exact relative href from productPath. Do not invent a hostname. Use generateStaticParams for Next App Router, async params on Next 15+, and render real public pages from the imported data. Reuse existing sitemap logic, extending it to include your index and each entry. Setup must compile with zero articles. No scripts, events, auth, new dependencies, new configuration, comments, or runtime requests.
  Return actual proposed full changes as repository-relative files. New files have empty find and all code in replace. Existing files require one short unique literal find per edit (preserve old logic). For a short sitemap (<4000 characters) use precisely its FULL original file in find and the FULL replacement in replace, preserving literal TypeScript types. Explicitly annotate both original and new sitemap arrays as MetadataRoute.Sitemap when using Next, to avoid widened changeFrequency strings. In every spread map use const assertions for any literal such as changeFrequency. For a product promo write real, helpful copy and link to the actual product. Never show placeholder labels or a self link. No unused imports. All navigation must be real. 'path' is the final article URL pathname ending with the provided slug. 'index' is its listing URL pathname. 'reference' is a comparable existing URL pathname, e.g. /. Summarize briefly. List design evidence tied to actual file paths. Use the exact same route name everywhere. When fixing errors use original inputs and return all files even unchanged ones. Do not reuse a metadata helper that requires an unavailable markdown alternate. No template may depend on an additional file not in the supplied repository or in your changes.`,
       {
+        productPath: new URL(job.site).pathname,
         framework: repository.report.framework,
         root: repository.report.root,
         article,

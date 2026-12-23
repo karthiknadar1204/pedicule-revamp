@@ -63,11 +63,11 @@ const errors: Record<string, string> = {
     "The site build failed. Check the build settings and try again.",
   UNSUPPORTED_BUILD: "This repository’s build setup is not supported yet.",
   MISSING_PASSAGE:
-    "The original passage has changed. Refresh the brief’s research.",
+    "The exact passage could not be located in the public source. Refresh the brief’s research.",
   REVIEW_REQUIRED:
     "Resolve the editorial review before opening a pull request.",
   VISUAL_REVIEW:
-    "The rendered page failed visual checks. No changes were sent to GitHub.",
+    "Page review failed. See Build details for the issues. No changes were sent to GitHub.",
   STOPPED: "The build stopped.",
   DESIGN_FAILED:
     "The page could not be matched to the site design. Check the source files and retry.",
@@ -127,8 +127,13 @@ function usePage(endpoint: string) {
         );
       }
     }
+    function onFocus() {
+      setRefresh((n) => n + 1);
+    }
+    window.addEventListener("focus", onFocus);
     void read();
     return () => {
+      window.removeEventListener("focus", onFocus);
       controller.abort();
       clearTimeout(timer);
     };

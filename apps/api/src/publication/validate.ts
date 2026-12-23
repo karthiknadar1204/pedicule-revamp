@@ -43,19 +43,31 @@ async function inspect(page: Page) {
     return {
       text,
       links,
+      sidebar: Array.from(
+        document.querySelectorAll<HTMLAnchorElement>("aside a[href]"),
+      )
+        .filter((a) => a.getClientRects().length)
+        .map((a) => ({ href: a.href, text: a.innerText })),
+      alternates: Array.from(
+        document.querySelectorAll<HTMLLinkElement>(
+          'link[rel="alternate"][type][href]',
+        ),
+      ).map((a) => a.href),
       clipped,
       title: document.title,
       heading: document.querySelector("h1")?.textContent,
       width: root.scrollWidth,
       height: root.scrollHeight,
       fonts: style.fontFamily,
-      broken: [...document.images].some(
-        (img) =>
-          img.complete &&
-          !img.naturalWidth &&
-          img.width > 0 &&
-          img.src.startsWith(location.origin),
-      ),
+      broken: [...document.images]
+        .filter(
+          (img) =>
+            img.complete &&
+            !img.naturalWidth &&
+            img.width > 0 &&
+            img.src.startsWith(location.origin),
+        )
+        .map((img) => new URL(img.currentSrc || img.src).pathname),
       colors: [style.color, style.backgroundColor],
       styles: document.styleSheets.length,
       anchors: [...document.querySelectorAll("[id]")].map((node) => node.id),
@@ -178,9 +190,25 @@ export async function validatePage(
       return state;
     }
     const issues: string[] = [];
+    const newTemplate = Object.keys(proposal.setup).length > 0;
+    async function checkAlternates(urls: string[]) {
+      if (!newTemplate) return;
+      for (const link of urls) {
+        const url = new URL(link);
+        if (url.origin !== origin) continue;
+        const alternate = await resource(url.pathname + url.search);
+        if (alternate.status !== 200)
+          issues.push(
+            "Remove unsupported alternate " +
+              url.pathname +
+              " and use real native canonical, title and description metadata.",
+          );
+      }
+    }
     const checks = ["Production build"];
     if (proposal.index) {
       const listing = await visit(proposal.index);
+      await checkAlternates(listing.alternates);
       if (
         !listing.links.some(
           (url) =>
@@ -251,7 +279,23 @@ export async function validatePage(
       if (r.status < 200 || r.status >= 400)
         issues.push("Broken internal link " + path + " (" + r.status + ")");
     }
-    const newTemplate = Object.keys(proposal.setup).length > 0;
+    await checkAlternates(desktop.alternates);
+    if (newTemplate) {
+      const destinations = desktop.sidebar
+        .map((link) => new URL(link.href))
+        .filter((url) => !url.hash);
+      if (
+        destinations.some((url) => url.pathname === proposal.path) ||
+        !destinations.some(
+          (url) =>
+            url.origin === origin &&
+            ![proposal.index, proposal.path].includes(url.pathname),
+        )
+      )
+        issues.push(
+          "Use a useful product benefit and the supplied relative productPath as the sidebar link. Remove self links, developer labels and links back to the article listing.",
+        );
+    }
     if (newTemplate && !(await checkContents(page, false)))
       issues.push(
         "The desktop contents must link to each article heading, include a product link and stay pinned while scrolling.",
@@ -268,7 +312,10 @@ export async function validatePage(
     ] as const) {
       if (layout.width > width + 1 || layout.clipped.length)
         issues.push("Overflow at " + width + "px " + layout.clipped.join(", "));
-      if (layout.broken) issues.push("Broken image at " + width + "px");
+      if (layout.broken.length)
+        issues.push(
+          "Broken image at " + width + "px: " + layout.broken.join(", "),
+        );
       if (
         !proposal.expected.every((value) =>
           clean(layout.text).includes(clean(value)),
@@ -284,6 +331,7 @@ export async function validatePage(
       "Compare the existing site reference (first image, top of a representative page), proposed desktop and mobile renders. Flag placeholder text, generic CTA labels or unfinished UI. Inspect the actual typography, spacing, legibility, navigation, branding, CTA, and whether the proposed text fits its component. Look for overlap, clipping, missing assets, inaccessible text, and unrelated styling. Verify every new claim against the original passage or the supplied reviewed article. For an update, only the short passage is meant to change. Verify that the new sentence gives visitors a concrete reason, decision or action relevant to the article. Reject edits that merely append filler or restate the original without helping the visitor. Do not demand a full article inside a short description. Report only concrete regressions or unsupported claims in problems. Return an empty array for a pass and summarize in one short sentence.",
       {
         design: proposal.design,
+        sidebar: desktop.sidebar,
         path: proposal.path,
         change: proposal.summary,
         passage: job.brief.research?.details?.plan?.passage,

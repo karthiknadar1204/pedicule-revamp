@@ -198,7 +198,7 @@ export async function sandbox(repo: ConnectedRepository, archive: Uint8Array) {
       "-e",
       "npm_config_maxsockets=18",
       "-e",
-      "npm_config_fetch_timeout=45000",
+      "npm_config_fetch_timeout=120000",
       "-e",
       "CI=1",
       "-e",
@@ -267,7 +267,18 @@ export async function sandbox(repo: ConnectedRepository, archive: Uint8Array) {
             "--fetch-retries=2",
           ]
         : ["install", "--frozen-lockfile", "--ignore-scripts"];
-    await execute([...prefix, ...install], dir, undefined, 240000);
+    const installLocked = () =>
+      execute([...prefix, ...install], dir, undefined, 240000);
+    try {
+      await installLocked();
+    } catch (error) {
+      if (
+        !(error instanceof PreviewError) ||
+        !/EIDLETIMEOUT|ETIMEDOUT|ECONNRESET|EAI_AGAIN/.test(error.diagnostics)
+      )
+        throw error;
+      await installLocked();
+    }
     async function compile(files: Record<string, string>) {
       await execute(["node", "-e", patch], "/site", JSON.stringify(files));
       const webpack =
@@ -298,6 +309,25 @@ export async function sandbox(repo: ConnectedRepository, archive: Uint8Array) {
         command,
         ...args,
       ]);
+      await execute(
+        [
+          "node",
+          "-e",
+          `const net = require("node:net");
+        const deadline = Date.now() + 20000;
+        function ready(){
+          const socket = net.connect(Number(process.argv[1]),"127.0.0.1");
+          socket.once("connect",()=>socket.end());
+          socket.once("error",()=>{
+            if(Date.now()>deadline)process.exit(1);
+            setTimeout(ready,150);
+          });
+        }
+        ready();`,
+          String(port),
+        ],
+        dir,
+      );
     }
     async function read(path: string) {
       if (!path.startsWith("/") || path.startsWith("//"))
