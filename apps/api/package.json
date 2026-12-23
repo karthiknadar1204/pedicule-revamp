@@ -15,6 +15,7 @@
     "@repo/config": "workspace:*",
     "@repo/contracts": "workspace:*",
     "@repo/db": "workspace:*",
+    "@repo/google": "workspace:*",
     "better-auth": "1.7.31",
     "hono": "5.0.4",
     "standardwebhooks": "1.4.2"

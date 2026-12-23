@@ -106,3 +106,25 @@ export const readDatabaseConfig = (env: Environment) => read(database, env);
 export const readWorkerDatabaseConfig = (env: Environment) =>
   read(workerDatabase, env);
 export const readMigrationConfig = (env: Environment) => read(migration, env);
+
+export function readGoogleConfig(env: Environment) {
+  const {
+    GOOGLE_REPORTING_CLIENT_ID: id,
+    GOOGLE_REPORTING_CLIENT_SECRET: secret,
+  } = env;
+  if (!id && !secret) return null;
+  const schema = z.object({
+    GOOGLE_REPORTING_CLIENT_ID: z.string().trim().min(1),
+    GOOGLE_REPORTING_CLIENT_SECRET: z.string().trim().min(1),
+  });
+  const credentials = read(schema, env);
+  const clientId = credentials.GOOGLE_REPORTING_CLIENT_ID;
+  if (
+    env.GOOGLE_CLIENT_ID &&
+    clientId.split("-")[0] === env.GOOGLE_CLIENT_ID.split("-")[0]
+  )
+    throw new Error(
+      "Google reporting requires a separate project from sign-in",
+    );
+  return { clientId, clientSecret: credentials.GOOGLE_REPORTING_CLIENT_SECRET };
+}

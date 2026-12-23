@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   readApiConfig,
   readAuthConfig,
+  readGoogleConfig,
   readWebConfig,
   readWorkerConfig,
 } from "./index";
@@ -143,4 +144,22 @@ test("provider encryption is configured only for the API and rejects malformed k
   expect(() => readApiConfig({ ...env, PROVIDER_VAULT_KEY: "secret" })).toThrow(
     /^Invalid configuration: PROVIDER_VAULT_KEY$/,
   );
+});
+
+test("reporting is optional and uses an OAuth project separate from sign-in", () => {
+  const login = { GOOGLE_CLIENT_ID: "123-login" };
+  expect(readGoogleConfig(login)).toBeNull();
+  const credentials = {
+    GOOGLE_REPORTING_CLIENT_ID: "456-reporting",
+    GOOGLE_REPORTING_CLIENT_SECRET: "only-for-reporting",
+  };
+  expect(readGoogleConfig({ ...login, ...credentials })?.clientId).toBe(
+    "456-reporting",
+  );
+  expect(() =>
+    readGoogleConfig({ ...credentials, GOOGLE_CLIENT_ID: "456-other" }),
+  ).toThrow("separate project");
+  expect(() =>
+    readGoogleConfig({ GOOGLE_REPORTING_CLIENT_ID: "456-reporting" }),
+  ).toThrow("GOOGLE_REPORTING_CLIENT_SECRET");
 });
