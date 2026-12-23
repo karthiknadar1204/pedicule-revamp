@@ -55,6 +55,8 @@ const outcomes = {
 } satisfies Record<Outcome, string>;
 
 function message(check: CheckDetail) {
+  if (check.error === "DATAFORSEO_40101")
+    return "The search engine returned an internal error. This check is excluded from visibility metrics.";
   if (check.error === "OPENAI_QUOTA_EXHAUSTED")
     return "The OpenAI account is out of API credits. There was no charge for this request. Add credits before approving another request.";
   if (check.error === "BUDGET_EXCEEDED")

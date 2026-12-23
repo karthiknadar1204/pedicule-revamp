@@ -6,7 +6,7 @@ import {
   records,
   type ObjectFields,
 } from "./answer-evidence";
-import { collectionTimeoutMs } from "./timeouts";
+import { collectionTimeoutMs, overviewTimeoutMs } from "./timeouts";
 import { markets, observation } from "./collection-evidence";
 import type { Completion, RequestSpec, Submission } from "./openai";
 
@@ -64,7 +64,7 @@ function target(input: CollectionRequest) {
         body: {
           ...fields,
           device: "desktop",
-          resolve_goto_urls: false,
+          resolve_goto_urls: true,
           depth: 10,
           max_crawl_pages: 1,
           resolve_poisoned_results: false,
@@ -123,7 +123,11 @@ export async function submitCollection(
         body: JSON.stringify([plan.body]),
         redirect: "error",
         cache: "no-store",
-        signal: AbortSignal.timeout(collectionTimeoutMs),
+        signal: AbortSignal.timeout(
+          input.route.id === "google-overview"
+            ? overviewTimeoutMs
+            : collectionTimeoutMs,
+        ),
       },
     );
     const raw = await response.text();

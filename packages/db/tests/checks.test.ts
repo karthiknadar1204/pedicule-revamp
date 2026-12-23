@@ -1256,6 +1256,16 @@ for (const [supplier, target, model, amount] of [
         },
       });
       expect(runner.key(job!.credential, undefined, vault)).toBe(key);
+      if (collector) {
+        const [lease] =
+          await db`select extract(epoch from due_at-clock_timestamp())::int remaining from checks where id=${id}`;
+        expect(lease.remaining).toBeGreaterThan(
+          target === "google-overview" ? 280 : 130,
+        );
+        expect(lease.remaining).toBeLessThanOrEqual(
+          target === "google-overview" ? 300 : 150,
+        );
+      }
       await runner.record(id, job!.lease, {
         state: "rejected",
         error: "PROVIDER_UNAVAILABLE",
