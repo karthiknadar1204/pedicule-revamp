@@ -32,11 +32,16 @@ export function connectRuntime(url: string, max: number, endpoint?: Endpoint) {
     max,
     connectionTimeoutMillis: 10000,
     idleTimeoutMillis: 20000,
+    query_timeout: 17_000,
     maxLifetimeSeconds: 300,
     ssl: { rejectUnauthorized },
   });
-  pool.on("error", () => {
-    console.warn(JSON.stringify({ event: "idle_database_disconnect" }));
+  function disconnected() {
+    console.warn(JSON.stringify({ event: "database_disconnect" }));
+  }
+  pool.on("error", disconnected);
+  pool.on("connect", (client) => {
+    client.on("error", disconnected);
   });
   return pool;
 }

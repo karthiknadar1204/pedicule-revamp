@@ -30,6 +30,20 @@ export function openDatabase(config: DatabaseConfig, endpoint?: Endpoint) {
     endpoint,
   );
   const db = drizzle({ client });
+  db.transaction = async (execute, options) => {
+    const connection = await client.connect();
+    let failed = true;
+    try {
+      const result = await drizzle({ client: connection }).transaction(
+        execute,
+        options,
+      );
+      failed = false;
+      return result;
+    } finally {
+      connection.release(failed);
+    }
+  };
 
   function findBuild(revision: string) {
     return measure(

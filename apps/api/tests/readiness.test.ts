@@ -32,6 +32,9 @@ async function startRelay(target: URL) {
   return {
     endpoint: { hostname: address.address, port: address.port },
     peak: () => peak,
+    stall() {
+      for (const socket of sockets) socket.pause();
+    },
     interrupt() {
       available = false;
       for (const socket of sockets) socket.destroy();
@@ -45,6 +48,49 @@ async function startRelay(target: URL) {
     },
   };
 }
+
+test("a disconnect between transaction statements releases the slot and the next operation succeeds", async () => {
+  const config = readDatabaseConfig({ ...process.env, DATABASE_POOL_MAX: "1" });
+  const relay = await startRelay(new URL(config.DATABASE_URL));
+  const database = openDatabase(config, relay.endpoint);
+  try {
+    const interrupted = database.db.transaction(async (tx) => {
+      await tx.execute("select 1");
+      relay.interrupt();
+      await Bun.sleep(50);
+      return tx.execute("select 2");
+    });
+    await expect(interrupted).rejects.toThrow();
+    relay.resume();
+    await database.registerBuild("after-interruption");
+  } finally {
+    relay.close();
+    await database.close();
+  }
+}, 15_000);
+
+test("an unresponsive connection during BEGIN cannot stall later database work", async () => {
+  const config = readDatabaseConfig({ ...process.env, DATABASE_POOL_MAX: "1" });
+  const relay = await startRelay(new URL(config.DATABASE_URL));
+  const database = openDatabase(config, relay.endpoint);
+  try {
+    await database.registerBuild("before-stall");
+    relay.stall();
+    const transaction = database.db.transaction((tx) => tx.execute("select 1"));
+    const outcome = await Promise.race([
+      transaction.then(
+        () => "completed",
+        () => "rejected",
+      ),
+      Bun.sleep(21_000).then(() => "hung"),
+    ]);
+    expect(outcome).toBe("rejected");
+    await database.registerBuild("after-stall");
+  } finally {
+    relay.close();
+    await database.close();
+  }
+}, 32_000);
 
 test("database interruption affects only readiness and recovery respects the pool limit", async () => {
   const config = readDatabaseConfig({ ...process.env, DATABASE_POOL_MAX: "2" });
