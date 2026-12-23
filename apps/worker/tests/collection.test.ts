@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { extractSources } from "@repo/contracts";
 import { completeCollection, submitCollection } from "../src/collection";
 
 type Request = Parameters<typeof completeCollection>[1];
@@ -181,6 +182,52 @@ test("Google distinguishes absent overviews from answers and rejects mismatched 
         input,
       ).outcome,
     ).toBe("failed");
+  }
+});
+
+test("Google credits resolved publishers and leaves redirect-only references unattributed", () => {
+  const input = request("google-overview");
+  const publisher = {
+    url: "https://publisher.org/page",
+    domain: "publisher.org",
+  };
+  const redirects = [
+    { url: "https://google.com/goto?url=opaque", domain: "google.com" },
+    {
+      url: "https://www.google.co.uk/url?q=opaque",
+      domain: "WWW.Google.co.uk",
+    },
+    {
+      url: "https://vertexaisearch.cloud.google.com/grounding-api-redirect/opaque",
+      domain: "vertexaisearch.cloud.google.com",
+    },
+  ];
+  for (const references of [
+    [publisher],
+    redirects,
+    [publisher, ...redirects],
+  ]) {
+    const raw = receipt(input, "v3/serp/google/organic/live/advanced", {
+      type: "organic",
+      check_url:
+        "https://www.google.com/search?q=albert%20einstein&hl=en&gl=US",
+      items: [
+        {
+          type: "ai_overview",
+          items: [{ text: "See " + redirects[0]!.url, references }],
+        },
+      ],
+    });
+    const { answer, capture } = completeCollection(raw, input);
+    expect(capture).toMatchObject({
+      citationsComplete: references.length === 1,
+      domains: [],
+      observedLogin: null,
+    });
+    expect(answer?.bodyLinks).toEqual([]);
+    expect(
+      extractSources(answer!, capture).sources.map(({ host }) => host),
+    ).toEqual(references.includes(publisher) ? ["publisher.org"] : []);
   }
 });
 

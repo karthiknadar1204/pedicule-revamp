@@ -17,10 +17,13 @@ export const markets = new Map([
   ["Australia", { location: 2036, country: "AU" }],
 ]);
 
+const googleSearchHost = /^(?:www\.)?google\.[a-z.]+$/i;
+const vertexHost = "vertexaisearch.cloud.google.com";
+
 function article(value: unknown): value is string {
   if (!safeUrl(value)) return false;
   const { hostname, pathname } = new URL(value);
-  if (hostname === "vertexaisearch.cloud.google.com") return false;
+  if (hostname.replace(/\.$/, "") === vertexHost) return false;
   return !(
     /(^|\.)google\.[a-z.]+$/i.test(hostname) &&
     /^\/(?:goto|url)(?:\/|$)/i.test(pathname)
@@ -48,8 +51,10 @@ function references(
         continue;
       }
       incomplete = true;
-      if (nonblank(domain) && /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(domain))
-        domains.add(domain.toLowerCase());
+      if (!nonblank(domain)) continue;
+      const host = domain.toLowerCase().replace(/\.$/, "");
+      if (googleSearchHost.test(host) || host === vertexHost) continue;
+      if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(host)) domains.add(host);
     }
   }
   return {
