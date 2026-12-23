@@ -11,8 +11,8 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { pageInventory } from "./page-inventory";
 import { pages, sourceReviews } from "./page-schema";
-import { matches } from "./provider-targets";
-import { products } from "./site-schema";
+import { matches, type ProviderScope } from "./provider-targets";
+import { products, type siteProfiles } from "./site-schema";
 import { sourceData } from "./source-report";
 import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
 
@@ -29,6 +29,43 @@ function validReview(
   )
     return true;
   return audit.status === "ready" && audit.excerpt?.includes(evidence);
+}
+
+export async function enqueueInspection(
+  tx: Tx,
+  scope: ProviderScope,
+  site: typeof siteProfiles.$inferSelect,
+  snapshotId: string,
+  input: InspectSource,
+  owned: boolean,
+) {
+  const { workspaceId, projectId } = scope;
+  const offerings = await tx
+    .select({ name: products.name })
+    .from(products)
+    .where(matches(scope, products));
+  const config = pageAuditInput.parse({
+    url: input.url,
+    owned,
+    company: site.company,
+    products: offerings.map((o) => o.name),
+    ...site.brandNames,
+  });
+  const [record] = await tx
+    .select({ id: pages.id })
+    .from(pages)
+    .where(and(matches(scope, pages), eq(pages.url, input.url)));
+  const { rows } = await tx.execute<{ result: string }>(sql`
+    select pedicule.queue_page(${workspaceId},${projectId},${required(record).id},${snapshotId},
+      ${input.market},${JSON.stringify(config)}::jsonb,${input.requestKey}) as result
+  `);
+  const result = required(rows[0]).result;
+  if (result === "limited") throw new WorkspaceError(429, "INSPECTION_LIMIT");
+  if (result === "forbidden") throw new WorkspaceError(403, "FORBIDDEN");
+  if (result === "unknown") throw new WorkspaceError(404, "NOT_FOUND");
+  if (result === "pending" || result === "conflict")
+    throw new WorkspaceError(409, "INSPECTION_CONFLICT");
+  return resourceId.parse(result);
 }
 
 export function investigationService(
@@ -70,17 +107,6 @@ export function investigationService(
       const page = required(inventory.get(input.url));
       if (!page.markets.includes(input.market))
         throw new WorkspaceError(400, "INVALID_MARKET");
-      const offerings = await tx
-        .select({ name: products.name })
-        .from(products)
-        .where(matches(scope, products));
-      const config = pageAuditInput.parse({
-        url: page.url,
-        owned: page.owned,
-        company: site.company,
-        products: offerings.map((o) => o.name),
-        ...site.brandNames,
-      });
       const existing = new Set(saved.map((p) => p.url));
       const additions = [...inventory.values()].filter(
         (p) => !existing.has(p.url) && (p.owned || p.url === page.url),
@@ -98,22 +124,15 @@ export function investigationService(
           )
           .onConflictDoNothing();
       }
-      const [record] = await tx
-        .select({ id: pages.id })
-        .from(pages)
-        .where(and(matches(scope, pages), eq(pages.url, page.url)));
-      const { rows } = await tx.execute<{ result: string }>(sql`
-        select pedicule.queue_page(${workspaceId},${projectId},${required(record).id},${snapshotId},
-          ${input.market},${JSON.stringify(config)}::jsonb,${input.requestKey}) as result
-      `);
-      const result = required(rows[0]).result;
-      if (result === "limited")
-        throw new WorkspaceError(429, "INSPECTION_LIMIT");
-      if (result === "forbidden") throw new WorkspaceError(403, "FORBIDDEN");
-      if (result === "unknown") throw new WorkspaceError(404, "NOT_FOUND");
-      if (result === "pending" || result === "conflict")
-        throw new WorkspaceError(409, "INSPECTION_CONFLICT");
-      return { id: resourceId.parse(result) };
+      const id = await enqueueInspection(
+        tx,
+        scope,
+        site,
+        snapshotId,
+        input,
+        page.owned,
+      );
+      return { id };
     });
   }
 
@@ -132,14 +151,12 @@ export function investigationService(
       );
       if (page.owned || !validReview(version, input))
         throw new WorkspaceError(400, "INVALID_EVIDENCE");
-      await tx
-        .insert(sourceReviews)
-        .values({
-          ...scope,
-          ...input,
-          actorId: actor.id,
-          actorName: actor.name,
-        });
+      await tx.insert(sourceReviews).values({
+        ...scope,
+        ...input,
+        actorId: actor.id,
+        actorName: actor.name,
+      });
       return { ok: true };
     });
   }

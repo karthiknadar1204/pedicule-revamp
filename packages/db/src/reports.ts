@@ -132,6 +132,88 @@ export async function reportWorkspace(
   });
 }
 
+export async function reportSnapshot(
+  tx: Tx,
+  scope: ProviderScope,
+  zone: string,
+  query: ReportQuery,
+) {
+  const inProject = matches(scope, reportSnapshots);
+  const { source, ...request } = query;
+  const timeZone = request.timeZone ?? zone;
+  const to =
+    request.to ??
+    new Intl.DateTimeFormat("sv-SE", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+  const from =
+    request.from ??
+    new Date(Date.parse(to) - 29 * 86400000).toISOString().slice(0, 10);
+  const filters: ReportFilters = {
+    ...request,
+    from,
+    to,
+    timeZone,
+    version: metricVersion,
+    cohort: request.cohort ?? "discovery",
+  };
+  const { previousTo } = filters;
+  const days = await reportDays(tx, scope, filters, source !== "raw");
+  const { current, metrics, excludedCohort } = select(
+    days.filter((d) => d.day >= from),
+    filters,
+  );
+  const previous = previousTo
+    ? select(
+        days.filter((d) => d.day <= previousTo),
+        filters,
+      ).current
+    : [];
+  const fingerprint = createHash("sha256")
+    .update(JSON.stringify([filters, excludedCohort, current, previous]))
+    .digest("hex");
+  const condition = and(
+    inProject,
+    eq(reportSnapshots.fingerprint, fingerprint),
+  );
+  const find = async () =>
+    (
+      await tx
+        .select({ report: reportSnapshots.report })
+        .from(reportSnapshots)
+        .where(condition)
+    )[0]?.report;
+  const existing = await find();
+  if (existing) return existing;
+  const id = randomUUID();
+  const result = visibilityReport.parse({
+    ...scope,
+    snapshotId: id,
+    createdAt: new Date().toISOString(),
+    filters,
+    metrics,
+    excludedCohort,
+    ...summarize(current, previousTo ? previous : null),
+    trend: previousTo ? comparePeriods(previous, current) : null,
+  });
+  const [created] = await tx
+    .insert(reportSnapshots)
+    .values({
+      ...scope,
+      id,
+      fingerprint,
+      report: result,
+      current,
+      previous,
+    })
+    .onConflictDoNothing()
+    .returning({ id: reportSnapshots.id });
+  return created ? result : required(await find());
+}
+
 export function reportService(
   database: Database,
   actor: CurrentUser,
@@ -190,81 +272,9 @@ export function reportService(
     return access("reports.read", (tx) => saved(tx, id));
   }
   function report(query: ReportQuery) {
-    return access("reports.read", async (tx, { timeZone: zone }) => {
-      const { source, ...request } = query;
-      const timeZone = request.timeZone ?? zone;
-      const to =
-        request.to ??
-        new Intl.DateTimeFormat("sv-SE", {
-          timeZone,
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        }).format(new Date());
-      const from =
-        request.from ??
-        new Date(Date.parse(to) - 29 * 86400000).toISOString().slice(0, 10);
-      const filters: ReportFilters = {
-        ...request,
-        from,
-        to,
-        timeZone,
-        version: metricVersion,
-        cohort: request.cohort ?? "discovery",
-      };
-      const { previousTo } = filters;
-      const days = await reportDays(tx, scope, filters, source !== "raw");
-      const { current, metrics, excludedCohort } = select(
-        days.filter((d) => d.day >= from),
-        filters,
-      );
-      const previous = previousTo
-        ? select(
-            days.filter((d) => d.day <= previousTo),
-            filters,
-          ).current
-        : [];
-      const fingerprint = createHash("sha256")
-        .update(JSON.stringify([filters, excludedCohort, current, previous]))
-        .digest("hex");
-      const condition = and(
-        inProject,
-        eq(reportSnapshots.fingerprint, fingerprint),
-      );
-      const find = async () =>
-        (
-          await tx
-            .select({ report: reportSnapshots.report })
-            .from(reportSnapshots)
-            .where(condition)
-        )[0]?.report;
-      const existing = await find();
-      if (existing) return existing;
-      const id = randomUUID();
-      const result = visibilityReport.parse({
-        ...scope,
-        snapshotId: id,
-        createdAt: new Date().toISOString(),
-        filters,
-        metrics,
-        excludedCohort,
-        ...summarize(current, previousTo ? previous : null),
-        trend: previousTo ? comparePeriods(previous, current) : null,
-      });
-      const [created] = await tx
-        .insert(reportSnapshots)
-        .values({
-          ...scope,
-          id,
-          fingerprint,
-          report: result,
-          current,
-          previous,
-        })
-        .onConflictDoNothing()
-        .returning({ id: reportSnapshots.id });
-      return created ? result : required(await find());
-    });
+    return access("reports.read", (tx, { timeZone }) =>
+      reportSnapshot(tx, scope, timeZone, query),
+    );
   }
   function evidence(id: string, page: Page) {
     return access("reports.read", async (tx) => {

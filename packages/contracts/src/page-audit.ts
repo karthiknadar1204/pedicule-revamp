@@ -36,6 +36,7 @@ export const pageAudit = z.object({
   title: z.nullable(item(240)),
   excerpt: z.nullable(item(2000)),
   fingerprint: z.nullable(z.string().check(z.regex(/^[a-f0-9]{64}$/))),
+  textFingerprint: z.optional(z.string().check(z.regex(/^[a-f0-9]{64}$/))),
   canonicalUrl: z.nullable(url),
   language: z.nullable(item(35)),
   headings: z.array(item(240)).check(z.maxLength(12)),

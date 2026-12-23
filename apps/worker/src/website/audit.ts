@@ -317,6 +317,9 @@ async function inspect(
     boundary: boundary.join(" · "),
     renderingRequired,
     fingerprint: createHash("sha256").update(body).digest("hex"),
+    textFingerprint: createHash("sha256")
+      .update(JSON.stringify([title, text]))
+      .digest("hex"),
     ...review,
   });
 }
