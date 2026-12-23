@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ArticleEditor, Inline } from "./article-editor";
+import { NativePage } from "./native-page";
 import {
   ArticleComparison,
   RevisionSelect,
@@ -608,6 +609,14 @@ export function Draft({
             <p role="alert" className="text-chart-4">
               {error}
             </p>
+          )}
+          {active && latest && (
+            <NativePage
+              key={current.id + status}
+              revisionId={current.id}
+              workspaceId={brief.workspaceId}
+              projectId={brief.projectId}
+            />
           )}
           <Preview value={current} brief={brief} />
         </>

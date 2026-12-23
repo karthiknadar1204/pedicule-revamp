@@ -2,7 +2,13 @@ import { execFileSync } from "node:child_process";
 import { env } from "node:process";
 import { URL } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { baseURL, startApi, startWorker, withSession } from "./api.js";
+import {
+  baseURL,
+  connectOpenAI,
+  startApi,
+  startWorker,
+  withSession,
+} from "./api.js";
 import { verifyBriefExport, withBriefAgent } from "./brief-export.js";
 import { fitsPhone } from "./traffic-fixtures.js";
 
@@ -728,6 +734,11 @@ async function verifyAgentWriting(
     drawer.getByText(article.introduction, { exact: true }),
   ).toBeVisible();
   const draft = drawer.getByRole("tabpanel", { name: "Draft" });
+  const proposed = draft.getByRole("region", { name: "Proposed page" });
+  await expect(proposed.getByText("dawn/site")).toBeVisible();
+  await expect(
+    proposed.getByRole("combobox", { name: "Queue automation" }),
+  ).toContainText("Off");
   const sideBySide = draft.getByRole("button", { name: "View side by side" });
   const comparison = page.getByRole("dialog", {
     name: "Current page and proposed copy",
@@ -751,6 +762,7 @@ async function verifyAgentWriting(
   await page.getByRole("option", { name: "Revision 1" }).click();
   await expect(drawer.getByText(article.title, { exact: true })).toBeVisible();
   await expect(versions).toHaveAttribute("aria-expanded", "false");
+  await expect(proposed).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   await sideBySide.click();
   await expect(
@@ -766,7 +778,7 @@ async function verifyAgentWriting(
   await expect(draft.locator("del")).toContainText(article.title);
   await expect(draft.locator("ins")).toContainText(revised.title);
   await fitsPhone(page);
-  await draft.getByRole("button", { name: "Preview" }).click();
+  await draft.getByRole("button", { name: "Preview", exact: true }).click();
   await draft.getByRole("button", { name: "Edit draft" }).click();
   const title = "Use a product photo editor to keep bottle labels legible";
   await draft.getByRole("textbox", { name: "Title", exact: true }).fill(title);
@@ -821,6 +833,46 @@ async function verifyAgentWriting(
     expect(checked).toMatchObject({ spentMicros: 0, reservedMicros: 0 });
     const latest = checked.revisions[0];
     expect(latest.review.status).toBe("blocked");
+    const pages = endpoint.replace("/content/writing", "/pages/");
+    const path = pages + latest.id;
+    const current = await page.request.get(path);
+    await expect(current).toBeOK();
+    const { sha } = await current.json();
+    expect(sha).toBe("a".repeat(40));
+    expect((await page.request.get(pages + revisions[1].id)).status()).toBe(
+      409,
+    );
+    const attempt = (mode: string, commit: string) =>
+      page.request.post(path, {
+        headers: { Origin: baseURL },
+        data: { sha: commit, mode, automatic: false },
+      });
+    expect(await (await attempt("preview", "b".repeat(40))).json()).toEqual({
+      code: "QUEUE_CHANGED",
+    });
+    expect(await (await attempt("pull_request", sha)).json()).toEqual({
+      code: "REVIEW_REQUIRED",
+    });
+    await expect(
+      proposed.getByRole("button", { name: "Open pull request" }),
+    ).toHaveCount(0);
+    await proposed.getByRole("button", { name: "Build preview" }).click();
+    await expect(proposed.getByRole("alert")).toContainText(
+      "Verify your OpenAI key",
+    );
+    await fitsPhone(page);
+    await proposed.getByRole("combobox", { name: "Queue automation" }).click();
+    await page.getByRole("option", { name: "Build previews" }).click();
+    await proposed.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(proposed.getByRole("alert")).toContainText(
+      "Verify your OpenAI key",
+    );
+    expect(await (await page.request.get(path)).json()).toMatchObject({
+      owner: true,
+      mode: "off",
+      repository: "dawn/site",
+      publish: false,
+    });
     expect(latest.review.passes.at(-1).length).toBeGreaterThan(0);
     expect(
       (await change({ op: "approve", revisionId: latest.id })).status(),
@@ -828,6 +880,26 @@ async function verifyAgentWriting(
   } finally {
     await stopWorker();
   }
+  await connectOpenAI(
+    page.request,
+    endpoint.replace("/content/writing", ""),
+    false,
+  );
+  const saveMode = proposed.getByRole("button", { name: "Save", exact: true });
+  const automation = proposed.getByRole("combobox", {
+    name: "Queue automation",
+  });
+  await saveMode.click();
+  await expect(saveMode).toHaveCount(0);
+  await expect(automation).toContainText("Build previews");
+  await proposed.getByRole("button", { name: "Build preview" }).click();
+  await expect(proposed.getByRole("status")).toContainText("Queued");
+  await automation.click();
+  await page.getByRole("option", { name: "Off", exact: true }).click();
+  await saveMode.click();
+  await expect(proposed.getByRole("alert")).toContainText("The build stopped.");
+  await expect(automation).toContainText("Off");
+  await fitsPhone(page);
   await draft.getByRole("button", { name: "Recheck", exact: true }).click();
   await expect(
     draft.getByText("Checking draft", { exact: true }),
