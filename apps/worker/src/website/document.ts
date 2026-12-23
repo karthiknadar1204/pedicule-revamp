@@ -10,10 +10,10 @@ import {
   type Network,
 } from "./network";
 
-const redirectCodes = [301, 302, 303, 307, 308];
+export const redirectCodes = [301, 302, 303, 307, 308];
 type Rules = ReturnType<typeof robotsParser>;
 
-function redirect(from: URL, headers: Headers, hop: number) {
+export function redirect(from: URL, headers: Headers, hop: number) {
   const next = headers.get("location");
   if (!next || hop >= 5) throw new SiteError("blocked", "redirect_limit");
   const url = websiteUrl(next, from);
@@ -59,16 +59,29 @@ export function clean(value: string | undefined, limit: number) {
   );
 }
 
-export function pageRequest(network: Network) {
+export function pageRequest(
+  network: Network,
+  crawl?: {
+    timeoutMs: number;
+    policies: Map<string, Rules>;
+    prepare: (url: URL, resource: "robots" | "page" | "sitemap") => URL;
+  },
+) {
   const trace: Pick<PageAudit, "finalUrl" | "httpStatus" | "redirects"> & {
     allowed: boolean | null;
   } = { finalUrl: null, httpStatus: null, redirects: [], allowed: null };
-  const signal = AbortSignal.timeout(12_000);
-  const get = publicClient(network, signal);
+  const signal = AbortSignal.timeout(crawl?.timeoutMs ?? 12_000);
+  const client = publicClient(network, signal);
+  const get: Client = (url, resource) => {
+    if (crawl && (resource === "robots" || resource === "sitemap"))
+      return client(crawl.prepare(url, resource), resource);
+    return client(url, resource);
+  };
   async function visit(originalUrl: string): Promise<PageDocument> {
-    const policies = new Map<string, Rules>();
+    const policies = crawl?.policies ?? new Map<string, Rules>();
     let page = websiteUrl(originalUrl);
     for (let hop = 0; ; hop++) {
+      if (crawl) page = crawl.prepare(page, "page");
       trace.finalUrl = page.href;
       trace.httpStatus = null;
       trace.allowed = null;
@@ -77,7 +90,7 @@ export function pageRequest(network: Network) {
       policies.set(page.origin, rules);
       trace.allowed = rules.isAllowed(page.href, agent) ?? false;
       if (!trace.allowed) throw new SiteError("blocked", "robots_denied");
-      if (previous?.getCrawlDelay(agent))
+      if ((crawl ? rules : previous)?.getCrawlDelay(agent))
         throw new SiteError("blocked", "crawl_delay");
       const { status, headers, body } = await get(page, "page").catch(
         (error) => {

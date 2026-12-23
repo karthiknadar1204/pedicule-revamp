@@ -1,0 +1,222 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { createSocket } from "node:dgram";
+import { Resolver } from "node:dns/promises";
+import { once } from "node:events";
+import { AUTHORITATIVE_ANSWER, decode, encode } from "dns-packet";
+import { crawlState, type CrawlState } from "@repo/contracts";
+import { crawl } from "../src/website/crawl";
+import type { Network } from "../src/website/network";
+
+const root = "http://crawl.example/";
+const address = "93.184.216.34";
+const authority = createSocket("udp4");
+const dns = new Resolver({ timeout: 500, tries: 1 });
+const hits: string[] = [];
+let revision = 1;
+const site = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch(request) {
+    const { pathname, search } = new URL(request.url);
+    hits.push(pathname + search);
+    if (pathname === "/robots.txt")
+      return new Response(
+        "User-agent: *\nDisallow: /hidden\nSitemap: " + root + "index.xml",
+      );
+    const xml = (body: string) =>
+      new Response(body, { headers: { "Content-Type": "application/xml" } });
+    if (pathname === "/index.xml")
+      return xml(
+        "<sitemapindex><sitemap><loc>/nested.xml</loc></sitemap><sitemap><loc>/private/sitemap.xml</loc></sitemap></sitemapindex>",
+      );
+    if (pathname === "/nested.xml")
+      return xml(
+        "<sitemapindex><sitemap><loc>/index.xml</loc></sitemap><sitemap><loc>/list.xml</loc></sitemap></sitemapindex>",
+      );
+    if (pathname === "/list.xml")
+      return xml(
+        "<urlset>" +
+          [
+            "/pricing?utm_medium=blog",
+            "/pricing#annual",
+            "/docs",
+            "/hidden",
+            "/private",
+            "/%70rivate/depth",
+            "/restricted",
+            "/redirect",
+            "/offsite",
+            "/local",
+          ]
+            .map((u) => "<url><loc>" + u + "</loc></url>")
+            .join("") +
+          "</urlset>",
+      );
+    if (pathname === "/redirect")
+      return Response.redirect(root + "private/actions");
+    if (pathname === "/offsite")
+      return Response.redirect("https://elsewhere.example/");
+    if (pathname === "/local") return Response.redirect("http://127.0.0.1/");
+    const links = (targets: string[]) =>
+      targets.map((target) => '<a href="' + target + '">Read</a>').join("");
+    const body =
+      pathname === "/"
+        ? "<script>build = " +
+          revision +
+          "</script><nav>" +
+          links([
+            "/pricing#monthly",
+            "/pricing?utm_campaign=ad",
+            "/product",
+            "/private/secret",
+            "/hidden",
+            "/img.png",
+            "/api/admin",
+            "https://elsewhere.example/",
+            "/private%2fsecret",
+            "/private%252Fsecret",
+          ]) +
+          "</nav>"
+        : pathname === "/product"
+          ? links(["/blog/topic"])
+          : pathname === "/pricing"
+            ? "Plan " + revision
+            : pathname === "/restricted"
+              ? '<meta name="robots" content="noindex">'
+              : "";
+    return new Response(
+      '<html lang="en"><title>Studio</title><h1>Photo editor</h1><p>Compare photo editing tools for stores.</p>' +
+        body +
+        "</html>",
+      { headers: { "Content-Type": "text/html" } },
+    );
+  },
+});
+
+beforeAll(async () => {
+  authority.on("message", (packet, from) => {
+    const { id, questions } = decode(packet);
+    const answers = questions
+      ?.filter((q) => q.type === "A")
+      .map(({ name }) => ({
+        name,
+        type: "A" as const,
+        data: name === "private.example" ? "127.0.0.1" : address,
+      }));
+    authority.send(
+      encode({
+        id,
+        questions,
+        answers,
+        type: "response",
+        flags: AUTHORITATIVE_ANSWER,
+      }),
+      from.port,
+      from.address,
+    );
+  });
+  authority.bind(0, "127.0.0.1");
+  await once(authority, "listening");
+  dns.setServers(["127.0.0.1:" + authority.address().port]);
+});
+afterAll(async () => {
+  authority.close();
+  await site.stop(true);
+});
+
+const network: Network = {
+  dns,
+  send(destination, options) {
+    const url = new URL(destination);
+    if (url.hostname !== address) throw new Error("Unexpected destination");
+    url.host = site.url.host;
+    return fetch(url, options);
+  },
+};
+function initial(): CrawlState {
+  return {
+    url: root,
+    exclusions: ["/private"],
+    pending: [],
+    pages: [],
+    sitemaps: [],
+    sitemapUrls: [],
+    skipped: [],
+    initialized: false,
+    truncated: false,
+  };
+}
+async function save(state: CrawlState) {
+  crawlState.parse(state);
+}
+
+test("nested sitemap and link traversal resumes at the last batch, respects exclusions and reuses only unchanged pages", async () => {
+  const snapshots: CrawlState[] = [];
+  const interrupted = crawl(
+    network,
+    initial(),
+    async (state) => {
+      snapshots.push(crawlState.parse(state));
+      if (state.initialized && state.pages.length === 3)
+        throw new Error("interrupted");
+    },
+    new Map(),
+    { concurrency: 2 },
+  );
+  await expect(interrupted).rejects.toThrow("interrupted");
+  const resumed = await crawl(network, snapshots.at(-1)!, save, new Map());
+  expect(resumed.pages.map((p) => p.url)).toEqual(
+    ["", "pricing", "product", "docs", "blog/topic"].map((p) => root + p),
+  );
+  expect(resumed.pages[0]?.links).toEqual([root + "pricing", root + "product"]);
+  expect(resumed.sitemaps).toEqual(
+    ["index.xml", "nested.xml", "list.xml"].map((p) => root + p),
+  );
+  expect(resumed.skipped.map((s) => s.reason)).toEqual([
+    "robots_denied",
+    "excluded",
+    "external_redirect",
+    "private_destination",
+  ]);
+  expect(
+    hits.filter((u) => u === "/" || u === "/product" || u === "/pricing"),
+  ).toEqual(["/", "/pricing", "/product"]);
+  expect(hits.some((u) => /hidden|private|%|\.png|\?|api/.test(u))).toBe(false);
+  const previous = new Map(resumed.pages.map((p) => [p.url, p]));
+  revision++;
+  const next = await crawl(network, initial(), save, previous);
+  expect(next.pages.length).toBe(5);
+  expect(
+    next.pages.filter((p) => previous.get(p.url) !== p).map((p) => p.url),
+  ).toEqual([root + "pricing"]);
+  expect(next.pages[1]?.fingerprint).not.toEqual(resumed.pages[1]?.fingerprint);
+});
+
+test("page and depth limits cap traversal and block excluded or private destinations before any request", async () => {
+  hits.length = 0;
+  for (const url of [
+    root + "private",
+    root + "%70rivate/extra",
+    "http://private.example/",
+  ]) {
+    const result = await crawl(network, { ...initial(), url }, save, new Map());
+    expect(result.pages).toHaveLength(0);
+    expect(result.skipped[0]?.reason).toBe(
+      url === "http://private.example/" ? "private_destination" : "excluded",
+    );
+  }
+  expect(hits).toHaveLength(0);
+  const state = await crawl(network, initial(), save, new Map(), {
+    maxPages: 2,
+    maxLinks: 1,
+  });
+  expect(state.pages.length).toBe(2);
+  expect(state.truncated).toBe(true);
+  expect(state.pages[0]?.links.length).toBe(1);
+  expect(hits).not.toContain("/product");
+  const shallow = await crawl(network, initial(), save, new Map(), {
+    maxDepth: 1,
+  });
+  expect(shallow.truncated).toBe(true);
+  expect(hits).not.toContain("/blog/topic");
+});

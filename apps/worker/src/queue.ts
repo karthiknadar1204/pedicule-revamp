@@ -13,7 +13,7 @@ import {
   type CheckRunner,
 } from "./check-processor";
 import { importGoogle, type GoogleImport } from "./google";
-import { auditPage, checkProof, readWebsite } from "./website";
+import { auditPage, checkProof, readWebsite, crawlWebsite } from "./website";
 
 type Runner = ReturnType<typeof taskRunner>;
 type Config = {
@@ -245,6 +245,19 @@ export function startDispatcher(
 async function processWebsite(runner: Runner, id: string, version: number) {
   const input = await runner.siteInput(id, version);
   if (input === null) return runner.completeSite(id, version, null);
+  if (input.kind === "site_crawl") {
+    let saved = input.state.pages.length;
+    const state = await crawlWebsite(
+      input.state,
+      async (progress) => {
+        if (!(await runner.saveCrawl(id, version, progress, saved, false)))
+          throw new Error("Crawl lease ended");
+        if (progress.initialized) saved = progress.pages.length;
+      },
+      input.previous,
+    );
+    return runner.saveCrawl(id, version, state, saved, true);
+  }
   if (input.kind === "page_audit") {
     const audit = await auditPage(pageAuditInput.parse(input.page));
     return runner.completePage(id, version, pageAudit.parse(audit));

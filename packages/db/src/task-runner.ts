@@ -1,4 +1,13 @@
-import type { PageAudit, PageAuditInput, SiteRead } from "@repo/contracts";
+import {
+  crawlPage,
+  crawlState,
+  supportedFacts,
+  type CrawlState,
+  type CrawlPage,
+  type PageAudit,
+  type PageAuditInput,
+  type SiteRead,
+} from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import type { Database } from "./index";
 
@@ -6,10 +15,12 @@ const taskQueues = {
   summary: "analysis",
   page_audit: "website",
   site_read: "website",
+  site_crawl: "website",
   verification: "website",
 } as const;
 
 type SiteInput =
+  | { kind: "site_crawl"; state: CrawlState; previous: CrawlPage[] }
   | { kind: "page_audit"; page: PageAuditInput }
   | { kind: "site_read"; url: string }
   | {
@@ -63,7 +74,35 @@ export function taskRunner({ db }: Database) {
     const { rows } = await db.execute<{ input: SiteInput | null }>(
       sql`select pedicule.site_input(${id},${version}) as input`,
     );
-    return rows[0]?.input ?? null;
+    const input = rows[0]?.input;
+    if (input?.kind === "site_crawl") {
+      input.state = crawlState.parse(input.state);
+      input.previous = input.previous.map((page) => crawlPage.parse(page));
+    }
+    return input ?? null;
+  }
+
+  async function saveCrawl(
+    id: string,
+    claim: number,
+    state: CrawlState,
+    saved: number,
+    done: boolean,
+  ) {
+    const { pages, ...config } = state;
+    if (done && (!state.initialized || state.pending.length))
+      throw new Error("Incomplete crawl");
+    const batch = state.initialized
+      ? pages.slice(saved).map((raw) => {
+          const page = crawlPage.parse(raw);
+          page.facts = supportedFacts(page);
+          return page;
+        })
+      : [];
+    const { rows } = await db.execute<{ saved: boolean }>(
+      sql`select pedicule.advance_crawl(${id},${claim},${JSON.stringify(config)}::jsonb,${JSON.stringify(batch)}::jsonb,${done}) as saved`,
+    );
+    return rows[0]?.saved === true;
   }
 
   async function completePage(id: string, version: number, audit: PageAudit) {
@@ -97,6 +136,7 @@ export function taskRunner({ db }: Database) {
     claim,
     completeSummary,
     siteInput,
+    saveCrawl,
     completeSite,
     completePage,
     failAttempt,

@@ -1,4 +1,10 @@
-import type { PageAudit, PageAuditInput } from "@repo/contracts";
+import { crawl } from "./crawl";
+import type {
+  CrawlState,
+  CrawlPage,
+  PageAudit,
+  PageAuditInput,
+} from "@repo/contracts";
 import { audit } from "./audit";
 import { Resolver } from "node:dns/promises";
 import { verify, type Challenge } from "./proof";
@@ -24,4 +30,17 @@ export const checkProof = (challenge: Challenge) => verify(network, challenge);
 
 export async function auditPage(input: PageAuditInput): Promise<PageAudit> {
   return audit(network, input);
+}
+
+export function crawlWebsite(
+  state: CrawlState,
+  checkpoint: (state: CrawlState) => Promise<void>,
+  previous: readonly CrawlPage[],
+) {
+  return crawl(
+    network,
+    state,
+    checkpoint,
+    new Map(previous.map((page) => [page.url, page])),
+  );
 }
