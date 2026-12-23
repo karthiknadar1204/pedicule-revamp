@@ -6,7 +6,11 @@ import {
   balanceEvidence,
 } from "../src/research-claims";
 import { coverage, researchTargets } from "../src/brief-research";
-import { competitiveDepth, planIssues } from "../src/research-plan";
+import {
+  competitiveDepth,
+  pagePassages,
+  planIssues,
+} from "../src/research-plan";
 import { assembleResearch } from "../src/research-evidence";
 
 const now = new Date("2026-12-23T00:00:00.000Z");
@@ -417,6 +421,16 @@ test("research prioritizes primary documentation and respects purchase intent", 
   );
 });
 
+test("page edits select unique existing copy and preserve adjacent controls", () => {
+  const lead = "Choisissez le produit à retourner dans votre commande.";
+  const sentence = "Every editor can view the current usage.";
+  const button = "Open the account settings page.";
+  expect(
+    pagePassages([button, lead, button, "A small title", sentence].join("\n")),
+  ).toEqual([lead, sentence]);
+  expect(pagePassages("")).toEqual([]);
+});
+
 test("only distinct target passages and traceable section evidence can pass planning", () => {
   const sheet = assemble(own, guide);
   const plan = {
@@ -454,6 +468,21 @@ test("only distinct target passages and traceable section evidence can pass plan
   };
   const inputs = { brief, sources: [own, guide], facts: sheet.facts, details };
   expect(planIssues(plan, inputs)).toEqual([]);
+  const evidence = sheet.facts.slice(0, 10).map((_, i) => i + 1);
+  expect(evidence).toHaveLength(10);
+  expect(
+    planIssues(
+      {
+        ...plan,
+        evidence,
+        sections: plan.sections.map((section, i) => ({
+          ...section,
+          factIds: i ? evidence.slice(5) : evidence.slice(0, 5),
+        })),
+      },
+      inputs,
+    ),
+  ).toEqual([]);
   expect(planIssues({ ...plan, evidence: [99] }, inputs).join(" ")).toContain(
     "fact IDs",
   );

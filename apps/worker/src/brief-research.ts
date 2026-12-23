@@ -222,11 +222,74 @@ export function coverage(
   return { coverage: rows, medianWords };
 }
 
+async function resumePlan(
+  runner: ResearchRunner,
+  job: ResearchJob,
+  ai: Intelligence,
+) {
+  const previous = job.previous;
+  const details = previous?.details;
+  if (
+    !previous ||
+    previous.status !== "insufficient" ||
+    !details ||
+    details.plan ||
+    !details.reviews.length ||
+    Date.parse(previous.expiresAt) <= Date.now()
+  )
+    return false;
+  const sources: ResearchPage[] = [];
+  for (const source of previous.sources) {
+    const current = await runner.step(job, source.url, null);
+    if (!current) throw new Error("Research authorization or lease expired.");
+    if (!current.page || current.page.retrievedAt !== source.retrievedAt)
+      return false;
+    sources.push({
+      ...current.page,
+      kind: source.kind,
+      position: source.position,
+    });
+  }
+  const sheet = summarizeResearch(
+    job.brief,
+    sources,
+    new Date(),
+    job.brands,
+    previous.facts,
+    previous.issues,
+  );
+  if (sheet.status !== "ready") return false;
+  sheet.details = { ...details, reviews: details.reviews.slice(-2) };
+  await completePlan(ai, job.brief, sources, sheet, sheet.details);
+  return runner.finish(job, sheet);
+}
+
+async function completePlan(
+  ai: Intelligence,
+  brief: ResearchJob["brief"],
+  sources: ResearchPage[],
+  sheet: ResearchSheet,
+  details: ResearchDetails,
+) {
+  await developPlan(ai, { brief, sources, facts: sheet.facts, details });
+  sheet.contribution = details.plan?.contribution ?? null;
+  if (!details.plan) {
+    sheet.status = "insufficient";
+    const review = details.reviews.at(-1);
+    sheet.reasons = [
+      review?.problems[0] ||
+        review?.reason ||
+        "The plan did not pass the independent evidence review.",
+    ];
+  }
+}
+
 async function managedResearch(
   runner: ResearchRunner,
   job: ResearchJob,
   ai: Intelligence,
 ) {
+  if (await resumePlan(runner, job, ai)) return;
   const { brief, brands, previous } = job;
   const prior = previous?.facts ?? [];
   const ranked = researchTargets(job, []);
@@ -315,20 +378,7 @@ async function managedResearch(
       }
       continue;
     }
-    await developPlan(ai, {
-      brief,
-      sources: active,
-      facts: sheet.facts,
-      details,
-    });
-    sheet.contribution = details.plan?.contribution ?? null;
-    if (!details.plan) {
-      sheet.status = "insufficient";
-      sheet.reasons.push(
-        details.reviews.at(-1)?.reason ||
-          "The plan did not pass the independent evidence review.",
-      );
-    }
+    await completePlan(ai, brief, active, sheet, details);
     break;
   }
   if (sheet) await runner.finish(job, sheet);
