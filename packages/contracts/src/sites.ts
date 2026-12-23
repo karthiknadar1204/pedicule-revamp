@@ -46,6 +46,31 @@ export function normalizeWebsite(input: string) {
   return url.href.length <= 2048 ? url : null;
 }
 
+export function insideWebsite(site: string, value: string) {
+  const root = normalizeWebsite(site);
+  const page = normalizeWebsite(value);
+  if (!root || !page) return false;
+  const host = (url: URL) => url.hostname.replace(/^www\./, "");
+  if (host(root) !== host(page)) return false;
+  const path = (url: URL) => {
+    if (/%(?:2f|25|5c|3f|23|00)/i.test(url.pathname)) return null;
+    try {
+      return decodeURIComponent(url.pathname)
+        .normalize("NFC")
+        .replace(/\/+$/, "");
+    } catch {
+      return null;
+    }
+  };
+  const base = path(root);
+  const target = path(page);
+  return (
+    base !== null &&
+    target !== null &&
+    (target === base || target.startsWith(base + "/"))
+  );
+}
+
 export const hostname = item(253).check(
   z.refine(
     (value) => normalizeWebsite(value)?.hostname === value.toLowerCase(),

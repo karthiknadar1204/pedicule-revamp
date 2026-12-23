@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { load } from "cheerio/slim";
 import {
+  insideWebsite,
   normalizeWebsite,
   sourceDomain,
   type CrawlPage,
@@ -77,6 +78,8 @@ function sitePolicy(state: CrawlState, timeoutMs: number) {
     if (url.origin !== origin && !alias)
       throw new SiteError("blocked", "external_redirect");
     const path = publicPath(url, kind);
+    if (kind !== "robots" && !insideWebsite(seed.href, url.href))
+      throw new SiteError("blocked", "excluded");
     if (excluded.some((p) => path === p || path.startsWith(p + "/")))
       throw new SiteError("blocked", "excluded");
     if (kind === "sitemap" && !policies.get(origin)?.isAllowed(url.href, agent))
@@ -189,8 +192,11 @@ async function discover(
     if (maps.size >= maxMaps) state.truncated = true;
     else maps.add(url);
   }
-  const declared = rules.getSitemaps();
-  for (const entry of declared.length ? declared : ["/sitemap.xml"])
+  const folder = new URL(state.url).pathname.replace(/\/+$/, "") + "/";
+  const declared = rules
+    .getSitemaps()
+    .filter((raw) => scope.resolve(raw, page, "sitemap"));
+  for (const entry of declared.length ? declared : [folder + "sitemap.xml"])
     addMap(entry, page);
   async function fetchMap(url: string) {
     const { get, failure } = pageRequest(network, scope);
@@ -218,9 +224,9 @@ async function discover(
       if (result.reason !== undefined) {
         if (
           !declared.length &&
-          result.url === new URL("/sitemap.xml", page).href
+          result.url === new URL(folder + "sitemap.xml", page).href
         )
-          addMap("/sitemap_index.xml", page);
+          addMap(folder + "sitemap_index.xml", page);
         if (result.reason !== "http_404" || declared.length)
           state.skipped.push(result);
         continue;
@@ -314,8 +320,6 @@ export async function crawl(
     const base = "reason" in result ? new URL(state.url) : result.page;
     if (!("reason" in result)) scope.lock(base.href);
     add(result, 0);
-    if (!("reason" in result) && base.pathname !== "/")
-      enqueue(new URL("/", base).href, 0);
     await discover(network, state, scope, base, limits, checkpoint);
     for (const url of state.sitemapUrls) enqueue(url, 1);
     state.initialized = true;

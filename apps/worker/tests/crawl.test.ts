@@ -25,6 +25,12 @@ const site = Bun.serve({
       );
     const xml = (body: string) =>
       new Response(body, { headers: { "Content-Type": "application/xml" } });
+    if (pathname === "/tenant/sitemap.xml")
+      return xml(
+        "<urlset><url><loc>/tenant/from-map</loc></url><url><loc>/unrelated</loc></url></urlset>",
+      );
+    if (pathname === "/tenant/redirect")
+      return Response.redirect(root + "another");
     if (pathname === "/index.xml")
       return xml(
         "<sitemapindex><sitemap><loc>/nested.xml</loc></sitemap><sitemap><loc>/private/sitemap.xml</loc></sitemap></sitemapindex>",
@@ -77,13 +83,21 @@ const site = Bun.serve({
             "/private%252Fsecret",
           ]) +
           "</nav>"
-        : pathname === "/product"
-          ? links(["/blog/topic"])
-          : pathname === "/pricing"
-            ? "Plan " + revision
-            : pathname === "/restricted"
-              ? '<meta name="robots" content="noindex">'
-              : "";
+        : pathname === "/tenant/"
+          ? links([
+              "/",
+              "/tenant/guide",
+              "/tenant-two",
+              "/other",
+              "/tenant/redirect",
+            ])
+          : pathname === "/product"
+            ? links(["/blog/topic"])
+            : pathname === "/pricing"
+              ? "Plan " + revision
+              : pathname === "/restricted"
+                ? '<meta name="robots" content="noindex">'
+                : "";
     return new Response(
       '<html lang="en"><title>Studio</title><h1>Photo editor</h1><p>Compare photo editing tools for stores.</p>' +
         body +
@@ -149,6 +163,24 @@ function initial(): CrawlState {
 async function save(state: CrawlState) {
   crawlState.parse(state);
 }
+
+test("folder crawls read host robots but limit anchors, sitemaps and redirects to their project", async () => {
+  hits.length = 0;
+  const state = await crawl(
+    network,
+    { ...initial(), url: root + "tenant/" },
+    save,
+    new Map(),
+  );
+  expect(state.pages.map((p) => p.url)).toEqual(
+    ["tenant/", "tenant/guide", "tenant/from-map"].map((path) => root + path),
+  );
+  expect(state.sitemaps).toEqual([root + "tenant/sitemap.xml"]);
+  expect(hits.filter((path) => !path.startsWith("/tenant/"))).toEqual([
+    "/robots.txt",
+  ]);
+  hits.length = 0;
+});
 
 test("nested sitemap and link traversal resumes at the last batch, respects exclusions and reuses only unchanged pages", async () => {
   const snapshots: CrawlState[] = [];

@@ -1,5 +1,26 @@
 import { test, expect } from "bun:test";
-import { domainInput, normalizeWebsite, profileInput } from "./sites";
+import {
+  domainInput,
+  insideWebsite,
+  normalizeWebsite,
+  profileInput,
+} from "./sites";
+
+test("a folder project includes only its own namespace across canonical redirects", () => {
+  const site = "https://example.org/docs/";
+  expect(insideWebsite(site, "https://www.example.org/docs")).toBe(true);
+  expect(insideWebsite(site, "https://example.org/docs/guides/a")).toBe(true);
+  for (const url of [
+    "https://example.org/",
+    "https://example.org/docs-team",
+    "https://example.org/DOCS",
+    "https://example.org/docs/%2e%2e/a",
+    "https://example.org/docs/%252e%252e/a",
+    "https://demo.example.org/docs/a",
+  ]) {
+    expect(insideWebsite(site, url)).toBe(false);
+  }
+});
 
 test("public website URLs have one hostname and a stable URL without credentials or tracking", () => {
   expect(
