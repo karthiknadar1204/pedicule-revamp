@@ -101,3 +101,8 @@ export { dispatchAssessments } from "./assessment-dispatch";
 export { googleService } from "./google-service";
 export { googleRunner, type GoogleJob } from "./google-runner";
 export { googleReport } from "./google-report";
+export {
+  siteEventService,
+  ingestSiteEvents,
+  purgeSiteEvents,
+} from "./site-events";

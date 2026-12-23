@@ -169,6 +169,13 @@
       "when": 1798005986783,
       "tag": "0023_google_traffic",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798010147264,
+      "tag": "0024_site_traffic",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,11 @@
 import { readGoogleConfig, readWorkerConfig } from "@repo/config";
-import { googleRunner, checkRunner, openDatabase, taskRunner } from "@repo/db";
+import {
+  googleRunner,
+  checkRunner,
+  openDatabase,
+  purgeSiteEvents,
+  taskRunner,
+} from "@repo/db";
 import { shutdownTimeoutMs } from "./timeouts";
 import {
   startCheckConsumer,
@@ -48,12 +54,23 @@ async function observeBuild(attempt: number) {
   retry = setTimeout(() => observeBuild(attempt + 1), delay);
 }
 
+async function expireTraffic() {
+  try {
+    await purgeSiteEvents(database);
+  } catch {
+    console.warn(JSON.stringify({ event: "site_traffic_cleanup_failed" }));
+  }
+}
+
+void expireTraffic();
+const retention = setInterval(expireTraffic, 3_600_000);
 const heartbeat = setInterval(() => report("heartbeat"), 60_000);
 
 async function stop() {
   if (stopping) return;
   stopping = true;
   clearInterval(heartbeat);
+  clearInterval(retention);
   clearTimeout(retry);
   setTimeout(() => {
     console.error(JSON.stringify({ event: "worker_shutdown_timeout" }));
