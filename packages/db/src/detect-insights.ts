@@ -49,11 +49,11 @@ type Details = {
   timing: Timing | null;
 };
 
-async function samples(
+export async function samples(
   tx: Tx,
   { workspaceId, projectId }: ProviderScope,
   records: ReportRecord[],
-): Promise<Sample[]> {
+): Promise<(Sample & { names: string[] })[]> {
   if (!records.length) return [];
   const keys = records.map((r) => ({
     id: r.checkId,
@@ -85,6 +85,7 @@ async function samples(
     const { topic, intent, timing, pending } = details;
     return {
       ...row,
+      names: details.names,
       topic,
       intent,
       interval: timing?.cadence === "weekly" ? 7 : (timing?.intervalDays ?? 1),
@@ -97,14 +98,15 @@ async function samples(
   });
 }
 
-async function inspections(
+export async function inspections(
   tx: Tx,
   { workspaceId, projectId }: ProviderScope,
   timeZone: string,
 ) {
-  const { rows } = await tx.execute<Article>(sql`
+  const { rows } = await tx.execute<Article & { summary: string }>(sql`
     select distinct on (i.input->>'url',i.market)
       i.input->>'url' as url,i.market,i.input->>'company' as company,
+      concat_ws(' ',v.data->>'title',v.data->>'excerpt',v.data->>'headings') as summary,
       v.id as "versionId",i.snapshot_id as "snapshotId",(v.observed_at at time zone ${timeZone})::date::text as date,
       coalesce((select sr.decision from source_reviews sr where (sr.workspace_id,sr.project_id,sr.version_id)=(v.workspace_id,v.project_id,v.id)
         order by sr.created_at desc,sr.id limit 1),v.data->>'articleStatus') as status,
