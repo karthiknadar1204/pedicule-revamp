@@ -353,6 +353,17 @@ async function verifiedCollector() {
   await service.request(proof.id);
   const initial = await claimProof(hostname, proof.value);
   expect(await runner.completeSite(initial, 1, { proof: "valid" })).toBe(true);
+  const [crawl] = await runner.leaseDeliveries();
+  expect(await runner.claim(crawl!.taskId, "website")).toBe(1);
+  const input = await runner.siteInput(crawl!.taskId, 1);
+  if (input?.kind !== "site_crawl") throw new Error("Expected first crawl");
+  await runner.saveCrawl(
+    crawl!.taskId,
+    1,
+    { ...input.state, initialized: true },
+    0,
+    true,
+  );
   const { key } = await manager.issue(hostname, "logs", false);
   await db`update tasks set created_at=now()-interval '5 days' where id=${initial}`;
   return { w, p, manager, service, proof, key };

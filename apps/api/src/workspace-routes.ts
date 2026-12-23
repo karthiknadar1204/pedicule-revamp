@@ -18,6 +18,7 @@ import {
   WorkspaceError,
   DuplicateDomain,
   siteService,
+  crawlService,
   taskService,
   workspaceService,
   type Database,
@@ -160,6 +161,28 @@ export function workspaceRoutes(
       id(projectId, resourceId),
     );
   }
+  const crawlPath = "/projects/:projectId/site/crawl";
+  workspace.get(crawlPath, async (c) =>
+    c.json(
+      await crawlService(
+        database,
+        c.var.actor,
+        c.var.workspaceId,
+        id(c.req.param("projectId"), resourceId),
+      ).get(),
+    ),
+  );
+  workspace.post(crawlPath, async (c) =>
+    c.json(
+      await crawlService(
+        database,
+        c.var.actor,
+        c.var.workspaceId,
+        id(c.req.param("projectId"), resourceId),
+      ).start(),
+      202,
+    ),
+  );
   workspace.get("/projects/:projectId/site-profile", async (c) =>
     c.json(await sites(c.var, c.req.param("projectId")).get()),
   );

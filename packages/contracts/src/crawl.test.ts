@@ -4,7 +4,7 @@ import { crawlPage, supportedFacts } from "./crawl";
 test("only facts anchored in the page's own text or metadata can be used", () => {
   const url = "https://studio.example/";
   const feature = {
-    kind: "feature",
+    kind: "feature" as const,
     value: "Batch exports",
     evidence: "Batch exports on Pro.",
     source: url,

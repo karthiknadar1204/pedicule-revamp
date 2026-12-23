@@ -12,6 +12,7 @@ import {
   reportService,
   investigationService,
   siteService,
+  crawlService,
   taskRunner,
   workspaceService,
 } from "../src";
@@ -219,7 +220,112 @@ test("only managers can read drafts and only a current proof enables its exact h
     >`select id from project_service_grants where workspace_id=${w} and project_id=${p}`;
     const grant = { workspaceId: w, projectId: p, grantId: entry!.id };
     expect(await monitoringAllowed(worker, grant, hostname)).toBe(false);
+    const crawls = crawlService(api, admin, w, p);
+    const readonlyCrawls = crawlService(api, editor, w, p);
+    await expect(crawls.start()).rejects.toMatchObject({
+      code: "DOMAIN_UNVERIFIED",
+    });
     await check("valid");
+    const scan = await claim();
+    const initial = await runner.siteInput(scan, 1);
+    if (initial?.kind !== "site_crawl")
+      throw new Error("Missing initial crawl");
+    expect((await crawls.start()).status).toBe("running");
+    await expect(readonlyCrawls.start()).rejects.toMatchObject({ status: 403 });
+    await expect(
+      crawlService(api, editor, w, other.id).get(),
+    ).rejects.toMatchObject({ status: 404 });
+    const state = initial.state;
+    state.initialized = true;
+    state.pending = [{ url: url + "pricing", depth: 1 }];
+    state.pages.push({
+      url,
+      title: "Studio",
+      canonical: url,
+      language: "en",
+      description: null,
+      headings: [],
+      purpose: "home",
+      subject: "Studio",
+      text: "Create reports.",
+      fingerprint: "a".repeat(64),
+      links: [url + "pricing"],
+      facts: [
+        {
+          source: url,
+          kind: "feature",
+          value: "reports",
+          evidence: "Create reports.",
+        },
+        {
+          source: url,
+          kind: "pricing",
+          value: "Free",
+          evidence: "Free forever.",
+        },
+      ],
+    });
+    expect(await runner.saveCrawl(scan, 1, state, 0, false)).toBe(true);
+    expect(await crawls.get()).toMatchObject({
+      status: "running",
+      processed: 1,
+      pending: 1,
+      pages: [],
+    });
+    await db`update tasks set lease_until=now()-interval '1 second' where id=${scan}`;
+    await runner.leaseDeliveries();
+    await db`update tasks set next_attempt_at=now() where id=${scan}`;
+    expect(await runner.claim(scan, "website")).toBe(2);
+    expect(await runner.saveCrawl(scan, 1, state, 0, false)).toBe(false);
+    const resumed = await runner.siteInput(scan, 2);
+    if (resumed?.kind !== "site_crawl")
+      throw new Error("Missing crawl progress");
+    expect(resumed.state.pages).toHaveLength(1);
+    expect(resumed.state.pending).toEqual(state.pending);
+    resumed.state.pending = [];
+    resumed.state.pages.push({
+      ...state.pages[0]!,
+      url: url + "pricing",
+      purpose: "pricing",
+      links: [],
+      facts: [],
+    });
+    expect(await runner.saveCrawl(scan, 2, resumed.state, 1, true)).toBe(true);
+    expect(await readonlyCrawls.get()).toMatchObject({
+      status: "completed",
+      processed: 2,
+      pages: [
+        { change: "new", version: 1 },
+        { change: "new", version: 1 },
+      ],
+    });
+    expect(await crawls.writingEvidence()).toMatchObject([
+      { value: "reports", source: url, version: 1 },
+    ]);
+    await Promise.all([crawls.start(), crawls.start()]);
+    const repeat = await claim();
+    const second = await runner.siteInput(repeat, 1);
+    if (second?.kind !== "site_crawl") throw new Error("Missing second crawl");
+    expect(second.previous).toHaveLength(2);
+    const next = second.previous[1]!;
+    next.text = "New pricing";
+    next.fingerprint = "b".repeat(64);
+    expect(
+      await runner.saveCrawl(
+        repeat,
+        1,
+        { ...second.state, initialized: true, pages: second.previous },
+        0,
+        true,
+      ),
+    ).toBe(true);
+    expect((await crawls.get()).pages).toMatchObject([
+      { version: 1, change: "unchanged" },
+      { version: 2, change: "changed" },
+    ]);
+    expect(
+      await db`select url from site_content_versions where project_id=${p}`,
+    ).toHaveLength(3);
     const verified = await manager.issue({ hostname, method: "dns" });
     expect(verified.domains[0]).toMatchObject({
       status: "verified",
@@ -246,6 +352,7 @@ test("only managers can read drafts and only a current proof enables its exact h
       ],
     });
     await check("missing");
+    expect(await crawls.writingEvidence()).toEqual([]);
     expect(await monitoringAllowed(worker, grant, hostname)).toBe(false);
     expect((await manager.get())?.monitoringAllowed).toBe(false);
     await check("valid");
