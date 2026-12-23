@@ -3,6 +3,7 @@ import {
   Activity,
   BookOpen,
   ChartNoAxesCombined,
+  ChartColumn,
   ClipboardCheck,
   Files,
   FolderKanban,
@@ -10,6 +11,7 @@ import {
   Globe,
   House,
   MessagesSquare,
+  Plug,
   Settings2,
   Swords,
   Users,
@@ -101,13 +103,25 @@ export function destinations({
   const home = dashboard("home", House);
   const visibility = dashboard("visibility", ChartNoAxesCombined);
   const prompts = dashboard("prompts", MessagesSquare);
+  const sources = dashboard("sources", Globe);
   const primary = [
     home,
     visibility,
     prompts,
     dashboard("competitors", Swords),
-    dashboard("sources", Globe),
+    sources,
   ];
+  const google = can(workspace.role, "connections.manage")
+    ? [
+        {
+          key: "google",
+          name: "Google",
+          href: scope + "&view=google",
+          icon: Plug,
+          keywords: "search console gsc analytics ga4 integrations connections",
+        },
+      ]
+    : [];
   const settings = {
     name: "Settings",
     href: scope,
@@ -149,6 +163,14 @@ export function destinations({
     reports,
     settings,
     providers,
+    ...google,
+    {
+      name: "Traffic",
+      href: sources.href + "&view=traffic",
+      icon: ChartColumn,
+      keywords:
+        "google search console gsc analytics ga4 sessions referrals clicks",
+    },
     ...workspaceLinks,
     all,
   ];
@@ -172,6 +194,7 @@ export function destinations({
       tabs: [
         { key: "projects", ...settings, name: "Brand" },
         providers,
+        ...google,
         ...workspaceLinks,
       ],
     },

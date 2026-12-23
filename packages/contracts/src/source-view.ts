@@ -13,7 +13,14 @@ export type Publisher = z.infer<typeof publisher>;
 
 export const sourceFilters = z.object({
   view: z.optional(
-    z.enum(["domains", "pages", "owned", "opportunities", "compare"]),
+    z.enum([
+      "domains",
+      "pages",
+      "owned",
+      "opportunities",
+      "compare",
+      "traffic",
+    ]),
   ),
   q: z.optional(item(160)),
   ownership: z.optional(z.enum(["external", "owned"])),

@@ -5,6 +5,7 @@ import {
   checkDetail,
   checkList,
   checkSettings,
+  googleStatus,
   schedules,
   runProgress,
   invitations,
@@ -24,6 +25,7 @@ import { account, read, readLibrary } from "./api";
 import { History } from "./activity";
 import { OperatorDashboard } from "./operations";
 import { Checks, Details } from "./checks";
+import { GoogleConnections } from "./google";
 import { Library } from "./library";
 import { Providers } from "./providers";
 import { Reports } from "./reports";
@@ -55,6 +57,7 @@ type Query = {
   check?: string;
   revision?: string;
   section?: string;
+  google?: string;
   days?: string;
 };
 
@@ -103,9 +106,14 @@ export default async function Dashboard({
   if (query.project !== undefined) {
     if (
       !query.workspace ||
-      !["projects", "library", "providers", "checks", "reports"].includes(
-        view,
-      ) ||
+      ![
+        "projects",
+        "library",
+        "providers",
+        "checks",
+        "reports",
+        "google",
+      ].includes(view) ||
       !resourceId.safeParse(query.project).success
     )
       notFound();
@@ -171,6 +179,17 @@ export default async function Dashboard({
           />
         );
       }
+    } else if (view === "google") {
+      if (!can(workspace.role, "connections.manage")) notFound();
+      content = (
+        <GoogleConnections
+          key={selected.id}
+          workspaceId={workspace.id}
+          project={selected}
+          status={await read(path + "/google", googleStatus)}
+          result={query.google}
+        />
+      );
     } else if (view === "providers") {
       const [state, settings, recurring] = await Promise.all([
         read(path + "/providers", providerState),

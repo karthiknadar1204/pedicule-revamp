@@ -209,7 +209,10 @@ export async function Dashboard({
     >
       <div className={ui.main}>
         <Toolbar
-          {...{ page, path, views, canManage, reset }}
+          {...{ page, path, views, canManage }}
+          reset={
+            sources.data.view ? reset + "&view=" + sources.data.view : reset
+          }
           {...comparison.data}
           {...sources.data}
           title={title}
@@ -250,6 +253,11 @@ export async function Dashboard({
             {...props}
             canManage={status.reviewed && can(workspace.role, "sites.manage")}
             canExport={can(workspace.role, "exports.sensitive")}
+            googleSettings={
+              can(workspace.role, "connections.manage")
+                ? settings + "&view=google"
+                : null
+            }
           />
         ) : page === "competitors" ? (
           <Competitors {...props} />
@@ -310,8 +318,13 @@ export async function Dashboard({
         )}
         <footer className={ui.spread}>
           <span className={ui.muted}>
-            {current} · {query.snapshotId ? "Snapshot" : "Live view"} ·{" "}
-            {report.filters.timeZone}
+            {current} ·{" "}
+            {query.snapshotId
+              ? sources.data.view === "traffic"
+                ? "AI snapshot · Latest Google imports"
+                : "Snapshot"
+              : "Live view"}{" "}
+            · {report.filters.timeZone}
           </span>
           <Link prefetch={false} href={active}>
             {query.snapshotId ? "Live data" : "Open snapshot"}{" "}

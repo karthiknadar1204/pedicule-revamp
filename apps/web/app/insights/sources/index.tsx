@@ -13,6 +13,7 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import Link from "next/link";
 import { read } from "../../dashboard/api";
 import { carry, percent, type Query } from "../links";
+import { Traffic } from "./traffic";
 import { Article } from "./article";
 import { Compare } from "./compare";
 import { inspectionActive, PageState } from "./common";
@@ -28,6 +29,7 @@ type Props = {
   live: string;
   canManage: boolean;
   canExport: boolean;
+  googleSettings: string | null;
 };
 
 const views = {
@@ -36,6 +38,7 @@ const views = {
   owned: "Owned pages",
   opportunities: "Opportunities",
   compare: "Compare",
+  traffic: "Traffic",
 };
 const headings = {
   domains: "Cited domains",
@@ -54,16 +57,44 @@ export async function Sources({
   live,
   canManage,
   canExport,
+  googleSettings,
 }: Props) {
+  const filters = sourceFilters.parse(query);
+  const view = filters.view ?? "domains";
+  const home = query.snapshotId ? base : live;
+  const tabs = (
+    <nav className={css.tabs} aria-label="Source views">
+      {Object.entries(views).map(([key, title]) => (
+        <Link
+          prefetch={false}
+          aria-current={key === view ? "page" : undefined}
+          href={home + "&view=" + key}
+          key={key}
+        >
+          {title}
+        </Link>
+      ))}
+    </nav>
+  );
+  if (view === "traffic")
+    return (
+      <>
+        {tabs}
+        <Traffic
+          path={path}
+          report={report}
+          settings={googleSettings}
+          base={home + "&view=traffic"}
+          batch={query.batch}
+        />
+      </>
+    );
   const endpoint = path + "/reports/" + report.snapshotId + "/sources";
   const data = await read(endpoint, sourceInvestigation);
   const {
     inventory,
     report: { citations },
   } = data;
-  const filters = sourceFilters.parse(query);
-  const view = filters.view ?? "domains";
-  const home = query.snapshotId ? base : live;
   const list = carry(home, query, keys);
   const frozen = carry(base, query, [...keys, "batch"]);
   const openPage = (url: string) =>
@@ -95,20 +126,6 @@ export async function Sources({
       </>
     );
   }
-  const tabs = (
-    <nav className={css.tabs} aria-label="Source views">
-      {Object.entries(views).map(([key, title]) => (
-        <Link
-          prefetch={false}
-          aria-current={key === view ? "page" : undefined}
-          href={home + "&view=" + key}
-          key={key}
-        >
-          {title}
-        </Link>
-      ))}
-    </nav>
-  );
   if (view === "compare")
     return (
       <>
