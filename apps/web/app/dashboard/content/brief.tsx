@@ -29,6 +29,7 @@ import { topicActions } from "./opportunities";
 import { Evidence, Section } from "./opportunity-evidence";
 import { Research, ResearchBadge } from "./research";
 import { Draft, DraftBadge, draftFor } from "./draft";
+import type { WritingConnection } from "./writing";
 
 function Plan({ brief }: { brief: ContentBrief }) {
   const {
@@ -132,7 +133,9 @@ function BriefBody({
   item,
   scope,
   draft,
+  connection,
 }: {
+  connection: WritingConnection;
   active: boolean;
   endpoint: string;
   item: QueueItem;
@@ -241,6 +244,8 @@ function BriefBody({
         <Draft
           draft={draft}
           brief={brief}
+          connection={connection}
+          researched={item.research === "ready"}
           active={active && item.state === "selected"}
         />
       </TabsContent>
@@ -255,7 +260,9 @@ export function BriefSheet({
   endpoint,
   open,
   writing,
+  connection,
 }: {
+  connection: WritingConnection;
   item: QueueItem;
   writing: WritingReport;
   scope: string;
@@ -295,7 +302,10 @@ export function BriefSheet({
             <Icon aria-hidden className="size-3.5" />
             {label} · {item.country} · {item.score} pts
             {draft.run || draft.revisions.length ? (
-              <DraftBadge draft={draft} />
+              <DraftBadge
+                draft={draft}
+                active={active && selected && item.research === "ready"}
+              />
             ) : (
               selected &&
               item.research && (
@@ -332,6 +342,7 @@ export function BriefSheet({
           endpoint={endpoint}
           scope={scope}
           draft={draft}
+          connection={connection}
         />
       </DetailContent>
     </DetailSheet>

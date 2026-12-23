@@ -34,6 +34,7 @@ import {
 import { useMutation } from "../mutation";
 import { useRefresh } from "../refresh";
 import { BriefSheet } from "./brief";
+import { draftFor } from "./draft";
 import { WritingSettings, writingStatus, inFlight } from "./writing";
 
 type Change = (input: QueueUpdate) => void;
@@ -143,10 +144,27 @@ export function ContentQueueView({
   const setup = "/content?" + scope;
   const writingNow = writing.runs.some(inFlight);
   const watching = writing.mode !== "off";
+  const checking =
+    active &&
+    selected.some((item) => {
+      const latest = draftFor(writing, item.id).revisions[0];
+      return (
+        item.research === "ready" &&
+        latest &&
+        (!latest.review || latest.review.status === "checking")
+      );
+    });
+  const connection = {
+    endpoint: endpoint + "/writing",
+    onSave: (report: WritingReport) =>
+      setUpdated({ initial: initialWriting, report }),
+  };
   useRefresh(
     !pending &&
-      (writingNow || (active && (!items.length || researching || watching))),
-    writingNow || researching ? 7000 : 15000,
+      (checking ||
+        writingNow ||
+        (active && (!items.length || researching || watching))),
+    checking ? 3000 : writingNow || researching ? 7000 : 15000,
   );
 
   function save(update: QueueUpdate) {
@@ -194,10 +212,7 @@ export function ContentQueueView({
         <div className="flex flex-wrap items-center gap-2">
           {writing.manage && grantId && (active || watching) && (
             <WritingSettings
-              endpoint={endpoint + "/writing"}
-              onSave={(report) =>
-                setUpdated({ initial: initialWriting, report })
-              }
+              {...connection}
               scope={scope}
               grantId={grantId}
               data={writing}
@@ -286,6 +301,7 @@ export function ContentQueueView({
                   item={item}
                   endpoint={endpoint + "/queue"}
                   writing={writing}
+                  connection={connection}
                   active={active}
                   open={linked === item.id}
                 />

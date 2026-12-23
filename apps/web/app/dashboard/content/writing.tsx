@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   DetailBody,
   DetailContent,
@@ -42,12 +43,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMutation } from "../mutation";
 import { decimal, usd } from "../providers/format";
 
-type Settings = {
+export type WritingConnection = {
   endpoint: string;
+  onSave: (report: WritingReport) => void;
+};
+type Settings = WritingConnection & {
   scope: string;
   grantId: string;
   data: WritingReport;
-  onSave: (report: WritingReport) => void;
   active: boolean;
   topic: string | undefined;
 };
@@ -62,8 +65,26 @@ const errors = {
     "There is not enough budget for this draft. Check your provider limits.",
   WRITING_ACTIVE:
     "A draft is already in progress. Wait for it to finish before starting another.",
-  QUEUE_CHANGED: "The active queue changed. Refresh before approving.",
+  QUEUE_CHANGED: "The active queue changed. Refresh before trying again.",
+  INVALID_EVIDENCE:
+    "Choose evidence from the current research for each section.",
+  STALE_DRAFT:
+    "The draft or its research has changed. Refresh to see the latest revision.",
 };
+
+export function useSaveWriting({ endpoint, onSave }: WritingConnection) {
+  const router = useRouter();
+  const { pending, error, run } = useMutation();
+  function submit(input: WritingUpdate, saved: () => void) {
+    run(async (send) => {
+      const response = await send(endpoint, "POST", input, errors);
+      onSave(writingReport.parse(await response.json()));
+      saved();
+      router.refresh();
+    });
+  }
+  return { pending, error, submit };
+}
 
 export function inFlight(run: WritingReport["runs"][number]) {
   return (
@@ -101,8 +122,7 @@ function WritingForm({
   active,
   close,
 }: Settings & { close: () => void }) {
-  const router = useRouter();
-  const { pending, error, run } = useMutation();
+  const { pending, error, submit } = useSaveWriting({ endpoint, onSave });
   const [method, setMethod] = useState(data.method ?? "managed");
   const [frequency, setFrequency] = useState<"once" | "monthly">(
     data.mode === "monthly" ? "monthly" : "once",
@@ -122,12 +142,9 @@ function WritingForm({
   const busy = data.runs.some(inFlight);
 
   function save(input: WritingUpdate) {
-    run(async (send) => {
-      const response = await send(endpoint, "POST", input, errors);
-      onSave(writingReport.parse(await response.json()));
+    submit(input, () => {
       setApproval(null);
-      close();
-      router.refresh();
+      if (input.op !== "policy") close();
     });
   }
 
@@ -154,6 +171,24 @@ function WritingForm({
           </Button>
         )}
       </Card>
+      {active && (
+        <div className="grid gap-1.5">
+          <Label>
+            <Checkbox
+              checked={data.requireApproval}
+              disabled={pending}
+              onCheckedChange={(requireApproval) =>
+                save({ op: "policy", requireApproval })
+              }
+            />
+            Require approval before publishing
+          </Label>
+          <p className="pl-6 text-[13px] text-muted-foreground">
+            All drafts are checked automatically. Turn this on to require the
+            owner’s approval for each new revision in this project.
+          </p>
+        </div>
+      )}
       {busy && (
         <p role="status" className="text-[13px] text-muted-foreground">
           A draft is in progress. You can stop new requests. OpenAI can still

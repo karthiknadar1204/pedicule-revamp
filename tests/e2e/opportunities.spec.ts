@@ -569,6 +569,7 @@ async function verifyAgentWriting(
   project: string,
   brief: { id: string; title: string },
   researchAt: string,
+  revision: string,
 ) {
   const endpoint =
     "/api/v1/workspaces/" +
@@ -581,8 +582,18 @@ async function verifyAgentWriting(
     await expect(response).toBeOK();
     return response.json();
   };
-  expect(await report()).toMatchObject({ mode: "off", revisions: [] });
+  expect(await report()).toMatchObject({
+    mode: "off",
+    revisions: [],
+    requireApproval: false,
+  });
   await page.getByRole("button", { name: "Writing settings" }).click();
+  const approval = page.getByRole("checkbox", {
+    name: "Require approval before publishing",
+  });
+  await approval.click();
+  await expect(approval).toBeChecked();
+  await expect.poll(async () => (await report()).requireApproval).toBe(true);
   await page.getByRole("tab", { name: "Your agent" }).click();
   await page.getByRole("button", { name: "Enable agent writing" }).click();
   await expect.poll(async () => (await report()).mode).toBe("agent");
@@ -714,11 +725,96 @@ async function verifyAgentWriting(
   await versions.click();
   await page.getByRole("option", { name: "Revision 1" }).click();
   await expect(drawer.getByText(article.title, { exact: true })).toBeVisible();
+  await expect(versions).toHaveAttribute("aria-expanded", "false");
   await page.setViewportSize({ width: 390, height: 844 });
+  await fitsPhone(page);
+  await versions.click();
+  await page.getByRole("option", { name: "Revision 2" }).click();
+  await draft.getByRole("button", { name: "Compare" }).click();
+  await expect(draft.locator("del")).toContainText(article.title);
+  await expect(draft.locator("ins")).toContainText(revised.title);
+  await fitsPhone(page);
+  await draft.getByRole("button", { name: "Preview" }).click();
+  await draft.getByRole("button", { name: "Edit draft" }).click();
+  const title = "Use a product photo editor to keep bottle labels legible";
+  await draft.getByRole("textbox", { name: "Title", exact: true }).fill(title);
+  const paragraph = draft.getByRole("textbox", {
+    name: "Section 1 paragraph 1",
+    exact: true,
+  });
+  const original = await paragraph.inputValue();
+  await paragraph.selectText();
+  await draft
+    .getByRole("group", { name: "Section 1 paragraph 1 formatting" })
+    .getByRole("button", { name: "Bold" })
+    .click();
+  await expect(paragraph).toHaveValue("**" + original + "**");
+  await fitsPhone(page);
+  await draft.getByRole("button", { name: "Save revision" }).click();
+  await expect(versions).toContainText("Revision 3");
+  await expect(draft.getByText(title, { exact: true })).toBeVisible();
+  await expect(
+    draft.locator("strong").filter({ hasText: original }),
+  ).toBeVisible();
+  await expect(
+    draft.getByText("Checking draft", { exact: true }),
+  ).toBeVisible();
+  const { revisions } = await report();
+  expect(revisions).toHaveLength(3);
+  expect(revisions[0]).toMatchObject({
+    revision: 3,
+    method: "manual",
+    receipt: null,
+    article: { title },
+  });
+  expect(revisions[1].article).toEqual(revised);
+  const change = (data: object) =>
+    page.request.post(endpoint, { headers: { Origin: baseURL }, data });
+  const stale = await change({
+    op: "edit",
+    revisionId: revisions[1].id,
+    researchAt,
+    article,
+  });
+  expect(stale.status()).toBe(409);
+  const stopWorker = await startWorker(revision);
+  try {
+    await expect(draft.getByText("Blocked", { exact: true })).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      draft.getByRole("button", { name: "Approve revision" }),
+    ).toBeHidden();
+    const checked = await report();
+    expect(checked).toMatchObject({ spentMicros: 0, reservedMicros: 0 });
+    const latest = checked.revisions[0];
+    expect(latest.review.status).toBe("blocked");
+    expect(latest.review.passes.at(-1).length).toBeGreaterThan(0);
+    expect(
+      (await change({ op: "approve", revisionId: latest.id })).status(),
+    ).toBe(409);
+  } finally {
+    await stopWorker();
+  }
+  await draft.getByRole("button", { name: "Recheck", exact: true }).click();
+  await expect(
+    draft.getByText("Checking draft", { exact: true }),
+  ).toBeVisible();
+  await versions.click();
+  await page.getByRole("option", { name: "Revision 2" }).click();
+  await draft.getByRole("button", { name: "Restore as new revision" }).click();
+  await expect(versions).toContainText("Revision 4");
+  const restored = await report();
+  expect(restored.revisions[0]).toMatchObject({
+    article: revised,
+    method: "manual",
+    receipt: null,
+  });
+  expect(restored.revisions[1].article.title).toBe(title);
   await fitsPhone(page);
 }
 
-test("32 · Research resumes from source checkpoints and shares only supported quotes with the drawer and MCP, 33 · agents submit revisions", async ({
+test("32 · Research resumes from checkpoints, 33 · agents submit revisions, 34 · owners edit and recheck blocked drafts", async ({
   context,
   page,
 }) => {
@@ -849,7 +945,7 @@ test("32 · Research resumes from source checkpoints and shares only supported q
       await page.keyboard.press("Escape");
       await expect(second).toBeHidden();
       await page.setViewportSize({ width: 1440, height: 920 });
-      await verifyAgentWriting(page, w, p, item, sheet.createdAt);
+      await verifyAgentWriting(page, w, p, item, sheet.createdAt, revision);
     });
   } finally {
     await stopApi();

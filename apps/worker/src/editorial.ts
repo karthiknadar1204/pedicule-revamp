@@ -6,6 +6,7 @@ import {
 } from "@repo/contracts";
 import type { editorialRunner } from "@repo/db";
 import { readResearchPage } from "./website";
+import { retryableRead } from "./website/research";
 
 export type EditorialRunner = ReturnType<typeof editorialRunner>;
 type Job = NonNullable<Awaited<ReturnType<EditorialRunner["claim"]>>>;
@@ -77,6 +78,7 @@ export async function checkDraft(job: Job) {
     }
   }
   const invalidUrls: string[] = [];
+  const unavailable: string[] = [];
   const pending = [...targets.values()];
   while (pending.length) {
     const results = await Promise.all(
@@ -84,7 +86,16 @@ export async function checkDraft(job: Job) {
         const owned = target.kind === "owned";
         if (owned && !ownsSourcePage(target.url, domains, exclusions))
           return target.url;
-        const current = await readResearchPage(target, owned ? exclusions : []);
+        const read = () => readResearchPage(target, owned ? exclusions : []);
+        let current = await read();
+        if (current.error && retryableRead(current.error))
+          current = await read();
+        if (current.error && !/HTTP (?:404|410)\./.test(current.error)) {
+          unavailable.push(
+            new URL(target.url).hostname + " · " + current.error,
+          );
+          return null;
+        }
         const expected =
           research.sources.find((s) => s.url === target.url)?.finalUrl ??
           target.url;
@@ -96,6 +107,11 @@ export async function checkDraft(job: Job) {
     );
     for (const url of results) if (url) invalidUrls.push(url);
   }
+  if (unavailable.length)
+    return blocked(
+      "Recheck when the sources are accessible. " +
+        [...new Set(unavailable)].sort().join(" "),
+    );
   const result = verifyArticle({
     task,
     article,

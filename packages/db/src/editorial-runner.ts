@@ -50,14 +50,15 @@ export function editorialRunner({ db }: Database) {
   ) {
     const research = task.brief.research;
     if (!research || !passes.length || passes.length > 3) return false;
-    const changed = !isDeepStrictEqual(draft.article, article);
+    const blocked = !!passes.at(-1)?.length;
+    const changed = !blocked && !isDeepStrictEqual(draft.article, article);
     const repair = changed
       ? prepareRevision(task, article, "repair", null)
       : null;
     if (changed && (!repair || passes.length < 2 || !passes[0]?.length))
       return false;
     const review = editorialReview.parse({
-      status: passes.at(-1)?.length ? "blocked" : "ready",
+      status: blocked ? "blocked" : "ready",
       checkedAt: new Date().toISOString(),
       canonical,
       passes,

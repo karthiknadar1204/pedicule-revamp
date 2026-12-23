@@ -22,6 +22,14 @@ const reasons: Record<string, string> = {
   unsupported_type: "The site returned an unsupported file type.",
 };
 
+export function retryableRead(error: string) {
+  return (
+    error === reasons.timeout ||
+    error === reasons.network_error ||
+    /^The site returned HTTP (?:408|5\d\d)\.$/.test(error)
+  );
+}
+
 function extract({ $, page }: PageDocument) {
   visibleCopy($);
   const title = safe($("title").first().text(), 240) ?? page.hostname;

@@ -153,6 +153,19 @@ export async function verifyEditorial({
     writing.update({ ...approval, revisionId: manual.id }),
   ).rejects.toMatchObject({ status: 409 });
   expect(await reviews.claim(draft.id)).toBeNull();
+  const conflicted = required(await reviews.claim(manual.id));
+  const overlap = check({ ...conflicted, others: [article] });
+  expect(overlap.article).toEqual(article);
+  expect(overlap.passes.at(-1)?.length).toBeGreaterThan(0);
+  expect(await reviews.finish(conflicted, canonical, overlap)).toBe(true);
+  const unchanged = await writing.report();
+  expect(unchanged.revisions).toHaveLength(2);
+  expect(unchanged.revisions[0]).toMatchObject({
+    id: manual.id,
+    article: edited,
+    review: { status: "blocked", passes: overlap.passes },
+  });
+  await writing.update({ op: "recheck", revisionId: manual.id });
   const repair = required(await reviews.claim(manual.id));
   const result = check(repair);
   expect(result.article).toEqual(article);
