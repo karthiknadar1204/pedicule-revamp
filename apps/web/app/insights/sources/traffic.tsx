@@ -252,7 +252,11 @@ export async function Traffic({
           AI citations · {periodName(from, to)} · {timeZone}
         </p>
         {settings && (
-          <Link href={settings} prefetch={false}>
+          <Link
+            href={settings}
+            className="inline-flex items-center gap-1"
+            prefetch={false}
+          >
             {data.links.length ? "Manage connections" : "Connect Google"}{" "}
             <ArrowRight size={13} />
           </Link>
@@ -267,6 +271,7 @@ export async function Traffic({
           settings={collector}
           timeZone={timeZone}
           total={requests.total}
+          sources={requests.sources}
         />
       )}
       {!!data.links.length && <Overview data={data} />}
@@ -283,11 +288,13 @@ export async function Traffic({
       )}
       <ReportTable
         title="Page performance"
-        description="Question filters apply only to AI citations. A dash means data is unavailable. A citation alone cannot explain a visit."
+        description="Question filters apply only to AI citations. Failures include HTTP 4xx and 5xx responses. A dash means data is unavailable."
         label="Page"
         columns={[
           "AI citations",
-          ...(collected ? ["Bots", "Failures", "AI referrals"] : []),
+          ...(collected
+            ? ["Bots", "Other automation", "Failures", "AI referrals"]
+            : []),
           ...(hasSearch ? searchColumns : []),
           ...(hasAnalytics ? analyticsColumns : []),
         ]}
@@ -306,6 +313,7 @@ export async function Traffic({
             ...(collected
               ? [
                   count(row.requests?.bots ?? null),
+                  count(row.requests?.automation ?? null),
                   count(row.requests?.failures ?? null),
                   count(row.requests?.referrals ?? null),
                 ]

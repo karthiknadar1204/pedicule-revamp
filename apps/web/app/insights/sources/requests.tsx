@@ -40,7 +40,7 @@ const confidence = {
   verified: "Verified",
   observed: "Observed",
 };
-const size = 15;
+const size = 8;
 
 export function Requests({
   traffic,
@@ -77,13 +77,12 @@ export function Requests({
       <DialogTrigger render={<Button variant="outline" size="sm" />}>
         <ListFilter /> Request details
       </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] min-w-0 grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl">
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] min-w-0 grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>Request details</DialogTitle>
           <DialogDescription>
-            Verified bots matched a published IP range at the collector. Claimed
-            bots identified themselves. Referrals come from a link or campaign
-            tag.
+            Verified bots matched a published IP range. Claimed bots only
+            identified themselves. Referrals come from a link or campaign tag.
           </DialogDescription>
         </DialogHeader>
         {traffic.gaps.length > 0 && (
@@ -111,8 +110,8 @@ export function Requests({
             setOffset(0);
           }}
         />
-        <Table aria-label="Site requests">
-          <TableHeader>
+        <Table aria-label="Site requests" className="max-sm:block">
+          <TableHeader className="max-sm:sr-only">
             <TableRow>
               <TableHead>Source</TableHead>
               <TableHead>Page</TableHead>
@@ -120,9 +119,12 @@ export function Requests({
               <TableHead className="text-right">Requests</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody className="max-sm:block">
             {rows.slice(offset, offset + size).map((row, i) => (
-              <TableRow key={i}>
+              <TableRow
+                key={i}
+                className="max-sm:grid max-sm:grid-cols-[1fr_auto_auto] max-sm:items-center max-sm:py-2 max-sm:*:px-0 max-sm:*:py-1"
+              >
                 <TableCell className="whitespace-normal">
                   <span className="font-medium">{row.source}</span>
                   <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
@@ -132,7 +134,7 @@ export function Requests({
                     </Badge>
                   </div>
                 </TableCell>
-                <TableCell className="max-w-xs min-w-36 whitespace-normal">
+                <TableCell className="max-w-xs min-w-36 whitespace-normal max-sm:col-span-3 max-sm:row-start-2 max-sm:max-w-full">
                   <div className="break-all">
                     {row.hostname}
                     {row.path}
@@ -149,8 +151,12 @@ export function Requests({
                     {row.status}
                   </Badge>
                 </TableCell>
-                <TableCell className="text-right tabular-nums">
+                <TableCell className="text-right tabular-nums max-sm:ml-3">
                   {row.count.toLocaleString("en")}
+                  <span className="sm:hidden">
+                    {" "}
+                    {row.count === 1 ? "request" : "requests"}
+                  </span>
                 </TableCell>
               </TableRow>
             ))}

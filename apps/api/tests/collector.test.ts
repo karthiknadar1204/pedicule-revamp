@@ -48,6 +48,9 @@ test("log imports discard identifying fields and never elevate agent claims", ()
     confidence: "claimed",
   });
   expect(
+    normalizeLog({ ...log, userAgent: "PediculeBot/1.0" }, hostname),
+  ).toBeNull();
+  expect(
     normalizeLog({ ...log, path: "/", userAgent: "Google-Extended" }, hostname),
   ).toBeNull();
 });
@@ -114,6 +117,44 @@ test("provider CIDRs match only valid addresses of the same family inside the ra
   expect(matchesRange("300.0.0.1", "0.0.0.0/1")).toBe(false);
   expect(matchesRange("::1::2", "::1/64")).toBe(false);
   expect(matchesRange("127.0.0.1", "0.0.0.0/0")).toBe(false);
+});
+
+test("the Vercel request stream is filtered by hostname and method before export", async () => {
+  const request = {
+    timestamp: log.at,
+    requestId: "request-abc",
+    requestHostname: hostname,
+    requestMethod: "GET",
+    requestPath: "/help?code=private",
+    httpStatus: 200,
+    clientUserAgent: "OAI-SearchBot/1.0",
+  };
+  const input = [
+    request,
+    { ...request, requestHostname: "unrelated.example" },
+    { ...request, requestMethod: "POST" },
+  ]
+    .map((data) => JSON.stringify({ type: "request", data }))
+    .concat(JSON.stringify({ type: "summary", recordsReturned: 3 }))
+    .join("\n");
+  const cli = join(import.meta.dir, "../collector/worker.js");
+  const proc = Bun.spawn([process.execPath, cli, hostname, "-"], {
+    stdin: new Blob([input]),
+    stdout: "pipe",
+  });
+  const output = await new Response(proc.stdout).text();
+  expect(await proc.exited).toBe(0);
+  expect(siteBatch.parse(JSON.parse(output)).events).toEqual([
+    {
+      id: request.requestId,
+      at: new Date(log.at).toISOString(),
+      status: 200,
+      path: "/help",
+      kind: "crawler",
+      source: "OAI-SearchBot",
+      confidence: "claimed",
+    },
+  ]);
 });
 
 test("the standalone Bun command emits bounded batches without raw log data", async () => {

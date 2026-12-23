@@ -213,6 +213,14 @@ export function ImportLogs({
               bun worker.js {hostname} access.jsonl &gt; events.json
             </code>
             <p>
+              For a linked Vercel project, pipe request logs directly into the
+              converter. Only the selected hostname is included.
+            </p>
+            <code className="rounded-md bg-muted p-2 text-xs [overflow-wrap:anywhere]">
+              vercel logs requests --environment production --since 11h --limit
+              10000 --json | bun worker.js {hostname} - &gt; events.json
+            </code>
+            <p>
               Upload only events.json. Keep raw logs, IP addresses, query
               strings and headers on your computer.
             </p>

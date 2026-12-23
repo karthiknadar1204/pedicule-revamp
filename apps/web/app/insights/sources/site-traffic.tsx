@@ -13,19 +13,28 @@ import {
 import { Requests } from "./requests";
 
 type Page = GoogleTraffic["pages"][number];
-type Counts = { bots: number; failures: number; referrals: number };
-const counts = () => ({ bots: 0, failures: 0, referrals: 0 });
+type Counts = {
+  bots: number;
+  automation: number;
+  failures: number;
+  referrals: number;
+};
+const counts = () => ({ bots: 0, automation: 0, failures: 0, referrals: 0 });
 
 export function requestSummary(traffic: SiteTraffic, pages: Page[]) {
   const total = counts();
   const byPage = new Map<string, Counts>();
   const hosts = new Set<string>();
+  const bySource = new Map<string, number>();
   for (const row of traffic.rows) {
     const key = row.hostname + row.path;
     hosts.add(row.hostname);
     const match = byPage.get(key) ?? counts();
+    if (row.kind === "agent" || row.kind === "crawler")
+      bySource.set(row.source, (bySource.get(row.source) ?? 0) + row.count);
     for (const entry of [total, match]) {
       if (row.kind === "referral") entry.referrals += row.count;
+      else if (row.kind === "automation") entry.automation += row.count;
       else entry.bots += row.count;
       if (row.status >= 400) entry.failures += row.count;
     }
@@ -54,14 +63,16 @@ export function requestSummary(traffic: SiteTraffic, pages: Page[]) {
       purchases: null,
     });
   }
+  const volume = (entry: Counts | null) =>
+    entry ? entry.bots + entry.automation + entry.referrals : 0;
   joined.sort(
     (a, b) =>
-      b.citations - a.citations ||
-      (b.requests?.bots ?? 0) +
-        (b.requests?.referrals ?? 0) -
-        ((a.requests?.bots ?? 0) + (a.requests?.referrals ?? 0)),
+      b.citations - a.citations || volume(b.requests) - volume(a.requests),
   );
-  return { pages: joined, total };
+  const sources = Array.from(bySource).sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  );
+  return { pages: joined, total, sources };
 }
 
 export function SiteRequests({
@@ -69,11 +80,13 @@ export function SiteRequests({
   settings,
   timeZone,
   total,
+  sources,
 }: {
   traffic: SiteTraffic;
   settings: string | null;
   timeZone: string;
   total: Counts;
+  sources: [string, number][];
 }) {
   const active = traffic.collectors.filter((site) => site.collection);
   const populated = traffic.rows.length > 0;
@@ -82,6 +95,7 @@ export function SiteRequests({
   const enabled = active.length > 0;
   const metrics = [
     ["Bot requests", total.bots],
+    ["Other automation", total.automation],
     ["HTTP failures", total.failures],
     ["AI referrals", total.referrals],
   ] as const;
@@ -93,18 +107,15 @@ export function SiteRequests({
           {traffic.gaps.length > 0 && (
             <Badge variant="secondary">Coverage gaps</Badge>
           )}
-          {enabled &&
-            !blocked &&
-            active.map((site) => (
-              <Badge
-                variant="outline"
-                key={site.hostname}
-                className="max-w-full whitespace-normal break-all"
-              >
-                {site.hostname} ·{" "}
-                {site.collection === "worker" ? "Worker" : "Server logs"}
-              </Badge>
-            ))}
+          {enabled && !blocked && (
+            <Badge variant="outline">
+              {active.length === 1
+                ? active[0]?.collection === "worker"
+                  ? "Cloudflare Worker"
+                  : "Server logs"
+                : active.length + " domains"}
+            </Badge>
+          )}
         </CardTitle>
         <div className="flex flex-wrap items-center gap-2">
           {settings && (
@@ -125,7 +136,7 @@ export function SiteRequests({
       </CardHeader>
       <CardContent className="grid gap-3">
         {populated && (
-          <dl className="grid grid-cols-3 gap-3">
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {metrics.map(([label, value]) => (
               <div key={label}>
                 <dt className="text-[13px] text-muted-foreground">{label}</dt>
@@ -135,6 +146,17 @@ export function SiteRequests({
               </div>
             ))}
           </dl>
+        )}
+        {sources.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-3 text-[13px]">
+            <span className="text-muted-foreground">Top bots</span>
+            {sources.slice(0, 5).map(([name, count]) => (
+              <span key={name} className="flex items-center gap-1.5">
+                {name}{" "}
+                <Badge variant="secondary">{count.toLocaleString("en")}</Badge>
+              </span>
+            ))}
+          </div>
         )}
         {blocked && (
           <p>
@@ -157,8 +179,8 @@ export function SiteRequests({
           <CardDescription>
             {traffic.truncated && "Partial results. Narrow the date range. "}
             {populated &&
-              "Failures include all 4xx and 5xx responses. AI referrals count landing requests separately from GA4 sessions. "}
-            Cached pages may bypass logging. Requests are kept for 30 days.
+              "AI referrals count landing requests. GA4 sessions are separate. "}
+            Cached requests may be missing. History covers 30 days.
           </CardDescription>
         )}
       </CardContent>

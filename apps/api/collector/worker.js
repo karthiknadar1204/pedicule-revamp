@@ -31,8 +31,16 @@ export const sourcesByKind = {
     "Meta-ExternalAgent",
     "cohere-ai",
     "YouBot",
+    "AhrefsBot",
+    "SERankingBacklinksBot",
+    "CHPBot",
   ],
-  agent: ["ChatGPT-User", "Claude-User", "Perplexity-User", "Meta-ExternalFetcher"],
+  agent: [
+    "ChatGPT-User",
+    "Claude-User",
+    "Perplexity-User",
+    "Meta-ExternalFetcher",
+  ],
   automation: ["Other automation"],
   referral: Object.keys(referrals),
 };
@@ -47,7 +55,8 @@ export const rangeUrls = {
   "Claude-User": claudeRanges,
   PerplexityBot: "https://www.perplexity.ai/perplexitybot.json",
   "Perplexity-User": "https://www.perplexity.ai/perplexity-user.json",
-  Googlebot: "https://developers.google.com/static/crawling/ipranges/common-crawlers.json",
+  Googlebot:
+    "https://developers.google.com/static/crawling/ipranges/common-crawlers.json",
   bingbot: "https://www.bing.com/toolbox/bingbot.json",
   Applebot: "https://search.developer.apple.com/applebot.json",
   CCBot: "https://index.commoncrawl.org/ccbot.json",
@@ -73,6 +82,7 @@ function referralHost(referer) {
 }
 
 function identify(url, userAgent, referer) {
+  if (/\bPediculeBot\b/i.test(userAgent)) return null;
   const bot = bots.find(({ token }) => token.test(userAgent));
   if (bot) return { source: bot.source, kind: bot.kind, confidence: "claimed" };
   if (
@@ -80,7 +90,11 @@ function identify(url, userAgent, referer) {
       userAgent,
     )
   ) {
-    return { source: "Other automation", kind: "automation", confidence: "claimed" };
+    return {
+      source: "Other automation",
+      kind: "automation",
+      confidence: "claimed",
+    };
   }
   const host = referralHost(referer);
   const tag = url.searchParams.get("utm_source")?.trim().toLowerCase();
@@ -129,9 +143,14 @@ function canonicalPath(url) {
   let privateRoute = false;
   for (const encoded of segments) {
     const segment = decodeURIComponent(encoded);
-    const hide = privateRoute || segment.length > 100 || identifier.test(segment);
-    const part = hide || segment === "[redacted]" ? "[redacted]" : encodeURIComponent(segment);
-    if (result.length + part.length + 1 > 512) throw new Error("Path too long.");
+    const hide =
+      privateRoute || segment.length > 100 || identifier.test(segment);
+    const part =
+      hide || segment === "[redacted]"
+        ? "[redacted]"
+        : encodeURIComponent(segment);
+    if (result.length + part.length + 1 > 512)
+      throw new Error("Path too long.");
     result += "/" + part;
     privateRoute = privateRoute || privatePrefix.test(segment);
   }
@@ -171,7 +190,13 @@ export function normalizeLog(row, hostname) {
   const safePath = canonicalPath(url);
   const source = identify(url, userAgent, referer);
   if (!source) return null;
-  return { id, at: new Date(at).toISOString(), path: safePath, status, ...source };
+  return {
+    id,
+    at: new Date(at).toISOString(),
+    path: safePath,
+    status,
+    ...source,
+  };
 }
 
 function address(input) {
@@ -180,17 +205,24 @@ function address(input) {
     if (/(?:^|\.)0\d/.test(input)) return null;
     const bytes = input.split(".").map(Number);
     if (bytes.some((byte) => byte > 255)) return null;
-    return { bits: 32, value: bytes.reduce((v, b) => v * 256n + BigInt(b), 0n) };
+    return {
+      bits: 32,
+      value: bytes.reduce((v, b) => v * 256n + BigInt(b), 0n),
+    };
   }
   if (!/^[a-f\d:]{2,39}$/i.test(input)) return null;
   const [start, end, extra] = input.split("::");
   const left = start ? start.split(":") : [];
   const right = end ? end.split(":") : [];
   const padding = 8 - left.length - right.length;
-  if (extra !== undefined || (end === undefined ? padding !== 0 : padding < 1)) return null;
+  if (extra !== undefined || (end === undefined ? padding !== 0 : padding < 1))
+    return null;
   const words = [...left, ...Array(padding).fill("0"), ...right];
   if (!words.every((word) => /^[a-f\d]{1,4}$/i.test(word))) return null;
-  return { bits: 128, value: BigInt("0x" + words.map((w) => w.padStart(4, "0")).join("")) };
+  return {
+    bits: 128,
+    value: BigInt("0x" + words.map((w) => w.padStart(4, "0")).join("")),
+  };
 }
 
 export function matchesRange(ip, cidr) {
@@ -218,17 +250,24 @@ async function providerRanges(url) {
   if (cached && cached.until > Date.now()) return cached.ranges;
   rangeCache.set(url, { ranges: [], until: Date.now() + 60_000 });
   try {
-    const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(3000) });
+    const response = await fetch(url, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(3000),
+    });
     if (!response.ok) return [];
     const { prefixes } =
       url === rangeUrls.Amazonbot
         ? JSON.parse(
-            (await response.text()).match(/<code[^>]*>(\{[^<]*"prefixes"[^<]*\})<\/code>/)?.[1],
+            (await response.text()).match(
+              /<code[^>]*>(\{[^<]*"prefixes"[^<]*\})<\/code>/,
+            )?.[1],
           )
         : await response.json();
     const ranges = prefixes.map(({ ipv4Prefix, ipv6Prefix }) => {
       const range = ipv4Prefix ?? ipv6Prefix;
-      return range.includes("/") ? range : range + (ipv4Prefix ? "/32" : "/128");
+      return range.includes("/")
+        ? range
+        : range + (ipv4Prefix ? "/32" : "/128");
     });
     rangeCache.set(url, { ranges, until: Date.now() + 3_600_000 });
     return ranges;
@@ -261,12 +300,16 @@ async function deliver(endpoint, key, batch) {
         method: "POST",
         redirect: "manual",
         signal: AbortSignal.timeout(3500),
-        headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+        headers: {
+          authorization: "Bearer " + key,
+          "content-type": "application/json",
+        },
         body,
       });
       await response.body?.cancel();
       if (response.ok) return true;
-      if (response.status < 500 && ![408, 429].includes(response.status)) return false;
+      if (response.status < 500 && ![408, 429].includes(response.status))
+        return false;
     } catch {
       continue;
     }
@@ -279,7 +322,12 @@ const gaps = new Map();
 async function collect(request, env, status, at) {
   const url = new URL(request.url);
   const { PEDICULE_HOSTNAME: hostname, PEDICULE_KEY: key } = env;
-  if (url.hostname !== hostname || !key || !["GET", "HEAD"].includes(request.method)) return;
+  if (
+    url.hostname !== hostname ||
+    !key ||
+    !["GET", "HEAD"].includes(request.method)
+  )
+    return;
   const endpoint = endpointFor(env.PEDICULE_ENDPOINT);
   const event = normalizeLog(
     {
@@ -309,7 +357,9 @@ async function collect(request, env, status, at) {
     const ip = request.headers.get("cf-connecting-ip");
     if (
       ip &&
-      (await providerRanges(rangeUrls[event.source])).some((cidr) => matchesRange(ip, cidr))
+      (await providerRanges(rangeUrls[event.source])).some((cidr) =>
+        matchesRange(ip, cidr),
+      )
     ) {
       event.confidence = "verified";
     }
@@ -342,6 +392,28 @@ const worker = {
   },
 };
 
+function logRecord(row, hostname) {
+  if (row?.type === "summary") return null;
+  const record = row?.type === "request" ? row.data : row;
+  if (typeof record?.requestHostname !== "string")
+    return normalizeLog(record, hostname);
+  if (
+    record.requestHostname !== hostname ||
+    !["GET", "HEAD"].includes(record.requestMethod)
+  )
+    return null;
+  return normalizeLog(
+    {
+      id: record.requestId,
+      at: record.timestamp,
+      path: record.requestPath,
+      status: record.httpStatus,
+      userAgent: record.clientUserAgent ?? "",
+    },
+    hostname,
+  );
+}
+
 function logBatches(hostname, text) {
   validateHost(hostname);
   const batches = [];
@@ -349,7 +421,7 @@ function logBatches(hostname, text) {
     if (!line.trim()) continue;
     let event;
     try {
-      event = normalizeLog(JSON.parse(line), hostname);
+      event = logRecord(JSON.parse(line), hostname);
     } catch {
       throw new Error("Invalid access log at line " + (index + 1));
     }
@@ -367,8 +439,11 @@ export default cli ? undefined : worker;
 
 async function normalizeFile() {
   const [, , hostname, filename] = globalThis.Bun.argv;
-  if (!hostname || !filename) throw new Error("Usage: bun worker.js example.com access.jsonl");
-  const text = await globalThis.Bun.file(filename).text();
+  if (!hostname || !filename)
+    throw new Error("Usage: bun worker.js example.com access.jsonl");
+  const file =
+    filename === "-" ? globalThis.Bun.stdin : globalThis.Bun.file(filename);
+  const text = await file.text();
   globalThis.console.log(JSON.stringify(logBatches(hostname, text)));
 }
 

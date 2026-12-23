@@ -2,10 +2,11 @@
 
 import { siteCollectors, type SiteCollector } from "@repo/contracts";
 import { Globe, KeyRound, RotateCw } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { DialogDescription } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import {
@@ -72,6 +73,15 @@ function Choice<T extends string>({
 }
 
 function CollectorDialog({ path, close }: { path: string; close: () => void }) {
+  const params = useSearchParams();
+  const report =
+    "/sources?" +
+    new URLSearchParams({
+      workspace: params.get("workspace")!,
+      project: params.get("project")!,
+      view: "traffic",
+      cohort: "all",
+    });
   const [sites, setSites] = useState<SiteCollector[]>();
   const [hostname, setHostname] = useState("");
   const [source, setSource] = useState<keyof typeof sources>("logs");
@@ -284,6 +294,15 @@ function CollectorDialog({ path, close }: { path: string; close: () => void }) {
             </>
           )}
           {notice && <p role="status">{notice}</p>}
+          {site?.lastReceivedAt && !confirm && !pending && (
+            <Link
+              prefetch={false}
+              className={buttonVariants({ variant: "secondary" })}
+              href={report}
+            >
+              View site traffic
+            </Link>
+          )}
           {error && (
             <div className="grid gap-2">
               <p role="alert">{error}</p>
