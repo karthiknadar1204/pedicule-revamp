@@ -26,6 +26,7 @@ import { Outside } from "../../insights/sources/common";
 import { time, usd } from "../providers/format";
 import { topicActions } from "./opportunities";
 import { Evidence, Section } from "./opportunity-evidence";
+import { Research, ResearchBadge } from "./research";
 
 function Plan({ brief }: { brief: ContentBrief }) {
   const {
@@ -58,7 +59,7 @@ function Plan({ brief }: { brief: ContentBrief }) {
         <dt className="text-muted-foreground">Destination</dt>
         <dd>{destination ? <Outside href={destination} /> : "New page"}</dd>
         <dt className="text-muted-foreground">Brief cost</dt>
-        <dd>{usd(brief.estimatedCostMicros)} · Saved research</dd>
+        <dd>{usd(brief.estimatedCostMicros)} · Saved evidence</dd>
       </dl>
       <Section title="Proposed outline">
         <ol className="grid list-decimal gap-2 pl-5 marker:text-muted-foreground">
@@ -124,10 +125,12 @@ function Plan({ brief }: { brief: ContentBrief }) {
 }
 
 function BriefBody({
+  active,
   endpoint,
   item,
   scope,
 }: {
+  active: boolean;
   endpoint: string;
   item: QueueItem;
   scope: string;
@@ -144,13 +147,15 @@ function BriefBody({
       });
       if (!response.ok) throw new Error();
       const snapshot = contentBrief.parse(await response.json());
-      if (!controller.signal.aborted) setBrief(snapshot);
+      if (controller.signal.aborted) return;
+      setBrief(snapshot);
+      setFailed(false);
     }
     load().catch(() => {
       if (!controller.signal.aborted) setFailed(true);
     });
     return () => controller.abort();
-  }, [endpoint, item.id]);
+  }, [endpoint, item.id, item.research]);
 
   if (failed)
     return (
@@ -182,14 +187,19 @@ function BriefBody({
           <TabsTrigger value="evidence" className="px-2">
             Evidence
           </TabsTrigger>
+          <TabsTrigger value="research" className="px-2">
+            Research
+          </TabsTrigger>
         </TabsList>
         {item.state !== "dismissed" && (
           <Link
             className={buttonVariants({ variant: "ghost", size: "sm" })}
+            title="Tracked action"
             prefetch={false}
             href={"/insights?" + scope + "&actions=1#action-" + item.actionId}
           >
-            Tracked action <ArrowUpRight />
+            <span className="max-sm:sr-only">Tracked action</span>
+            <ArrowUpRight aria-hidden />
           </Link>
         )}
       </div>
@@ -213,11 +223,15 @@ function BriefBody({
           />
         </div>
       </TabsContent>
+      <TabsContent value="research" keepMounted className={panel}>
+        <Research active={active} item={item} sheet={brief.research} />
+      </TabsContent>
     </Tabs>
   );
 }
 
 export function BriefSheet({
+  active,
   item,
   scope,
   endpoint,
@@ -226,6 +240,7 @@ export function BriefSheet({
   item: QueueItem;
   scope: string;
   endpoint: string;
+  active: boolean;
   open: boolean;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -258,6 +273,9 @@ export function BriefSheet({
           <span className="flex flex-wrap items-center gap-1.5 text-xs font-normal text-muted-foreground">
             <Icon aria-hidden className="size-3.5" />
             {label} · {item.country} · {item.score} pts
+            {selected && item.research && (
+              <ResearchBadge status={item.research} active={active} />
+            )}
             {!selected && (
               <Badge className="capitalize" variant="secondary">
                 {item.state}
@@ -282,7 +300,12 @@ export function BriefSheet({
             {item.title}
           </SheetTitle>
         </DetailHeader>
-        <BriefBody item={item} endpoint={endpoint} scope={scope} />
+        <BriefBody
+          active={active}
+          item={item}
+          endpoint={endpoint}
+          scope={scope}
+        />
       </DetailContent>
     </DetailSheet>
   );

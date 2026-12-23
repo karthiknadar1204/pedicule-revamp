@@ -121,10 +121,19 @@ export function ContentQueueView({
   const [confirm, setConfirm] = useState<QueueUpdate | null>(null);
   const { items, automation, control, manage, grantId, repository } = current;
   const active = automation === "active";
-  const ready = items.filter((i) => i.state === "selected");
-  const count = active ? ready.length : items.length;
+  const selected = items.filter((i) => i.state === "selected");
+  const count = active ? selected.length : items.length;
+  const researching = selected.some(
+    ({ research }) =>
+      research === "pending" ||
+      research === "researching" ||
+      research === "expired",
+  );
   const setup = "/content?" + scope;
-  useRefresh(active && !items.length && !pending, 15000);
+  useRefresh(
+    active && !pending && (!items.length || researching),
+    researching ? 7000 : 15000,
+  );
 
   function save(update: QueueUpdate) {
     setConfirm(null);
@@ -163,7 +172,7 @@ export function ContentQueueView({
           <p className="text-[13px] wrap-anywhere text-muted-foreground">
             {repository && repository + " · "}
             {count} {count === 1 ? "brief" : "briefs"}{" "}
-            {active ? "ready" : "saved"} · Planning only
+            {active ? "selected" : "saved"}
           </p>
         </div>
         {control && grantId && automation !== "inactive" && (
@@ -245,12 +254,13 @@ export function ContentQueueView({
                   scope={scope}
                   item={item}
                   endpoint={endpoint}
+                  active={active}
                   open={linked === item.id}
                 />
                 {active && manage && (
                   <Controls
                     item={item}
-                    last={ready.length}
+                    last={selected.length}
                     change={change}
                     busy={pending}
                   />
@@ -259,8 +269,8 @@ export function ContentQueueView({
             ))}
           </ol>
           <p className="border-t px-5 py-3 text-xs leading-5 text-muted-foreground">
-            Briefs use saved evidence. No paid requests, GitHub edits or
-            publishing are enabled.
+            Research checks public pages against each brief. No paid requests,
+            GitHub edits or publishing are enabled.
           </p>
         </Card>
       )}
@@ -279,7 +289,7 @@ export function ContentQueueView({
             </DialogTitle>
             <DialogDescription>
               {confirm.op === "revoke"
-                ? "Revoke permission to create briefs for this project. Saved briefs stay available."
+                ? "Stop creating briefs and checking sources for this project. Saved briefs and research stay available."
                 : "This topic will leave the active queue. Pause it instead if you plan to resume it later."}
             </DialogDescription>
             <DialogFooter>

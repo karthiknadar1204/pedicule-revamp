@@ -518,6 +518,9 @@ test("14C · Keyboard navigation reaches the exact missed answer, search and cit
     await fitsPhone(page);
     await activate(page, link(page, "Back to question"));
     await expect(
+      answer.getByRole("list", { name: "All repeats" }),
+    ).toBeVisible();
+    await expect(
       page.getByRole("heading", { name: missed, exact: true }),
     ).toBeVisible();
     await fitsPhone(page);
