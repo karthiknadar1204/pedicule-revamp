@@ -208,8 +208,9 @@ test("only assigned writers can revise and approve project questions, with immut
     );
     expect(hits.map((h) => [h.quote, h.name])).toEqual([
       ["NorthstarHQ", "Northstar"],
-      ["Desk", "Desk"],
+      ["Desk", "Northstar"],
     ]);
+    expect(hits[1]?.product).toBe("Desk");
     await sites.save({
       ...profile,
       brandNames: { aliases: ["Northstar Tools"], exclusions: [] },

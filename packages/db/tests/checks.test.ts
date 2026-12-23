@@ -20,8 +20,12 @@ import {
   authSchema,
   checkRunner,
   checkService,
+  competitorService,
+  insightService,
   libraryService,
+  notificationService,
   openDatabase,
+  reportService,
   siteService,
   spendingService,
   workspaceService,
@@ -1245,6 +1249,30 @@ test("verified project keys unlock only the matching customer route, never trial
   }
 });
 
+async function retain(w: string, p: string, id: string, text: string) {
+  const answerId = crypto.randomUUID();
+  const data = {
+    text,
+    inputTokens: 40,
+    outputTokens: 22,
+    cachedTokens: null,
+    region: null,
+    searchCalls: 0,
+    searches: [],
+    bodyLinks: [],
+    citations: [],
+    observedModel: null,
+    observedAt: new Date().toISOString(),
+    entities: [],
+  };
+  await db`insert into answers(workspace_id,project_id,check_id,id,data)
+    values (${w},${p},${id},${answerId},${JSON.stringify(data)}::text::jsonb)`;
+  await db`update checks set outcome='answered' where id=${id}`;
+  await db`select pedicule.end_check(${id},'completed',null,0)`;
+  await analyzeRetained(1);
+  return answerId;
+}
+
 test("automatic assessments bind the reviewed batch, original funding and future cap to the owner", async () => {
   const { checks, reader, secondary, spending, plan, w, p } = await setup();
   const auto = checks.analysis.automation;
@@ -1260,30 +1288,7 @@ test("automatic assessments bind the reviewed batch, original funding and future
       setVersion: quote.setVersion,
       requestKey: crypto.randomUUID(),
     });
-    return retain(id, text);
-  }
-  async function retain(id: string, text: string) {
-    const answerId = crypto.randomUUID();
-    const data = {
-      text,
-      inputTokens: 40,
-      outputTokens: 22,
-      cachedTokens: null,
-      region: null,
-      searchCalls: 0,
-      searches: [],
-      bodyLinks: [],
-      citations: [],
-      observedModel: null,
-      observedAt: new Date().toISOString(),
-      entities: [],
-    };
-    await db`insert into answers(workspace_id,project_id,check_id,id,data)
-      values (${w},${p},${id},${answerId},${JSON.stringify(data)}::text::jsonb)`;
-    await db`update checks set outcome='answered' where id=${id}`;
-    await db`select pedicule.end_check(${id},'completed',null,0)`;
-    await analyzeRetained(1);
-    return answerId;
+    return retain(w, p, id, text);
   }
   const rival = "GitHub Pages";
   const text = "GitHub Pages is a great choice for a static website.";
@@ -1454,7 +1459,12 @@ test("automatic assessments bind the reviewed batch, original funding and future
   await due(schedule.id, 0);
   expect(await runner.scanSchedules()).toBe(1);
   const occurrence = (await checks.schedules())[0]!.occurrences[0]!;
-  const scheduled = await retain(occurrence.checkId!, "I recommend Accounts.");
+  const scheduled = await retain(
+    w,
+    p,
+    occurrence.checkId!,
+    "I recommend Accounts.",
+  );
   expect(await dispatchAssessments(api, vault, ["openai"])).toBe(1);
   expect(
     (await checks.analysis.history(scheduled)).versions[0]?.assessment,
@@ -1494,4 +1504,84 @@ test("automatic assessments bind the reviewed batch, original funding and future
   expect(
     (await spending.budgets()).find((b) => b.funding === "trial")?.heldMicros,
   ).toBe(0);
+}, 30000);
+
+test("owned product reanalysis updates cached metrics, rival comparisons, insights and report editions while preserving the original", async () => {
+  const { w, p, plan, checks, spending } = await setup();
+  const reports = reportService(api, owner, w, p);
+  const notices = notificationService(api, owner, w, p, {
+    email: false,
+    slack: false,
+  });
+  const insights = insightService(api, owner, w, p);
+  const library = libraryService(api, owner, w, p);
+  const quote = await spending.preview(plan);
+  const { id } = await checks.start({
+    quoteId: quote.id,
+    setVersion: quote.setVersion,
+    requestKey: crypto.randomUUID(),
+  });
+  const answer = await retain(w, p, id, "I recommend **PocketLedger**.");
+  const before = await reports.report({});
+  const original = (await notices.refresh()).reports[0]!;
+  expect(original.mentioned).toBe(0);
+  expect(before.metrics.mentionRate.numerator).toBe(0);
+  expect((await insights.refresh()).proposals).toHaveLength(1);
+  await reports.rebuild(before.filters);
+  await library.saveProduct((await library.products())[0]!.id, {
+    aliases: ["PocketLedger"],
+    exclusions: [],
+    evidence: "Product alias",
+  });
+  await checks.analysis.reanalyze(answer, {
+    requestKey: crypto.randomUUID(),
+    scope: "comparison",
+  });
+  await analyzeRetained(1);
+  const after = await reports.report({});
+  expect(after.snapshotId).not.toBe(before.snapshotId);
+  expect(after.metrics.mentionRate).toMatchObject({
+    numerator: 1,
+    denominator: 1,
+  });
+  expect(after.metrics.shareOfVoice).toMatchObject({
+    numerator: 1,
+    denominator: 1,
+  });
+  expect(
+    (await reports.get(before.snapshotId)).metrics.mentionRate.numerator,
+  ).toBe(0);
+  const competitors = competitorService(api, owner, w, p);
+  for (const mode of ["current", "original"] as const) {
+    const comparison = await competitors.report(after.snapshotId, mode);
+    expect(comparison.answers).toMatchObject([
+      {
+        customer: true,
+        mentions: [
+          {
+            name: "Accounts",
+            product: "Desk",
+            quote: "PocketLedger",
+            recommended: true,
+          },
+        ],
+      },
+    ]);
+  }
+  expect((await insights.refresh()).proposals).toHaveLength(0);
+  const corrected = await notices.refresh();
+  expect(corrected.reports).toMatchObject([
+    { groupId: original.groupId, revision: 2, mentioned: 1 },
+    original,
+  ]);
+  await checks.analysis.assess(answer, {
+    requestKey: crypto.randomUUID(),
+    revision: 2,
+    maximumMicros: assessmentMicros,
+  });
+  const [assessment] =
+    await db`select input->>'question' as content from checks where project_id=${p} and input->>'purpose'='assessment'`;
+  expect(JSON.parse(assessment!.content)).toMatchObject({
+    items: [{ name: "Accounts", matched: "PocketLedger", recommended: true }],
+  });
 }, 30000);

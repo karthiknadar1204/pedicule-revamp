@@ -48,8 +48,9 @@ function Brand({
           <ol className={css.sources}>
             {items.map((item) => (
               <li key={item.start}>
-                “{item.quote}” · {item.kind === "alias" ? "Alias" : "Name"} ·
-                Characters {item.start + 1}–{item.end}
+                “{item.quote}” · {item.kind === "alias" ? "Alias" : "Name"}
+                {item.product && " · Product · " + item.product} · Characters{" "}
+                {item.start + 1}–{item.end}
                 {item.rank !== null && " · Rank " + item.rank}
                 {item.recommended !== null &&
                   " · Explicit recommendation · " +
@@ -127,12 +128,15 @@ export function Mentions({ version, text, review, busy }: Props) {
                 " Reviewing a match saves a new version of this analysis."}
             </p>
           </div>
-          {flagged.map(({ name, start, end, quote, review: reason }) => (
+          {flagged.map(({ name, start, end, quote, ...match }) => (
             <div key={name + "-" + start} className={styles.inset}>
               <div className={ui.row}>
-                <strong>{name}</strong>
+                <strong>
+                  {name}
+                  {match.product && " · " + match.product}
+                </strong>
                 <span className={styles.warning}>
-                  {reason === "ambiguous" ? "Shared name" : "Common word"}
+                  {match.review === "ambiguous" ? "Shared name" : "Common word"}
                 </span>
               </div>
               <p>

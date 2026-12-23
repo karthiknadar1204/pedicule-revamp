@@ -204,3 +204,90 @@ test("unranked prose, procedures and incomplete numbering have no numbered rank"
     expect(hits.map((h) => h.rank)).toEqual([null, null]);
   }
 });
+
+test("owned products preserve evidence and count toward the company once per span", () => {
+  const magnify = {
+    ...entity("Magnify"),
+    domains: ["justanothershittyidea.in"],
+  };
+  const editor = {
+    ...entity("Magnify AI Photo Editor"),
+    owner: magnify.name,
+    aliases: ["Portrait Studio"],
+    exclusions: ["Portrait Studio Ltd"],
+  };
+  const entities = [magnify, editor, entity("Photoroom")];
+  for (const text of [
+    "I can't reliably evaluate **Magnify AI Photo Editor at `justanothershittyidea.in`** specifically.",
+    "**Magnify AI Photo Editor** on *justanothershittyidea.in* is not a clear choice.",
+  ]) {
+    const hits = extractMentions(text, entities);
+    expect(hits).toHaveLength(2);
+    expect(mention.parse(hits[0])).toMatchObject({
+      name: "Magnify",
+      product: editor.name,
+      quote: editor.name,
+      order: 1,
+      review: null,
+    });
+    expect(hits[1]).toMatchObject({ kind: "domain", order: null });
+  }
+  const text =
+    "I recommend Portrait Studio.\nTop picks:\n1. Magnify AI Photo Editor\n2. Photoroom\nMagnify or Portrait Studio Ltd?";
+  const hits = extractMentions(text, entities);
+  expect(hits.map((h) => [h.name, h.rank, h.order])).toEqual([
+    ["Magnify", null, 1],
+    ["Magnify", 1, 1],
+    ["Photoroom", 2, 2],
+    ["Magnify", null, 1],
+  ]);
+  expect(hits[0]).toMatchObject({
+    kind: "alias",
+    recommended: true,
+    product: editor.name,
+    quote: "Portrait Studio",
+  });
+});
+
+test("shared product aliases need review across companies, but never count twice for one owner", () => {
+  const company = { ...entity("Northstar"), aliases: ["Northstar Desk"] };
+  const product = {
+    ...entity("Northstar Desk"),
+    owner: company.name,
+    aliases: ["Studio", "Cloud"],
+  };
+  const rival = { ...entity("Rival"), aliases: ["Studio"] };
+  const text = "Northstar Desk and Studio with Cloud";
+  const entities = [company, product, rival];
+  const hits = extractMentions(text, entities);
+  expect(hits.map((m) => [m.name, m.review])).toEqual([
+    ["Northstar", null],
+    ["Northstar", "ambiguous"],
+    ["Rival", "ambiguous"],
+    ["Northstar", "common_word"],
+  ]);
+  const { start, end } = hits[1]!;
+  const confirmed = extractMentions(text, entities, [
+    { name: company.name, start, end, accept: true },
+  ]);
+  expect(confirmed[1]).toMatchObject({
+    name: company.name,
+    product: product.name,
+    review: null,
+    order: 1,
+  });
+  expect(
+    extractMentions(text, entities, [
+      { name: product.name, start, end, accept: true },
+    ]),
+  ).toEqual(confirmed);
+});
+
+test("a review selects the rival when it shares a name with an owned product", () => {
+  const rival = entity("Studio");
+  const product = { ...rival, owner: "Northstar" };
+  const review = { name: "Studio", start: 0, end: 6, accept: true };
+  expect(extractMentions("Studio", [product, rival], [review])).toMatchObject([
+    { name: "Studio", review: null, order: 1 },
+  ]);
+});

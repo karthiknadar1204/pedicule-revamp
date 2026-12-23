@@ -1,6 +1,6 @@
 import { z } from "zod/mini";
 
-export const MENTION_RULE = "mentions-v1";
+export const MENTION_RULE = "mentions-v2";
 
 const count = z.int().check(z.nonnegative());
 const position = z.nullable(z.int().check(z.positive()));
@@ -12,6 +12,7 @@ export const mentionReview = z
   })
   .check(z.refine((row) => row.end > row.start));
 export const mentionEntity = z.object({
+  owner: z.optional(z.string()),
   name: z.string(),
   aliases: z.array(z.string()),
   exclusions: z.array(z.string()),
@@ -21,6 +22,7 @@ export const mentionEntity = z.object({
 export const mention = z.object({
   ...span,
   quote: z.string(),
+  product: z.optional(z.string()),
   kind: z.enum(["name", "alias", "domain"]),
   review: z.nullable(z.enum(["common_word", "ambiguous"])),
   order: position,
@@ -34,7 +36,8 @@ export type MentionReview = z.infer<typeof mentionReview>;
 export type MentionEntity = z.infer<typeof mentionEntity>;
 
 type Range = { start: number; end: number };
-type Candidate = Range & Pick<Mention, "name" | "kind"> & { common: boolean };
+type Candidate = Range &
+  Pick<Mention, "name" | "kind" | "product"> & { common: boolean };
 const commonWords = new Set(
   "a an and as at be best by for from in is it of on or the to with about air apple arc base block bolt book box brand buffer calendar chat cloud code compass contact content copy cursor data design digital docs drive edge excel file flow focus forms free front ghost help home hub idea index key line linear link loom map maps medium memory meta monday motion name notion office one open orange page pages paper perplexity pilot platform plus product pro project scale search service services sheet sheets shop signal simple site sites slack space spark square stream stripe super support target team teams tools top type web website windows wise word work workspace zoom".split(
     " ",
@@ -127,11 +130,14 @@ function candidates(text: string, entities: readonly MentionEntity[]) {
   const groups = new Map<string, Candidate[]>();
   function add(hit: Candidate) {
     const key = hit.start + ":" + hit.end;
-    const group = groups.get(key);
-    if (!group) groups.set(key, [hit]);
-    else if (!group.some((other) => other.name === hit.name)) group.push(hit);
+    const group = groups.get(key) ?? [];
+    const position = group.findIndex((other) => other.name === hit.name);
+    if (position < 0) group.push(hit);
+    else if (hit.kind === "name" && group[position]!.kind === "alias")
+      group[position] = hit;
+    groups.set(key, group);
   }
-  for (const { name, aliases, exclusions, domains } of entities) {
+  for (const { name, owner, aliases, exclusions, domains } of entities) {
     const blocked = exclusions.flatMap((label) =>
       occurrences(index, fold(label).trim()),
     );
@@ -141,7 +147,8 @@ function candidates(text: string, entities: readonly MentionEntity[]) {
       for (const { start, end } of occurrences(index, word)) {
         if (!blocked.some((skip) => skip.start < end && skip.end > start))
           add({
-            name,
+            name: owner ?? name,
+            ...(owner && { product: name }),
             start,
             end,
             kind: label === name ? "name" : "alias",
@@ -175,20 +182,25 @@ function select(
     if (occupied.subarray(start, end).includes(1)) continue;
     occupied.fill(1, start, end);
     const decisions = reviews.filter((r) => r.start === start && r.end === end);
-    const accepted = group.filter((hit) =>
-      decisions.some((r) => r.name === hit.name && r.accept),
-    );
+    const decision = (hit: Candidate) =>
+      decisions.find((r) => r.name === hit.name) ??
+      decisions.find(
+        (r) =>
+          r.name === hit.product &&
+          !group.some((other) => other.name === r.name),
+      );
+    const accepted = group.filter((hit) => decision(hit)?.accept);
     const options = accepted.length
       ? accepted
-      : group.filter((hit) => !decisions.some((r) => r.name === hit.name));
-    for (const { name, kind, common } of options) {
+      : group.filter((hit) => !decision(hit));
+    for (const { common, ...hit } of options) {
       const review =
         (accepted.length || group.length) > 1
           ? "ambiguous"
           : common && !accepted.length
             ? "common_word"
             : null;
-      selected.push({ start, end, name, kind, review });
+      selected.push({ ...hit, review });
     }
   }
   return selected.sort((a, b) => a.start - b.start);

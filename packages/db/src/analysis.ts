@@ -43,6 +43,7 @@ export function catalogEntities(context: LibraryContext): MentionEntity[] {
     },
     ...products.map(({ name, aliases, exclusions }) => ({
       name,
+      owner: context.company,
       aliases,
       exclusions,
     })),
