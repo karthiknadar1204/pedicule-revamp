@@ -1,4 +1,6 @@
 import {
+  canonicalPage,
+  sourceDomain,
   trackedAction,
   type Deployment,
   type TrackedAction,
@@ -8,7 +10,21 @@ import { actions, deployments, experiments } from "./action-schema";
 import { pageVersions } from "./page-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import type { Tx } from "./tenant";
-import { deliveryState } from "./verify-delivery";
+import { tasks } from "./task-schema";
+import { inspectionStatus } from "./verify-delivery";
+
+function directUrl(original: string, final: string | null) {
+  if (!final || original === final) return null;
+  const url = canonicalPage(final);
+  if (
+    !url ||
+    new URL(url).search ||
+    sourceDomain(new URL(url).hostname) !==
+      sourceDomain(new URL(original).hostname)
+  )
+    return null;
+  return url;
+}
 
 export async function assignees(tx: Tx, scope: ProviderScope) {
   const { rows } = await tx.execute<{ id: string; name: string }>(
@@ -23,14 +39,24 @@ export async function loadActions(
   actionId?: string,
 ): Promise<TrackedAction[]> {
   const rows = await tx
-    .select({ action: actions, observedAt: pageVersions.observedAt })
+    .select({
+      action: actions,
+      observedAt: pageVersions.observedAt,
+      status: tasks.status,
+      audit: pageVersions.data,
+      redirected: sql<boolean>`exists(select 1 from redirects r where r.version_id=${pageVersions.id})`,
+    })
     .from(actions)
     .leftJoin(
-      pageVersions,
+      tasks,
       and(
-        matches(scope, pageVersions),
-        eq(pageVersions.id, sql`(actions.inspection->>'taskId')::uuid`),
+        matches(scope, tasks),
+        eq(tasks.id, sql`(actions.inspection->>'taskId')::uuid`),
       ),
+    )
+    .leftJoin(
+      pageVersions,
+      and(matches(scope, pageVersions), eq(pageVersions.id, tasks.id)),
     )
     .where(
       and(
@@ -65,10 +91,9 @@ export async function loadActions(
     )
     .orderBy(desc(deployments.publishedAt));
   const result: TrackedAction[] = [];
-  for (const { action, observedAt } of rows) {
+  for (const row of rows) {
+    const { action, observedAt } = row;
     const { plan, inspection, acceptedAt } = action;
-    const state =
-      inspection && (await deliveryState(tx, scope, inspection.taskId));
     result.push(
       trackedAction.parse({
         ...action,
@@ -76,7 +101,11 @@ export async function loadActions(
         acceptedAt: acceptedAt.toISOString(),
         inspection: inspection && {
           ...inspection,
-          state,
+          state: inspectionStatus(row),
+          directUrl:
+            row.audit?.status === "ready"
+              ? directUrl(inspection.url, row.audit.finalUrl)
+              : null,
           observedAt: observedAt?.toISOString() ?? null,
         },
         deployments: attempts

@@ -193,7 +193,8 @@ function Details({ task, close }: { task: Task; close: () => void }) {
     task.mode === "accept" ? task.proposal : task.action.proposal;
   const url =
     task.mode === "inspect" || task.mode === "verify"
-      ? (task.action.inspection?.url ??
+      ? (task.action.inspection?.directUrl ??
+        task.action.inspection?.url ??
         task.action.deployments[0]?.url ??
         proposal.destination)
       : proposal.destination;

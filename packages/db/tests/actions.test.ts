@@ -53,6 +53,8 @@ test("21A–C · review, publish, measure, roll back and reopen without overwrit
   const server = await deliverySite((request) => {
     const path = new URL(request.url).pathname;
     if (path === "/robots.txt") return new Response("User-agent: *\nAllow: /");
+    if (path === "/go")
+      return Response.redirect("http://reports.invalid/accounting", 308);
     if (path !== "/accounting") return new Response(null, { status: 404 });
     return new Response(
       `<html><title>Accounting</title><body><article><h1>Bookkeeping for freelancers</h1><p>${description}</p></article></body></html>`,
@@ -150,11 +152,11 @@ test("21A–C · review, publish, measure, roll back and reopen without overwrit
     expect(action.ownerName).toBe("Editor");
     await db`update actions set accepted_at=${monday} where id=${id}`;
     const url = "http://reports.invalid/accounting";
-    async function inspect() {
+    async function inspect(address: string) {
       action = await service.update(id, {
         revision: action.revision,
         op: "inspect",
-        url,
+        url: address,
       });
       const { taskId } = required(action.inspection);
       expect(await tasks.claim(taskId, "website")).toBe(1);
@@ -162,17 +164,20 @@ test("21A–C · review, publish, measure, roll back and reopen without overwrit
       if (input?.kind !== "page_audit") throw new Error("Inspection missing");
       const result = await server.inspect(input.page);
       expect(await tasks.completePage(taskId, 1, result)).toBe(true);
-      expect((await service.report()).actions[0]?.inspection?.state).toBe(
-        "ready",
+      expect((await service.report()).actions[0]?.inspection).toMatchObject(
+        address === url
+          ? { state: "ready", directUrl: null }
+          : { state: "failed", directUrl: url },
       );
       return taskId;
     }
-    const first = await inspect();
+    await inspect("http://reports.invalid/go");
+    const first = await inspect(url);
     await db`update page_versions set observed_at=${monday} where id=${first}`;
     await db`update page_inspections set created_at=${monday} where task_id=${first}`;
     description =
       "Acme helps freelancers reconcile a bank statement in four steps. Select a month, import transactions, match each receipt and confirm the balance.";
-    const after = await inspect();
+    const after = await inspect(url);
     action = await service.update(id, {
       op: "verify",
       revision: action.revision,
@@ -218,7 +223,7 @@ test("21A–C · review, publish, measure, roll back and reopen without overwrit
     expect(action.deployments[0]?.readings).toEqual([result]);
     const rollbackAt = new Date().toISOString();
     description = original;
-    await inspect();
+    await inspect(url);
     action = await service.update(id, {
       op: "verify",
       revision: action.revision,

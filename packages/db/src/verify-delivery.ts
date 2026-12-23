@@ -111,7 +111,13 @@ async function inspection(
 }
 type Inspection = Awaited<ReturnType<typeof inspection>>;
 
-function state(row: Inspection) {
+export function inspectionStatus(
+  row:
+    | (Pick<NonNullable<Inspection>, "audit" | "redirected"> & {
+        status: string | null;
+      })
+    | undefined,
+) {
   if (row?.status === "queued" || row?.status === "running") return "pending";
   const audit = row?.audit;
   if (!audit || row?.redirected || audit.finalUrl !== audit.originalUrl)
@@ -130,7 +136,9 @@ export async function deliveryState(
   scope: ProviderScope,
   taskId: string,
 ) {
-  return state(await inspection(tx, scope, eq(inspections.taskId, taskId)));
+  return inspectionStatus(
+    await inspection(tx, scope, eq(inspections.taskId, taskId)),
+  );
 }
 
 type Audit = (typeof versions.$inferSelect)["data"];
@@ -171,7 +179,7 @@ export async function verifyDelivery(
   if (
     !latest ||
     latest.id !== taskId ||
-    state(latest) !== "ready" ||
+    inspectionStatus(latest) !== "ready" ||
     !after?.fingerprint ||
     latest.input.owned !== owned ||
     latest.input.company !== site.company
@@ -191,10 +199,10 @@ export async function verifyDelivery(
     and(page, lt(versions.observedAt, new Date(time))),
   );
   const before = prior?.audit;
-  const missing = state(prior) === "missing";
-  if (owned && !missing && state(prior) !== "ready")
+  const missing = inspectionStatus(prior) === "missing";
+  if (owned && !missing && inspectionStatus(prior) !== "ready")
     throw new WorkspaceError(409, "DELIVERY_BASELINE");
-  if (before && state(prior) === "ready" && unchanged(before, after))
+  if (before && inspectionStatus(prior) === "ready" && unchanged(before, after))
     throw new WorkspaceError(409, "DELIVERY_UNCHANGED");
   if (rollback) {
     if (previous === null) throw new WorkspaceError(409, "DELIVERY_ROLLBACK");
@@ -208,7 +216,7 @@ export async function verifyDelivery(
       or ${versions.data}->>'textFingerprint'=${after.textFingerprint ?? null})`,
       ),
     );
-    if (state(match) !== "ready")
+    if (inspectionStatus(match) !== "ready")
       throw new WorkspaceError(409, "DELIVERY_ROLLBACK");
   }
   const restored =

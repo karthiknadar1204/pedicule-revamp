@@ -50,7 +50,9 @@ function Inspection({
   const message = {
     pending: "Inspecting page…",
     missing: "Page missing. Inspect again when the new page is live.",
-    failed: "Inspection failed. Check the URL and inspect the page again.",
+    failed: inspection.directUrl
+      ? "This URL redirects. Inspect the destination directly before verifying publication."
+      : "Inspection failed. Check the URL and inspect the page again.",
     ready:
       "Page inspected. If the update is now live, confirm the publication time.",
   };
@@ -65,6 +67,12 @@ function Inspection({
       </p>
       <p className="text-muted-foreground">
         <Outside href={inspection.url} />
+        {inspection.directUrl && (
+          <>
+            {" "}
+            → <Outside href={inspection.directUrl} />
+          </>
+        )}
         {inspection.observedAt &&
           " · " + localDate(inspection.observedAt, timeZone)}
       </p>

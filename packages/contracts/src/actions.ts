@@ -75,6 +75,7 @@ export const trackedAction = z.object({
     z.object({
       taskId: resourceId,
       observedAt: z.nullable(timestamp),
+      directUrl: z.nullable(z.string()),
       url: z.string(),
       state: z.enum(["pending", "ready", "missing", "failed"]),
     }),
