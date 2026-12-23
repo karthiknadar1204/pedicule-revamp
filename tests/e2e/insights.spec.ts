@@ -587,8 +587,11 @@ test("Home distinguishes setup from partial data, and excluded checks explain mi
     ).toBeVisible();
     await expect(page.getByText(/Stale · Over 7 days/)).toBeVisible();
     await expect(page.getByText("No upcoming checks.")).toBeVisible();
-    for (const tab of ["Schedules", "Budgets"]) {
-      await link(page, "Manage " + tab.toLowerCase()).click();
+    for (const [tab, name] of [
+      ["Schedules", "Manage schedules"],
+      ["Connections", "Manage keys"],
+    ] as const) {
+      await link(page, name).click();
       await expect(button(page, tab)).toHaveAttribute("aria-pressed", "true");
       await page.goto(url("home", first));
     }
@@ -693,7 +696,7 @@ test("16.5 · Project navigation keeps report dates and opens workspace tools an
     const dialog = page.getByRole("dialog");
     await expect(link(dialog, "Operations")).toHaveCount(0);
     const search = dialog.getByRole("textbox", { name: "Search pages" });
-    await search.fill("providers and budgets");
+    await search.fill("providers keys");
     await search.press("Enter");
     await expect(
       page.getByRole("heading", { name: "AI providers" }),

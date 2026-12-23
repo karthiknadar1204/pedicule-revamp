@@ -15,6 +15,42 @@ import { suppliers, time } from "./format";
 import ui from "../workspace.module.css";
 import styles from "../library/library.module.css";
 
+export function ConnectionPicker({
+  connections,
+  value,
+  onChange,
+}: {
+  connections: ProviderConnection[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const options = connections.map((key) => ({
+    value: key.id,
+    label: suppliers[key.supplier] + " · " + key.masked,
+  }));
+  return (
+    <div className="grid min-w-0 gap-2">
+      <Label htmlFor="project-connection">Verified connection</Label>
+      <Select
+        items={options}
+        value={value || null}
+        onValueChange={(id) => id && onChange(id)}
+      >
+        <SelectTrigger id="project-connection" className="w-full">
+          <SelectValue placeholder="Choose a key" />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
 export type KeyAction =
   | { type: "Add connection" }
   | {
@@ -53,8 +89,8 @@ export function Connections({
         </button>
       </div>
       <p>
-        Keys apply only to this project. Verify a saved key before selecting it
-        as a funding source.
+        Keys are encrypted and scoped to this project. Verify a key once to use
+        it for manual and scheduled work.
       </p>
       {!state.vaultReady && (
         <p role="alert">Encrypted key storage is unavailable.</p>
@@ -63,8 +99,8 @@ export function Connections({
         <div className={styles.welcome}>
           <h2>No connections yet</h2>
           <p>
-            Trial credits use the platform account. Connect your own provider
-            account to pay with your key.
+            Connect your provider account to get started. Your provider handles
+            billing directly.
           </p>
         </div>
       )}
@@ -90,7 +126,7 @@ export function Connections({
             {connection.verifiedModels.length > 0 && (
               <p>
                 {connection.supplier === "dataforseo"
-                  ? "Account verified. Choose Your API key under Funding for US English checks."
+                  ? "Account verified for US English checks."
                   : connection.verifiedModels.join(", ")}
               </p>
             )}
@@ -144,16 +180,12 @@ export function ConnectionForm({
     return (
       <>
         {collector ? (
-          <p>
-            Verify your DataForSEO login with a free account lookup. Paid checks
-            require a separate spending approval.
-          </p>
+          <p>Verify your DataForSEO login with a free account lookup.</p>
         ) : (
           <p>
             Check {connection.masked} with {suppliers[connection.supplier]} for
             access. Verification reads account and model information. The
-            supplier may charge for validation. A live check needs separate
-            approval and available credit.
+            supplier may charge for validation.
           </p>
         )}
         <button

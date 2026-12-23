@@ -32,13 +32,13 @@ import css from "./checks.module.css";
 type Scope = { workspace: Workspace; project: Project };
 const messages = {
   queued: "Waiting to start.",
-  submitting: "Sending the approved request to the provider.",
+  submitting: "Sending the request to the provider.",
   waiting: "Waiting for the provider to return the result.",
   analyzing: "Reading the saved response and collecting evidence.",
   failed:
     "The request failed. Check the cost before deciding whether to try again.",
   unresolved:
-    "We could not confirm the provider outcome. The budget stays on hold. Starting a new check may charge you twice.",
+    "We could not confirm the provider outcome. Starting a new check may charge you twice.",
   completed: "",
   canceled: "Canceled before submission.",
 } satisfies Record<CheckStatus, string>;
@@ -59,9 +59,7 @@ function message(check: CheckDetail) {
   if (check.error === "DATAFORSEO_40101")
     return "The search engine returned an internal error. This check is excluded from visibility metrics.";
   if (check.error === "OPENAI_QUOTA_EXHAUSTED")
-    return "The OpenAI account is out of API credits. There was no charge for this request. Add credits before approving another request.";
-  if (check.error === "BUDGET_EXCEEDED")
-    return "Another request in this comparison exceeded its quoted maximum. This request was stopped before submission.";
+    return "The OpenAI account is out of API credits. There was no charge for this request. Add credits before trying again.";
   if (check.outcome === "no_overview")
     return "The provider confirmed the Google results page had no AI Overview.";
   if (check.outcome === "refused")
@@ -294,7 +292,7 @@ function Comparison({
         <h2>Compare answers</h2>
         <p>
           {checks.length} requests · {usd(recorded)} recorded · {usd(maximum)}{" "}
-          maximum
+          estimated
         </p>
       </div>
       <div className={css.groups}>
@@ -539,7 +537,7 @@ export function Details({
             </div>
           )}
           <p>
-            {payers[check.funding]} · {usd(check.maximumMicros)} maximum ·{" "}
+            {payers[check.funding]} · {usd(check.maximumMicros)} estimated ·{" "}
             {check.search ? "Search on" : "Search off"}
             {setup && " · " + check.market + " · " + check.language}
           </p>
@@ -609,7 +607,6 @@ export function Details({
             comparison={comparison.filter((item) => item.answer).length > 1}
             manage={can(workspace.role, "prompts.manage")}
             owner={owner}
-            funding={check.funding}
           />
         )}
         {comparison.length > 1 && (

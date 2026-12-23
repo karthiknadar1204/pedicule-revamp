@@ -74,13 +74,6 @@ function Prerequisite({
         label: "Manage connections",
       },
     },
-    budget: {
-      text: "This research exceeds the remaining budget.",
-      link: can(workspace.role, "spend") && {
-        href: providers + "budgets",
-        label: "Review budget",
-      },
-    },
     website: {
       text: "Add and verify your website to discover keywords.",
       link: setup,
@@ -115,8 +108,6 @@ function Prerequisite({
 }
 
 const errors = {
-  BUDGET_EXCEEDED:
-    "This run exceeds the remaining budget. Review your provider settings.",
   QUOTE_CHANGED:
     "The estimate changed. Refresh this page to review the new amount.",
   CONNECTION_UNAVAILABLE:
@@ -187,7 +178,7 @@ function RunResearch({
           <StartingTerms seeds={data.seeds} />
           <div className="grid gap-1 border-t pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span>One-time limit</span>
+              <span>Estimated provider cost</span>
               <strong>{usd(estimateMicros)} USD</strong>
             </div>
             <p className="text-[13px] text-muted-foreground">
@@ -198,7 +189,7 @@ function RunResearch({
               {data.rankDepth &&
                 `Rank checks request up to ${data.rankDepth} results. `}
               {data.confirmation &&
-                "This limit includes a top-100 check for possible ranking drops. "}
+                "This estimate includes a top-100 check for possible ranking drops. "}
               No recurring checks.
             </p>
           </div>

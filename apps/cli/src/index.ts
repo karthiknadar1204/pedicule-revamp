@@ -116,9 +116,7 @@ async function run() {
   if (!response.ok) {
     const err = (await response.json().catch(() => null)) as {
       code?: string;
-      approvalUrl?: string;
     } | null;
-    const approval = err?.approvalUrl ? new URL(err.approvalUrl, base) : null;
     const code =
       err?.code && /^[A-Z_]{1,80}$/.test(err.code)
         ? err.code
@@ -128,7 +126,6 @@ async function run() {
       `HTTP ${response.status} ${code}`,
       response.status === 401 && "Sign in again with pedicule login.",
       response.status === 429 && retry && `Retry after ${retry} seconds.`,
-      approval?.origin === base && approval.href,
     ].filter(Boolean);
     throw new CliError(details.join("\n"));
   }

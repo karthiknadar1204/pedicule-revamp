@@ -80,24 +80,6 @@ export const providerConnection = z.strictObject({
   updatedAt: date,
 });
 
-export const budgetInput = z.strictObject({
-  funding,
-  limitMicros: range(0, 10_000_000_000),
-  limitUnits: range(0, 100_000),
-});
-export const budgetBalance = z.object({
-  ...budgetInput.shape,
-  period: z.string().check(z.regex(/^\d{4}-(0[1-9]|1[0-2])$/)),
-  currency,
-  spentMicros: count,
-  spentUnits: count,
-  heldMicros: count,
-  heldUnits: count,
-  availableMicros: count,
-  availableUnits: count,
-  enabled: z.boolean(),
-});
-
 function distinct(values: string[]) {
   return (
     new Set(values.map((value) => value.toLowerCase())).size === values.length
@@ -130,8 +112,8 @@ export const quoteInput = z
     retries: range(0, 2),
     judgment: z.boolean(),
     rendering: z.boolean(),
-    funding,
-    connectionId: z.optional(resourceId),
+    funding: z._default(z.literal("customer"), "customer"),
+    connectionId: resourceId,
   })
   .check(
     z.refine((plan) =>
@@ -148,10 +130,6 @@ export const quoteInput = z
           plan.inputTokens === 8192 &&
           plan.outputTokens === (plan.variation ? 3072 : 1800)
         : !!plan.setId && !plan.variation,
-    ),
-    z.refine(
-      (plan) =>
-        (plan.funding === "customer") === (plan.connectionId !== undefined),
     ),
   );
 
@@ -202,7 +180,11 @@ export const spendHold = z.object({
 export const providerState = z.object({
   targets: z.array(providerTarget),
   connections: z.array(providerConnection),
-  budgets: z.array(budgetBalance),
+  usage: z.object({
+    period: z.string(),
+    spentMicros: count,
+    spentUnits: count,
+  }),
   holds: z.array(spendHold),
   sets: z.array(setSummary),
   vaultReady: z.boolean(),
@@ -216,8 +198,6 @@ export type ConnectionInput = z.infer<typeof connectionInput>;
 export type RotateInput = z.infer<typeof rotateInput>;
 export type VersionInput = z.infer<typeof versionInput>;
 export type ProviderConnection = z.infer<typeof providerConnection>;
-export type BudgetInput = z.infer<typeof budgetInput>;
-export type BudgetBalance = z.infer<typeof budgetBalance>;
 export type MarketInput = z.infer<typeof marketInput>;
 export type QuoteInput = z.infer<typeof quoteInput>;
 export type CostBreakdown = z.infer<typeof costBreakdown>;

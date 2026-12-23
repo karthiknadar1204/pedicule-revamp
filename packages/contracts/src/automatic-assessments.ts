@@ -1,5 +1,5 @@
 import { z } from "zod/mini";
-import { assessmentMicros, judgment } from "./analysis";
+import { judgment } from "./analysis";
 import { funding } from "./providers";
 import { resourceId } from "./workspaces";
 
@@ -12,16 +12,13 @@ export const assessmentApprovalInput = z
   .strictObject({
     requestKey: resourceId,
     mode,
-    funding,
+    funding: z._default(z.literal("customer"), "customer"),
     quantity,
     selection: z.nullable(selection),
-    maximumMicros: count,
   })
   .check(
     z.refine(
-      (input) =>
-        (input.mode === "saved") === (input.selection !== null) &&
-        input.maximumMicros === input.quantity * assessmentMicros,
+      (input) => (input.mode === "saved") === (input.selection !== null),
     ),
   );
 

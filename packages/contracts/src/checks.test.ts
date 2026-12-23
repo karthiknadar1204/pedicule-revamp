@@ -22,7 +22,8 @@ test("onboarding has one bounded generation independent of monitoring sets", () 
     retries: 0,
     judgment: false,
     rendering: false,
-    funding: "trial" as const,
+    connectionId: crypto.randomUUID(),
+    funding: "customer" as const,
   };
   expect(quoteInput.parse(setup)).toEqual(setup);
   for (const fields of [
@@ -80,7 +81,8 @@ test("multi-question runs require complete coverage and bounded volume", () => {
     targetIds: ["nano", "mini"],
     markets: ["India"],
     language: "en",
-    funding: "trial",
+    connectionId: crypto.randomUUID(),
+    funding: "customer",
     repeats: 3,
     retries: 0,
     judgment: false,
@@ -134,7 +136,8 @@ test("topic drafts lock the topic, buyer and product to the selected IDs and enf
     retries: 0,
     judgment: false,
     rendering: false,
-    funding: "trial",
+    connectionId: crypto.randomUUID(),
+    funding: "customer",
   });
   for (const count of [0, 21, 1.5])
     expect(

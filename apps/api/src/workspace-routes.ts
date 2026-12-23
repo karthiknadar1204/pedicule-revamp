@@ -53,7 +53,6 @@ type Variables = {
 export function workspaceRoutes(
   database: Database,
   vaultKey: string | undefined,
-  suppliers: readonly string[],
   credentials: Reporting,
   channels: { email: boolean; slack: boolean },
 ) {
@@ -335,7 +334,7 @@ export function workspaceRoutes(
       actor,
       workspaceId,
       id(projectId, resourceId),
-      suppliers.includes("openai"),
+      Boolean(vaultKey),
     );
   }
   workspace.get("/projects/:projectId/content/intelligence", async (c) =>
@@ -357,7 +356,7 @@ export function workspaceRoutes(
       actor,
       workspaceId,
       id(projectId, resourceId),
-      suppliers.includes("openai"),
+      Boolean(vaultKey),
     );
   }
   workspace.get("/projects/:projectId/content/writing", async (c) =>
@@ -415,9 +414,6 @@ export function workspaceRoutes(
   );
   workspace.route("/projects/:projectId/reports", reports);
   workspace.route("/projects/:projectId", libraryRoutes(database));
-  workspace.route(
-    "/projects/:projectId",
-    providerRoutes(database, vaultKey, suppliers),
-  );
+  workspace.route("/projects/:projectId", providerRoutes(database, vaultKey));
   return api;
 }

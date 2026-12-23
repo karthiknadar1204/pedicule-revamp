@@ -13,7 +13,7 @@ const scopes = {
 
 let stop: () => Promise<void>;
 test.beforeAll(async () => {
-  stop = await startApi("e2e-google", undefined, false, true);
+  stop = await startApi("e2e-google", undefined, true);
 });
 test.afterAll(async () => {
   await stop();

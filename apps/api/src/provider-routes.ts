@@ -1,5 +1,4 @@
 import {
-  budgetInput,
   checkInput,
   assessmentInput,
   assessmentApprovalInput,
@@ -10,7 +9,6 @@ import {
   connectionInput,
   marketInput,
   quoteInput,
-  reserveInput,
   resourceId,
   rotateInput,
   versionInput,
@@ -23,7 +21,6 @@ import { id, json } from "./validation";
 export function providerRoutes(
   database: Database,
   vaultKey: string | undefined,
-  suppliers: readonly string[],
 ) {
   type Variables = {
     actor: CurrentUser;
@@ -52,7 +49,6 @@ export function providerRoutes(
         c.var.workspaceId,
         projectId,
         vaultKey,
-        suppliers,
       ),
     );
     return next();
@@ -92,27 +88,11 @@ export function providerRoutes(
       ),
     ),
   );
-  api.get("/budgets", async (c) => c.json(await c.var.spending.budgets()));
-  api.patch("/budgets", json(budgetInput), async (c) =>
-    c.json(await c.var.spending.budget(c.req.valid("json"))),
-  );
   api.post("/quotes", json(quoteInput), async (c) =>
     c.json(await c.var.spending.preview(c.req.valid("json")), 201),
   );
   api.get("/quotes/:id", async (c) =>
     c.json(await c.var.spending.quote(id(c.req.param("id"), resourceId))),
-  );
-  api.post("/quotes/:id/reserve", json(reserveInput), async (c) =>
-    c.json(
-      await c.var.spending.reserve(
-        id(c.req.param("id"), resourceId),
-        c.req.valid("json"),
-      ),
-      201,
-    ),
-  );
-  api.post("/holds/:id/release", async (c) =>
-    c.json(await c.var.spending.release(id(c.req.param("id"), resourceId))),
   );
   api.get("/check-settings", async (c) =>
     c.json(await c.var.checks.settings()),

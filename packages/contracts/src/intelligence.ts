@@ -5,7 +5,6 @@ export const analysisUpdate = z.discriminatedUnion("op", [
     op: z.literal("start"),
     grantId: resourceId,
     requestId: resourceId,
-    limitMicros: z.int().check(z.gte(100000), z.lte(25000000)),
   }),
   z.strictObject({ op: z.literal("stop"), requestId: resourceId }),
 ]);
@@ -40,8 +39,6 @@ export const analysisReport = z.object({
     "stopped",
   ]),
   error: z.nullable(z.string()),
-  limitMicros: z.number(),
-  limitUnits: z.number(),
   profile: z.nullable(profile),
   calls: z.array(
     z.object({

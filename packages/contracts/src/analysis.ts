@@ -39,7 +39,6 @@ export const reanalysisInput = z
 export const assessmentInput = z.strictObject({
   requestKey: resourceId,
   revision,
-  maximumMicros: z.literal(assessmentMicros),
 });
 export type Judgment = z.infer<typeof judgment>;
 export type AnalysisVersion = z.infer<typeof analysisVersion>;

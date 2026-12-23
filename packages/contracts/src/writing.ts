@@ -3,6 +3,7 @@ import { articleStrategy } from "./research";
 import { contentBrief } from "./content-queue";
 import { resourceId } from "./workspaces";
 
+export const articleModel = "gpt-5.4-mini-2026-03-17";
 export const writingCost = { managed: 50_000, batch: 25_000 } as const;
 const when = z.iso.datetime({ offset: true });
 const amount = z.int().check(z.nonnegative());
@@ -56,37 +57,26 @@ export const articleSubmission = z.strictObject({
   researchAt: when,
   article: articleBody,
 });
-export const writingUpdate = z
-  .discriminatedUnion("op", [
-    z.strictObject({ op: z.literal("policy"), requireApproval: z.boolean() }),
-    z.strictObject({
-      op: z.enum(["approve", "recheck"]),
-      revisionId: resourceId,
-    }),
-    z.strictObject({
-      op: z.literal("edit"),
-      revisionId: resourceId,
-      researchAt: when,
-      article: articleBody,
-    }),
-    z.strictObject({ op: z.enum(["stop", "agent"]), grantId: resourceId }),
-    z.strictObject({
-      op: z.enum(["once", "monthly"]),
-      grantId: resourceId,
-      requestId: resourceId,
-      method,
-      limitMicros: z.int().check(z.positive(), z.lte(25_000_000)),
-    }),
-  ])
-  .check(
-    z.refine(
-      (u) =>
-        !("method" in u) ||
-        (u.op === "once"
-          ? u.limitMicros === writingCost[u.method]
-          : u.limitMicros >= writingCost[u.method]),
-    ),
-  );
+export const writingUpdate = z.discriminatedUnion("op", [
+  z.strictObject({ op: z.literal("policy"), requireApproval: z.boolean() }),
+  z.strictObject({
+    op: z.enum(["approve", "recheck"]),
+    revisionId: resourceId,
+  }),
+  z.strictObject({
+    op: z.literal("edit"),
+    revisionId: resourceId,
+    researchAt: when,
+    article: articleBody,
+  }),
+  z.strictObject({ op: z.enum(["stop", "agent"]), grantId: resourceId }),
+  z.strictObject({
+    op: z.enum(["once", "monthly"]),
+    grantId: resourceId,
+    requestId: resourceId,
+    method,
+  }),
+]);
 export const writingPlan = z.object({
   strategy: z.optional(articleStrategy),
   intent: z.string(),
@@ -178,7 +168,6 @@ export const writingReport = z.object({
   available: z.boolean(),
   mode: z.enum(["off", "once", "monthly", "agent"]),
   method: z.nullable(method),
-  limitMicros: amount,
   spentMicros: amount,
   reservedMicros: amount,
   nextId: z.nullable(resourceId),

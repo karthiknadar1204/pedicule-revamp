@@ -14,6 +14,7 @@ import { betterAuth } from "better-auth";
 import { testUtils } from "better-auth/plugins";
 import { createApp } from "../src/app";
 import { createAuth } from "../src/auth";
+import { projectCredential } from "./byok-fixture";
 import { authRoutes } from "../src/auth-routes";
 
 const config = readDatabaseConfig(process.env);
@@ -23,7 +24,6 @@ if (!["localhost", "127.0.0.1"].includes(new URL(config.DATABASE_URL).hostname))
 const database = openDatabase(config);
 const origin = "https://app.example.org";
 const resource = origin + "/api/v1";
-const consent = resource + "/agents/consent";
 const auth = createAuth(
   {
     BETTER_AUTH_URL: origin,
@@ -40,7 +40,7 @@ const { test: accounts } = await betterAuth({
 const vault = randomBytes(32).toString("base64");
 const app = createApp("agent-spend-test", database).route(
   "/",
-  authRoutes(auth, database, vault, ["openai"]),
+  authRoutes(auth, database, vault),
 );
 const users: string[] = [];
 
@@ -122,7 +122,15 @@ async function setup(owner: CurrentUser) {
     retries: 0,
     judgment: false,
     rendering: false,
-    funding: "trial",
+    funding: "customer",
+    connectionId: await projectCredential(
+      database,
+      owner,
+      workspaceId,
+      projectId,
+      vault,
+      undefined,
+    ),
   };
   const store = agentStore(database);
   const redirectUri = "http://127.0.0.1:47155/callback";
@@ -222,14 +230,13 @@ async function expiredQuote(
   }
 }
 
-test("matching owner approval allows a single agent check while expired or altered requests cannot reserve funds", async () => {
-  const { owner, headers } = await signIn("Owner");
-  const outsider = await signIn("Outsider");
+test("a checks grant uses the connected project key directly and deduplicates concurrent starts", async () => {
+  const { owner } = await signIn("Owner");
   const { workspaceId, projectId, plan, grant, spending } = await setup(owner);
   const read = await grant(["read"]);
   const agent = await grant(["read", "checks"]);
   expect((await agent("get_check_options", {})).status).toBe(200);
-  const quoted = await agent("create_quote", plan);
+  const quoted = await agent("create_quote", { ...plan, funding: undefined });
   expect(quoted.ok).toBe(true);
   const quote = (await quoted.json()) as {
     id: string;
@@ -262,46 +269,15 @@ test("matching owner approval allows a single agent check while expired or alter
   expect(unavailable.status).toBe(409);
   expect(await unavailable.json()).toMatchObject({ code: "QUOTE_EXPIRED" });
 
-  const pending = await agent("start_check", input);
-  expect(pending.status).toBe(409);
-  const challenge = (await pending.json()) as {
-    code: string;
-    approvalUrl: string;
-  };
-  expect(challenge.code).toBe("APPROVAL_REQUIRED");
-  const url = new URL(challenge.approvalUrl);
-  expect(url.origin + url.pathname).toBe(origin + "/agents/consent");
-  const request = url.searchParams.get("request")!;
-  expect(await (await agent("start_check", input)).json()).toEqual(challenge);
-  const view = consent + "?request=" + request;
-  expect((await app.request(view, { headers: outsider.headers })).status).toBe(
-    404,
-  );
-  const preview = await app.request(view, { headers });
-  expect(await preview.json()).toMatchObject({
-    kind: "check",
-    projectId,
-    workspaceId,
-    quote: { id: quote.id, cost: quote.cost },
-  });
-  const approval = await app.request(consent, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      request,
-      workspaceId,
-      projectId,
-      scopes: [],
-      allow: true,
-    }),
-  });
-  expect(approval.ok).toBe(true);
-  const altered = await agent("start_check", {
-    ...input,
-    requestKey: randomUUID(),
-  });
-  expect(altered.status).toBe(409);
-  expect(await altered.json()).toMatchObject({ code: "REQUEST_CONFLICT" });
+  for (const invalid of [
+    { funding: "trial" },
+    { funding: "managed" },
+    { connectionId: undefined },
+  ]) {
+    expect((await agent("create_quote", { ...plan, ...invalid })).status).toBe(
+      400,
+    );
+  }
   expect((await spending.get()).holds).toHaveLength(0);
 
   const [first, replay] = await Promise.all([

@@ -16,8 +16,6 @@ import {
   SheetTrigger,
   SheetDescription,
 } from "@/components/ui/sheet";
-import { Label } from "@/components/ui/label";
-import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { useMutation } from "../mutation";
 import { usd, time } from "../providers/format";
@@ -44,25 +42,20 @@ export function AnalysisSettings({
   endpoint: string;
   manage: boolean;
 }) {
-  const [amount, setAmount] = useState("0.50");
   const [open, setOpen] = useState(false);
   const router = useRouter();
   const { run, pending, error } = useMutation();
   const { profile, active, calls, id } = data;
   const spent = calls.reduce((sum, c) => sum + c.spentMicros, 0);
   const used = calls.filter((call) => call.status !== "rejected").length;
-  const exhausted = active && used >= data.limitUnits;
   const held = calls.reduce((sum, c) => sum + c.reservedMicros, 0);
-  const limitMicros = Math.round(Number(amount) * 1000000);
   useRefresh(
-    active && (held > 0 || (!exhausted && (open || data.status !== "ready"))),
+    active && (held > 0 || open || !["ready", "blocked"].includes(data.status)),
     open ? 5000 : 12000,
   );
   function update(body: AnalysisUpdate) {
     run(async (send) => {
       await send(endpoint + "/intelligence", "POST", body, {
-        BUDGET_EXCEEDED:
-          "This exceeds the available project budget. Choose a lower amount.",
         SETUP_INCOMPLETE: "Check the project connections and OpenAI access.",
       });
       router.refresh();
@@ -100,15 +93,10 @@ export function AnalysisSettings({
                 <div className="flex items-baseline gap-2 tabular-nums">
                   <strong className="text-xl">{usd(spent)}</strong>
                   <span className="text-muted-foreground">
-                    of {usd(data.limitMicros)} · {used} of {data.limitUnits}{" "}
-                    requests
+                    · {used} requests
                   </span>
                 </div>
-                {held > 0 && (
-                  <span>
-                    {usd(held)} reserved for requests awaiting confirmation
-                  </span>
-                )}
+                {held > 0 && <span>Awaiting provider confirmation</span>}
               </>
             )}
             {data.error && (
@@ -119,16 +107,7 @@ export function AnalysisSettings({
             {active && id && (
               <>
                 <p className="text-muted-foreground">
-                  {exhausted ? (
-                    "Request limit reached."
-                  ) : (
-                    <>
-                      Analysis runs through{" "}
-                      {data.expiresAt && time(data.expiresAt)} or until the
-                      limit is reached.
-                    </>
-                  )}{" "}
-                  Stopping releases unused funds.
+                  Analysis uses the project’s OpenAI key until you stop it.
                 </p>
                 {manage && (
                   <Button
@@ -144,50 +123,27 @@ export function AnalysisSettings({
             {!active &&
               manage &&
               (data.available ? (
-                <form
-                  className="grid gap-3"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    update({
-                      op: "start",
-                      grantId,
-                      requestId: crypto.randomUUID(),
-                      limitMicros,
-                    });
-                  }}
-                >
-                  <Label htmlFor="analysis-limit">
-                    One-time spending limit (USD)
-                  </Label>
-                  <Input
-                    id="analysis-limit"
-                    type="number"
-                    step="0.01"
-                    min="0.10"
-                    max="25"
-                    required
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                  />
+                <>
                   <p className="text-muted-foreground">
-                    Reserves up to {usd(limitMicros || 0)} from your project
-                    budget for up to 24 hours and 50 requests. Includes public
-                    website analysis, web research, article planning and
-                    verified draft repairs. Writing new drafts is billed
-                    separately. Nothing is published.
+                    Use this project’s OpenAI key for website analysis, topic
+                    discovery, research, article planning and draft checks.
                   </p>
                   <Button
-                    type="submit"
-                    disabled={
-                      pending || limitMicros < 100000 || limitMicros > 25000000
+                    disabled={pending}
+                    onClick={() =>
+                      update({
+                        op: "start",
+                        grantId,
+                        requestId: crypto.randomUUID(),
+                      })
                     }
                   >
                     {pending && <LoaderCircle className="animate-spin" />} Start
-                    analysis · {usd(limitMicros || 0)} max
+                    analysis
                   </Button>
-                </form>
+                </>
               ) : (
-                <p>OpenAI access is unavailable.</p>
+                <p>Verify an OpenAI key in Connections to start analysis.</p>
               ))}
             {error && <p role="alert">{error}</p>}
           </Card>
@@ -260,7 +216,7 @@ export function AnalysisSettings({
                   </div>
                   <span className="tabular-nums">
                     {c.reservedMicros
-                      ? usd(c.reservedMicros) + " held"
+                      ? usd(c.reservedMicros) + " estimated"
                       : usd(c.spentMicros)}
                   </span>
                 </div>

@@ -68,7 +68,8 @@ export function ResearchStatus({ run }: { run: Run }) {
       <span>Started {time(createdAt)}</span>
       <span className="sm:ml-auto">
         {usd(spentMicros)} spent
-        {reservedMicros > 0 && " · " + usd(reservedMicros) + " reserved"}
+        {reservedMicros > 0 &&
+          " · " + usd(reservedMicros) + " estimated for pending work"}
       </span>
       <DetailSheet>
         <SheetTrigger render={<Button size="sm" variant="outline" />}>

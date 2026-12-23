@@ -7,7 +7,7 @@ import {
   type Timing,
 } from "@repo/contracts";
 import { useEffect, useState } from "react";
-import { localDate, payers, usd } from "./format";
+import { localDate, usd } from "./format";
 import ui from "../workspace.module.css";
 import styles from "../library/library.module.css";
 
@@ -49,7 +49,6 @@ export function ScheduleForm({
     weekday: null,
   });
   const [missed, setMissed] = useState<Recurrence["missed"]>("fresh");
-  const [approved, setApproved] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const valid = timing.safeParse(rule);
   const dates = valid.success ? nextDates(valid.data, now, 3) : [];
@@ -58,7 +57,6 @@ export function ScheduleForm({
     if (!first) return;
     const timer = setTimeout(
       () => {
-        setApproved(false);
         setNow(new Date());
       },
       Math.min(2_147_483_647, Date.parse(first) - now.getTime()),
@@ -66,7 +64,6 @@ export function ScheduleForm({
     return () => clearTimeout(timer);
   }, [first, now]);
   function change(update: Partial<Timing>) {
-    setApproved(false);
     setNow(new Date());
     setRule({ ...rule, ...update });
   }
@@ -168,7 +165,6 @@ export function ScheduleForm({
           <select
             value={missed}
             onChange={(e) => {
-              setApproved(false);
               setMissed(e.target.value === "fresh" ? "fresh" : "skip");
             }}
           >
@@ -199,8 +195,7 @@ export function ScheduleForm({
           {rule.cadence === "custom" ? "Up to " : ""}
           {runs} {runs === 1 ? "run" : "runs"} over four weeks ·{" "}
           {(runs * quote.planned).toLocaleString("en")} requests ·{" "}
-          {usd(quote.cost.total * runs)} maximum. Each run needs sufficient
-          budget.
+          {usd(quote.cost.total * runs)} estimated provider cost.
         </p>
       )}
       {!settings.scheduleReady && (
@@ -209,26 +204,10 @@ export function ScheduleForm({
           the project page before scheduling.
         </p>
       )}
-      <label className={styles.check}>
-        <input
-          type="checkbox"
-          aria-label="Approve recurring charges"
-          aria-describedby="schedule-terms"
-          checked={approved}
-          onChange={(e) => setApproved(e.target.checked)}
-          disabled={disabled || !valid.success || !settings.scheduleReady}
-        />
-        <span id="schedule-terms">
-          I approve up to {usd(quote.cost.total)} per run ({frequency(rule)})
-          until I pause or cancel · {payers[quote.plan.funding]}
-        </span>
-      </label>
       <button
         className={ui.primary}
         type="button"
-        disabled={
-          !approved || disabled || !valid.success || !settings.scheduleReady
-        }
+        disabled={disabled || !valid.success || !settings.scheduleReady}
         onClick={() => valid.success && create({ timing: valid.data, missed })}
       >
         Create schedule

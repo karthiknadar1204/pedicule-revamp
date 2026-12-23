@@ -101,8 +101,8 @@ function Health({ data }: { data: Operations }) {
               </summary>
               <p className="mt-2 break-words text-xs text-muted-foreground">
                 Project {r.project} · Request {r.reference} ·{" "}
-                {r.model ?? r.supplier} · {r.funding} · {r.outcome ?? r.status}{" "}
-                · {r.costMicros === null ? "Cost pending" : usd(r.costMicros)}
+                {r.model ?? r.supplier} · {r.outcome ?? r.status} ·{" "}
+                {r.costMicros === null ? "Cost pending" : usd(r.costMicros)}
                 {r.finishedAt &&
                   " · " +
                     (

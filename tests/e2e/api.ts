@@ -1,5 +1,9 @@
-import { expect, type BrowserContext } from "@playwright/test";
-import { spawn } from "node:child_process";
+import {
+  expect,
+  type APIRequestContext,
+  type BrowserContext,
+} from "@playwright/test";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
@@ -19,10 +23,40 @@ export const apiEnv = {
   GOOGLE_CLIENT_SECRET: "e2e",
 };
 
+const vault = randomBytes(32).toString("base64");
+
+export async function connectOpenAI(
+  client: APIRequestContext,
+  path: string,
+  live: boolean,
+) {
+  const [workspace, project] = path
+    .replace("/api/v1/workspaces/", "")
+    .split("/projects/");
+  const response = await client.get("/api/v1/me");
+  await expect(response).toBeOK();
+  const user = await response.json();
+  if (live && (env.PEDICULE_LIVE_TEST !== "1" || !env.OPENAI_API_KEY))
+    throw new Error("Live tests require explicit opt-in and an OpenAI key");
+  return execFileSync("bun", ["--no-env-file", "tests/byok-fixture.ts"], {
+    cwd: apiDirectory,
+    env: {
+      ...apiEnv,
+      PROVIDER_VAULT_KEY: vault,
+    },
+    encoding: "utf8",
+    input: JSON.stringify({
+      user,
+      workspace,
+      project,
+      liveKey: live ? env.OPENAI_API_KEY : undefined,
+    }),
+  }).trim();
+}
+
 export async function startApi(
   revision: string,
   capture?: (output: string) => void,
-  platformEnabled?: boolean,
   googleReporting?: boolean,
 ) {
   const origin = new URL(env.API_ORIGIN ?? "http://127.0.0.1:4000");
@@ -39,8 +73,7 @@ export async function startApi(
       ...apiEnv,
       API_PORT: String(port),
       BUILD_REVISION: revision,
-      PROVIDER_VAULT_KEY: randomBytes(32).toString("base64"),
-      ...(platformEnabled && { CHECK_PLATFORM_ENABLED: "1" }),
+      PROVIDER_VAULT_KEY: vault,
       ...(googleReporting && {
         GOOGLE_REPORTING_CLIENT_ID:
           "reporting-" + randomUUID() + ".apps.googleusercontent.com",
@@ -88,7 +121,7 @@ export async function startWorker(revision: string, liveQueue?: string) {
       BUILD_REVISION: revision,
       REDIS_URL: env.REDIS_URL,
       QUEUE_PREFIX: liveQueue ?? "e2e-" + randomUUID(),
-      ...(liveQueue && { CHECK_OPENAI_KEY: env.OPENAI_API_KEY }),
+      ...(liveQueue && { CHECK_VAULT_KEY: vault }),
       DISPATCH_INTERVAL_MS: "150",
     },
     stdio: ["ignore", "pipe", liveQueue ? "ignore" : "inherit"],

@@ -42,7 +42,7 @@ const slack = {
 const hook = "/api/webhooks/slack";
 const consent = "/api/integrations/slack";
 const app = createApp("slack-test", database)
-  .route("/", authRoutes(auth, database, key, [], null, slack))
+  .route("/", authRoutes(auth, database, key, null, slack))
   .route(hook, slackInteractions(database, slack, key));
 const owner = accounts.createUser({ emailVerified: true });
 const reviewer = accounts.createUser({ emailVerified: true });

@@ -16,22 +16,20 @@ const daily: Timing = {
   weekday: null,
 };
 
-test("schedule approval binds a quote to a set version, a spending cap and a local time", () => {
+test("schedules bind a quote to a set version and local time", () => {
   const input = {
     quoteId: crypto.randomUUID(),
     requestKey: crypto.randomUUID(),
     setVersion: 1,
     timing: daily,
     missed: "fresh" as const,
-    capMicros: 3_000,
   };
   expect(scheduleInput.parse(input)).toEqual(input);
   expect(scheduleInput.safeParse({ ...input, missed: "skip" }).success).toBe(
     true,
   );
   for (const change of [
-    { capMicros: 0 },
-    { capMicros: 1.1 },
+    { capMicros: 3_000 },
     { setVersion: null },
     { requestKey: undefined },
     { missed: "replay" },

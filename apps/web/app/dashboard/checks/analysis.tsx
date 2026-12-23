@@ -5,14 +5,14 @@ import {
   type AnalysisVersion,
   type Answer,
   type Capture,
-  type Funding,
   type ReanalysisInput,
   type AssessmentInput,
 } from "@repo/contracts";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { payers, time, usd } from "../providers/format";
+import { Button } from "@/components/ui/button";
+import { time, usd } from "../providers/format";
 import { AnswerText, Sources } from "./evidence";
 import { Mentions } from "./mentions";
 import ui from "../workspace.module.css";
@@ -29,29 +29,24 @@ type Props = {
   comparison: boolean;
   manage: boolean;
   owner: boolean;
-  funding: Funding;
 };
 
 function Assessment({
   version,
-  funding,
-  approve,
+  onAssess,
   busy,
 }: {
   version: AnalysisVersion;
-  funding: Funding;
-  approve: (() => void) | null;
+  onAssess: (() => void) | null;
   busy: boolean;
 }) {
-  const [consent, setConsent] = useState(false);
   const { assessment, costMicros } = version;
   return (
     <>
       {assessment === "denied" && (
         <p role="status">
           Assessment denied. Tone and recommendation · <strong>Unknown</strong>.
-          Review your budget and provider access before approving another
-          request.
+          Check your OpenAI connection before trying again.
         </p>
       )}
       {assessment === "pending" && <p role="status">Assessing mentions…</p>}
@@ -62,11 +57,9 @@ function Assessment({
         </p>
       )}
       {costMicros !== null && assessment !== "none" && (
-        <p>
-          Assessment cost · {usd(costMicros)} · {payers[funding]}
-        </p>
+        <p>Assessment cost · {usd(costMicros)}</p>
       )}
-      {approve && (
+      {onAssess && (
         <div className={styles.inset}>
           <strong>Assess tone and recommendation</strong>
           <p>
@@ -74,27 +67,9 @@ function Assessment({
             in one request. OpenAI stores the request and response for
             background processing. Other brands remain unassessed.
           </p>
-          <label className={styles.check}>
-            <input
-              type="checkbox"
-              aria-label="Approve assessment charge"
-              checked={consent}
-              disabled={busy}
-              onChange={(event) => setConsent(event.target.checked)}
-            />
-            I approve up to {usd(assessmentMicros)} · {payers[funding]}
-          </label>
-          <button
-            type="button"
-            className={ui.primary}
-            disabled={!consent || busy}
-            onClick={() => {
-              setConsent(false);
-              approve();
-            }}
-          >
-            Assess mentions
-          </button>
+          <Button type="button" disabled={busy} onClick={onAssess}>
+            Assess mentions · {usd(assessmentMicros)} estimated
+          </Button>
         </div>
       )}
     </>
@@ -111,7 +86,6 @@ export function Analysis({
   comparison,
   manage,
   owner,
-  funding,
 }: Props) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -149,7 +123,7 @@ export function Analysis({
         if (!response.ok) {
           setError(
             response.status === 409
-              ? "The analysis or available budget changed. Review the latest version."
+              ? "The analysis or provider connection changed. Review the latest version."
               : "Could not start this request. Check your access and reload the answer.",
           );
         } else select(null);
@@ -226,14 +200,12 @@ export function Analysis({
             <Assessment
               key={version.revision}
               version={version}
-              funding={funding}
               busy={busy}
-              approve={
+              onAssess={
                 assess
                   ? () =>
                       submit({
                         revision: version.revision,
-                        maximumMicros: assessmentMicros,
                       })
                   : null
               }

@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import {
-  budgetInput,
   directRequestBody,
   fitsDirectInput,
   fitsInputLimit,
@@ -11,7 +10,6 @@ import {
   reserveInput,
   rotateInput,
   versionInput,
-  type BudgetInput,
   type ProviderConnection,
   type ProviderTarget,
   type QuoteInput,
@@ -28,7 +26,8 @@ const plan: QuoteInput = {
   retries: 2,
   judgment: true,
   rendering: true,
-  funding: "trial",
+  funding: "customer",
+  connectionId: crypto.randomUUID(),
 };
 
 const target: ProviderTarget = {
@@ -66,14 +65,15 @@ const target: ProviderTarget = {
 test("quotes cap attempts and tokens and bind customer funding to one connection", () => {
   const connectionId = crypto.randomUUID();
   expect(quoteInput.parse(plan)).toEqual(plan);
+  expect(quoteInput.parse({ ...plan, funding: undefined })).toEqual(plan);
   expect(
     quoteInput.safeParse({ ...plan, funding: "customer", connectionId })
       .success,
   ).toBe(true);
   for (const change of [
-    { connectionId },
+    { connectionId: undefined },
     { funding: "managed", connectionId },
-    { funding: "customer" },
+    { funding: "trial" },
     { targetIds: [] },
     { targetIds: ["nano", "NANO"] },
     { targetIds: ["a", "b", "c", "d", "e"] },
@@ -94,7 +94,7 @@ test("quotes cap attempts and tokens and bind customer funding to one connection
     expect(quoteInput.safeParse({ ...plan, ...change }).success).toBe(false);
 });
 
-test("the spending ceiling rounds each token fee up per observation and retries every enabled fee", () => {
+test("the estimate rounds each token fee up per observation and retries every enabled fee", () => {
   expect(quoteCost(target, plan, 3)).toEqual({
     input: 615,
     output: 486,
@@ -146,25 +146,7 @@ test("no eligible observations cost zero and unsafe charges are rejected", () =>
     ).toThrow();
 });
 
-test("budget caps and accepted observation counts require exact integers", () => {
-  const budget: BudgetInput = {
-    funding: "customer",
-    limitMicros: 10_000_000_000,
-    limitUnits: 100_000,
-  };
-  expect(budgetInput.parse(budget)).toEqual(budget);
-  expect(
-    budgetInput.safeParse({ ...budget, limitMicros: 0, limitUnits: 0 }).success,
-  ).toBe(true);
-  for (const change of [
-    { limitMicros: -1 },
-    { limitMicros: 0.1 },
-    { limitMicros: 10_000_000_001 },
-    { limitUnits: 100_001 },
-    { limitUnits: 0.5 },
-    { spentMicros: 0 },
-  ])
-    expect(budgetInput.safeParse({ ...budget, ...change }).success).toBe(false);
+test("accepted observation counts require exact integers", () => {
   const requestKey = crypto.randomUUID();
   expect(reserveInput.parse({ requestKey, eligible: 18 })).toEqual({
     requestKey,

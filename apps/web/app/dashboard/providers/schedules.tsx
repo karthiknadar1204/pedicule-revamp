@@ -187,7 +187,7 @@ export function Schedules({
       </div>
       <p>
         Preview a quote in Plan, then choose Schedule. For a separate run,
-        choose Run now and approve a new quote.
+        choose Run now and review the check settings.
       </p>
       {!enabled && (
         <div className={styles.inset}>
@@ -234,7 +234,7 @@ export function Schedules({
                 {s.repeats === 1 ? "repeat" : "repeats"}
               </p>
               <p>
-                {s.planned} requests · {usd(s.capMicros)} maximum per run ·{" "}
+                {s.planned} requests · {usd(s.capMicros)} estimated per run ·{" "}
                 {s.missed === "fresh"
                   ? "Run one fresh check after missed runs"
                   : "Skip missed runs"}

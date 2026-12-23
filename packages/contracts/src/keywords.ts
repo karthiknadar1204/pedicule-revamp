@@ -93,14 +93,7 @@ export const keywordResearch = z.object({
   tasks: z.number(),
   cached: z.number(),
   blocked: z.nullable(
-    z.enum([
-      "permission",
-      "connection",
-      "budget",
-      "website",
-      "seeds",
-      "uncertain",
-    ]),
+    z.enum(["permission", "connection", "website", "seeds", "uncertain"]),
   ),
   run: z.nullable(
     z.object({

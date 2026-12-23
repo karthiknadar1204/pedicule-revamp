@@ -21,10 +21,6 @@ import { createAuth } from "./auth";
 export const config = readApiConfig(process.env);
 export const database = openDatabase(config);
 export const auth = createAuth(readAuthConfig(process.env), database);
-const checkSuppliers =
-  config.CHECK_PLATFORM_ENABLED === "1"
-    ? (config.CHECK_PLATFORM_SUPPLIERS ?? ["openai"])
-    : [];
 const notifications = deliveryConfig(
   process.env,
   auth.options.baseURL,
@@ -33,11 +29,11 @@ const notifications = deliveryConfig(
 const slack = readSlackConfig(process.env);
 export const dispatchers = [
   dispatchLoop("content", 15_000, 90_000, () => dispatchContent(database)),
-  ...(checkSuppliers.includes("openai")
+  ...(config.PROVIDER_VAULT_KEY
     ? [dispatchLoop("writing", 15_000, 90_000, () => dispatchWriting(database))]
     : []),
   dispatchLoop("assessments", 4000, 30_000, () =>
-    dispatchAssessments(database, config.PROVIDER_VAULT_KEY, checkSuppliers),
+    dispatchAssessments(database, config.PROVIDER_VAULT_KEY),
   ),
   dispatchLoop("reports", 10_000, 30_000, () =>
     dispatchNotifications(database, notifications),
@@ -67,7 +63,6 @@ export default createApp(config.BUILD_REVISION, database, ...dispatchers)
       auth,
       database,
       config.PROVIDER_VAULT_KEY,
-      checkSuppliers,
       readGoogleConfig(process.env),
       slack,
       { email: notifications.email, slack: notifications.slack },

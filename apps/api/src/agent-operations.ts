@@ -46,7 +46,6 @@ export type AgentContext = {
   projectId: string;
   grantId: string;
   vaultKey: string | undefined;
-  suppliers: readonly string[];
 };
 
 function operation<T extends z.ZodObject>(
@@ -73,13 +72,13 @@ function scope(c: AgentContext) {
   return [c.database, c.actor, c.workspaceId, c.projectId] as const;
 }
 function checks(c: AgentContext) {
-  return checkService(...scope(c), c.vaultKey, c.suppliers);
+  return checkService(...scope(c), c.vaultKey);
 }
 function spending(c: AgentContext) {
   return spendingService(...scope(c), c.vaultKey);
 }
 function writing(c: AgentContext) {
-  return writingService(...scope(c), c.suppliers.includes("openai"));
+  return writingService(...scope(c), Boolean(c.vaultKey));
 }
 async function project(c: AgentContext) {
   const current = await workspaceService(c.database, c.actor).getProject(
@@ -471,7 +470,7 @@ export const operations = [
   ),
   operation(
     "get_check_options",
-    "List eligible funding connections, provider targets and saved question sets.",
+    "List verified project connections, provider targets and saved question sets.",
     none,
     "checks",
     async (c) => {
@@ -507,7 +506,7 @@ export const operations = [
   ),
   operation(
     "start_check",
-    "Start an explicitly authorised, one-time check using a current quote. Reuse the same requestKey for retries.",
+    "Start a one-time check on the connected project key using a current quote. Reuse the same requestKey for retries.",
     z.strictObject(checkInput.shape),
     "checks",
     (c, args) => checks(c).start(args),

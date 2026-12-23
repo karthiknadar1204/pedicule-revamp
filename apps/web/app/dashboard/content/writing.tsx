@@ -17,15 +17,6 @@ import {
   DetailHeader,
   DetailSheet,
 } from "@/components/ui/detail-sheet";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -41,7 +32,7 @@ import {
 } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMutation } from "../mutation";
-import { decimal, usd } from "../providers/format";
+import { usd } from "../providers/format";
 
 export type WritingConnection = {
   endpoint: string;
@@ -54,15 +45,11 @@ type Settings = WritingConnection & {
   active: boolean;
   topic: string | undefined;
 };
-type Approval = Extract<WritingUpdate, { method: string }>;
-
 const errors = {
   WRITING_UNAVAILABLE:
-    "OpenAI writing is unavailable. Connect an agent or try again later.",
+    "Verify your OpenAI key in Connections or use a connected agent.",
   NO_READY_BRIEF:
     "No eligible brief is ready. Refresh the queue to check the latest research.",
-  BUDGET_EXCEEDED:
-    "There is not enough budget for this draft. Check your provider limits.",
   WRITING_ACTIVE:
     "A draft is already in progress. Wait for it to finish before starting another.",
   QUEUE_CHANGED: "The active queue changed. Refresh before trying again.",
@@ -95,8 +82,7 @@ export function inFlight(run: WritingReport["runs"][number]) {
 }
 
 export function writingStatus(data: WritingReport) {
-  if (data.mode === "monthly")
-    return "Monthly writing · " + usd(data.limitMicros) + " limit";
+  if (data.mode === "monthly") return "Automatic writing on";
   if (data.runs.some(inFlight)) return "Draft in progress";
   if (data.mode === "agent" || data.mode === "once")
     return "Agent submissions on";
@@ -127,23 +113,12 @@ function WritingForm({
   const [frequency, setFrequency] = useState<"once" | "monthly">(
     data.mode === "monthly" ? "monthly" : "once",
   );
-  const [amount, setAmount] = useState(
-    data.mode === "monthly" ? decimal(data.limitMicros) : "",
-  );
-  const [approval, setApproval] = useState<Approval | null>(null);
   const monthly = frequency === "monthly";
   const cost = writingCost[method];
-  const limit = monthly ? Math.round(Number(amount) * 1_000_000) : cost;
-  const invalid =
-    monthly &&
-    (!/^\d{1,2}(\.\d{1,6})?$/.test(amount) ||
-      limit < cost ||
-      limit > 25_000_000);
   const busy = data.runs.some(inFlight);
 
   function save(input: WritingUpdate) {
     submit(input, () => {
-      setApproval(null);
       if (input.op !== "policy") close();
     });
   }
@@ -157,7 +132,7 @@ function WritingForm({
         <div className="grid gap-1">
           <strong>{writingStatus(data)}</strong>
           <span className="text-xs text-muted-foreground">
-            {usd(data.spentMicros)} spent · {usd(data.reservedMicros)} reserved
+            {usd(data.spentMicros)} provider usage
           </span>
         </div>
         {data.mode !== "off" && (
@@ -209,8 +184,8 @@ function WritingForm({
           <TabsContent value="openai" className="grid gap-4">
             {!data.available ? (
               <p>
-                OpenAI writing is unavailable. You can still write through a
-                connected agent.
+                Verify an OpenAI key in Connections to write drafts with this
+                project.
               </p>
             ) : (
               <>
@@ -262,46 +237,30 @@ function WritingForm({
                     </Select>
                   </div>
                 </div>
-                {monthly && (
-                  <div className="grid gap-2">
-                    <Label htmlFor="writing-limit">Monthly limit (USD)</Label>
-                    <Input
-                      id="writing-limit"
-                      inputMode="decimal"
-                      value={amount}
-                      onChange={(e) => setAmount(e.target.value)}
-                      aria-invalid={!!amount && invalid}
-                      aria-describedby="limit-help"
-                    />
-                    <span
-                      id="limit-help"
-                      className="text-xs text-muted-foreground"
-                    >
-                      Enter {usd(cost)} to $25.00. This limit renews each month
-                      until stopped.
-                    </span>
-                  </div>
-                )}
                 <p className="text-[13px] text-muted-foreground">
                   {method === "batch"
                     ? "Batch requests can take up to 24 hours."
                     : "Standard requests start as soon as possible."}{" "}
-                  Each draft reserves up to {usd(cost)}.
+                  Estimated provider cost per draft · {usd(cost)}.
+                  {monthly &&
+                    " Eligible briefs are drafted in queue order until you stop writing."}
                 </p>
                 <Button
                   className="w-fit"
-                  disabled={pending || busy || invalid || (!monthly && !topic)}
+                  disabled={pending || busy || (!monthly && !topic)}
                   onClick={() =>
-                    setApproval({
+                    save({
                       op: frequency,
                       grantId,
                       method,
-                      limitMicros: limit,
                       requestId: crypto.randomUUID(),
                     })
                   }
                 >
-                  Review spend
+                  {pending && (
+                    <LoaderCircle className="motion-safe:animate-spin" />
+                  )}
+                  {monthly ? "Enable automatic writing" : "Write next draft"}
                 </Button>
               </>
             )}
@@ -311,8 +270,8 @@ function WritingForm({
               <strong>Write with Claude Code or Codex</strong>
               <p>
                 Connect your client through MCP and allow it to submit drafts.
-                Your client handles generation. Pedicule makes no paid model
-                calls in this mode.
+                Your client handles generation. AI analysis uses the project key
+                when enabled.
               </p>
             </div>
             <p className="text-[13px] text-muted-foreground">
@@ -344,59 +303,10 @@ function WritingForm({
       ) : (
         <p>Enable automation to start new drafts.</p>
       )}
-      {!approval && error && (
+      {error && (
         <p role="alert" className="text-destructive">
           {error}
         </p>
-      )}
-      {approval && (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open && !pending) setApproval(null);
-          }}
-        >
-          <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-md">
-            <DialogTitle>
-              {monthly ? "Approve monthly writing?" : "Approve one draft?"}
-            </DialogTitle>
-            <DialogDescription>
-              {monthly
-                ? "OpenAI will draft eligible briefs in queue order. This limit renews each month until stopped."
-                : "OpenAI will draft the first eligible brief in queue order. No recurring charges."}
-            </DialogDescription>
-            <div className="grid gap-1">
-              <strong>
-                {method === "batch" ? "OpenAI Batch" : "OpenAI"} · {usd(cost)}{" "}
-                maximum per draft
-              </strong>
-              <span className="text-[13px] text-muted-foreground">
-                Connected agents with draft permission can also submit revisions
-                until you stop writing. Publishing stays off.
-              </span>
-            </div>
-            {error && (
-              <p role="alert" className="text-destructive">
-                {error}
-              </p>
-            )}
-            <DialogFooter>
-              <DialogClose
-                disabled={pending}
-                render={<Button variant="outline" />}
-              >
-                Cancel
-              </DialogClose>
-              <Button disabled={pending || busy} onClick={() => save(approval)}>
-                {pending && (
-                  <LoaderCircle className="motion-safe:animate-spin" />
-                )}
-                Approve up to {usd(approval.limitMicros)}
-                {monthly && "/month"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
       )}
     </DetailBody>
   );
@@ -413,8 +323,8 @@ export function WritingSettings(props: Settings) {
         <DetailHeader>
           <SheetTitle>Writing settings</SheetTitle>
           <SheetDescription>
-            Pedicule picks the first eligible brief without a draft. Nothing is
-            published or pushed to GitHub.
+            Pedicule picks the first eligible brief without a draft. Configure
+            GitHub publishing separately.
           </SheetDescription>
         </DetailHeader>
         <WritingForm {...props} close={() => setOpen(false)} />

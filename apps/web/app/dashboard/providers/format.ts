@@ -1,8 +1,8 @@
 import type { Funding, Supplier, ObservationRoute } from "@repo/contracts";
 
 export const payers = {
-  trial: "Trial credits",
-  managed: "Managed usage",
+  trial: "Historical run",
+  managed: "Historical run",
   customer: "Your API key",
 } satisfies Record<Funding, string>;
 

@@ -1,6 +1,5 @@
 import {
   agentStore,
-  spendingService,
   workspaceService,
   WorkspaceError,
   type Database,
@@ -39,7 +38,7 @@ async function ownedProjects(database: Database, actor: CurrentUser) {
     )
   ).flat();
 }
-export function agentConsent(database: Database, vaultKey: string | undefined) {
+export function agentConsent(database: Database) {
   const routes = new Hono<{ Variables: Identity }>();
   const store = agentStore(database);
   routes.use(
@@ -66,50 +65,25 @@ export function agentConsent(database: Database, vaultKey: string | undefined) {
     const id = z.uuid().parse(c.req.query("request"));
     const actor = c.var.actor;
     const pending = await store.consent(id);
-    const projects = await ownedProjects(database, actor);
-    if (pending) {
-      const { resource, scopes, redirectUri } = pending.request;
-      return c.json({
-        kind: "access",
-        clientName: pending.clientName,
-        resource,
-        scopes,
-        redirectUri,
-        projects,
-      });
-    }
-    const { clientName, input, workspaceId, projectId } =
-      await store.pendingCheck(actor, id);
-    const current = projects.find(
-      (p) => p.projectId === projectId && p.workspaceId === workspaceId,
-    );
-    if (!current) throw new WorkspaceError(403, "FORBIDDEN");
-    const quote = await spendingService(
-      database,
-      actor,
-      workspaceId,
-      projectId,
-      vaultKey,
-    ).quote(input.quoteId);
-    return c.json({ kind: "check", clientName, ...current, quote });
+    if (!pending) throw new WorkspaceError(404, "NOT_FOUND");
+    const { resource, scopes, redirectUri } = pending.request;
+    return c.json({
+      kind: "access",
+      clientName: pending.clientName,
+      resource,
+      scopes,
+      redirectUri,
+      projects: await ownedProjects(database, actor),
+    });
   });
   routes.post("/consent", json(decision), async (c) => {
     const actor = c.var.actor;
     const { request, workspaceId, projectId, scopes, allow } =
       c.req.valid("json");
-    if (await store.consent(request)) {
-      const selection = allow
-        ? { ...project.parse({ workspaceId, projectId }), scopes }
-        : null;
-      return c.json(await store.decide(actor, request, selection));
-    }
-    const pending = await store.pendingCheck(actor, request);
-    if (
-      allow &&
-      (pending.workspaceId !== workspaceId || pending.projectId !== projectId)
-    )
-      throw new WorkspaceError(403, "FORBIDDEN");
-    return c.json(await store.decideCheck(actor, request, allow));
+    const selection = allow
+      ? { ...project.parse({ workspaceId, projectId }), scopes }
+      : null;
+    return c.json(await store.decide(actor, request, selection));
   });
   return routes;
 }

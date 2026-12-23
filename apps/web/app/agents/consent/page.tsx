@@ -1,4 +1,4 @@
-import { resourceId, spendQuote } from "@repo/contracts";
+import { resourceId } from "@repo/contracts";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { buttonVariants } from "@/components/ui/button";
@@ -49,7 +49,6 @@ async function Access({ id }: { id: string }) {
   if (!response?.ok)
     return <Unavailable retry={!!response && response.status >= 500} />;
   const consent: Consent = await response.json();
-  if (consent.kind === "check") consent.quote = spendQuote.parse(consent.quote);
   return (
     <Authorize key={id} request={id} consent={consent} email={user.email} />
   );

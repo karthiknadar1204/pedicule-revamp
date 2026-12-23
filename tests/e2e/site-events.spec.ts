@@ -11,7 +11,7 @@ const ingest = "/api/ingest/site-events";
 let stop: () => Promise<void>;
 
 test.beforeAll(async () => {
-  stop = await startApi("e2e-site-events", undefined, false, true);
+  stop = await startApi("e2e-site-events", undefined, true);
 });
 test.afterAll(async () => {
   await stop();

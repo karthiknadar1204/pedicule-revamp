@@ -86,11 +86,11 @@ async function verifyMissingAccess(page: Page, api: string) {
   }
   const [response] = await Promise.all([
     page.waitForResponse(baseURL + api + "/quotes"),
-    button(page, "Preview quote").click(),
+    button(page, "Preview check").click(),
   ]);
   expect(response.ok()).toBe(true);
   const quote = await response.json();
-  const dialog = page.getByRole("dialog", { name: "Review quote" });
+  const dialog = page.getByRole("dialog", { name: "Review check" });
   await button(dialog, "Schedule").click();
   await expect(dialog).toContainText("28 runs over four weeks");
   await dialog.getByLabel("Cadence").selectOption("custom");
@@ -107,7 +107,7 @@ async function verifyMissingAccess(page: Page, api: string) {
   await expect(dialog).toContainText("4 runs over four weeks");
   await expect(dialog.getByText(/^Thu,.*5:45\s+PM\s+GMT\+5:30/)).toHaveCount(3);
   await expect(dialog.getByRole("alert")).toContainText("Verify your website");
-  await expect(dialog.getByLabel("Approve recurring charges")).toBeDisabled();
+  await expect(dialog.getByLabel("Approve recurring charges")).toHaveCount(0);
   await expect(button(dialog, "Create schedule")).toBeDisabled();
 
   const denied = await page.request.post(api + "/schedules", {
@@ -115,7 +115,6 @@ async function verifyMissingAccess(page: Page, api: string) {
     data: {
       quoteId: quote.id,
       setVersion: quote.setVersion,
-      capMicros: quote.cost.total,
       requestKey: randomUUID(),
       timing: {
         cadence: "weekly",
@@ -142,13 +141,8 @@ export async function verifyScheduleControls(
   await verifyVolume(page);
   await verifyMissingAccess(page, api);
   expect(await read(page, api + "/checks")).toHaveLength(4);
-  expect(await read(page, api + "/budgets")).toContainEqual(
-    expect.objectContaining({
-      funding: "trial",
-      heldUnits: 0,
-      heldMicros: 0,
-      spentUnits: 0,
-      spentMicros: 0,
-    }),
-  );
+  expect((await read(page, api + "/providers")).usage).toMatchObject({
+    spentUnits: 0,
+    spentMicros: 0,
+  });
 }

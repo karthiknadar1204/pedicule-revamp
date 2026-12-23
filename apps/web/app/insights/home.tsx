@@ -18,12 +18,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { read } from "../dashboard/api";
 import { workspacePath } from "../dashboard/paths";
 import { ProfileSetup } from "../dashboard/projects";
-import {
-  localDate,
-  observations,
-  payers,
-  usd,
-} from "../dashboard/providers/format";
+import { localDate, observations, usd } from "../dashboard/providers/format";
 import { Icon } from "./glyph";
 import { channels } from "./links";
 import { InsightStatus } from "./recommendations";
@@ -186,13 +181,13 @@ export async function Home({
   const snapshot = path + "/reports/" + report.snapshotId;
   const misses = m.eligible - m.mentionRate.numerator;
   const promptsChecked = m.topicScore.denominator;
-  const [missed, assistants, budgets, recurring] = await Promise.all([
+  const [missed, assistants, providersReport, recurring] = await Promise.all([
     misses ? missedAnswer(snapshot) : null,
     m.scheduled
       ? read(snapshot + "/groups?by=assistant&limit=6", reportGroups)
       : null,
     (status.reviewed || status.latest) && can(workspace.role, "spend")
-      ? read(path + "/budgets", providerState.shape.budgets)
+      ? read(path + "/providers", providerState)
       : null,
     (status.reviewed || status.latest) &&
     can(workspace.role, "schedules.manage")
@@ -210,11 +205,7 @@ export async function Home({
   const stale =
     status.latest &&
     new Date().getTime() - Date.parse(status.latest) > 7 * 86400000;
-  const activeBudgets = budgets?.filter(
-    (b) =>
-      b.enabled &&
-      (b.limitMicros || b.limitUnits || b.spentMicros || b.heldMicros),
-  );
+  const usage = providersReport?.usage;
   const visibility = (query.snapshotId ? base : live).replace(
     "/home?",
     "/visibility?",
@@ -395,7 +386,7 @@ export async function Home({
           {activity}
         </div>
       )}
-      {(upcoming || activeBudgets) && (
+      {(upcoming || usage) && (
         <div className={css.management}>
           {upcoming && (
             <section>
@@ -419,33 +410,21 @@ export async function Home({
               )}
             </section>
           )}
-          {activeBudgets && (
+          {usage && (
             <section>
               <div className={ui.spread}>
-                <h2>Current spend</h2>
-                <Link prefetch={false} href={providers + "&section=budgets"}>
-                  Manage budgets <Icon name="arrow" />
+                <h2>Provider usage</h2>
+                <Link
+                  prefetch={false}
+                  href={providers + "&section=connections"}
+                >
+                  Manage keys <Icon name="arrow" />
                 </Link>
               </div>
-              {!activeBudgets.length ? (
-                <p>No active budgets.</p>
-              ) : (
-                activeBudgets.map((b) => (
-                  <details key={b.funding}>
-                    <summary>
-                      {payers[b.funding]} · {usd(b.spentMicros)} spent ·{" "}
-                      {usd(b.availableMicros)} remaining{" "}
-                      <ChevronDown size={14} aria-hidden />
-                    </summary>
-                    <p>
-                      {b.period} · {observations(b.availableUnits)} left
-                      {b.heldMicros > 0
-                        ? " · " + usd(b.heldMicros) + " reserved"
-                        : ""}
-                    </p>
-                  </details>
-                ))
-              )}
+              <p>
+                {usage.period} · {usage.spentUnits} requests ·{" "}
+                {usd(usage.spentMicros)} estimated cost
+              </p>
             </section>
           )}
         </div>
