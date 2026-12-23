@@ -19,7 +19,16 @@ const url = z.string().check(
 const weight = z.int().check(z.gte(1), z.lte(3));
 
 export const insightEvidence = z.object({
-  kind: z.enum(["answer", "page", "search", "analytics", "traffic", "claim"]),
+  kind: z.enum([
+    "question",
+    "answer",
+    "keyword",
+    "page",
+    "search",
+    "analytics",
+    "traffic",
+    "claim",
+  ]),
   label: z.string(),
   date: day,
   url: z.optional(url),
@@ -36,6 +45,7 @@ export type InsightEvidence = z.infer<typeof insightEvidence>;
 
 export const finding = z.object({
   rule: z.enum([
+    "seo_content",
     "repeated_omission",
     "rival_advantage",
     "lost_citation",

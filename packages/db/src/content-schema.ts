@@ -7,6 +7,7 @@ import {
   jsonb,
   pgTable,
   primaryKey,
+  timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
 import { siteProfiles } from "./site-schema";
@@ -18,6 +19,10 @@ export const contentConnections = pgTable(
     workspaceId: uuid("workspace_id").notNull(),
     projectId: uuid("project_id").notNull(),
     repository: jsonb("repository").$type<ConnectedRepository>().notNull(),
+    queueRevokedAt: timestamp("queue_revoked_at", { withTimezone: true }),
+    queueDueAt: timestamp("queue_due_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
     launchId: uuid("launch_id").references(() => tasks.id, {
       onDelete: "set null",
     }),
@@ -29,6 +34,9 @@ export const contentConnections = pgTable(
       columns: [t.workspaceId, t.projectId],
       foreignColumns: [siteProfiles.workspaceId, siteProfiles.projectId],
     }).onDelete("cascade"),
+    index("content_due")
+      .on(t.queueDueAt)
+      .where(sql`${t.launchId} is not null and ${t.queueRevokedAt} is null`),
     index("content_installation").on(sql`(${t.repository}->>'installationId')`),
     check(
       "content_repository_status",

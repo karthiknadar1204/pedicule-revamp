@@ -32,7 +32,7 @@ const action = z.enum([
 ]);
 export type OpportunityAction = z.infer<typeof action>;
 const metric = z.nullable(z.number());
-const opportunity = z.object({
+export const opportunity = z.object({
   id: z.string(),
   title: z.string(),
   action,
