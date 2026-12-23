@@ -100,7 +100,12 @@ test("22 · Grouped reports share a printable snapshot with CSV and personal pre
       await link("Notifications").click();
       await expect(button("Connect Slack")).toHaveCount(0);
       await link("Workspace defaults").click();
+      await expect(link("Workspace defaults")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
       await checkbox("Email").check();
+      await expect(checkbox("Email")).toBeChecked();
       await page.getByRole("combobox", { name: "Report frequency" }).click();
       await page.getByRole("option", { name: "Weekly digest" }).click();
       await checkbox("Quiet hours").check();
@@ -109,6 +114,10 @@ test("22 · Grouped reports share a printable snapshot with CSV and personal pre
       await button("Save preferences").click();
       await expect(page.getByText("Workspace defaults saved.")).toBeVisible();
       await link("This project").click();
+      await expect(link("This project")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
       await expect(checkbox("Email")).toBeChecked();
       await expect(page.getByLabel("Starts at")).toHaveValue("21:30");
       await expect(
