@@ -145,6 +145,58 @@ test("an unreadable site can be reviewed manually and resumed after a reload", a
   await expect(owner).toHaveURL(/view=library/);
 });
 
+test("25 · a reviewed profile still requires domain verification to crawl", async ({
+  owner,
+}) => {
+  const host = "website-fixture.invalid";
+  const { site, path } = await addWebsite(
+    owner,
+    "Crawl access",
+    "https://" + host,
+  );
+  await site.getByLabel("Company name").fill("Studio");
+  await site.getByLabel("Market").fill("India");
+  await site.getByLabel("Language").fill("en");
+  await site.getByText("Brand and website rules", { exact: true }).click();
+  await site.getByLabel("Owned subdomains").fill("docs." + host);
+  await button(site, "Finish setup").click();
+  await expect(
+    site.getByRole("heading", { name: "Site profile" }),
+  ).toBeVisible();
+  await expect(
+    site.getByRole("heading", { name: "Website intelligence" }),
+  ).toBeVisible();
+  await expect(
+    site.getByText("Verify ownership to crawl this website."),
+  ).toBeVisible();
+  await expect(
+    site.getByRole("button", { name: /crawl website/i }),
+  ).toHaveCount(0);
+  await site.getByText("Verify ownership", { exact: true }).click();
+  const domain = site.getByRole("combobox", { name: "Domain" });
+  await domain.click();
+  await owner
+    .getByRole("option", { name: "docs." + host + " · Unverified" })
+    .click();
+  await expect(domain).toContainText("docs." + host);
+
+  const endpoint = path + "/site/crawl";
+  const denied = await owner.request.post(endpoint, {
+    headers: { Origin: baseURL },
+    data: {},
+  });
+  expect(denied.status()).toBe(409);
+  expect(await denied.json()).toMatchObject({ code: "DOMAIN_UNVERIFIED" });
+  const report = await owner.request.get(endpoint);
+  await expect(report).toBeOK();
+  expect(await report.json()).toMatchObject({
+    status: "idle",
+    processed: 0,
+    pending: 0,
+    pages: [],
+  });
+});
+
 test("a second project requires confirmation and its own proof for the same hostname", async ({
   owner,
 }) => {

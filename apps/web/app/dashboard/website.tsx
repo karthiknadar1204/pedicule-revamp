@@ -24,6 +24,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useEffect, useState } from "react";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { WebsiteIntelligence } from "./website-intelligence";
 import { portfolio } from "./paths";
 import { Preview, Profile, Review, type Edits } from "./site-profile";
 import ui from "./workspace.module.css";
@@ -99,6 +109,10 @@ function Verification({ site, post }: { site: SiteState; post: Post }) {
     site.domains.find((d) => d.hostname === site.hostname);
   if (!domain) return null;
   const hostname = domain.hostname;
+  const options = site.domains.map(({ hostname, status }) => ({
+    value: hostname,
+    label: hostname + " · " + proofLabels[status],
+  }));
   const { challenge, status, checking } = domain;
   const expired = status === "expired";
   const verified = status === "verified";
@@ -120,19 +134,34 @@ function Verification({ site, post }: { site: SiteState; post: Post }) {
             : "Verify this domain to schedule checks or collect events. Manual checks work without verification."}
         </p>
         {site.domains.length > 1 && (
-          <label>
-            Domain
-            <select
+          <div className="grid min-w-0 grid-cols-1 gap-2">
+            <Label htmlFor="verification-domain">Domain</Label>
+            <Select
+              items={options}
               value={hostname}
-              onChange={(event) => setHostname(event.target.value)}
+              onValueChange={(next) => {
+                if (next) setHostname(next);
+              }}
             >
-              {site.domains.map((d) => (
-                <option key={d.hostname} value={d.hostname}>
-                  {d.hostname} · {proofLabels[d.status]}
-                </option>
-              ))}
-            </select>
-          </label>
+              <SelectTrigger
+                id="verification-domain"
+                className="w-full min-w-0"
+              >
+                <SelectValue className="min-w-0 truncate" />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {options.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      <span className="whitespace-normal wrap-anywhere">
+                        {label}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
         )}
         {!verified && (
           <div className={ui.buttons}>
@@ -547,6 +576,18 @@ export function Website({
             )}
             {error && <p role="alert">{error}</p>}
             {notice && <p aria-live="polite">{notice}</p>}
+            {site && (
+              <WebsiteIntelligence
+                key={JSON.stringify([
+                  path,
+                  site.monitoringAllowed,
+                  site.profile.exclusions,
+                ])}
+                path={path + "/site/crawl"}
+                verified={site.monitoringAllowed}
+                manage={manage}
+              />
+            )}
             {site && manage && <Verification site={site} post={post} />}
             {site && manage && !reviewing && (
               <details className={styles.fold}>
