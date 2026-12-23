@@ -1,5 +1,5 @@
 export function dispatchLoop(
-  dependency: "assessments" | "reports" | "content",
+  dependency: "assessments" | "reports" | "content" | "writing",
   intervalMs: number,
   staleAfterMs: number,
   run: () => Promise<unknown>,

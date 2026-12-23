@@ -20,9 +20,12 @@ import { operations, type AgentContext } from "./agent-operations";
 
 const catalog = operations.map((operation) => {
   const { scope } = operation;
-  const write = ["create_prompt", "create_quote", "start_check"].includes(
-    operation.name,
-  );
+  const write = [
+    "create_prompt",
+    "create_quote",
+    "start_check",
+    "submit_article_draft",
+  ].includes(operation.name);
   const inputSchema = z.toJSONSchema(operation.input, {
     io: "input",
     unrepresentable: "any",
@@ -249,7 +252,15 @@ export function agentAPI(
         const api = connection(
           store,
           grant,
-          { actor, workspaceId, projectId, database, vaultKey, suppliers },
+          {
+            actor,
+            workspaceId,
+            projectId,
+            grantId: grant.id,
+            database,
+            vaultKey,
+            suppliers,
+          },
           origin,
         );
         const method = c.req.method;

@@ -4,6 +4,7 @@ import {
   challengeInput,
   keywordCountry,
   queueUpdate,
+  writingUpdate,
   keywordRequest,
   domainInput,
   profileInput,
@@ -23,6 +24,7 @@ import {
   keywordResearchService,
   discoverOpportunities,
   contentQueueService,
+  writingService,
   siteService,
   crawlService,
   taskService,
@@ -321,6 +323,28 @@ export function workspaceRoutes(
     async (c) =>
       c.json(
         await queue(c.var, c.req.param("projectId")).update(
+          c.req.valid("json"),
+        ),
+      ),
+  );
+  function writing({ actor, workspaceId }: Variables, projectId: string) {
+    return writingService(
+      database,
+      actor,
+      workspaceId,
+      id(projectId, resourceId),
+      suppliers.includes("openai"),
+    );
+  }
+  workspace.get("/projects/:projectId/content/writing", async (c) =>
+    c.json(await writing(c.var, c.req.param("projectId")).report()),
+  );
+  workspace.post(
+    "/projects/:projectId/content/writing",
+    json(writingUpdate),
+    async (c) =>
+      c.json(
+        await writing(c.var, c.req.param("projectId")).update(
           c.req.valid("json"),
         ),
       ),

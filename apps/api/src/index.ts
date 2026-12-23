@@ -6,6 +6,7 @@ import {
   deliveryConfig,
   dispatchAssessments,
   dispatchContent,
+  dispatchWriting,
   dispatchNotifications,
   readSlackConfig,
   openDatabase,
@@ -32,6 +33,9 @@ const notifications = deliveryConfig(
 const slack = readSlackConfig(process.env);
 export const dispatchers = [
   dispatchLoop("content", 15_000, 90_000, () => dispatchContent(database)),
+  ...(checkSuppliers.includes("openai")
+    ? [dispatchLoop("writing", 15_000, 90_000, () => dispatchWriting(database))]
+    : []),
   dispatchLoop("assessments", 4000, 30_000, () =>
     dispatchAssessments(database, config.PROVIDER_VAULT_KEY, checkSuppliers),
   ),

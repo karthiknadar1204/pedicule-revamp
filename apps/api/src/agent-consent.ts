@@ -19,7 +19,7 @@ const decision = z.strictObject({
   allow: z.boolean(),
   workspaceId: z.uuid().nullable(),
   projectId: z.uuid().nullable(),
-  scopes: z.array(z.enum(agentScopes)).max(3),
+  scopes: z.array(z.enum(agentScopes)).max(agentScopes.length),
 });
 async function ownedProjects(database: Database, actor: CurrentUser) {
   const service = workspaceService(database, actor);

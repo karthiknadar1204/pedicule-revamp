@@ -7,10 +7,12 @@ import { accessToken, login, logout } from "./oauth";
 import { CliError, origin, store } from "./session";
 
 const help = `Pedicule CLI
-  pedicule login [--url http://localhost:3100] [--scopes read,prompts,checks] [--no-open]
+  pedicule login [--url http://localhost:3100] [--scopes read,prompts,checks,drafts] [--no-open]
   pedicule list
   pedicule get_project
   pedicule get_report --out report.json
+  pedicule get_writing_task --out task.json
+  pedicule submit_article_draft --json - < draft.json
   pedicule <operation> [--json '{"limit":10}'] [--out file]
   pedicule logout
 
@@ -62,8 +64,14 @@ async function run() {
       "read",
       ...(values.scopes ?? "read").split(/[, ]+/),
     ]);
-    if ([...scopes].some((s) => !["read", "checks", "prompts"].includes(s)))
-      throw new CliError("Supported scopes are read, prompts and checks.");
+    if (
+      [...scopes].some(
+        (s) => !["read", "checks", "prompts", "drafts"].includes(s),
+      )
+    )
+      throw new CliError(
+        "Supported scopes are read, prompts, checks and drafts.",
+      );
     const result = await login(
       origin(url ?? local),
       [...scopes].join(" "),
@@ -85,7 +93,12 @@ async function run() {
     await logout(session);
     return console.log(JSON.stringify({ connected: false }));
   }
-  const input = command === "list" ? null : body(values.json ?? "{}");
+  const input =
+    command === "list"
+      ? null
+      : body(
+          values.json === "-" ? await Bun.stdin.text() : (values.json ?? "{}"),
+        );
   if (values.out && existsSync(values.out))
     throw new CliError("The export path already exists. Choose another file.");
   const token = session ? await accessToken(session) : supplied;

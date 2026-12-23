@@ -5,7 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { agentStore, type Database } from "@repo/db";
 
-export const agentScopes = ["read", "prompts", "checks"] as const;
+export const agentScopes = ["read", "prompts", "checks", "drafts"] as const;
 const grants = ["authorization_code", "refresh_token"];
 type Store = ReturnType<typeof agentStore>;
 const uuid = z.uuid();

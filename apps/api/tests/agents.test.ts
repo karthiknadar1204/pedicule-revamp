@@ -96,6 +96,7 @@ test("discover both resources, require an audience-bound bearer and reject off-d
   ).toMatchObject({
     registration_endpoint: oauth + "/register",
     code_challenge_methods_supported: ["S256"],
+    scopes_supported: ["read", "prompts", "checks", "drafts"],
   });
   expect((await register("http://example.org:42715/callback")).status).toBe(
     400,
@@ -121,7 +122,8 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
   expect(registered.status).toBe(201);
   const { client_id } = (await registered.json()) as { client_id: string };
 
-  async function connect(resource: string) {
+  async function connect(resource: string, requested: "prompts" | "drafts") {
+    const scopes = requested === "drafts" ? ["read", "drafts"] : ["read"];
     const state = randomUUID();
     const verifier = randomBytes(32).toString("base64url");
     const params = new URLSearchParams({
@@ -132,7 +134,7 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
       response_type: "code",
       code_challenge_method: "S256",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-      scope: "read prompts",
+      scope: "read " + requested,
     });
     const response = await app.request(oauth + "/authorize?" + params);
     expect(response.status).toBe(302);
@@ -145,7 +147,7 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
       kind: "access",
       clientName: "Agent test",
       resource,
-      scopes: ["read", "prompts"],
+      scopes: ["read", requested],
       redirectUri: redirect,
     });
     const decide = (scopes: string[]) =>
@@ -161,7 +163,9 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
         }),
       });
     expect((await decide(["read", "checks"])).status).toBe(400);
-    const result = await decide(["read"]);
+    if (requested !== "drafts")
+      expect((await decide(["read", "drafts"])).status).toBe(400);
+    const result = await decide(scopes);
     expect(result.status).toBe(200);
     expect((await decide(["read"])).status).toBe(404);
     const callback = new URL(
@@ -189,14 +193,27 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     expect(issued.status).toBe(200);
     expect((await form("/token", exchange)).status).toBe(400);
     const token = (await issued.json()) as Token;
-    expect(token.scope).toBe("read");
+    expect(token.scope).toBe(scopes.join(" "));
     return token;
   }
-  const apiToken = await connect(rest);
-  const mcpToken = await connect(mcp);
+  const apiToken = await connect(rest, "prompts");
+  const mcpToken = await connect(mcp, "prompts");
+  const writer = await connect(rest, "drafts");
   const get = (token: Token, method: string) =>
     app.request(rest + "/agent/" + method, { headers: bearer(token) });
   expect((await get(mcpToken, "get_project")).status).toBe(401);
+  expect((await get(apiToken, "get_writing_task")).status).toBe(403);
+  expect((await get(apiToken, "submit_article_draft")).status).toBe(403);
+  expect((await get(writer, "submit_article_draft")).status).toBe(405);
+  expect(
+    (await get(writer, "get_writing_task?projectId=" + other.id)).status,
+  ).toBe(400);
+  expect((await get(writer, "start_check")).status).toBe(403);
+  expect((await get(writer, "create_prompt")).status).toBe(403);
+  expect((await form("/revoke", { token: writer.refresh_token })).status).toBe(
+    200,
+  );
+  expect((await get(writer, "get_writing_task")).status).toBe(401);
   expect((await app.request(mcp, { headers: bearer(apiToken) })).status).toBe(
     401,
   );
@@ -287,6 +304,8 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     expect(tools).toContain("get_report");
     expect(tools).not.toContain("create_prompt");
     expect(tools).not.toContain("start_check");
+    expect(tools).not.toContain("get_writing_task");
+    expect(tools).not.toContain("submit_article_draft");
     const snapshot = await client.callTool({
       name: "get_report",
       arguments: {},
@@ -326,6 +345,9 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     resource: rest,
     refresh_token: apiToken.refresh_token,
   };
+  expect(
+    (await form("/token", { ...refresh, scope: "read drafts" })).status,
+  ).toBe(400);
   expect(
     (await form("/token", { ...refresh, scope: "read checks" })).status,
   ).toBe(400);
