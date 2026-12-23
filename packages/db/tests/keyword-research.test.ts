@@ -58,6 +58,15 @@ test("keyword reservations, checkpoints, cache, history and account limits survi
       exclusions: [],
       subdomains: [],
     });
+    const scan = randomUUID();
+    await db`insert into tasks(id,workspace_id,project_id,requester_id,request_key,kind,period,status,result,finished_at)
+      values (${scan},${w},${p},${id},${randomUUID()},'site_crawl','all','completed','{}',now())`;
+    await db`insert into site_crawls(workspace_id,project_id,task_id,checkpoint)
+      values (${w},${p},${scan},'{"url":"https://studio.invalid/","exclusions":[]}')`;
+    await db`insert into site_content_versions(workspace_id,project_id,url,version,data)
+      values (${w},${p},'https://studio.invalid/',1,'{"purpose":"home","title":"AI Photo Editor | Studio"}')`;
+    await db`insert into site_crawl_pages(workspace_id,project_id,task_id,url,version)
+      values (${w},${p},${scan},'https://studio.invalid/',1)`;
     const spending = spendingService(api, user, w, p, key);
     const service = keywordResearchService(
       api,
@@ -109,7 +118,7 @@ test("keyword reservations, checkpoints, cache, history and account limits survi
     expect(job.credential.startsWith("user:")).toBe(true);
     expect(await runner.claim(run)).toBeNull();
     const seed = quote.seeds[0]!.keyword;
-    for (const step of job.steps)
+    for (const step of job.steps.filter((s) => s.operation !== "rank"))
       step.receipts = [
         {
           id: randomUUID(),
@@ -123,14 +132,18 @@ test("keyword reservations, checkpoints, cache, history and account limits survi
         },
       ];
     const taskId = randomUUID();
-    job.steps.push({
-      operation: "rank",
-      estimate: 600,
-      keywords: [seed],
-      receipts: [
-        { id: taskId, costMicros: 600, code: 20100, status: "pending" },
-      ],
-    });
+    const ranking = job.steps.find((s) => s.operation === "rank")!;
+    expect(ranking.keywords).toEqual([seed, "ai photo editing"]);
+    ranking.receipts = [
+      { id: taskId, costMicros: 600, code: 20100, status: "pending" },
+      {
+        id: randomUUID(),
+        costMicros: 600,
+        code: 20000,
+        status: "complete",
+        results: [],
+      },
+    ];
     expect(await runner.save(job)).toBe(true);
     expect(await runner.save(job)).toBe(false);
     await worker.close();
@@ -159,7 +172,7 @@ test("keyword reservations, checkpoints, cache, history and account limits survi
       run: {
         id: run,
         status: "complete",
-        spentMicros: 1000,
+        spentMicros: 1600,
         reservedMicros: 0,
       },
     });
@@ -171,8 +184,14 @@ test("keyword reservations, checkpoints, cache, history and account limits survi
       history: [{ position: 4, date: expect.any(String) }],
     });
     expect((await submit(cached.quote)).run?.id).toBe(run);
-    expect(await balance()).toMatchObject({ spentMicros: 1000, heldMicros: 0 });
+    expect(await balance()).toMatchObject({ spentMicros: 1600, heldMicros: 0 });
     expect((await service.report("IN")).keywords).toHaveLength(0);
+    await db`update keyword_runs set created_at=now()-interval '2 days' where id=${run}`;
+    expect(await report()).toMatchObject({
+      tasks: 2,
+      cached: 4,
+      estimateMicros: 1200,
+    });
     await db`update keyword_runs set created_at=now()-interval '31 days' where id=${run}`;
     expect((await report()).tasks).toBe(quote.tasks);
     await spending.budget({ ...budget, limitUnits: 100, limitMicros: 1000000 });

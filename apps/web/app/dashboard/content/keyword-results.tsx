@@ -153,6 +153,30 @@ function Rankings({ item, data }: { item: Entry; data: KeywordResearch }) {
             ))}
           </ul>
         </div>
+        {data.competitors.length > 0 && (
+          <div>
+            <h3>Competitor positions</h3>
+            <dl className="mt-2 grid gap-1 text-[13px]">
+              {data.competitors.map((host) => {
+                const result = item.results.find(
+                  ({ domain }) =>
+                    domain === host || domain.endsWith("." + host),
+                );
+                return (
+                  <div
+                    key={host}
+                    className="flex flex-wrap justify-between gap-2 py-1"
+                  >
+                    <dt className="wrap-anywhere text-muted-foreground">
+                      {host}
+                    </dt>
+                    <dd>{rank(result?.position ?? null)}</dd>
+                  </div>
+                );
+              })}
+            </dl>
+          </div>
+        )}
         <div>
           <h3>First page · Organic results</h3>
           <p className="mt-1 text-[13px] text-muted-foreground">
@@ -198,10 +222,21 @@ function Rankings({ item, data }: { item: Entry; data: KeywordResearch }) {
 }
 
 export function KeywordResults({ data }: { data: KeywordResearch }) {
-  const [checkedOnly, setCheckedOnly] = useState(false);
+  const [filter, setFilter] = useState("All keywords");
   const { keywords, strength } = data;
   const checked = keywords.filter((item) => item.checkedAt);
-  const rows = checkedOnly ? checked : keywords;
+  const buying = keywords
+    .filter(
+      (item) => item.intent === "commercial" || item.intent === "transactional",
+    )
+    .sort((a, b) => (a.difficulty ?? 101) - (b.difficulty ?? 101));
+  const groups = [
+    { label: "All keywords", items: keywords },
+    { label: "Buying intent", items: buying },
+    { label: "Rank checks", items: checked },
+  ];
+  const rows =
+    groups.find((g) => g.label === filter && g.items.length)?.items ?? keywords;
   const metrics = [
     ["Keywords", keywords.length],
     [
@@ -243,28 +278,23 @@ export function KeywordResults({ data }: { data: KeywordResearch }) {
           aria-label="Keyword filters"
           className="flex flex-wrap items-center gap-1 p-3"
         >
-          <Button
-            size="sm"
-            variant={!checkedOnly ? "secondary" : "ghost"}
-            aria-pressed={!checkedOnly}
-            onClick={() => setCheckedOnly(false)}
-          >
-            All keywords
-          </Button>
-          <Button
-            size="sm"
-            variant={checkedOnly ? "secondary" : "ghost"}
-            aria-pressed={checkedOnly}
-            disabled={!checked.length}
-            onClick={() => setCheckedOnly(true)}
-          >
-            Rank checks
-          </Button>
+          {groups.map(({ label, items }) => (
+            <Button
+              key={label}
+              size="sm"
+              variant={rows === items ? "secondary" : "ghost"}
+              aria-pressed={rows === items}
+              disabled={!items.length}
+              onClick={() => setFilter(label)}
+            >
+              {label}
+            </Button>
+          ))}
           <span className="ml-auto px-2 text-xs text-muted-foreground">
             {rows.length} {rows.length === 1 ? "result" : "results"}
           </span>
         </div>
-        <div className={css.scroll} key={String(checkedOnly)}>
+        <div className={css.scroll} key={filter}>
           <Table aria-label="Keywords" className={ui.table + " " + css.table}>
             <TableHeader>
               <TableRow>
@@ -314,6 +344,8 @@ export function KeywordResults({ data }: { data: KeywordResearch }) {
           </Table>
         </div>
         <p className="border-t px-5 py-3 text-xs leading-5 text-muted-foreground">
+          {rows === buying &&
+            "Commercial and transactional searches are ordered by lowest difficulty. "}
           Difficulty ranges from 0 to 100. Higher scores mean more competition.
           A dash means data is unavailable or a rank check hasn’t run.
         </p>

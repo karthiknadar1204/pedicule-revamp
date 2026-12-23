@@ -34,7 +34,9 @@ function researchPlan(
 ) {
   const steps: KeywordStep[] = [];
   let cached = 0;
-  const fresh = new Map<string, Set<string>>();
+  const fresh = new Map<KeywordStep["operation"], Set<string>>();
+  const overview = new Set<string>();
+  fresh.set("overview", overview);
   for (const run of runs) {
     for (const { operation, keywords, receipts } of run.steps) {
       if (
@@ -42,6 +44,10 @@ function researchPlan(
         (operation === "rank" ? 1 : 30) * day
       )
         continue;
+      if (receipts[0]?.status === "complete") {
+        for (const item of receipts[0].metrics ?? [])
+          overview.add(item.keyword);
+      }
       const hits = fresh.get(operation) ?? new Set<string>();
       for (const [i, keyword] of keywords.entries()) {
         if (receipts[operation === "rank" ? i : 0]?.status === "complete")
@@ -119,6 +125,7 @@ function evidence(runs: KeywordRun[], seeds: Seeds) {
   const rows = new Map<string, Row>();
   let strength: KeywordResearch["strength"] = null;
   const measured = new Set<string>();
+  const expanded = new Set<string>();
   const main = seeds[0]?.keyword;
   function entry(keyword: string, source: string) {
     const row = rows.get(keyword) ?? {
@@ -140,18 +147,17 @@ function evidence(runs: KeywordRun[], seeds: Seeds) {
     const date = run.createdAt.toISOString();
     for (const step of run.steps) {
       const { operation, keywords } = step;
-      if (
-        (operation === "ideas" || operation === "related") &&
-        keywords[0] !== main
-      )
-        continue;
+      const expansion = operation === "ideas" || operation === "related";
+      const includeIdeas =
+        expansion && keywords[0] === main && !expanded.has(operation);
       for (const [i, receipt] of step.receipts.entries()) {
         if (receipt.status !== "complete") continue;
+        if (includeIdeas) expanded.add(operation);
         if (receipt.strength) strength ??= receipt.strength;
         for (const metric of receipt.metrics ?? []) {
           if (
             measured.has(metric.keyword) ||
-            (operation === "overview" && !rows.has(metric.keyword))
+            (!includeIdeas && !rows.has(metric.keyword))
           )
             continue;
           measured.add(metric.keyword);
@@ -163,6 +169,8 @@ function evidence(runs: KeywordRun[], seeds: Seeds) {
             metric,
           );
         }
+        if (operation === "overview")
+          for (const term of keywords) measured.add(term);
         const keyword = keywords[i];
         if (!keyword || !receipt.results) continue;
         const row = rows.get(keyword);
@@ -274,17 +282,12 @@ export function keywordResearchService(
             ]),
           )
           .digest("hex");
-        let blocked: KeywordResearch["blocked"] = !domain
-          ? "website"
-          : !seeds.length
-            ? "seeds"
-            : !permitted
-              ? "permission"
-              : latest?.status === "uncertain"
-                ? "uncertain"
-                : !connection
-                  ? "connection"
-                  : null;
+        let blocked: KeywordResearch["blocked"] = null;
+        if (!domain) blocked = "website";
+        else if (!seeds.length) blocked = "seeds";
+        else if (!permitted) blocked = "permission";
+        else if (latest?.status === "uncertain") blocked = "uncertain";
+        else if (!connection) blocked = "connection";
         const active =
           latest?.status === "queued" || latest?.status === "running";
         if (!blocked && plan.tasks && !active) {
