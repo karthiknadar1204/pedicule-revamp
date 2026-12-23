@@ -21,7 +21,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ArticleEditor, Inline } from "./article-editor";
-import { ArticleComparison, RevisionSelect } from "./article-comparison";
+import {
+  ArticleComparison,
+  RevisionSelect,
+  PageComparison,
+} from "./article-comparison";
 import { Outside } from "../../insights/sources/common";
 import { time, usd } from "../providers/format";
 import { Section } from "./opportunity-evidence";
@@ -216,6 +220,9 @@ function Preview({
   }));
   return (
     <>
+      {brief.destination && (
+        <PageComparison value={value} brief={brief} url={brief.destination} />
+      )}
       <article className="grid min-w-0 grid-cols-1 gap-6 border-t pt-5 text-[15px] leading-7">
         <header className="grid gap-3">
           <h2 className="text-xl leading-tight tracking-tight sm:text-2xl">

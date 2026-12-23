@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, History } from "lucide-react";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { ReportSheet } from "@/components/ui/detail-sheet";
+import { PagePreview } from "../../dashboard/page-preview";
 import { channels } from "../links";
 import {
   external,
@@ -192,6 +193,9 @@ function PageOverview({
             <Observed date={page.firstSeen} /> · {markets.join(", ")}
           </p>
         </div>
+        {page.owned && !versionId && (
+          <PagePreview scope={href.split("?")[1] ?? ""} url={url} />
+        )}
         {page.status === "cancelled" || page.status === "review" ? (
           <p role="alert">
             The latest inspection{" "}
@@ -212,8 +216,8 @@ function PageOverview({
           </nav>
         )}
         <p className={ui.muted}>
-          Free inspections read the page HTML. Browser rendering and AI analysis
-          require separate approval.
+          Inspections read the page HTML. Screenshots show verified pages from
+          the latest crawl. AI analysis requires separate approval.
         </p>
       </section>
       {versions.length > 0 && (

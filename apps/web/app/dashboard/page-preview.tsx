@@ -74,7 +74,11 @@ export function PagePreview({
 }) {
   const page = url && normalizeWebsite(url);
   if (!page) return null;
-  const params = new URLSearchParams(scope);
+  const input = new URLSearchParams(scope);
+  const params = new URLSearchParams({
+    workspace: input.get("workspace") ?? "",
+    project: input.get("project") ?? "",
+  });
   params.set("page", page.href);
   const src = "/page-preview?" + params;
   return <Snapshot key={src} url={page} src={src} />;
