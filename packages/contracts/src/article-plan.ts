@@ -237,7 +237,11 @@ export function prepareRevision(
   const sources = research.facts.map((f) => {
     const source = research.sources.find((s) => s.url === f.url && !s.error);
     return source
-      ? { url: source.finalUrl ?? source.url, title: source.title }
+      ? {
+          url: source.finalUrl ?? source.url,
+          title: source.title,
+          quote: f.quote,
+        }
       : null;
   });
   if (sources.some((s) => !s)) return null;

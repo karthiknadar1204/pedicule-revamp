@@ -13,7 +13,9 @@ export async function contentAuthorization(
     authorizedAt: Date | null;
     revoked: boolean;
     active: boolean;
+    requireApproval: boolean;
   }>(sql`select c.repository,t.id as "grantId",t.created_at as "authorizedAt",
+       coalesce(c.require_approval,false) as "requireApproval",
        c.queue_revoked_at is not null as revoked,pedicule.content_authorized(${w},${p}) as active
     from projects p left join content_connections c on (c.workspace_id,c.project_id)=(p.workspace_id,p.id)
     left join tasks t on t.id=c.launch_id and t.status='completed' and t.kind='content_launch'

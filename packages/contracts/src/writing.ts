@@ -6,7 +6,7 @@ export const writingCost = { managed: 50_000, batch: 25_000 } as const;
 const when = z.iso.datetime({ offset: true });
 const amount = z.int().check(z.nonnegative());
 const method = z.enum(["managed", "batch"]);
-const channel = z.enum(["managed", "batch", "agent"]);
+const channel = z.enum(["managed", "batch", "agent", "manual", "repair"]);
 const copy = (min: number, max: number) =>
   z.string().check(
     z.trim(),
@@ -57,6 +57,17 @@ export const articleSubmission = z.strictObject({
 });
 export const writingUpdate = z
   .discriminatedUnion("op", [
+    z.strictObject({ op: z.literal("policy"), requireApproval: z.boolean() }),
+    z.strictObject({
+      op: z.enum(["approve", "recheck"]),
+      revisionId: resourceId,
+    }),
+    z.strictObject({
+      op: z.literal("edit"),
+      revisionId: resourceId,
+      researchAt: when,
+      article: articleBody,
+    }),
     z.strictObject({ op: z.enum(["stop", "agent"]), grantId: resourceId }),
     z.strictObject({
       op: z.enum(["once", "monthly"]),
@@ -98,6 +109,12 @@ export const articleReceipt = z.object({
   costMicros: amount,
 });
 const page = z.object({ url: z.httpUrl(), title: z.string() });
+export const editorialReview = z.object({
+  status: z.enum(["checking", "blocked", "ready", "approval", "approved"]),
+  canonical: z.string(),
+  checkedAt: z.nullable(when),
+  passes: z.array(z.array(z.string())),
+});
 export const articleRevision = z.object({
   id: resourceId,
   briefId: resourceId,
@@ -106,7 +123,8 @@ export const articleRevision = z.object({
   method: channel,
   plan: writingPlan,
   article: articleBody,
-  sources: z.array(page),
+  sources: z.array(z.extend(page, { quote: z.optional(z.string()) })),
+  review: z._default(z.nullable(editorialReview), null),
   links: z.array(page),
   checks: z.array(z.string()),
   researchAt: when,
@@ -131,6 +149,7 @@ export const writingRun = z.object({
 });
 export const writingReport = z.object({
   manage: z.boolean(),
+  requireApproval: z.boolean(),
   available: z.boolean(),
   mode: z.enum(["off", "once", "monthly", "agent"]),
   method: z.nullable(method),

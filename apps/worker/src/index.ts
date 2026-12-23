@@ -3,6 +3,7 @@ import {
   googleRunner,
   keywordRunner,
   researchRunner,
+  editorialRunner,
   writingRunner,
   checkRunner,
   openDatabase,
@@ -18,6 +19,7 @@ import {
   startGoogleConsumer,
   startKeywordConsumer,
   startResearchConsumer,
+  startEditorialConsumer,
   startWritingConsumer,
   startWebsiteConsumer,
   summaryProcessor,
@@ -40,6 +42,7 @@ const writer = config.CHECK_OPENAI_KEY
   ? { key: config.CHECK_OPENAI_KEY, runner: writingRunner(database) }
   : undefined;
 const research = researchRunner(database);
+const editorial = editorialRunner(database);
 const dispatcher = startDispatcher(
   runner,
   config,
@@ -48,7 +51,9 @@ const dispatcher = startDispatcher(
   keywords,
   research,
   writer,
+  editorial,
 );
+const editorialConsumer = startEditorialConsumer(editorial, config);
 const writingConsumer = writer && startWritingConsumer(writer, config);
 const researchConsumer = startResearchConsumer(research, config);
 const keywordConsumer = keywords && startKeywordConsumer(keywords, config);
@@ -118,6 +123,7 @@ async function stop() {
       googleConsumer?.close(),
       keywordConsumer?.close(),
       researchConsumer.close(),
+      editorialConsumer.close(),
       writingConsumer?.close(),
       checkConsumer.close(),
     ]);

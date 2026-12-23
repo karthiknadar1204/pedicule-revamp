@@ -37,6 +37,7 @@ import {
 } from "../src";
 import { connect } from "../src/connection";
 import { required } from "../src/tenant";
+import { verifyEditorial } from "./editorial";
 
 const repository: ConnectedRepository = {
   installationId: 455,
@@ -75,6 +76,8 @@ function user(name: string) {
   };
 }
 
+type Scenario = "writing" | "editorial";
+
 async function verifyWriting(
   db: ReturnType<typeof connect>,
   api: Database,
@@ -82,6 +85,7 @@ async function verifyWriting(
   owner: CurrentUser,
   admin: CurrentUser,
   brief: ContentBrief,
+  scenario: Scenario,
 ) {
   const {
     workspaceId: w,
@@ -174,6 +178,18 @@ async function verifyWriting(
   };
   expect(await reader.finish(job, evidence)).toBe(true);
   expect((await writing.report()).nextId).toBe(id);
+  if (scenario === "editorial") {
+    await cap(50_000);
+    const planned = required((await writing.update(once)).runs[0]);
+    return verifyEditorial({
+      db,
+      api,
+      worker,
+      owner,
+      admin,
+      runId: planned.id,
+    });
+  }
   await cap(0);
   await expect(writing.update(once)).rejects.toMatchObject({
     code: "BUDGET_EXCEEDED",
@@ -284,7 +300,7 @@ async function verifyWriting(
   });
 }
 
-test("verified sites activate once, prepare one Google-only brief and stop work after access is removed", async () => {
+async function contentScenario(scenario: Scenario) {
   const runtime = readDatabaseConfig(process.env);
   const background = readWorkerDatabaseConfig(process.env);
   const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
@@ -694,7 +710,8 @@ test("verified sites activate once, prepare one Google-only brief and stop work 
     ).rejects.toMatchObject({ code: "42501" });
     expect(await research.claim(item.id)).toBeNull();
     expect(await research.finish(first, sheet)).toBe(false);
-    await verifyWriting(db, api, worker, owner, admin, brief);
+    await verifyWriting(db, api, worker, owner, admin, brief, scenario);
+    if (scenario === "editorial") return;
     await db`update brief_research set due_at=now()-interval '1 second', sheet=jsonb_set(sheet,'{expiresAt}',to_jsonb(now()-interval '1 second')) where brief_id=${item.id}`;
     await db`update research_pages set expires_at=now()-interval '1 second' where grant_id=${job}`;
     expect((await queue.report()).items[0]?.research).toBe("expired");
@@ -829,4 +846,16 @@ test("verified sites activate once, prepare one Google-only brief and stop work 
     await db`delete from "user" where id in (${owner.id},${admin.id},${viewer.id})`;
     await Promise.all([api.close(), worker.close(), db.close()]);
   }
-}, 30_000);
+}
+
+test(
+  "verified sites activate once, prepare one Google-only brief and stop work after access is removed",
+  () => contentScenario("writing"),
+  30_000,
+);
+
+test(
+  "editorial checks protect draft revisions, repair unsupported prices and invalidate approvals on edit",
+  () => contentScenario("editorial"),
+  30_000,
+);

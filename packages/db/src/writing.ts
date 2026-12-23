@@ -13,12 +13,14 @@ import {
   type CurrentUser,
   type WritingTask,
   type ArticleSubmission,
+  type ArticleRevision,
   type WritingUpdate,
   type WorkspaceRole,
 } from "@repo/contracts";
 import type { Database } from "./index";
 import { balances, lockBudget, periodOf } from "./budgets";
 import { contentAuthorization } from "./content-authorization";
+import { contentConnections } from "./content-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { spendingAccess } from "./spending";
 import { required, setScope, type Tx, WorkspaceError } from "./tenant";
@@ -31,6 +33,15 @@ import {
 type Grant = typeof grants.$inferSelect;
 type Access = Awaited<ReturnType<typeof contentAuthorization>>;
 const period = () => periodOf(new Date());
+
+async function insertDraft(
+  tx: Tx,
+  draft: ArticleRevision,
+  agentId: string | null,
+) {
+  await tx.execute(sql`insert into article_revisions(id,brief_id,revision,data,agent_id)
+    values(${draft.id},${draft.briefId},${draft.revision},${JSON.stringify(draft)}::jsonb,${agentId})`);
+}
 
 async function activeGrant(tx: Tx, scope: ProviderScope) {
   const [grant] = await tx
@@ -100,12 +111,21 @@ async function report(
  where g.workspace_id=${scope.workspaceId} and g.project_id=${scope.projectId} and g.launch_id=${access.grantId}
  order by r.created_at desc limit 40`);
   const drafts = await tx.execute<{ data: unknown }>(sql`
- select d.data from article_revisions d join content_briefs b on b.id=d.brief_id
+ select d.data||jsonb_build_object('review',case
+   when d.review is null then null
+   when d.review->>'status'='blocked' then d.review
+   when r.sheet is null or r.sheet->>'status'<>'ready' or (r.sheet->>'expiresAt')::timestamptz<=now()
+     then d.review||'{"status":"blocked","passes":[["Research needs to be refreshed."]]}'::jsonb
+   when ${access.requireApproval} then d.review||jsonb_build_object('status',case when d.approved_by is null then 'approval' else 'approved' end)
+   else d.review end) as data
+ from article_revisions d join content_briefs b on b.id=d.brief_id
+ left join brief_research r on r.brief_id=b.id
  where b.workspace_id=${scope.workspaceId} and b.project_id=${scope.projectId} and b.grant_id=${access.grantId}
- order by d.created_at desc limit 40`);
+ order by d.created_at desc,d.revision desc limit 40`);
   const totals = grant ? await usage(tx, grant) : null;
   return writingReport.parse({
     manage: can(role, "spend"),
+    requireApproval: access.requireApproval,
     available,
     mode: grant?.mode ?? "off",
     method: grant?.method ?? null,
@@ -161,16 +181,14 @@ async function reserve(tx: Tx, scope: ProviderScope, grant: Grant) {
     if (grant.mode === "once") throw new WorkspaceError(409, "BUDGET_EXCEEDED");
     return;
   }
-  await tx
-    .insert(runs)
-    .values({
-      grantId: grant.id,
-      briefId: task.brief.id,
-      plan: task.plan,
-      researchAt: required(task.brief.research).createdAt,
-      period: month,
-      reservedMicros: cost,
-    });
+  await tx.insert(runs).values({
+    grantId: grant.id,
+    briefId: task.brief.id,
+    plan: task.plan,
+    researchAt: required(task.brief.research).createdAt,
+    period: month,
+    reservedMicros: cost,
+  });
 }
 
 function ensureAccess(
@@ -202,6 +220,39 @@ export function writingService(
     return access("spend.write", async (tx, role) => {
       const launch = await contentAuthorization(tx, scope);
       const read = () => report(tx, scope, role, available);
+      if (!("grantId" in input)) {
+        if (!launch.active || !launch.grantId)
+          throw new WorkspaceError(409, "QUEUE_CHANGED");
+        if (input.op === "policy") {
+          await tx
+            .update(contentConnections)
+            .set({ requireApproval: input.requireApproval })
+            .where(matches(scope, contentConnections));
+        } else if (input.op === "edit") {
+          const [draft] = await tx
+            .select()
+            .from(revisions)
+            .where(eq(revisions.id, input.revisionId));
+          const task =
+            draft &&
+            (await selectTask(tx, scope, launch.grantId, draft.briefId, null));
+          if (
+            !task ||
+            task.baseRevision !== draft.revision ||
+            task.brief.research?.createdAt !== input.researchAt
+          )
+            throw new WorkspaceError(409, "STALE_DRAFT");
+          const data = prepareRevision(task, input.article, "manual", null);
+          if (!data) throw new WorkspaceError(400, "INVALID_EVIDENCE");
+          await insertDraft(tx, data, null);
+        } else {
+          const { rows } = await tx.execute<{ ok: boolean }>(
+            sql`select pedicule.review_action(${input.revisionId},${input.op === "approve"}) ok`,
+          );
+          if (!rows[0]?.ok) throw new WorkspaceError(409, "STALE_DRAFT");
+        }
+        return read();
+      }
       if (
         launch.grantId !== input.grantId ||
         (!launch.active && input.op !== "stop")
@@ -296,15 +347,7 @@ export function writingService(
       }
       const data = prepareRevision(task, input.article, "agent", null);
       if (!data) throw new WorkspaceError(400, "INVALID_EVIDENCE");
-      await tx
-        .insert(revisions)
-        .values({
-          id: data.id,
-          briefId: data.briefId,
-          agentId: grantId,
-          revision: data.revision,
-          data,
-        });
+      await insertDraft(tx, data, grantId);
       return data;
     });
   }

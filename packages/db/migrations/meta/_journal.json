@@ -288,6 +288,13 @@
       "when": 1798046988964,
       "tag": "0040_article_writing",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798049306531,
+      "tag": "0041_editorial",
+      "breakpoints": true
     }
   ]
 }

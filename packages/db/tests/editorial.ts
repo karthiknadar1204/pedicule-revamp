@@ -1,0 +1,201 @@
+import { expect } from "bun:test";
+import {
+  prepareRevision,
+  verifyArticle,
+  type ArticleBody,
+  type CurrentUser,
+} from "@repo/contracts";
+import {
+  contentQueueService,
+  editorialRunner,
+  writingRunner,
+  writingService,
+  type Database,
+} from "../src";
+import type { connect } from "../src/connection";
+import { required } from "../src/tenant";
+
+const article: ArticleBody = {
+  title: "Use a portfolio builder to arrange a photo series",
+  description:
+    "Choose an opening image, arrange a short photo series and use a phone to check that the portfolio tells a clear story from start to finish.",
+  slug: "portfolio-builder-photo-series",
+  introduction:
+    "Use the portfolio builder to show how a place changes over a day. Choose a consistent theme before uploading your photographs. For example, a street market portfolio could begin with a quiet entrance, show traders setting up their stalls and close with an empty square.",
+  sections: [
+    {
+      heading: "Choose the opening photograph",
+      paragraphs: [
+        "Open the portfolio builder in the project menu and upload the photographs. Pick a first image that establishes the location. If your first photograph only shows a hand exchanging coins, a visitor may miss the market setting. Try a wider frame that shows the entrance and nearby stalls together.",
+      ],
+      factIds: [1, 2, 3, 6, 7],
+      linkIds: [],
+    },
+    {
+      heading: "Check the sequence on a phone",
+      paragraphs: [
+        "Preview the portfolio on a phone and compare neighboring photographs. Check whether each scene adds a new detail. If two pictures show the same customer at the same stall, keep the clearer one. Add a caption to each photograph and finish with an image that returns to your opening theme.",
+      ],
+      factIds: [4, 5, 8, 9, 10],
+      linkIds: [],
+    },
+  ],
+};
+
+type Scenario = {
+  db: ReturnType<typeof connect>;
+  api: Database;
+  worker: Database;
+  owner: CurrentUser;
+  admin: CurrentUser;
+  runId: string;
+};
+
+export async function verifyEditorial({
+  db,
+  api,
+  worker,
+  owner,
+  admin,
+  runId,
+}: Scenario) {
+  const writer = writingRunner(worker);
+  const task = required((await writer.claim(runId))?.task);
+  const { workspaceId: w, projectId: p, destination } = task.brief;
+  const canonical = required(destination);
+  const writing = writingService(api, owner, w, p, false);
+  const restricted = writingService(api, admin, w, p, false);
+  const reviews = editorialRunner(worker);
+  const receipt = {
+    model: "fixture",
+    responseId: runId,
+    inputTokens: 0,
+    cachedTokens: 0,
+    outputTokens: 0,
+    costMicros: 0,
+  };
+  const draft = required(prepareRevision(task, article, "managed", receipt));
+  expect(await writer.finish(runId, receipt, draft, null, false)).toBe(true);
+  await expect(
+    api.db.$client.query("select pedicule.claim_editorial($1)", [draft.id]),
+  ).rejects.toMatchObject({ code: "42501" });
+  expect(await reviews.due()).toContain(draft.id);
+  const claims = await Promise.all([
+    reviews.claim(draft.id),
+    reviews.claim(draft.id),
+  ]);
+  expect(claims.filter(Boolean)).toHaveLength(1);
+  const first = required(claims.find(Boolean));
+  const check = (job: typeof first) =>
+    verifyArticle({
+      task: job.task,
+      article: job.draft.article,
+      canonical,
+      others: job.others,
+      pages: job.pages,
+      invalidUrls: [],
+    });
+  const passed = check(first);
+  expect(passed.passes).toEqual([[]]);
+  const expireLease = (id: string) =>
+    db`update article_revisions set due_at=now()-interval '1 second' where id=${id}`;
+  await expireLease(draft.id);
+  const retry = required(await editorialRunner(worker).claim(draft.id));
+  expect(retry.lease).not.toBe(first.lease);
+  expect(await reviews.finish(first, canonical, passed)).toBe(false);
+  expect(await reviews.finish(retry, canonical, check(retry))).toBe(true);
+  expect(await reviews.finish(retry, canonical, passed)).toBe(false);
+  expect(await reviews.due()).not.toContain(draft.id);
+  expect((await writing.report()).revisions[0]?.review).toMatchObject({
+    status: "ready",
+    canonical,
+    passes: [[]],
+  });
+
+  const policy = { op: "policy", requireApproval: true } as const;
+  const approval = { op: "approve", revisionId: draft.id } as const;
+  const edited = structuredClone(article);
+  const start = required(edited.sections[0]);
+  start.paragraphs[0] += " Studio costs $999 a month.";
+  const edit = {
+    op: "edit",
+    revisionId: draft.id,
+    researchAt: draft.researchAt,
+    article: edited,
+  } as const;
+  for (const change of [
+    policy,
+    approval,
+    edit,
+    { op: "recheck", revisionId: draft.id },
+  ] as const) {
+    await expect(restricted.update(change)).rejects.toMatchObject({
+      status: 403,
+    });
+  }
+  expect((await writing.update(policy)).revisions[0]?.review?.status).toBe(
+    "approval",
+  );
+  expect((await writing.update(approval)).revisions[0]?.review?.status).toBe(
+    "approved",
+  );
+  const manual = required((await writing.update(edit)).revisions[0]);
+  expect(manual).toMatchObject({
+    method: "manual",
+    revision: 2,
+    receipt: null,
+    article: edited,
+  });
+  expect(manual.review?.status ?? "checking").toBe("checking");
+  await expect(writing.update(approval)).rejects.toMatchObject({ status: 409 });
+  await expect(writing.update(edit)).rejects.toMatchObject({ status: 409 });
+  await expect(
+    writing.update({ ...approval, revisionId: manual.id }),
+  ).rejects.toMatchObject({ status: 409 });
+  expect(await reviews.claim(draft.id)).toBeNull();
+  const repair = required(await reviews.claim(manual.id));
+  const result = check(repair);
+  expect(result.article).toEqual(article);
+  expect(result.passes[0]?.length).toBeGreaterThan(0);
+  expect(result.passes.at(-1)).toEqual([]);
+  expect(await reviews.finish(repair, canonical, result)).toBe(true);
+  const saved = await writing.report();
+  expect(saved.revisions).toHaveLength(3);
+  const repaired = required(saved.revisions[0]);
+  expect(repaired).toMatchObject({
+    method: "repair",
+    revision: 3,
+    article,
+    receipt: null,
+    review: { status: "approval", canonical },
+  });
+  expect(saved.revisions[1]?.article).toEqual(edited);
+  expect(saved.revisions[2]?.article).toEqual(article);
+  expect(saved.spentMicros).toBe(0);
+  expect(await reviews.due()).not.toContain(manual.id);
+
+  const recheck = { op: "recheck", revisionId: repaired.id } as const;
+  await writing.update(recheck);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    expect(await reviews.claim(repaired.id)).not.toBeNull();
+    await expireLease(repaired.id);
+  }
+  expect(await reviews.claim(repaired.id)).toBeNull();
+  expect(await reviews.due()).not.toContain(repaired.id);
+  const stalled = required((await writing.report()).revisions[0]?.review);
+  expect(stalled.status).toBe("blocked");
+  expect(stalled.passes.at(-1)?.[0]).toContain("interrupted");
+  await expect(
+    writing.update({ ...approval, revisionId: repaired.id }),
+  ).rejects.toMatchObject({ status: 409 });
+
+  await writing.update(recheck);
+  const running = required(await reviews.claim(repaired.id));
+  const queue = contentQueueService(api, owner, w, p);
+  const item = required((await queue.report()).items[0]);
+  await queue.update({ op: "pause", id: item.id, revision: item.revision });
+  expect(await reviews.finish(running, canonical, check(running))).toBe(false);
+  await expireLease(repaired.id);
+  expect(await reviews.due()).not.toContain(repaired.id);
+  expect(await reviews.claim(repaired.id)).toBeNull();
+}

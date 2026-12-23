@@ -1,6 +1,7 @@
 import type { ConnectedRepository } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   foreignKey,
   index,
@@ -19,6 +20,7 @@ export const contentConnections = pgTable(
     workspaceId: uuid("workspace_id").notNull(),
     projectId: uuid("project_id").notNull(),
     repository: jsonb("repository").$type<ConnectedRepository>().notNull(),
+    requireApproval: boolean("require_approval").notNull().default(false),
     queueRevokedAt: timestamp("queue_revoked_at", { withTimezone: true }),
     queueDueAt: timestamp("queue_due_at", { withTimezone: true })
       .notNull()

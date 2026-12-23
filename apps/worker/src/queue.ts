@@ -14,6 +14,7 @@ import {
   type CheckRunner,
 } from "./check-processor";
 import { processWriting, type Writer } from "./writing";
+import { processEditorial, type EditorialRunner } from "./editorial";
 import { processResearch, type ResearchRunner } from "./brief-research";
 import { processKeywords, type KeywordRunner } from "./keyword-processor";
 import { importGoogle, type GoogleImport } from "./google";
@@ -37,6 +38,7 @@ const jobNames = {
   keywords: "keyword-research-v1",
   research: "brief-research-v1",
   writing: "article-writing-v1",
+  editorial: "article-editorial-v1",
 } as const;
 type QueueName = keyof typeof jobNames;
 type Delivery = Awaited<ReturnType<Runner["leaseDeliveries"]>>[number];
@@ -114,6 +116,7 @@ export function startDispatcher(
   keywords?: KeywordRunner,
   research?: ResearchRunner,
   writer?: Writer,
+  editorial?: EditorialRunner,
 ) {
   const redis = new Redis(config.REDIS_URL, {
     maxRetriesPerRequest: 1,
@@ -139,6 +142,7 @@ export function startDispatcher(
   };
 
   const writingQueue = writer ? producer("writing") : null;
+  const editorialQueue = editorial ? producer("editorial") : null;
   const researchQueue = research ? producer("research") : null;
   const keywordQueue = keywords ? producer("keywords") : null;
   const googleQueue = google ? producer("google") : null;
@@ -228,8 +232,8 @@ export function startDispatcher(
   }
 
   async function dispatchBriefs(
-    name: "writing" | "research",
-    runner: ResearchRunner | Writer["runner"] | undefined,
+    name: "writing" | "research" | "editorial",
+    runner: Pick<ResearchRunner, "due"> | undefined,
     queue: Queue | null,
   ) {
     if (!runner || !queue) return;
@@ -261,6 +265,9 @@ export function startDispatcher(
   function scan() {
     if (pending) return;
     pending = Promise.all([
+      dispatchBriefs("editorial", editorial, editorialQueue).catch(() =>
+        warn("editorial_dispatch_failed"),
+      ),
       dispatchBriefs("writing", writer?.runner, writingQueue).catch(() =>
         warn("writing_dispatch_failed"),
       ),
@@ -291,6 +298,7 @@ export function startDispatcher(
           keywordQueue,
           researchQueue,
           writingQueue,
+          editorialQueue,
         ].map((queue) => queue?.close()),
       );
       redis.disconnect();
@@ -461,6 +469,26 @@ export function startKeywordConsumer(runner: KeywordRunner, config: Config) {
       )
         throw new Error("Invalid keyword message");
       await processKeywords(runner, id.data);
+    },
+    config,
+  );
+}
+
+export function startEditorialConsumer(
+  runner: EditorialRunner,
+  config: Config,
+) {
+  return consume(
+    "editorial",
+    async (job) => {
+      const id = resourceId.safeParse(job.data?.id);
+      if (
+        job.name !== jobNames.editorial ||
+        !id.success ||
+        Object.keys(job.data).length !== 1
+      )
+        throw new Error("Invalid editorial message");
+      await processEditorial(runner, id.data);
     },
     config,
   );

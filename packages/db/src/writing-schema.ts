@@ -108,13 +108,23 @@ export const articleRevisions = pgTable(
       .unique()
       .references(() => writingRuns.id, { onDelete: "cascade" }),
     agentId: uuid("agent_id"),
+    review: jsonb("review"),
+    approvedBy: text("approved_by"),
+    lease: uuid("lease"),
+    dueAt: timestamp("due_at", { withTimezone: true }).defaultNow(),
+    attempts: integer("attempts").notNull().default(0),
     createdAt: created(),
   },
   (t) => [
     unique("brief_revision").on(t.briefId, t.revision),
+    index("editorial_due")
+      .on(t.dueAt)
+      .where(sql`due_at is not null`),
     check(
       "article_origin",
-      sql`revision>0 and data->>'id'=id::text and data->>'briefId'=brief_id::text and (data->>'revision')::int=revision and (run_id is null)<>(agent_id is null)`,
+      sql`revision>0 and data->>'id'=id::text and data->>'briefId'=brief_id::text and (data->>'revision')::int=revision and
+      (run_id is not null)=(data->>'method' in ('managed','batch')) and (agent_id is not null)=(data->>'method'='agent')
+      and data->>'method' in ('manual','repair','agent','managed','batch')`,
     ),
   ],
 ).enableRLS();
