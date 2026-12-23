@@ -65,10 +65,10 @@ export const finding = z.object({
 });
 export type Finding = z.infer<typeof finding>;
 
-const proposal = z.object({
+export const proposal = z.object({
   id: resourceId,
   key: z.string(),
-  status: z.enum(["open", "dismissed", "duplicate", "reopened"]),
+  status: z.enum(["open", "dismissed", "duplicate", "reopened", "accepted"]),
   revision: count,
   duplicateOf: z.nullable(resourceId),
   level,
