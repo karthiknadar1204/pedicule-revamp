@@ -5,6 +5,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   baseURL,
   connectOpenAI,
+  connectProvider,
   startApi,
   startWorker,
   withSession,
@@ -168,6 +169,124 @@ async function verifyDrawer(page: Page, dialog: Locator) {
   await expect(dialog).toBeVisible();
   await expect(page).toHaveURL(url);
 }
+
+test("34.8 · owners choose one-time keyword research or explicitly enable ongoing research", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60_000);
+  const stop = await startApi("e2e-autonomous-research");
+  try {
+    await withSession(context, async ({ user }) => {
+      const { w, p } = discoveryProject(user, true);
+      const project = "/api/v1/workspaces/" + w + "/projects/" + p;
+      const endpoint = project + "/content/intelligence";
+      const scope = "workspace=" + w + "&project=" + p;
+      const queue = "/content?" + scope + "&view=queue";
+      const drawer = page.getByRole("dialog", { name: "AI analysis" });
+      const open = async () => {
+        await page.goto(queue);
+        await page.getByRole("button", { name: /AI analysis/ }).click();
+        await expect(drawer).toBeVisible();
+      };
+      const button = (name: string) =>
+        drawer.getByRole("button", { name, exact: true });
+      const mode = drawer.getByRole("combobox", { name: "Research mode" });
+      const select = async (label: string) => {
+        await mode.click();
+        await page.getByRole("option", { name: label, exact: true }).click();
+      };
+      const submit = async (name: string) => {
+        const saved = page.waitForResponse(
+          (r) =>
+            new URL(r.url()).pathname === endpoint &&
+            r.request().method() === "POST",
+        );
+        await button(name).click();
+        const response = await saved;
+        expect(response.ok()).toBe(true);
+        return response.request().postDataJSON();
+      };
+      await connectOpenAI(page.request, project, false);
+      await open();
+      await verifyDrawer(page, drawer);
+      await expect(mode).toContainText("AI analysis only");
+      await expect(button("Start analysis")).toBeEnabled();
+      await select("One-time keyword research");
+      await expect(button("Run research once")).toBeDisabled();
+      await expect(
+        drawer.getByRole("link", { name: "Connections" }),
+      ).toHaveAttribute(
+        "href",
+        "/dashboard?" + scope + "&view=providers&section=connections",
+      );
+      const connectionId = await connectProvider(
+        page.request,
+        project,
+        "dataforseo",
+        false,
+      );
+      await open();
+      await select("One-time keyword research");
+      const once = await submit("Run research once");
+      expect(once.research).toEqual({ mode: "once", connectionId, version: 1 });
+      await expect(drawer.getByRole("status")).toHaveText(
+        "Finding buyer searches",
+      );
+      await expect(
+        drawer.getByText("AI estimate $0.00 · 0 requests"),
+      ).toBeVisible();
+      await expect(drawer.getByText("DataForSEO $0.00 recorded")).toBeVisible();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await open();
+      await expect(drawer.getByText(/One-time research · US/)).toBeVisible();
+      await expect(
+        drawer.getByRole("link", { name: "Keyword results" }),
+      ).toHaveAttribute(
+        "href",
+        "/content?" + scope + "&country=US&view=keywords",
+      );
+      await fitsPhone(page);
+      expect(await submit("Stop research")).toEqual({
+        op: "stop",
+        requestId: once.requestId,
+      });
+      await expect(mode).toContainText("AI analysis only");
+      await expect(drawer.getByRole("status")).toHaveText("Stopped");
+      await select("Ongoing keyword research");
+      const response = await page.request.get(endpoint);
+      await expect(response).toBeOK();
+      expect(await response.json()).toMatchObject({ active: false });
+      const continuous = await submit("Enable ongoing research");
+      expect(continuous.research).toEqual({
+        mode: "continuous",
+        connectionId,
+        version: 1,
+      });
+      await expect(drawer.getByText(/Ongoing research · US/)).toBeVisible();
+      await submit("Stop research");
+      await expect(mode).toContainText("AI analysis only");
+      expect((await submit("Start analysis")).research).toBeUndefined();
+      await page.keyboard.press("Escape");
+      const disable = { name: "Turn off automation", exact: true };
+      await page.getByRole("button", disable).click();
+      await page.getByRole("dialog").getByRole("button", disable).click();
+      await expect(
+        page.getByRole("button", { name: "Enable automation" }),
+      ).toBeVisible();
+      await open();
+      await expect(drawer.getByRole("status")).toHaveText("Automation paused");
+      await submit("Stop analysis");
+      await expect(drawer.getByRole("status")).toHaveText("Stopped");
+      await expect(mode).toBeHidden();
+      await expect(
+        drawer.getByText("Enable automation in the queue to run analysis."),
+      ).toBeVisible();
+    });
+  } finally {
+    await stop();
+  }
+});
 
 test("30 · Opportunities group related buyer questions with saved demand and verified website evidence", async ({
   browser,

@@ -214,10 +214,11 @@ export function ContentQueueView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {grantId && (active || analysis.active) && (
+          {((active && grantId) || analysis.id) && (
             <AnalysisSettings
+              scope={scope}
               data={analysis}
-              grantId={grantId}
+              grantId={active ? grantId : null}
               endpoint={endpoint}
               manage={writing.manage}
             />
@@ -329,7 +330,8 @@ export function ContentQueueView({
             ))}
           </ol>
           <p className="border-t px-5 py-3 text-xs leading-5 text-muted-foreground">
-            Research uses public pages. Open a draft to review its sources and editorial checks.
+            Research uses public pages. Open a draft to review its sources and
+            editorial checks.
           </p>
         </Card>
       )}

@@ -20,42 +20,83 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { useMutation } from "../mutation";
 import { usd, time } from "../providers/format";
 import { useRefresh } from "../refresh";
+import { ResearchStart, ResearchResults } from "./keyword-cycle";
+
+const phases = {
+  discovery: "Finding buyer searches",
+  measuring: "Measuring keywords",
+  evaluating: "Reviewing opportunities",
+  waiting: "Research scheduled",
+  complete: "Research complete",
+  blocked: "Needs attention",
+};
 
 const states = {
   queued: "Queued",
   profiling: "Reading website",
   discovery: "Evaluating topics",
   ready: "Profile and topics reviewed",
+  stale: "Research out of date",
   blocked: "Needs attention",
   stopped: "Stopped",
   off: "Off",
 };
 
+function analysisStatus(data: AnalysisReport, grantId: string | null) {
+  if (data.status === "stopped") return states.stopped;
+  if (data.status === "blocked") return states.blocked;
+  if (data.active && !grantId) return "Automation paused";
+  if (data.status === "stale" || !data.research) return states[data.status];
+  return phases[data.research.phase];
+}
+
 export function AnalysisSettings({
   data,
+  scope,
   grantId,
   endpoint,
   manage,
 }: {
   data: AnalysisReport;
-  grantId: string;
+  scope: string;
+  grantId: string | null;
   endpoint: string;
   manage: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const router = useRouter();
   const { run, pending, error } = useMutation();
-  const { profile, active, calls, id } = data;
+  const { profile, active, calls, id, research } = data;
+  const problem =
+    data.status === "stopped" ? null : research?.error || data.error;
+  const underway =
+    active &&
+    grantId &&
+    research &&
+    ["discovery", "measuring", "evaluating"].includes(research.phase);
+  const status = analysisStatus(data, grantId);
   const spent = calls.reduce((sum, c) => sum + c.spentMicros, 0);
   const used = calls.filter((call) => call.status !== "rejected").length;
   const held = calls.reduce((sum, c) => sum + c.reservedMicros, 0);
   useRefresh(
-    active && (held > 0 || open || !["ready", "blocked"].includes(data.status)),
+    active &&
+      (open ||
+        underway ||
+        held > 0 ||
+        ["queued", "profiling", "discovery"].includes(data.status)),
     open ? 5000 : 12000,
   );
   function update(body: AnalysisUpdate) {
     run(async (send) => {
       await send(endpoint + "/intelligence", "POST", body, {
+        CONNECTION_UNAVAILABLE:
+          "Verify the selected AI models and DataForSEO account in Connections.",
+        QUOTE_CHANGED:
+          "The selected account changed. Refresh to review the current connection.",
+        RESEARCH_UNCERTAIN:
+          "Check the DataForSEO receipts in Keyword results before starting a new run.",
+        QUEUE_CHANGED:
+          "Check for active research, writing or publishing jobs before starting another run.",
         SETUP_INCOMPLETE: "Check the project connections and model access.",
       });
       router.refresh();
@@ -67,8 +108,12 @@ export function AnalysisSettings({
         <ScanSearch /> AI analysis{" "}
         {active && (
           <span
-            aria-label={states[data.status]}
-            className="size-1.5 rounded-full bg-chart-3"
+            aria-label={status}
+            className={
+              problem
+                ? "size-1.5 rounded-full bg-chart-4"
+                : "size-1.5 rounded-full bg-chart-3"
+            }
           />
         )}
       </SheetTrigger>
@@ -76,82 +121,92 @@ export function AnalysisSettings({
         <DetailHeader>
           <SheetTitle>AI analysis</SheetTitle>
           <SheetDescription>
-            Review the business, prioritize topics and check drafts against
-            their sources.
+            Review your business profile, discover keywords and prioritize
+            topics for your content queue.
           </SheetDescription>
         </DetailHeader>
         <DetailBody className="text-[13px]">
           <Card className="gap-3 p-4" size="sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <Badge variant="secondary">{states[data.status]}</Badge>
-              <span className="text-muted-foreground">
-                {data.models.join(" / ")}
-              </span>
-            </div>
-            {id && (
-              <>
-                <div className="flex items-baseline gap-2 tabular-nums">
-                  <strong className="text-xl">{usd(spent)}</strong>
-                  <span className="text-muted-foreground">
-                    · {used} requests
+              <Badge variant="secondary" role="status">
+                {underway && !problem && (
+                  <LoaderCircle className="motion-safe:animate-spin" />
+                )}
+                {status}
+              </Badge>
+              {id && (
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
+                  <span>
+                    AI estimate {usd(spent)} · {used}{" "}
+                    {used === 1 ? "request" : "requests"}
                   </span>
+                  {research && (
+                    <span>DataForSEO {usd(research.spentMicros)} recorded</span>
+                  )}
                 </div>
-                {held > 0 && <span>Awaiting provider confirmation</span>}
-              </>
+              )}
+            </div>
+            {held > 0 && (
+              <p className="text-xs text-muted-foreground">
+                Pending AI estimate {usd(held)} · Awaiting provider confirmation
+              </p>
             )}
-            {data.error && (
+            {problem && (
               <p role="alert" className="text-chart-4">
-                {data.error}
+                {problem}
+              </p>
+            )}
+            {research && (
+              <ResearchResults
+                research={research}
+                active={active && !!grantId}
+                scope={scope}
+              />
+            )}
+            {data.models.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                {data.models.join(" / ")}
               </p>
             )}
             {active && id && (
               <>
-                <p className="text-muted-foreground">
-                  Analysis uses the selected models until you stop it.
-                </p>
+                {!research && grantId && (
+                  <p className="text-muted-foreground">
+                    Analysis uses the selected models until you stop it.
+                  </p>
+                )}
                 {manage && (
                   <Button
                     variant="outline"
                     disabled={pending}
                     onClick={() => update({ op: "stop", requestId: id })}
                   >
-                    Stop analysis
+                    {research ? "Stop research" : "Stop analysis"}
                   </Button>
                 )}
               </>
             )}
-            {!active &&
-              manage &&
-              (data.available ? (
-                <>
-                  <p className="text-muted-foreground">
-                    Use the selected models for website analysis, topic
-                    discovery, research, article planning and draft checks.
-                  </p>
-                  <Button
-                    disabled={pending}
-                    onClick={() =>
-                      update({
-                        op: "start",
-                        grantId,
-                        requestId: crypto.randomUUID(),
-                      })
-                    }
-                  >
-                    {pending && <LoaderCircle className="animate-spin" />} Start
-                    analysis
-                  </Button>
-                </>
-              ) : (
-                <p>Verify model access in Connections to start analysis.</p>
-              ))}
+            {!grantId && manage && (
+              <p className="text-muted-foreground">
+                Enable automation in the queue to run analysis.
+              </p>
+            )}
+            {!active && manage && grantId && (
+              <ResearchStart
+                data={data}
+                grantId={grantId}
+                scope={scope}
+                pending={pending}
+                update={update}
+              />
+            )}
             {error && <p role="alert">{error}</p>}
           </Card>
           <Tabs defaultValue="profile">
             <TabsList>
               <TabsTrigger value="profile">Business profile</TabsTrigger>
               <TabsTrigger value="history">
-                Requests ({calls.length})
+                AI requests ({calls.length})
               </TabsTrigger>
             </TabsList>
             <TabsContent value="profile" className="mt-4 grid gap-4">
@@ -223,7 +278,7 @@ export function AnalysisSettings({
                   <span className="tabular-nums">
                     {c.reservedMicros
                       ? usd(c.reservedMicros) + " estimated"
-                      : usd(c.spentMicros)}
+                      : usd(c.spentMicros) + " estimated"}
                   </span>
                 </div>
               ))}
