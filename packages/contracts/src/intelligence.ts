@@ -24,6 +24,8 @@ export const researchCycle = z.object({
   nextAt: time,
   assessedAt: time,
   measured: count,
+  pendingRankings: z.optional(count),
+  reviewedTopics: z.optional(count),
   qualified: count,
   exhausted: count,
   added: count,

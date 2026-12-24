@@ -142,6 +142,13 @@ export function ResearchResults({
         {market}
         {round > 0 && " · Round " + round}
       </span>
+      {active && phase === "measuring" && !!research.pendingRankings && (
+        <p role="status" className="text-xs text-muted-foreground">
+          Waiting for {research.pendingRankings} Google ranking{" "}
+          {research.pendingRankings === 1 ? "result" : "results"}. You can close
+          this drawer.
+        </p>
+      )}
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           ["Measured", research.measured],
@@ -160,7 +167,19 @@ export function ResearchResults({
           Minimum monthly searches {research.minVolume} · Maximum difficulty{" "}
           {research.maxDifficulty}
         </p>
-        {assessedAt && <p>Last reviewed {time(assessedAt)}</p>}
+        <p>Keyword counts include saved results from the past 30 days.</p>
+        {assessedAt && (
+          <p>
+            {research.reviewedTopics !== undefined && (
+              <>
+                {research.reviewedTopics}{" "}
+                {research.reviewedTopics === 1 ? "topic" : "topics"} reviewed
+                ·{" "}
+              </>
+            )}
+            {time(assessedAt)}
+          </p>
+        )}
         {active && nextAt && phase === "waiting" && (
           <p>Next research cycle {time(nextAt)}</p>
         )}

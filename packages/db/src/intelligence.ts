@@ -62,7 +62,13 @@ export function analysisService(
         research: ResearchCycle | null;
       }>(sql`
     SELECT i.id,case when i.research is not null then i.research || jsonb_build_object(
-      'spentMicros',(select coalesce(sum(k.spent_micros),0) from keyword_runs k where k.analysis_id=i.id)) end as research,i.expires_at as "expiresAt",i.profile,
+      'spentMicros',(select coalesce(sum(k.spent_micros),0) from keyword_runs k where k.analysis_id=i.id),
+      'reviewedTopics',coalesce(jsonb_array_length(i.discovery->'choices'),0),
+      'pendingRankings',(select count(*) from keyword_runs k,
+        jsonb_array_elements(k.steps) s, jsonb_array_elements(s->'receipts') r
+        where k.analysis_id=i.id and k.id=(i.research->>'runId')::uuid and k.status='running'
+          and s->>'operation'='rank' and r->>'status'='pending')
+      ) end as research,i.expires_at as "expiresAt",i.profile,
      i.error,i.stopped_at is null and (i.expires_at is null or i.expires_at>now()) as active,
      case when i.stopped_at is not null and i.research->>'phase'='complete' then
         case when (i.discovery->>'assessedAt')::timestamptz < now()-interval '7 days' then 'stale' else 'ready' end

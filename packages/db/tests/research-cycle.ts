@@ -178,7 +178,17 @@ export async function verifyResearchCycles(
       );
     }
     expect(job.steps.some((s) => s.operation === "rank")).toBe(true);
-    expect(await kw.save(job, "partial")).toBe(true);
+    if (problem === "pending") {
+      expect(await kw.save(job)).toBe(true);
+      expect((await project.get()).research?.pendingRankings).toBe(
+        job.steps
+          .filter((s) => s.operation === "rank")
+          .flatMap((s) => s.receipts).length,
+      );
+      await db`update keyword_runs set next_at=now() where id=${job.id}`;
+      const resumed = required(await kw.claim(job.id));
+      expect(await kw.save(resumed, "partial")).toBe(true);
+    } else expect(await kw.save(job, "partial")).toBe(true);
     await wake();
     expect((await project.get()).research?.phase).toBe("blocked");
     expect(
