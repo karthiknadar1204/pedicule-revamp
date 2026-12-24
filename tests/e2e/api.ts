@@ -117,6 +117,9 @@ export async function startWorker(revision: string, liveQueue?: string) {
     env: {
       PATH: env.PATH,
       WORKER_DATABASE_URL: env.WORKER_DATABASE_URL,
+      INNGEST_DEV: "1",
+      INNGEST_BASE_URL: "http://127.0.0.1:8388",
+      INNGEST_WORKER_PORT: "8392",
       DATABASE_POOL_MAX: env.DATABASE_POOL_MAX,
       BUILD_REVISION: revision,
       REDIS_URL: env.REDIS_URL,

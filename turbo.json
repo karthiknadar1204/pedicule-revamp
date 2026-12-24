@@ -50,6 +50,7 @@
         "CI",
         "API_ORIGIN",
         "PLAYWRIGHT_BROWSERS_PATH",
+        "PLAYWRIGHT_EXECUTABLE_PATH",
         "REDIS_URL",
         "DATABASE_URL_UNPOOLED",
         "DATABASE_URL",
@@ -84,7 +85,15 @@
         "GITHUB_APP_CLIENT_ID",
         "GITHUB_APP_CLIENT_SECRET",
         "GITHUB_APP_PRIVATE_KEY_BASE64",
-        "GITHUB_APP_WEBHOOK_SECRET"
+        "GITHUB_APP_WEBHOOK_SECRET",
+        "INNGEST_DEV",
+        "INNGEST_EVENT_KEY",
+        "INNGEST_SIGNING_KEY",
+        "INNGEST_BASE_URL",
+        "NODE_ENV",
+        "AGENT37_API_KEY",
+        "PUBLICATION_SANDBOX",
+        "INNGEST_PUBLISHER_PORT"
       ],
       "env": ["API_PORT", "BUILD_REVISION"],
       "cache": false,
@@ -101,7 +110,12 @@
         "GOOGLE_REPORTING_CLIENT_ID",
         "GOOGLE_REPORTING_CLIENT_SECRET",
         "GITHUB_APP_ID",
-        "GITHUB_APP_PRIVATE_KEY_BASE64"
+        "GITHUB_APP_PRIVATE_KEY_BASE64",
+        "INNGEST_DEV",
+        "INNGEST_EVENT_KEY",
+        "INNGEST_SIGNING_KEY",
+        "INNGEST_BASE_URL",
+        "INNGEST_WORKER_PORT"
       ],
       "env": ["BUILD_REVISION"],
       "cache": false,
