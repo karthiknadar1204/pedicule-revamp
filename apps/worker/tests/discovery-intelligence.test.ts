@@ -12,6 +12,8 @@ import {
 import { expansionRequest, freshSeeds } from "../src/discovery-seeds";
 import {
   groundedChoices,
+  completeSupport,
+  missingSupport,
   evaluationBatch,
   evaluationPlan,
 } from "../src/discovery-intelligence";
@@ -387,6 +389,14 @@ test("a measurement round reuses only decisions with the same site, profile and 
     previous,
   );
   expect(plan.choices).toEqual(choices);
+  const [added] = groundedChoices([newTopic], pages, { decisions: [review] });
+  const reordered = evaluationPlan(
+    { ...context, topics: [newTopic, topic] },
+    {},
+    { ...previous, choices: [...choices, added!] },
+  );
+  expect(reordered.choices.map((c) => c.id)).toEqual([topic.id, newTopic.id]);
+  expect(reordered.ordered.topics).toEqual([topic, newTopic]);
   expect(plan.proposals).toEqual({
     seeds: [
       "publish patch notes",
@@ -665,4 +675,41 @@ test("a page-one snapshot retains the exact assessed keyword, scope and customer
       previous,
     ).choices,
   ).toEqual([]);
+});
+
+test("only ungrounded editorial passes receive one evidence repair without changing the judgment", () => {
+  const input = [
+    review,
+    { ...review, quote: null },
+    { ...review, outline: [] },
+    { ...review, action: "defer" as const, quote: null },
+    { ...review, fit: 0.1, quote: null },
+  ];
+  const choices = groundedChoices(
+    input.map((_, i) => ({ ...topic, id: String(i) })),
+    pages,
+    { decisions: input.map((d, i) => ({ ...d, candidate: i + 1 })) },
+  );
+  const before = structuredClone(choices);
+  expect(missingSupport(choices)).toEqual([2, 3]);
+  completeSupport(
+    choices,
+    pages,
+    [1, 2, 3, 4, 5].map((candidate) => ({
+      candidate,
+      quote: candidate === 3 ? "Made up capability" : offer,
+      page: 1,
+      outline: ["Trace the work", "Publish the notes"],
+    })),
+  );
+  expect(missingSupport(choices)).toEqual([3]);
+  expect(choices[1]).toEqual({
+    ...before[1],
+    url: pages[0]!.url,
+    quote: offer,
+    outline: ["Trace the work", "Publish the notes"],
+  });
+  expect(choices.filter((_, i) => i !== 1)).toEqual(
+    before.filter((_, i) => i !== 1),
+  );
 });

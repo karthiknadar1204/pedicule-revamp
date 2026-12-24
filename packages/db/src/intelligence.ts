@@ -18,7 +18,8 @@ import { beginResearch, keywordConnection } from "./research-cycle";
 import { periodOf } from "./project-usage";
 import { modelPins, requirePins } from "./automation";
 import { contentAuthorization } from "./content-authorization";
-import { getDiscovery } from "./replenish-content";
+import { getDiscovery, queueCapacity } from "./replenish-content";
+import { screenResearch } from "./research-topics";
 
 import { tenant, authorize, required, WorkspaceError, type Tx } from "./tenant";
 
@@ -207,6 +208,26 @@ export function analysisService(
     const automation = u.research
       ? await beginResearch(tx, context, u.research)
       : null;
+    if (!automation) {
+      const queue = await queueCapacity(tx, scope, u.grantId);
+      const screened = screenResearch({
+        topics: context.topics,
+        pages: context.pages,
+        queue,
+        rating: context.rating ?? null,
+        previous: null,
+        stage: "suggestions",
+        refused: [],
+        raw: [],
+        savedOnly: true,
+      });
+      Object.assign(context, screened, {
+        focus: queue.focus,
+        clusters: queue.clusters,
+        indexedCount: queue.indexed,
+        proposeSeeds: queue.backlogRoom > 0,
+      });
+    }
     await tx.execute(sql`INSERT INTO content_intelligence(id,grant_id,workspace_id,project_id,actor_id,period,context,connection_id,connection_version,research,research_due_at)
   VALUES(${u.requestId},${u.grantId},${w},${p},${actor.id},${period},${JSON.stringify(automation?.context ?? context)}::jsonb,${connection.connectionId},${connection.version},${automation ? JSON.stringify(automation.state) : null}::jsonb,${automation ? sql`now()` : null})`);
   }
