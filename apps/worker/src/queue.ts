@@ -1,4 +1,8 @@
-import { appCredentials, checkRepository } from "@repo/github";
+import {
+  appCredentials,
+  checkRepository,
+  repositoryCrawlSections,
+} from "@repo/github";
 import {
   pageAudit,
   pageAuditInput,
@@ -274,6 +278,14 @@ async function processWebsite(runner: Runner, id: string, version: number) {
   }
   if (input.kind === "site_crawl") {
     let saved = input.state.pages.length;
+    const app = appCredentials(process.env);
+    const sections =
+      input.repository && app
+        ? await repositoryCrawlSections(app, input.repository).catch(() => {
+            warn("crawl_rewrites_unavailable");
+            return [];
+          })
+        : [];
     const state = await crawlWebsite(
       input.state,
       async (progress) => {
@@ -282,6 +294,7 @@ async function processWebsite(runner: Runner, id: string, version: number) {
         if (progress.initialized) saved = progress.pages.length;
       },
       input.previous,
+      sections,
     );
     return runner.saveCrawl(id, version, state, saved, true);
   }

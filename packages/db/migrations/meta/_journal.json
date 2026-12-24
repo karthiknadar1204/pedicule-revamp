@@ -379,6 +379,13 @@
       "when": 1798092322116,
       "tag": "0053_autonomous_research",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798092958023,
+      "tag": "0054_crawl_rewrite_hints",
+      "breakpoints": true
     }
   ]
 }

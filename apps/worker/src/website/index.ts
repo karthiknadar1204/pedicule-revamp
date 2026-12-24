@@ -43,11 +43,13 @@ export function crawlWebsite(
   state: CrawlState,
   checkpoint: (state: CrawlState) => Promise<void>,
   previous: readonly CrawlPage[],
+  sections: string[],
 ) {
   return crawl(
     network,
     state,
     checkpoint,
     new Map(previous.map((page) => [page.url, page])),
+    { sections },
   );
 }

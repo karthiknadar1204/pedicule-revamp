@@ -25,6 +25,23 @@ const site = Bun.serve({
       );
     const xml = (body: string) =>
       new Response(body, { headers: { "Content-Type": "application/xml" } });
+    if (pathname === "/blog/sitemap.xml")
+      return xml(
+        "<urlset><url><loc>" +
+          root +
+          "blog/published</loc></url>" +
+          "<url><loc>https://elsewhere.example/escape</loc></url>" +
+          "<url><loc>/private/story</loc></url><url><loc>/hidden/news</loc></url></urlset>",
+      );
+    if (pathname === "/library/")
+      return new Response(
+        '<html><head><title>Library</title><link rel="sitemap" href="archive.xml">' +
+          '<link rel="sitemap" href="/other.xml"><link rel="sitemap" href="https://other.example/private.xml">' +
+          "</head><body><h1>Library</h1></body></html>",
+        { headers: { "Content-Type": "text/html" } },
+      );
+    if (pathname === "/library/archive.xml")
+      return xml("<urlset><url><loc>/library/article</loc></url></urlset>");
     if (pathname === "/tenant/sitemap.xml")
       return xml(
         "<urlset><url><loc>/tenant/from-map</loc></url><url><loc>/unrelated</loc></url></urlset>",
@@ -163,6 +180,66 @@ function initial(): CrawlState {
 async function save(state: CrawlState) {
   crawlState.parse(state);
 }
+
+test("same-origin section indexes and articles survive a full root sitemap and a restart", async () => {
+  hits.length = 0;
+  const checkpoints: CrawlState[] = [];
+  await expect(
+    crawl(
+      network,
+      initial(),
+      async (state) => {
+        if (!state.initialized) return;
+        checkpoints.push(crawlState.parse(state));
+        throw new Error("interrupted");
+      },
+      new Map(),
+      {
+        maxPages: 3,
+        sections: [
+          "/blog",
+          "/hidden/blog",
+          "/private/news",
+          "/api/blog",
+          "https://example.org/articles",
+        ],
+      },
+    ),
+  ).rejects.toThrow("interrupted");
+  const state = await crawl(network, checkpoints[0]!, save, new Map(), {
+    maxPages: 3,
+  });
+  expect(state.pages.map((p) => p.url)).toEqual([
+    root,
+    root + "blog",
+    root + "blog/published",
+  ]);
+  expect(state.pages[2]?.purpose).toBe("article");
+  expect(state.truncated).toBe(true);
+  expect(state.sitemaps).toContain(root + "blog/sitemap.xml");
+  expect(hits.filter((path) => path === "/blog/sitemap.xml")).toHaveLength(1);
+  expect(
+    hits.some((path) => /hidden|private|api|escape|articles/.test(path)),
+  ).toBe(false);
+});
+
+test("explicit document sitemap hints stay within the verified folder", async () => {
+  hits.length = 0;
+  const state = await crawl(
+    network,
+    { ...initial(), url: root + "library/" },
+    save,
+    new Map(),
+  );
+  expect(state.pages.map((p) => p.url)).toEqual([
+    root + "library/",
+    root + "library/article",
+  ]);
+  expect(state.sitemaps).toContain(root + "library/archive.xml");
+  expect(hits).not.toContain("/other.xml");
+  expect(hits).not.toContain("/private.xml");
+  hits.length = 0;
+});
 
 test("folder crawls read host robots but limit anchors, sitemaps and redirects to their project", async () => {
   hits.length = 0;

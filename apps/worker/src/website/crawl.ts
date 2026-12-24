@@ -104,6 +104,17 @@ function sitePolicy(state: CrawlState, timeoutMs: number) {
 
 type Scope = ReturnType<typeof sitePolicy>;
 
+function followsLinks({ $, headers }: PageDocument) {
+  return !/\b(?:nofollow|none)\b/i.test(
+    [
+      headers.get("x-robots-tag"),
+      ...$('meta[name="robots" i],meta[name="pediculebot" i]')
+        .map((_, el) => $(el).attr("content"))
+        .get(),
+    ].join(","),
+  );
+}
+
 function capture(
   document: PageDocument,
   scope: Scope,
@@ -115,16 +126,7 @@ function capture(
   const base =
     URL.parse($("base[href]").first().attr("href") ?? "", page) ?? page;
   const targets = new Set<string>();
-  if (
-    !/\b(?:nofollow|none)\b/i.test(
-      [
-        headers.get("x-robots-tag"),
-        ...$('meta[name="robots" i],meta[name="pediculebot" i]')
-          .map((_, el) => $(el).attr("content"))
-          .get(),
-      ].join(","),
-    )
-  ) {
+  if (followsLinks(document)) {
     for (const anchor of $("a[href]:not([rel~=nofollow i])").slice(0, 2000)) {
       const href = scope.resolve($(anchor).attr("href"), base, "page");
       if (href && href !== page.href) targets.add(href);
@@ -179,6 +181,7 @@ async function discover(
   state: CrawlState,
   scope: Scope,
   page: URL,
+  hints: string[],
   limits: typeof defaults,
   checkpoint: Checkpoint,
 ) {
@@ -196,6 +199,7 @@ async function discover(
   const declared = rules
     .getSitemaps()
     .filter((raw) => scope.resolve(raw, page, "sitemap"));
+  for (const hint of hints) addMap(hint, page);
   for (const entry of declared.length ? declared : [folder + "sitemap.xml"])
     addMap(entry, page);
   async function fetchMap(url: string) {
@@ -227,7 +231,7 @@ async function discover(
           result.url === new URL(folder + "sitemap.xml", page).href
         )
           addMap(folder + "sitemap_index.xml", page);
-        if (result.reason !== "http_404" || declared.length)
+        if (result.reason !== "http_404" || declared.includes(result.url))
           state.skipped.push(result);
         continue;
       }
@@ -257,7 +261,7 @@ export async function crawl(
   state: CrawlState,
   checkpoint: Checkpoint,
   previous: ReadonlyMap<string, CrawlPage>,
-  options: Partial<typeof defaults> = {},
+  options: Partial<typeof defaults> & { sections?: string[] } = {},
 ): Promise<CrawlState> {
   const limits = { ...defaults, ...options };
   for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {
@@ -303,24 +307,47 @@ export async function crawl(
       return { url, reason: request.failure(error).reason };
     }
   }
-  function add(result: Awaited<ReturnType<typeof fetchPage>>, depth: number) {
+  function add(result: Awaited<ReturnType<typeof fetchPage>>) {
     if ("reason" in result) {
       state.skipped.push(result);
-      return;
+      return [];
     }
-    if (exists.has(result.page.href)) return;
+    if (exists.has(result.page.href)) return [];
     const page = capture(result, scope, previous, limits.maxLinks);
     state.pages.push(page);
     exists.add(page.url);
     seen.add(page.url);
-    for (const url of page.links) enqueue(url, depth + 1);
+    return page.links;
   }
   if (!state.initialized) {
     const result = await fetchPage(state.url);
     const base = "reason" in result ? new URL(state.url) : result.page;
-    if (!("reason" in result)) scope.lock(base.href);
-    add(result, 0);
-    await discover(network, state, scope, base, limits, checkpoint);
+    const hints: string[] = [];
+    const sections: string[] = [];
+    if (!("reason" in result)) {
+      scope.lock(base.href);
+      for (const path of options.sections ?? []) {
+        const url = scope.resolve(path, base, "page");
+        if (!url) continue;
+        enqueue(url, 1);
+        sections.push(url + "/");
+        hints.push(url + "/sitemap.xml");
+      }
+      if (followsLinks(result)) {
+        const { $ } = result;
+        hints.push(
+          ...$('link[rel~="sitemap" i][href]:not([rel~="nofollow" i])')
+            .slice(0, maxMaps)
+            .map((_, el) => $(el).attr("href"))
+            .get(),
+        );
+      }
+    }
+    const links = add(result);
+    await discover(network, state, scope, base, hints, limits, checkpoint);
+    for (const url of state.sitemapUrls)
+      if (sections.some((prefix) => url.startsWith(prefix))) enqueue(url, 1);
+    for (const url of links) enqueue(url, 1);
     for (const url of state.sitemapUrls) enqueue(url, 1);
     state.initialized = true;
     await checkpoint(state);
@@ -329,7 +356,9 @@ export async function crawl(
     const batch = state.pending.slice(0, limits.concurrency);
     const results = await Promise.all(batch.map(({ url }) => fetchPage(url)));
     state.pending.splice(0, batch.length);
-    results.forEach((result, i) => add(result, batch[i]!.depth));
+    results.forEach((result, i) => {
+      for (const url of add(result)) enqueue(url, batch[i]!.depth + 1);
+    });
     await checkpoint(state);
   }
   return state;

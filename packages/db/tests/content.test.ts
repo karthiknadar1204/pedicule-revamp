@@ -530,6 +530,7 @@ async function contentScenario(
     const scan = await claim();
     const input = await runner.siteInput(scan, 1);
     if (input?.kind !== "site_crawl") throw new Error("Missing website crawl");
+    expect(input.repository).toBeUndefined();
     input.state.initialized = true;
     input.state.pages.push({
       url,
@@ -646,6 +647,7 @@ async function contentScenario(
         const scan = await runner.siteInput(task, 1);
         if (scan?.kind !== "site_crawl")
           throw new Error("Missing website rescan");
+        expect(scan.repository).toEqual(active ? repository : undefined);
         expect(
           await runner.saveCrawl(
             task,

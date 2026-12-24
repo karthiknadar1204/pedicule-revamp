@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod/mini";
 import { articleFiles, discoverStore, livePosts } from "./article-storage";
+import { publicSections, rewriteFiles } from "./rewrite-paths";
 import { GithubError, readJson } from "./http";
 import {
   analyzeRepository,
@@ -160,38 +161,11 @@ async function deployments(get: (path: string) => Promise<unknown>) {
   return [];
 }
 
-export async function inspectRepository(
-  app: App,
-  option: RepositoryOption,
-  login: string | null,
-  site: Pick<
-    Parameters<typeof analyzeRepository>[0],
-    "hostname" | "brand" | "sitePages"
-  >,
-): Promise<ConnectedRepository> {
-  const { get, branch, sha, protectedBranch, homepage } = await openRepository(
-    app,
-    option,
-    "inspect",
-  );
-  if (
-    login &&
-    login.toLowerCase() !== option.fullName.split("/")[0]?.toLowerCase()
-  ) {
-    const { permission } = z
-      .object({ permission: z.string() })
-      .parse(
-        await get(
-          "/collaborators/" + encodeURIComponent(login) + "/permission",
-        ),
-      );
-    if (!["admin", "write", "maintain"].includes(permission))
-      throw new GithubError("GITHUB_ACCESS");
-  }
-  const [treeData, deploymentUrls] = await Promise.all([
-    get("/git/trees/" + sha + "?recursive=1"),
-    deployments(get),
-  ]);
+async function repositoryTree(
+  get: (path: string) => Promise<unknown>,
+  sha: string,
+) {
+  const treeData = await get("/git/trees/" + sha + "?recursive=1");
   const { tree, truncated } = z
     .object({
       truncated: z.boolean(),
@@ -227,6 +201,54 @@ export async function inspectRepository(
       );
     }
   }
+  return { paths, files, loadFiles, truncated };
+}
+
+export async function repositoryCrawlSections(
+  app: App,
+  repository: ConnectedRepository,
+) {
+  const client = await openRepository(app, repository, "read");
+  try {
+    if (client.branch !== repository.branch) return [];
+    const { files, loadFiles } = await repositoryTree(client.get, client.sha);
+    await loadFiles(rewriteFiles(repository.report.root));
+    return publicSections(files);
+  } finally {
+    await client.revoke();
+  }
+}
+
+export async function inspectRepository(
+  app: App,
+  option: RepositoryOption,
+  login: string | null,
+  site: Pick<
+    Parameters<typeof analyzeRepository>[0],
+    "hostname" | "brand" | "sitePages"
+  >,
+): Promise<ConnectedRepository> {
+  const { get, branch, sha, protectedBranch, homepage } = await openRepository(
+    app,
+    option,
+    "inspect",
+  );
+  if (
+    login &&
+    login.toLowerCase() !== option.fullName.split("/")[0]?.toLowerCase()
+  ) {
+    const { permission } = z
+      .object({ permission: z.string() })
+      .parse(
+        await get(
+          "/collaborators/" + encodeURIComponent(login) + "/permission",
+        ),
+      );
+    if (!["admin", "write", "maintain"].includes(permission))
+      throw new GithubError("GITHUB_ACCESS");
+  }
+  const [{ paths, files, loadFiles, truncated }, deploymentUrls] =
+    await Promise.all([repositoryTree(get, sha), deployments(get)]);
   await loadFiles(repositoryFiles(paths));
   const context = {
     ...site,

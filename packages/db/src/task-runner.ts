@@ -24,7 +24,12 @@ const taskQueues = {
 
 type SiteInput =
   | { kind: "content_launch"; repository: ConnectedRepository }
-  | { kind: "site_crawl"; state: CrawlState; previous: CrawlPage[] }
+  | {
+      kind: "site_crawl";
+      state: CrawlState;
+      previous: CrawlPage[];
+      repository?: ConnectedRepository;
+    }
   | { kind: "page_audit"; page: PageAuditInput }
   | { kind: "site_read"; url: string }
   | {
@@ -83,7 +88,10 @@ export function taskRunner({ db }: Database) {
       input.state = crawlState.parse(input.state);
       input.previous = input.previous.map((page) => crawlPage.parse(page));
     }
-    if (input?.kind === "content_launch")
+    if (
+      input?.kind === "content_launch" ||
+      (input?.kind === "site_crawl" && input.repository)
+    )
       input.repository = connectedRepository.parse(input.repository);
     return input ?? null;
   }
