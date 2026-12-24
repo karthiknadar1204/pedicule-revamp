@@ -704,7 +704,7 @@ test("only ungrounded editorial passes receive one evidence repair without chang
   );
   expect(missingSupport(choices)).toEqual([3]);
   expect(choices[1]).toEqual({
-    ...before[1],
+    ...before[1]!,
     url: pages[0]!.url,
     quote: offer,
     outline: ["Trace the work", "Publish the notes"],
