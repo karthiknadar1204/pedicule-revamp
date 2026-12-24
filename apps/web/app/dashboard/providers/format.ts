@@ -12,6 +12,8 @@ export const suppliers = {
   google: "Google",
   perplexity: "Perplexity",
   openrouter: "OpenRouter",
+  concentrate: "Concentrate",
+  merge: "Merge Gateway",
   dataforseo: "DataForSEO",
 } satisfies Record<Supplier, string>;
 

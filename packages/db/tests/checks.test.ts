@@ -1655,3 +1655,166 @@ test("a receipt survives a PostgreSQL lock timeout and a new worker settles the 
   expect(charges).toEqual([{ receipt, units: 1 }]);
   await analyzeRetained(1);
 }, 15000);
+
+test("one comparison binds five project keys and isolates revocation, failures and charges", async () => {
+  const { checks, reader, secondary, spending, plan, w, p } = await setup();
+  const assigned = new Map([["nano", plan.connectionId]]);
+  for (const [target, supplier] of [
+    ["claude", "anthropic"],
+    ["gemini-api", "google"],
+    ["perplexity", "perplexity"],
+    ["google-overview", "dataforseo"],
+  ] as const) {
+    const { id } = await projectCredential(api, owner, w, p, supplier, vault);
+    assigned.set(target, id);
+  }
+  const grouped = quoteInput.parse({
+    ...plan,
+    markets: ["United States"],
+    targetIds: [...assigned.keys()],
+    targetConnections: Object.fromEntries([...assigned].slice(1)),
+  });
+  await expect(
+    spending.preview({
+      ...grouped,
+      targetConnections: { claude: fixture.plan.connectionId },
+    }),
+  ).rejects.toMatchObject({ status: 404 });
+  const quote = await spending.preview(grouped);
+  expect(quote).toMatchObject({ planned: 5, eligible: 5 });
+  expect(quote.cost.total).toBe(
+    quote.coverage.reduce((total, c) => total + c.cost.total, 0),
+  );
+  for (const [target, id] of assigned)
+    expect(quote.targetConnections?.[target]).toMatchObject({ id, version: 1 });
+  const input = {
+    quoteId: quote.id,
+    setVersion: quote.setVersion,
+    requestKey: crypto.randomUUID(),
+  };
+  const { id } = await checks.start(input);
+  expect(await checks.start(input)).toEqual({ id });
+  const rows = await reader.comparison(id);
+  expect(rows.map((r) => r.route.id)).toEqual(grouped.targetIds);
+  expect(new Set(rows.map((r) => r.comparisonId)).size).toBe(1);
+  await expect(secondary.comparison(id)).rejects.toMatchObject({ status: 404 });
+  await spending.credentials.revoke(plan.connectionId, { version: 1 });
+  expect(await runner.claim(id)).toBeNull();
+  expect(await checks.detail(id)).toMatchObject({
+    status: "failed",
+    error: "ACCESS_REVOKED",
+  });
+  const shared = crypto.randomUUID();
+  for (const row of rows.slice(1)) {
+    const job = (await runner.claim(row.id))!;
+    expect(job.credential).toMatchObject({
+      id: assigned.get(row.route.id),
+      version: 1,
+    });
+    if (row.route.id === "gemini-api") {
+      await runner.record(row.id, job.lease, {
+        state: "rejected",
+        error: "PROVIDER_UNAVAILABLE",
+      });
+      continue;
+    }
+    expect(
+      await runner.record(row.id, job.lease, {
+        state: "final",
+        id: shared,
+        raw: JSON.stringify({ id: shared }),
+      }),
+    ).toBe(true);
+    await db`update checks set due_at=now()-interval '1 second' where id=${row.id}`;
+    const received = (await runner.claim(row.id))!;
+    expect(
+      await runner.complete(row.id, received.lease, {
+        outcome: "answered",
+        error: null,
+        costMicros: 75,
+        capture: null,
+        proposals: null,
+        answer: answerData("Record expenses when they occur."),
+      }),
+    ).toBe(true);
+  }
+  const saved = await checks.comparison(id);
+  expect(saved.map((r) => r.status)).toEqual([
+    "failed",
+    "completed",
+    "failed",
+    "completed",
+    "completed",
+  ]);
+  expect(saved.filter((r) => r.answer)).toHaveLength(3);
+  expect(await checks.progress(id)).toMatchObject({
+    planned: 5,
+    pending: 0,
+    partial: true,
+    spentMicros: 225,
+  });
+  const state = await spending.get();
+  expect(state.usage).toMatchObject({ spentMicros: 225, spentUnits: 3 });
+  expect(state.holds).toHaveLength(1);
+  expect(state.holds[0]).toMatchObject({ status: "settled", units: 5 });
+}, 30000);
+
+test("a grouped quote refuses changed keys and scheduled approvals stop on revocation", async () => {
+  const { checks, spending, plan, w, p } = await setup();
+  await verifyMonitoring(w, p);
+  const key = await projectCredential(api, owner, w, p, "anthropic", vault);
+  const grouped = quoteInput.parse({
+    ...plan,
+    targetIds: ["nano", "claude"],
+    targetConnections: { claude: key.id },
+  });
+  const { id: quoteId, setVersion } = await spending.preview(grouped);
+  const requestKey = crypto.randomUUID();
+  const schedule = await checks.createSchedule({
+    quoteId,
+    setVersion: setVersion!,
+    requestKey,
+    missed: "fresh",
+    timing: {
+      time: "09:30",
+      timeZone: "Asia/Kolkata",
+      weekday: null,
+      cadence: "daily",
+    },
+  });
+  await due(schedule.id, 0);
+  await runner.scanSchedules();
+  const started = (await checks.schedules())[0]!.occurrences[0]!;
+  expect(started).toMatchObject({
+    status: "started",
+    progress: { planned: 2, pending: 2 },
+  });
+  const previous = await spending.preview(grouped);
+  await spending.credentials.revoke(key.id, { version: key.version });
+  await expect(
+    checks.start({
+      quoteId: previous.id,
+      setVersion,
+      requestKey: crypto.randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "CONNECTION_UNAVAILABLE" });
+  const second = (await checks.comparison(started.checkId!))[1]!;
+  expect(await runner.claim(second.id)).toBeNull();
+  expect(await checks.detail(second.id)).toMatchObject({
+    error: "ACCESS_REVOKED",
+  });
+  expect((await checks.schedules())[0]).toMatchObject({
+    status: "paused",
+    reason: "ACCESS_REVOKED",
+  });
+  const job = (await runner.claim(started.checkId!))!;
+  expect(job.credential?.id).toBe(plan.connectionId);
+  await runner.record(started.checkId!, job.lease, {
+    state: "rejected",
+    error: "PROVIDER_UNAVAILABLE",
+  });
+  await expect(
+    checks.updateSchedule(schedule.id, { action: "resume" }),
+  ).rejects.toMatchObject({ code: "CONNECTION_UNAVAILABLE" });
+  expect((await spending.get()).holds).toHaveLength(1);
+}, 30000);

@@ -1,3 +1,4 @@
+import { utilityRoutes } from "./automation";
 import { schedules } from "./schedule-schema";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -166,9 +167,11 @@ export function spendingService(
             )
             .orderBy(desc(promptSets.version))
         : [];
+      const catalog=await targets(tx,scope);
       return {
-        manager: can(role, "connections.manage"),
-        targets: await targets(tx, scope),
+        manager: can(role,"connections.manage"),
+        targets: catalog,
+        automation: owner ? await utilityRoutes(tx,scope,catalog) : undefined,
         sets: sets.map((s) => ({
           ...s,
           createdAt: s.createdAt.toISOString(),
@@ -228,13 +231,11 @@ export function spendingService(
   ) {
     if (plan.funding !== "customer" || !plan.connectionId)
       throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
-    const connection = await usableConnection(
-      tx,
-      scope,
-      plan.connectionId,
-      vaultKey,
-    );
-    return estimate(tx, scope, plan, connection, assessmentId);
+    const ids = new Set([plan.connectionId, ...Object.values(plan.targetConnections ?? {})]);
+    const assigned = new Map<string, Awaited<ReturnType<typeof usableConnection>>>();
+    for (const id of ids)
+      assigned.set(id, await usableConnection(tx, scope, id, vaultKey));
+    return estimate(tx, scope, plan, assigned, assessmentId);
   }
 
   async function recheck(tx: Tx, quote: Quote) {
@@ -243,7 +244,7 @@ export function spendingService(
       quote.data.plan,
       quote.data.assessmentId,
     );
-    if (current.connectionVersion !== quote.data.connectionVersion)
+    if (current.connectionVersion !== quote.data.connectionVersion || !isDeepStrictEqual(current.targetConnections,quote.data.targetConnections))
       throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
     if (!isDeepStrictEqual(current, quote.data))
       throw new WorkspaceError(409, "QUOTE_CHANGED");

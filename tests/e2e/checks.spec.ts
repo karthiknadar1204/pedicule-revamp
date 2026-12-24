@@ -15,6 +15,7 @@ import {
 import {
   baseURL,
   connectOpenAI,
+  connectProvider,
   startApi,
   startWorker,
   withSession,
@@ -165,7 +166,7 @@ async function preview(
       await checkBox(page, "GPT-5.4 mini").check();
       await page.getByRole("spinbutton", { name: "Repeats" }).fill("2");
     } else {
-      await page.locator('input[name="target"][value="nano-search"]').check();
+      await checkBox(page, "GPT-5.4 nano + web").check();
     }
     await checkBox(page, "India").check();
   }
@@ -469,6 +470,88 @@ async function queueComparison(page: Page, api: string, dashboard: string) {
   await expect(page.getByRole("article")).toHaveCount(4);
   return check;
 }
+
+test("grouped monitoring compares five providers under one approval and preserves independent slots", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const stop = await startApi(revision);
+  try {
+    await withSession(page.context(), async () => {
+      const { api, dashboard, connectionId } = await setup(
+        page.request,
+        "local",
+        comparisonQuestion,
+      );
+      const ids = [connectionId];
+      for (const supplier of [
+        "anthropic",
+        "google",
+        "perplexity",
+        "dataforseo",
+      ] as const)
+        ids.push(await connectProvider(page.request, api, supplier, false));
+      await page.goto(dashboard + "&view=providers");
+      for (const name of [
+        "GPT-5.4 nano",
+        "Claude Haiku 4.5",
+        "Gemini 3.1 Flash-Lite",
+        "Perplexity Sonar",
+        "Google AI Overviews",
+        "United States",
+      ])
+        await checkBox(page, name).check();
+      const [response] = await Promise.all([
+        page.waitForResponse(baseURL + api + "/quotes"),
+        button(page, "Preview check").click(),
+      ]);
+      expect(response.ok()).toBe(true);
+      const quote = await response.json();
+      expect(quote).toMatchObject({ planned: 5, eligible: 5 });
+      expect(
+        new Set(
+          Object.values<{ id: string }>(quote.targetConnections).map(
+            (k) => k.id,
+          ),
+        ),
+      ).toEqual(new Set(ids));
+      const dialog = page.getByRole("dialog", { name: "Review check" });
+      await expect(dialog).toContainText("5 project keys");
+      const check = await submit(page, api, {
+        quote,
+        run: button(dialog, "Run check"),
+      });
+      await expect(page.getByRole("article")).toHaveCount(5);
+      const rows = await read(page.request, check.path + "/comparison");
+      expect(rows).toHaveLength(5);
+      expect(
+        new Set(rows.map((r: { comparisonId: string }) => r.comparisonId)).size,
+      ).toBe(1);
+      const stopped = await post(
+        page.request,
+        api + "/checks/" + rows[1].id + "/cancel?scope=slot",
+        {},
+      );
+      expect(stopped).toMatchObject({
+        planned: 5,
+        partial: true,
+        canceled: 1,
+        pending: 4,
+      });
+      await page.reload();
+      await expect(page.getByRole("article")).toHaveCount(5);
+      await expect(
+        page.getByRole("article").filter({ hasText: "Canceled" }),
+      ).toHaveCount(1);
+      expect((await read(page.request, api + "/providers")).holds).toHaveLength(
+        1,
+      );
+      await post(page.request, check.path + "/cancel", {});
+    });
+  } finally {
+    await stop();
+  }
+});
 
 test("a queued comparison keeps four independent checks and one project usage record", async ({
   page,

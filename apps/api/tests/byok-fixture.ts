@@ -1,6 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { readDatabaseConfig } from "@repo/config";
-import { currentUser, resourceId, type CurrentUser } from "@repo/contracts";
+import {
+  currentUser,
+  resourceId,
+  supplier,
+  type Supplier,
+  type CurrentUser,
+} from "@repo/contracts";
 import { openDatabase, spendingService, type Database } from "@repo/db";
 
 export async function projectCredential(
@@ -10,6 +16,7 @@ export async function projectCredential(
   project: string,
   vault: string,
   liveKey: string | undefined,
+  provider: Supplier,
 ) {
   const config = readDatabaseConfig(process.env);
   if (
@@ -18,15 +25,18 @@ export async function projectCredential(
     throw new Error("Provider fixtures require local PostgreSQL");
   const service = spendingService(database, actor, workspace, project, vault);
   const row = await service.credentials.add({
-    supplier: "openai",
-    key: liveKey ?? randomBytes(32).toString("base64url"),
+    supplier: provider,
+    key:
+      liveKey ??
+      (provider === "dataforseo" ? "tester@example.org:" : "") +
+        randomBytes(32).toString("base64url"),
   });
   if (liveKey) {
     await service.credentials.verify(row.id, { version: row.version });
     return row.id;
   }
   const models = (await service.targets())
-    .filter((target) => target.supplier === "openai")
+    .filter((target) => target.supplier === provider)
     .map((target) => target.model);
   const client = await database.db.$client.connect();
   try {
@@ -64,6 +74,7 @@ if (import.meta.main) {
       resourceId.parse(input.project),
       vault,
       input.liveKey,
+      supplier.parse(input.provider),
     );
     await Bun.write(Bun.stdout, id);
   } finally {

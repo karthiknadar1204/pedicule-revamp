@@ -17,6 +17,10 @@ export async function projectUsage(
       JOIN spend_holds h ON h.id=u.hold_id
       WHERE h.workspace_id=${workspaceId} AND h.project_id=${projectId} AND h.period=${period}
       UNION ALL
+      SELECT cost_micros,1 FROM provider_verifications
+      WHERE workspace_id=${workspaceId} AND project_id=${projectId}
+      AND to_char(created_at AT TIME ZONE 'UTC','YYYY-MM')=${period}
+      UNION ALL
       SELECT spent_micros, spent_units FROM keyword_runs
       WHERE workspace_id=${workspaceId} AND project_id=${projectId} AND period=${period}
       UNION ALL

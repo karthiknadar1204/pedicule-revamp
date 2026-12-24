@@ -130,6 +130,7 @@ async function setup(owner: CurrentUser) {
       projectId,
       vault,
       undefined,
+      "openai",
     ),
   };
   const store = agentStore(database);
@@ -301,3 +302,41 @@ test("a checks grant uses the connected project key directly and deduplicates co
     amountMicros: quote.cost.total,
   });
 }, 30_000);
+
+test("agent approval runs a grouped comparison without exposing project key details", async () => {
+  const { owner } = await signIn("Grouped");
+  const { workspaceId, projectId, plan, grant } = await setup(owner);
+  const claude = await projectCredential(
+    database,
+    owner,
+    workspaceId,
+    projectId,
+    vault,
+    undefined,
+    "anthropic",
+  );
+  const agent = await grant(["read", "checks"]);
+  const estimate = await agent("create_quote", {
+    ...plan,
+    targetIds: ["nano", "claude"],
+    targetConnections: { claude },
+  });
+  expect(estimate.ok).toBe(true);
+  const quote = (await estimate.json()) as { id: string; setVersion: number };
+  expect(quote).toMatchObject({
+    eligible: 2,
+    planned: 2,
+    plan: { targetConnections: { claude } },
+  });
+  expect(quote).not.toHaveProperty("targetConnections");
+  expect(quote).not.toHaveProperty("connectionMask");
+  const check = await agent("start_check", {
+    quoteId: quote.id,
+    setVersion: quote.setVersion,
+    requestKey: randomUUID(),
+  });
+  expect(check.ok).toBe(true);
+  expect(await (await agent("list_runs", {})).json()).toMatchObject({
+    total: 2,
+  });
+});

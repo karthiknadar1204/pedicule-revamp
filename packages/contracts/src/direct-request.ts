@@ -1,5 +1,7 @@
 import { specificity } from "./library";
 import type { RouteSupplier, TopicVariation } from "./providers";
+import { isRouter, monitoringProtocol } from "./monitoring-endpoints";
+import { portableSchema } from "./model-routing";
 import { judgment } from "./analysis";
 
 type RequestInput = {
@@ -97,66 +99,63 @@ const assessmentFormat = {
   }),
 };
 
-const sources = "web_search_call.action.sources";
-function openAIOptions(input: RequestInput) {
-  if (input.purpose === "assessment")
-    return input.search ? null : { text: { format: assessmentFormat } };
-  const location = country.get(input.market);
-  const onboarding = input.purpose === "onboarding";
-  if (input.search && (!location || onboarding)) {
-    return null;
-  }
-  return input.search
-    ? {
-        tools: [
-          {
-            type: "web_search",
-            search_context_size: "low",
-            user_location: { type: "approximate", country: location },
-          },
-        ],
-        max_tool_calls: 1,
-        tool_choice: "required",
-        include: [sources],
-      }
-    : onboarding
-      ? {
-          text: {
-            format: input.variation
-              ? variationFormat(input.variation.count)
-              : proposalFormat,
-          },
-        }
-      : {};
+function format(input: RequestInput) {
+  if (input.purpose === "assessment") return assessmentFormat;
+  if (input.purpose !== "onboarding") return null;
+  return input.variation
+    ? variationFormat(input.variation.count)
+    : proposalFormat;
 }
 
-function openAIRequestBody(input: RequestInput) {
-  const options = openAIOptions(input);
-  if (!options) return null;
+function responseRequest(input: RequestInput, direct: boolean, probe: boolean) {
+  const location = country.get(input.market);
+  if (input.search && !location) return null;
+  const output = format(input);
+  const tool = direct
+    ? {
+        type: "web_search",
+        search_context_size: "low",
+        user_location: { type: "approximate", country: location },
+      }
+    : {
+        type: input.model.startsWith("google/")
+          ? "web_search"
+          : "web_search_preview",
+      };
   return {
     model: input.model,
-    background: true,
-    store: true,
-    service_tier: "default",
+    ...(direct && !probe
+      ? { background: true, store: true, service_tier: "default" }
+      : { store: false }),
     instructions: input.instructions,
     input: input.question,
     max_output_tokens: input.outputTokens,
-    ...options,
+    ...(output && { text: { format: output } }),
+    ...(input.search && {
+      tools: [tool],
+      tool_choice: "required",
+      ...(direct && {
+        max_tool_calls: 1,
+        include: ["web_search_call.action.sources"],
+      }),
+    }),
   };
 }
 
-export const routerModel = "openai/gpt-5.4-mini";
-
-export function directRequestBody(
+function buildRequest(
   supplier: RouteSupplier,
   input: RequestInput,
+  probe: boolean,
 ) {
-  if (supplier === "openai") return openAIRequestBody(input);
-  if (input.search || input.purpose !== "measurement") return null;
-  const { model, instructions, question, outputTokens } = input;
-  switch (supplier) {
-    case "openrouter":
-      if (model !== routerModel) return null;
+  const { model, instructions, question, outputTokens, search } = input;
+  const output = format(input);
+  if (output && (search || isRouter(supplier))) return null;
+  const protocol = monitoringProtocol(supplier, model);
+  switch (protocol) {
+    case "responses":
+      return responseRequest(input, supplier === "openai", probe);
+    case "chat":
+      if (search) return null;
       return {
         model,
         messages: [
@@ -164,42 +163,97 @@ export function directRequestBody(
           { role: "user", content: question },
         ],
         max_tokens: outputTokens,
-        provider: {
-          only: ["openai"],
-          allow_fallbacks: false,
-          require_parameters: true,
-        },
-        plugins: [],
+        ...(supplier === "openrouter" && {
+          provider: {
+            only: [model.startsWith("google/") ? "google-ai-studio" : "openai"],
+            allow_fallbacks: false,
+            require_parameters: true,
+          },
+          plugins: [],
+        }),
       };
-    case "anthropic":
+    case "messages":
       return {
         model,
         system: instructions,
         messages: [{ role: "user", content: question }],
         max_tokens: outputTokens,
+        ...(supplier === "openrouter" && {
+          provider: { only: ["anthropic"], allow_fallbacks: false },
+        }),
+        ...(output && {
+          output_config: {
+            format: {
+              type: "json_schema",
+              schema: portableSchema(output.schema, true),
+            },
+          },
+        }),
+        ...(search && {
+          tools: [
+            { name: "web_search", type: "web_search_20250305", max_uses: 1 },
+          ],
+          tool_choice: { type: "tool", name: "web_search" },
+        }),
       };
-    case "google":
+    case "gemini":
       return {
         systemInstruction: { parts: [{ text: instructions }] },
         contents: [{ role: "user", parts: [{ text: question }] }],
         generationConfig: {
           maxOutputTokens: outputTokens,
           candidateCount: 1,
+          ...(output && {
+            responseMimeType: "application/json",
+            responseJsonSchema: portableSchema(output.schema, false),
+          }),
         },
+        ...(search && { tools: [{ google_search: {} }] }),
       };
-    case "perplexity":
+    case "agent":
+      if (output) return null;
       return {
         model,
         instructions,
         input: question,
         max_output_tokens: outputTokens,
-        max_steps: 1,
-        tool_choice: "none",
+        max_steps: search ? 2 : 1,
+        ...(search && { tools: [{ type: "web_search" }] }),
+        tool_choice: search ? "required" : "none",
         store: false,
       };
     default:
       return null;
   }
+}
+
+export function directRequestBody(
+  supplier: RouteSupplier,
+  input: RequestInput,
+) {
+  return buildRequest(supplier, input, false);
+}
+
+export function verificationBody(
+  supplier: RouteSupplier,
+  model: string,
+  search: boolean,
+) {
+  return buildRequest(
+    supplier,
+    {
+      purpose: "measurement",
+      model,
+      search,
+      question: search
+        ? "Find one headline published today. Cite the source URL."
+        : "Reply with OK.",
+      instructions: "Answer as briefly as possible.",
+      market: "United States",
+      outputTokens: search ? 512 : 64,
+    },
+    true,
+  );
 }
 
 const encoder = new TextEncoder();

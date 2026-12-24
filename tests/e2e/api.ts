@@ -25,11 +25,21 @@ export const apiEnv = {
 
 const vault = randomBytes(32).toString("base64");
 
-export async function connectOpenAI(
+export function connectOpenAI(
   client: APIRequestContext,
   path: string,
   live: boolean,
 ) {
+  return connectProvider(client, path, "openai", live);
+}
+export async function connectProvider(
+  client: APIRequestContext,
+  path: string,
+  provider: "openai" | "anthropic" | "google" | "perplexity" | "dataforseo",
+  live: boolean,
+) {
+  if (live && provider !== "openai")
+    throw new Error("Use a local provider fixture");
   const [workspace, project] = path
     .replace("/api/v1/workspaces/", "")
     .split("/projects/");
@@ -50,6 +60,7 @@ export async function connectOpenAI(
       workspace,
       project,
       liveKey: live ? env.OPENAI_API_KEY : undefined,
+      provider,
     }),
   }).trim();
 }

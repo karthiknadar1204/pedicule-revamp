@@ -29,7 +29,7 @@ test("onboarding has one bounded generation independent of monitoring sets", () 
   for (const fields of [
     { purpose: undefined },
     { setId: crypto.randomUUID() },
-    { targetIds: ["nano-search"] },
+    { targetIds: ["nano", "mini"] },
     { markets: ["India", "Canada"] },
     { repeats: 2 },
     { retries: 1 },

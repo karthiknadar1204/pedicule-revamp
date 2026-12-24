@@ -122,7 +122,7 @@ async function visibility(c: AgentContext, filters: ReportQuery) {
 }
 
 function publicQuote(quote: SpendQuote) {
-  const { connectionMask, connectionVersion, ...preview } =
+  const { connectionMask, connectionVersion, targetConnections, ...preview } =
     spendQuote.parse(quote);
   return preview;
 }
@@ -490,7 +490,7 @@ export const operations = [
   ),
   operation(
     "create_quote",
-    "Preview cost and coverage of a one-time check without spending.",
+    "Preview cost and coverage without spending. Use connectionId for the first target and targetConnections for other targets requiring different project keys.",
     z
       .strictObject(quoteInput.shape)
       .refine((q) => quoteInput.safeParse(q).success),
@@ -506,7 +506,7 @@ export const operations = [
   ),
   operation(
     "start_check",
-    "Start a one-time check on the connected project key using a current quote. Reuse the same requestKey for retries.",
+    "Start a one-time check on the project keys in a current quote. Reuse the same requestKey for retries.",
     z.strictObject(checkInput.shape),
     "checks",
     (c, args) => checks(c).start(args),

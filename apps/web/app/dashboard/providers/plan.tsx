@@ -1,5 +1,7 @@
 import {
   canRunManualQuote,
+  supportsTarget,
+  utilityTarget,
   quoteInput,
   type CheckSettings,
   type CostBreakdown,
@@ -9,7 +11,14 @@ import {
 } from "@repo/contracts";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { ConnectionPicker } from "./connections";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "@/components/ui/select";
 import { useEffect, useState, type ReactElement } from "react";
 import { route, routeSuppliers, time, usd } from "./format";
 import { ScheduleForm, type Recurrence } from "./recurrence";
@@ -60,53 +69,93 @@ function Estimate({
   settings,
   setup,
 }: PlanProps & { setup: boolean }) {
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
-  const nano = state.targets.find((target) => target.id === "nano");
-  const keys = state.connections.filter(
-    (item) =>
-      item.status === "verified" &&
-      item.verifiedModels.length > 0 &&
-      (!setup ||
-        (nano &&
-          item.supplier === nano.supplier &&
-          item.verifiedModels.includes(nano.model))),
+  const onboarding = state.automation?.onboarding;
+  const onboardingTarget = state.targets.find(
+    (target) =>
+      target.id === (state.automation ? onboarding?.targetId : "nano") &&
+      utilityTarget(target),
   );
-  const key = keys.find((item) => item.id === selected) ?? keys[0];
-  function unavailable(target: ProviderState["targets"][number]) {
-    if (target.unavailable) return target.unavailable;
-    if (!target.price) return "Price unavailable";
-    return key?.supplier === target.supplier &&
-      key.verifiedModels.includes(target.model)
-      ? null
-      : "Select a verified " +
-          routeSuppliers[target.supplier] +
-          " key for this model.";
-  }
+  const keys = state.connections.filter(
+    (item) => item.status === "verified" && item.verifiedModels.length,
+  );
+  const setupKey =
+    onboardingTarget &&
+    keys.find(
+      (item) =>
+        (!onboarding || item.id === onboarding.connectionId) &&
+        supportsTarget(item, onboardingTarget),
+    );
+  const assignments = new Map<string, string>();
   const available: ReactElement[] = [];
   const blocked: ReactElement[] = [];
   for (const target of state.targets) {
-    const reason = unavailable(target);
+    const compatible = keys.filter((key) => supportsTarget(key, target));
+    const account =
+      compatible.find((key) => key.id === selected[target.id]) ?? compatible[0];
+    const reason =
+      target.unavailable ??
+      (!target.price
+        ? "Price unavailable"
+        : !account
+          ? "Verify a " +
+            routeSuppliers[target.supplier] +
+            " key with access to this model."
+          : null);
+    if (account && !reason) assignments.set(target.id, account.id);
     const group = reason ? blocked : available;
     group.push(
-      <label key={target.id} className={styles.check}>
-        <input
-          type="checkbox"
-          name="target"
-          value={target.id}
-          aria-label={target.assistant}
-          disabled={!!reason}
-        />
-        <span>
-          {target.assistant}
-          <small>{route(target)}</small>
-          <small>{reason ?? target.model}</small>
-        </span>
-      </label>,
+      <div key={target.id} className="grid min-w-0 content-start gap-2">
+        <label className={styles.check}>
+          <Checkbox
+            name="target"
+            value={target.id}
+            aria-label={target.assistant}
+            disabled={!!reason}
+            className="mt-0.5"
+          />
+          <span className="min-w-0 wrap-anywhere">
+            {target.assistant}
+            <small>{route(target)}</small>
+            <small>{reason ?? target.model}</small>
+            {!reason && compatible.length === 1 && (
+              <small>{account?.masked}</small>
+            )}
+          </span>
+        </label>
+        {!reason && account && compatible.length > 1 && (
+          <Select
+            items={compatible.map((k) => ({
+              value: k.id,
+              label: k.masked + " · v" + k.version,
+            }))}
+            value={account.id}
+            onValueChange={(id) =>
+              id && setSelected((prev) => ({ ...prev, [target.id]: id }))
+            }
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-full"
+              aria-label={target.assistant + " key"}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {compatible.map((k) => (
+                <SelectItem key={k.id} value={k.id}>
+                  {k.masked} · v{k.version}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </div>,
     );
   }
-  const setupMarkets = nano?.markets.filter(
-    (market) => !nano.disabledMarkets.includes(market),
+  const setupMarkets = onboardingTarget?.markets.filter(
+    (market) => !onboardingTarget.disabledMarkets.includes(market),
   );
   const markets = [
     ...new Set(state.targets.flatMap((target) => target.markets)),
@@ -121,11 +170,17 @@ function Estimate({
         </Link>
       </div>
     );
-  if (setup && (nano?.unavailable || !nano?.price || !setupMarkets?.length))
+  if (
+    setup &&
+    (onboardingTarget?.unavailable ||
+      !onboardingTarget?.price ||
+      !setupMarkets?.length ||
+      !setupKey)
+  )
     return (
       <p>
-        Onboarding needs GPT-5.4 nano with an enabled market. Check Targets for
-        availability.
+        Choose a verified question suggestion model with an enabled market in
+        provider settings.
       </p>
     );
   if (!setup && !state.sets.length)
@@ -150,13 +205,13 @@ function Estimate({
         </div>
       </div>
     );
-  if (!key || !settings.customerReady)
+  if (!keys.length || !settings.customerReady)
     return (
       <div className={styles.welcome}>
-        <h2>{setup ? "Connect OpenAI" : "Connect a provider"}</h2>
+        <h2>Connect a provider</h2>
         <p>
           {setup
-            ? "Verify an OpenAI key with access to the onboarding model."
+            ? "Verify a project key with access to the onboarding model."
             : "Add and verify a project key in Connections to start checks."}
         </p>
       </div>
@@ -168,11 +223,19 @@ function Estimate({
       onSubmit={(event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
+        const targets = form.getAll("target").map(String);
+        const connectionId = setup
+          ? setupKey?.id
+          : assignments.get(targets[0] ?? "");
+        const overrides = targets.flatMap((target) => {
+          const key = assignments.get(target);
+          return key && key !== connectionId ? [[target, key]] : [];
+        });
         const result = quoteInput.safeParse({
           ...(setup
             ? {
                 purpose: "onboarding",
-                targetIds: ["nano"],
+                targetIds: [onboardingTarget?.id],
                 markets: [form.get("market")],
                 language: "en",
                 repeats: 1,
@@ -184,7 +247,10 @@ function Estimate({
               }
             : {
                 setId: form.get("setId"),
-                targetIds: form.getAll("target"),
+                targetIds: targets,
+                ...(overrides.length && {
+                  targetConnections: Object.fromEntries(overrides),
+                }),
                 markets: form.getAll("market"),
                 language: form.get("language"),
                 repeats: Number(form.get("repeats")),
@@ -194,13 +260,13 @@ function Estimate({
                 judgment: form.has("judgment"),
                 rendering: form.has("rendering"),
               }),
-          connectionId: key.id,
+          connectionId,
         });
         if (!result.success) {
           setError(
             setup
               ? "Select an available market and verified key."
-              : "Select a question set, one to four assistants and a market.",
+              : "Select a question set, at least one assistant and a market.",
           );
           return;
         }
@@ -240,20 +306,20 @@ function Estimate({
               </select>
             </label>
           )}
-          <ConnectionPicker
-            connections={keys}
-            value={key.id}
-            onChange={setSelected}
-          />
         </div>
         {setup ? (
-          <p>GPT-5.4 nano · English · Search off · One request</p>
+          <p>
+            {onboardingTarget?.assistant} · {setupKey?.masked} · English ·
+            Search off · One request
+          </p>
         ) : (
           <>
-            <div className={styles.stack} key={key.id}>
+            <div className={styles.stack}>
               {available.length > 0 && (
                 <fieldset className={css.choices + " " + css.assistants}>
-                  <legend>Assistants · Choose up to four</legend>
+                  <legend>
+                    Assistants · One comparison across verified keys
+                  </legend>
                   {available}
                 </fieldset>
               )}
@@ -361,7 +427,9 @@ function Estimate({
         </details>
         {error && <p role="alert">{error}</p>}
         <div className={ui.row}>
-          <p>Checks use your verified key. Your provider bills you directly.</p>
+          <p>
+            Checks use your verified project keys. Providers bill you directly.
+          </p>
           <Button type="submit" disabled={!setup && !available.length}>
             Preview check
           </Button>
@@ -439,14 +507,24 @@ export function Review({
           · {plan.language} · {plan.repeats}{" "}
           {plan.repeats === 1 ? "repeat" : "repeats"}
         </p>
-        <p>
-          Project key
-          {quote.connectionMask &&
-            " · " +
-              quote.connectionMask +
-              " · Version " +
-              quote.connectionVersion}
-        </p>
+        {quote.targetConnections ? (
+          <p>
+            {
+              new Set(Object.values(quote.targetConnections).map((k) => k.id))
+                .size
+            }{" "}
+            project keys · One comparison
+          </p>
+        ) : (
+          <p>
+            Project key
+            {quote.connectionMask &&
+              " · " +
+                quote.connectionMask +
+                " · Version " +
+                quote.connectionVersion}
+          </p>
+        )}
         <p>
           {plan.inputTokens} input tokens · {plan.outputTokens} output tokens ·{" "}
           {plan.retries} {plan.retries === 1 ? "retry" : "retries"}
@@ -455,9 +533,8 @@ export function Review({
       {setup && quote.website && (
         <details className={styles.stack}>
           <summary>
-            {plan.variation
-              ? "Topic details for OpenAI"
-              : "Website excerpt for OpenAI"}
+            {plan.variation ? "Topic details for " : "Website excerpt for "}
+            {Array.from(recipients).join(", ")}
           </summary>
           <div className={css.prompt}>{quote.website}</div>
         </details>
@@ -475,6 +552,13 @@ export function Review({
             <tr key={row.targetId + row.market}>
               <td>
                 {targets.get(row.targetId)?.assistant} · {row.market}
+                {quote.targetConnections && (
+                  <p className="text-xs text-muted-foreground">
+                    {targets.get(row.targetId)?.model} ·{" "}
+                    {quote.targetConnections[row.targetId]?.masked} · v
+                    {quote.targetConnections[row.targetId]?.version}
+                  </p>
+                )}
                 {row.reason && <p className={css.reason}>{row.reason}</p>}
               </td>
               <td>{row.count}</td>
@@ -578,8 +662,8 @@ export function Review({
                   questions.length +
                   " approved questions"}{" "}
             to {Array.from(recipients).join(", ")}.
-            {recipients.has("OpenRouter") &&
-              " OpenRouter forwards these requests to OpenAI only."}
+            {quote.targets.some((target) => target.channel === "router") &&
+              " Routers forward requests to the selected model providers."}
             {recipients.has("OpenAI") &&
               " OpenAI stores the request and response for background processing and retrieval."}
             {plan.repeats > 1 &&

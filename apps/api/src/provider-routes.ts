@@ -1,3 +1,5 @@
+import { modelSettings } from "@repo/contracts";
+import { projectModels } from "@repo/db";
 import {
   checkInput,
   assessmentInput,
@@ -11,6 +13,7 @@ import {
   quoteInput,
   resourceId,
   rotateInput,
+  verifyInput,
   versionInput,
   type CurrentUser,
 } from "@repo/contracts";
@@ -26,11 +29,19 @@ export function providerRoutes(
     actor: CurrentUser;
     workspaceId: string;
     checks: ReturnType<typeof checkService>;
+    models: ReturnType<typeof projectModels>;
     spending: ReturnType<typeof spendingService>;
   };
   const api = new Hono<{ Variables: Variables }>();
   api.use(async (c, next) => {
     const projectId = id(c.req.param("projectId") ?? "", resourceId);
+    c.set(
+      "models",
+      projectModels(database, c.var.actor, {
+        workspaceId: c.var.workspaceId,
+        projectId,
+      }),
+    );
     c.set(
       "spending",
       spendingService(
@@ -53,6 +64,10 @@ export function providerRoutes(
     );
     return next();
   });
+  api.get("/models", async (c) => c.json(await c.var.models.get()));
+  api.patch("/models", json(modelSettings), async (c) =>
+    c.json(await c.var.models.save(c.req.valid("json"))),
+  );
   api.get("/providers", async (c) => c.json(await c.var.spending.get()));
   api.get("/targets", async (c) => c.json(await c.var.spending.targets()));
   api.patch("/targets/:id", json(marketInput), async (c) =>
@@ -72,7 +87,7 @@ export function providerRoutes(
       ),
     ),
   );
-  api.post("/connections/:id/verify", json(versionInput), async (c) =>
+  api.post("/connections/:id/verify", json(verifyInput), async (c) =>
     c.json(
       await c.var.spending.credentials.verify(
         id(c.req.param("id"), resourceId),
