@@ -1,5 +1,3 @@
-import { processDiscovery, type Analyst } from "./discover";
-import type { IntelligenceFor } from "./intelligence";
 import { appCredentials, checkRepository } from "@repo/github";
 import {
   pageAudit,
@@ -15,9 +13,6 @@ import {
   type CheckKeys,
   type CheckRunner,
 } from "./check-processor";
-import { processWriting, type Writer } from "./writing";
-import { processEditorial, type EditorialRunner } from "./editorial";
-import { processResearch, type ResearchRunner } from "./brief-research";
 import { processKeywords, type KeywordRunner } from "./keyword-processor";
 import { importGoogle, type GoogleImport } from "./google";
 import { auditPage, checkProof, readWebsite, crawlWebsite } from "./website";
@@ -38,10 +33,6 @@ const jobNames = {
   schedules: "scan-schedules-v1",
   google: "google-report-v1",
   keywords: "keyword-research-v1",
-  discovery: "site-discovery-v1",
-  research: "brief-research-v1",
-  writing: "article-writing-v1",
-  editorial: "article-editorial-v1",
 } as const;
 type QueueName = keyof typeof jobNames;
 type Delivery = Awaited<ReturnType<Runner["leaseDeliveries"]>>[number];
@@ -117,10 +108,6 @@ export function startDispatcher(
   checks?: CheckRunner,
   google?: GoogleImport,
   keywords?: KeywordRunner,
-  research?: ResearchRunner,
-  writer?: Writer,
-  editorial?: EditorialRunner,
-  analyst?: Analyst,
 ) {
   const redis = new Redis(config.REDIS_URL, {
     maxRetriesPerRequest: 1,
@@ -145,10 +132,6 @@ export function startDispatcher(
     checks: producer("checks"),
   };
 
-  const discoverQueue = analyst ? producer("discovery") : null;
-  const writingQueue = writer ? producer("writing") : null;
-  const editorialQueue = editorial ? producer("editorial") : null;
-  const researchQueue = research ? producer("research") : null;
   const keywordQueue = keywords ? producer("keywords") : null;
   const googleQueue = google ? producer("google") : null;
   const schedules = checks
@@ -236,23 +219,6 @@ export function startDispatcher(
       );
   }
 
-  async function dispatchBriefs(
-    name: "writing" | "research" | "editorial" | "discovery",
-    runner: Pick<ResearchRunner, "due"> | undefined,
-    queue: Queue | null,
-  ) {
-    if (!runner || !queue) return;
-    const ids = await runner.due();
-    if (ids.length)
-      await queue.addBulk(
-        ids.map((id) => ({
-          name: jobNames[name],
-          data: { id },
-          opts: { jobId: name + "-" + id },
-        })),
-      );
-  }
-
   async function dispatchGoogle() {
     if (!google || !googleQueue) return;
     const ids = await google.runner.due(20);
@@ -270,18 +236,6 @@ export function startDispatcher(
   function scan() {
     if (pending) return;
     pending = Promise.all([
-      dispatchBriefs("discovery", analyst, discoverQueue).catch(() =>
-        warn("discovery_dispatch_failed"),
-      ),
-      dispatchBriefs("editorial", editorial, editorialQueue).catch(() =>
-        warn("editorial_dispatch_failed"),
-      ),
-      dispatchBriefs("writing", writer, writingQueue).catch(() =>
-        warn("writing_dispatch_failed"),
-      ),
-      dispatchBriefs("research", research, researchQueue).catch(() =>
-        warn("research_dispatch_failed"),
-      ),
       dispatchKeywords().catch(() => warn("keyword_dispatch_failed")),
       dispatchGoogle().catch(() => warn("google_dispatch_failed")),
       dispatchTasks().catch(() => warn("dispatch_scan_failed")),
@@ -300,15 +254,9 @@ export function startDispatcher(
       clearInterval(health);
       await Promise.all([pending, schedules?.close()]);
       await Promise.all(
-        [
-          ...Object.values(queues),
-          googleQueue,
-          keywordQueue,
-          researchQueue,
-          writingQueue,
-          editorialQueue,
-          discoverQueue,
-        ].map((queue) => queue?.close()),
+        [...Object.values(queues), googleQueue, keywordQueue].map((queue) =>
+          queue?.close(),
+        ),
       );
       redis.disconnect();
     },
@@ -478,77 +426,6 @@ export function startKeywordConsumer(runner: KeywordRunner, config: Config) {
       )
         throw new Error("Invalid keyword message");
       await processKeywords(runner, id.data);
-    },
-    config,
-  );
-}
-
-export function startEditorialConsumer(
-  runner: EditorialRunner,
-  config: Config,
-  ai?: IntelligenceFor,
-) {
-  return consume(
-    "editorial",
-    async (job) => {
-      const id = resourceId.safeParse(job.data?.id);
-      if (
-        job.name !== jobNames.editorial ||
-        !id.success ||
-        Object.keys(job.data).length !== 1
-      )
-        throw new Error("Invalid editorial message");
-      await processEditorial(runner, id.data, ai);
-    },
-    config,
-  );
-}
-
-export function startResearchConsumer(
-  runner: ResearchRunner,
-  config: Config,
-  ai?: IntelligenceFor,
-) {
-  return consume(
-    "research",
-    async (job) => {
-      const id = resourceId.safeParse(job.data?.id);
-      if (
-        job.name !== jobNames.research ||
-        !id.success ||
-        Object.keys(job.data).length !== 1
-      )
-        throw new Error("Invalid research message");
-      await processResearch(runner, id.data, ai);
-    },
-    config,
-  );
-}
-
-export function startWritingConsumer(writer: Writer, config: Config) {
-  return consume(
-    "writing",
-    async (job) => {
-      const id = resourceId.safeParse(job.data?.id);
-      if (
-        job.name !== jobNames.writing ||
-        !id.success ||
-        Object.keys(job.data).length !== 1
-      )
-        throw new Error("Invalid writing message");
-      await processWriting(writer, id.data);
-    },
-    config,
-  );
-}
-
-export function startDiscoveryConsumer(analyst: Analyst, config: Config) {
-  return consume(
-    "discovery",
-    async (job) => {
-      if (job.name !== jobNames.discovery || Object.keys(job.data).length !== 1)
-        throw new Error("Invalid analysis message");
-      await processDiscovery(analyst, resourceId.parse(job.data.id));
     },
     config,
   );

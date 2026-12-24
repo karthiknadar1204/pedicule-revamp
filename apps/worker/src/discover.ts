@@ -5,18 +5,25 @@ import { discoverTopics } from "./discovery-intelligence";
 import { intelligenceClient } from "./intelligence";
 
 export type Analyst = ReturnType<typeof intelligenceRunner>;
-export async function processDiscovery(runner: Analyst, id: string) {
-  const job = await runner.claim(id);
-  if (!job) return;
-  let step = "Business profile";
+export async function processDiscovery(
+  runner: Analyst,
+  id: string,
+  lease: string | null,
+) {
+  const job = lease ? await runner.resume(id, lease) : await runner.claim(id);
+  if (!job) return null;
   try {
-    const profile =
-      job.profile ??
-      (await understandSite(intelligenceClient(runner, id, null), job.context));
-    if (!job.profile && !(await runner.profile(job, profile))) return;
-    step = "Topic analysis";
+    if (!lease) {
+      if (job.profile) return job.lease;
+      const profile = await understandSite(
+        intelligenceClient(runner, id, null),
+        job.context,
+      );
+      return (await runner.profile(job, profile)) ? job.lease : null;
+    }
+    if (!job.profile) throw new Error("Profile unavailable");
     const discovery = await discoverTopics(
-      intelligenceClient(runner, id, profile),
+      intelligenceClient(runner, id, job.profile),
       job.context,
     );
     await runner.finish(job, discovery, null);
@@ -24,7 +31,7 @@ export async function processDiscovery(runner: Analyst, id: string) {
     const temporary =
       temporaryDatabaseError(error) ||
       (error instanceof GithubError && error.code === "GITHUB_UNAVAILABLE");
-    if (temporary && job.attempts < 3 && (await runner.retry(job))) return;
+    if (temporary && job.attempts < 3 && (await runner.retry(job))) return null;
     const reason =
       error instanceof GithubError
         ? temporary
@@ -34,6 +41,8 @@ export async function processDiscovery(runner: Analyst, id: string) {
             error.message === "Project OpenAI connection unavailable."
           ? "Reconnect this project’s OpenAI account."
           : "Review the sources and the request history.";
+    const step = lease ? "Topic analysis" : "Business profile";
     await runner.finish(job, null, step + " stopped. " + reason);
   }
+  return null;
 }

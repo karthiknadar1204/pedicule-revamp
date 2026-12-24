@@ -1,12 +1,8 @@
-import { resolveIntelligence } from "./intelligence";
+import { startContentWorkflows } from "./content-workflows";
 import { readGoogleConfig, readWorkerConfig } from "@repo/config";
 import {
   googleRunner,
   keywordRunner,
-  researchRunner,
-  intelligenceRunner,
-  editorialRunner,
-  writingRunner,
   checkRunner,
   openDatabase,
   purgeSiteEvents,
@@ -20,10 +16,6 @@ import {
   startDispatcher,
   startGoogleConsumer,
   startKeywordConsumer,
-  startResearchConsumer,
-  startEditorialConsumer,
-  startDiscoveryConsumer,
-  startWritingConsumer,
   startWebsiteConsumer,
   summaryProcessor,
 } from "./queue";
@@ -41,30 +33,8 @@ const google =
 const keywords = config.CHECK_VAULT_KEY
   ? keywordRunner(database, config.CHECK_VAULT_KEY)
   : undefined;
-const writer = config.CHECK_VAULT_KEY
-  ? writingRunner(database, config.CHECK_VAULT_KEY)
-  : undefined;
-const research = researchRunner(database);
-const editorial = editorialRunner(database);
-const analyst = config.CHECK_VAULT_KEY
-  ? intelligenceRunner(database, config.CHECK_VAULT_KEY)
-  : undefined;
-const ai = analyst && resolveIntelligence(analyst);
-const discoveryConsumer = analyst && startDiscoveryConsumer(analyst, config);
-const dispatcher = startDispatcher(
-  runner,
-  config,
-  checks,
-  google,
-  keywords,
-  research,
-  writer,
-  editorial,
-  analyst,
-);
-const editorialConsumer = startEditorialConsumer(editorial, config, ai);
-const writingConsumer = writer && startWritingConsumer(writer, config);
-const researchConsumer = startResearchConsumer(research, config, ai);
+const workflows = startContentWorkflows(database, config, process.env);
+const dispatcher = startDispatcher(runner, config, checks, google, keywords);
 const keywordConsumer = keywords && startKeywordConsumer(keywords, config);
 const googleConsumer = google && startGoogleConsumer(google, config);
 const consumer = startConsumer(summaryProcessor(runner), config);
@@ -131,10 +101,7 @@ async function stop() {
       websites.close(),
       googleConsumer?.close(),
       keywordConsumer?.close(),
-      discoveryConsumer?.close(),
-      researchConsumer.close(),
-      editorialConsumer.close(),
-      writingConsumer?.close(),
+      workflows?.close(),
       checkConsumer.close(),
     ]);
     await database.close();

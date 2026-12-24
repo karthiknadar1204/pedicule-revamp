@@ -18,7 +18,7 @@ export async function processWriting(runner: Writer, id: string) {
   let result: ProviderResult | null;
   if (batchId) {
     result = await pollArticle(key, batchId, id);
-    if (!result) return;
+    if (!result) return "pending";
   } else {
     if (!task) throw new Error("Missing authorized writing plan");
     let prepared;
@@ -52,7 +52,7 @@ export async function processWriting(runner: Writer, id: string) {
       return;
     }
     if (typeof response === "string") {
-      await runner.register(id, response);
+      if (await runner.register(id, response)) return "pending";
       return;
     }
     result = response;
