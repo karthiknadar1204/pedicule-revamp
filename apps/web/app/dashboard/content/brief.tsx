@@ -112,6 +112,12 @@ function Plan({
         >
           <strong>{plan.title}</strong>
           <p>{plan.contribution}</p>
+          {plan.contributionType && plan.contributionSection && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <Badge variant="outline" className="capitalize">{plan.contributionType.replaceAll("_"," ")}</Badge>
+              <span>Section {plan.contributionSection} · Supporting quotes {plan.evidence.map(id=>"#"+id).join(", ")}</span>
+            </div>
+          )}
           <ol className="grid list-decimal gap-3 pl-5 marker:text-muted-foreground">
             {plan.sections.map((part) => (
               <li key={part.heading}>
@@ -301,7 +307,7 @@ function BriefBody({
         </div>
       </TabsContent>
       <TabsContent value="research" keepMounted className={panel}>
-        <Research active={active} item={item} sheet={brief.research} />
+        <Research active={active} item={item} sheet={brief.research} domain={brief.context.domain} />
       </TabsContent>
       <TabsContent value="draft" keepMounted className={panel}>
         <Draft

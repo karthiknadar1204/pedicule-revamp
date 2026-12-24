@@ -330,6 +330,7 @@ test("facts must be affirmatively supported, disputed pairs are withheld and cor
       gaps: ["Which files can still be downloaded?"],
     },
     [],
+    "en",
   );
   expect(review.facts).toEqual([{ ...facts[2]!, support: 2 }]);
   expect(review.issues.map((i) => i.kind)).toEqual([
@@ -369,7 +370,7 @@ test("competitive depth counts only external pages with supported claims", () =>
   );
   expect(score.coverage.map((p) => p.rival)).toEqual([false, true]);
   expect(competitiveDepth(score.coverage)).toBe(1320);
-  expect(competitiveDepth([])).toBeNull();
+  expect(competitiveDepth([])).toBe(1200);
   expect(score.medianWords).toBe(850);
   expect(score.coverage.map((p) => p.url)).toEqual([first.url, second.url]);
   expect(score.coverage[0]?.headings).toEqual(["Techniques"]);
@@ -487,14 +488,17 @@ test("only distinct target passages and traceable section evidence can pass plan
     plan,
   };
   const inputs = { brief, sources: [own, guide], facts: sheet.facts, details };
-  const proposal = { skip: null, plan: { ...plan, passageId: 1 } };
+  const proposal = { skip: null, plan: { ...plan, passageId: 1, contributionType:"site_data", contributionSection:1,evidence:[1] } };
   expect(planProposal(2, 1).safeParse(proposal).success).toBe(true);
   expect(planProposal(1, 1).safeParse(proposal).success).toBe(false);
+  expect(planProposal(2, 1).safeParse({...proposal,plan:{...proposal.plan,evidence:[3]}}).success).toBe(false);
+  expect(planIssues({...plan, contributionType:"site_data",contributionSection:1,evidence:[2]},inputs).join(" ")).toContain("supporting facts");
+  expect(planIssues({...plan, contributionType:"site_data",contributionSection:2,evidence:[2]},inputs).join(" ")).toContain("customer's own evidence");
   expect(planProposal(2, 0).safeParse(proposal).success).toBe(false);
   expect(
     planProposal(2, 0).safeParse({
       skip: null,
-      plan: { ...plan, passageId: null },
+      plan: { ...proposal.plan, passageId: null },
     }).success,
   ).toBe(true);
   expect(planIssues(plan, inputs)).toEqual([]);

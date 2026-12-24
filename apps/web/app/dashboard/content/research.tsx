@@ -1,4 +1,5 @@
 import {
+  externalEvidence,
   researchMinimum,
   type QueueItem,
   type ResearchFact,
@@ -136,6 +137,17 @@ function PlanReview({ reviews }: Pick<ResearchDetails, "reviews">) {
       caption={earlier.length ? "Revised after review" : "Independent review"}
     >
       <p>{current.reason}</p>
+      {!!current.unjudged?.length && (
+        <div className="grid gap-2">
+          <Badge variant="outline">Limited comparison</Badge>
+          <p className="text-muted-foreground">
+            The sources shared too few headings to assess {current.unjudged.map(s=>s.toLowerCase()).join(" or ")}.
+          </p>
+        </div>
+      )}
+      {!!current.repairs?.length && (
+        <p className="text-xs text-muted-foreground">{current.repairs.join(" ")}</p>
+      )}
       {!!current.problems.length && (
         <ul className="list-disc pl-5 text-muted-foreground">
           {current.problems.map((problem, i) => (
@@ -198,6 +210,14 @@ function Analysis({ details }: { details: ResearchDetails }) {
               : "")
           }
         >
+          {!!details.sharedTopics?.length && (
+            <p>Common topics · {details.sharedTopics.join(" · ")}</p>
+          )}
+          {!!details.reusedFacts && (
+            <p className="text-xs text-muted-foreground">
+              Reused {details.reusedFacts} verified quotes for the same keyword, language and market.
+            </p>
+          )}
           {gaps.length > 0 && (
             <ul className="grid list-disc gap-1 pl-5">
               {gaps.map((gap, i) => (
@@ -249,7 +269,7 @@ function Analysis({ details }: { details: ResearchDetails }) {
   );
 }
 
-function Results({ sheet, active }: { sheet: ResearchSheet; active: boolean }) {
+function Results({ sheet, active, domain }: { sheet: ResearchSheet; active: boolean; domain:string|null }) {
   const router = useRouter();
   const { facts, sources, expiresAt } = sheet;
   const [now, setNow] = useState(() => Date.now());
@@ -274,6 +294,7 @@ function Results({ sheet, active }: { sheet: ResearchSheet; active: boolean }) {
     ),
   }));
   const support = grouped.filter((group) => group.facts.length);
+  const external = externalEvidence(sheet,domain);
   const unavailable = sources.filter((source) => source.error);
   const claims = sheet.issues.filter((issue) => issue.kind !== "irrelevant");
   const excluded = grouped.filter(
@@ -285,7 +306,7 @@ function Results({ sheet, active }: { sheet: ResearchSheet; active: boolean }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <ResearchBadge
             active={active}
-            status={expired ? "expired" : sheet.status}
+            status={expired ? "expired" : external.ready ? sheet.status : "insufficient"}
           />
           <span className="text-xs text-muted-foreground">
             {expired ? "Expired" : "Expires"} <Observed date={expiresAt} />
@@ -296,18 +317,19 @@ function Results({ sheet, active }: { sheet: ResearchSheet; active: boolean }) {
             This research is too old to use.
             {active && " Sources will be checked again automatically."}
           </p>
-        ) : sheet.status === "ready" ? (
+        ) : sheet.status === "ready" && external.ready ? (
           <>
             <strong>
               {facts.length} verified quotes from {support.length} sources
             </strong>
             <p className="text-xs text-muted-foreground">
-              Research requires at least {researchMinimum.facts} relevant quotes
-              across {researchMinimum.sources} sources.
+              {external.facts} external facts across {external.sources} pages.
+              Your site provides separate product evidence.
             </p>
           </>
         ) : (
-          sheet.reasons.map((reason) => <p key={reason}>{reason}</p>)
+          sheet.reasons.length ? sheet.reasons.map((reason) => <p key={reason}>{reason}</p>) :
+          <p>This earlier research needs {researchMinimum.facts} external facts from at least {researchMinimum.sources} pages before writing.</p>
         )}
       </Card>
       {!expired && sheet.details && <Analysis details={sheet.details} />}
@@ -392,14 +414,16 @@ export function Research({
   active,
   item,
   sheet,
+  domain,
 }: {
   active: boolean;
   item: QueueItem;
   sheet: ResearchSheet | undefined;
+  domain:string|null;
 }) {
   const running = active && item.state === "selected";
   if (sheet)
-    return <Results key={sheet.createdAt} sheet={sheet} active={running} />;
+    return <Results key={sheet.createdAt} sheet={sheet} active={running} domain={domain} />;
   if (!running)
     return (
       <p className="text-muted-foreground">
