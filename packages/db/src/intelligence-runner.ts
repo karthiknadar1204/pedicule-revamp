@@ -46,8 +46,9 @@ export function intelligenceRunner({ db }: Database, vaultKey: string) {
     return job?.due_at ? job : null;
   }
   async function resume(id: string, lease: string) {
-    const { rows } = await db.execute<Claim>(sql`
-      SELECT id,lease,context,profile,due_at,attempts FROM content_intelligence
+    const { rows } = await db.execute<Claim & { previous: unknown }>(sql`
+      SELECT id,lease,context,profile,due_at,attempts,
+        CASE WHEN research->>'phase'='evaluating' THEN discovery END as previous FROM content_intelligence
       WHERE id=${id} AND lease=${lease} AND due_at>clock_timestamp()`);
     return rows[0] ?? null;
   }

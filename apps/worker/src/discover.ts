@@ -23,7 +23,11 @@ export async function processDiscovery(
       return (await runner.profile(job, profile)) ? job.lease : null;
     }
     if (!job.profile) throw new Error("Profile unavailable");
-    const discovery = await discoverTopics(ai, job.context);
+    const discovery = await discoverTopics(
+      ai,
+      job.context,
+      "previous" in job ? job.previous : null,
+    );
     await runner.finish(job, discovery, null);
   } catch (error) {
     const temporary =

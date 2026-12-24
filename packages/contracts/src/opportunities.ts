@@ -57,6 +57,7 @@ export const discovery = z.object({
   country: keywordCountry,
   language: z.string(),
   assessedAt: z.iso.datetime({ offset: true }),
+  siteHash: z.optional(z.string()),
   choices: z.array(choice),
   seeds: texts,
 });

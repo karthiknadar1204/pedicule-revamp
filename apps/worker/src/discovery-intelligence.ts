@@ -158,9 +158,7 @@ export function groundedChoices(
     choices[candidate - 1] = {
       ...choice,
       id: topic.id,
-      evidence: createHash("sha256")
-        .update(discoveryEvidence(topic))
-        .digest("hex"),
+      evidence: topicHash(topic),
       url: grounded && source ? source.url : null,
       quote: grounded ? excerpt : null,
       competitor: rival ? new URL(rival.url).hostname : null,
@@ -238,23 +236,75 @@ Recommend create only when no page already answers a sustained, distinct demand 
   throw new Error("Discovery evidence exceeds the topic input limit.");
 }
 
+function topicHash(topic: Opportunity) {
+  return createHash("sha256").update(discoveryEvidence(topic)).digest("hex");
+}
+
+export function evaluationPlan(
+  context: Context,
+  profile: unknown,
+  previous: unknown,
+) {
+  const { company, country, language, pages } = context;
+  const siteHash = createHash("sha256")
+    .update(
+      JSON.stringify([
+        company,
+        country,
+        language,
+        profile,
+        pages.map((p) => [p.url, p.fingerprint]),
+      ]),
+    )
+    .digest("hex");
+  const parsed = discovery.safeParse(previous);
+  const reusable = new Map(
+    parsed.success && parsed.data.siteHash === siteHash
+      ? parsed.data.choices.map((choice) => [choice.id, choice])
+      : [],
+  );
+  const choices: TopicDecision[] = [];
+  const unchanged: Opportunity[] = [];
+  const pending: Opportunity[] = [];
+  for (const topic of context.topics) {
+    const choice = reusable.get(topic.id);
+    if (choice?.evidence === topicHash(topic)) {
+      unchanged.push(topic);
+      choices.push(choice);
+    } else pending.push(topic);
+  }
+  return {
+    siteHash,
+    choices,
+    ordered: { ...context, topics: [...unchanged, ...pending] },
+  };
+}
+
 export async function discoverTopics(
   ai: Intelligence,
   context: IntelligenceContext,
+  previous: unknown,
 ) {
   const { language, country } = context;
-  const choices: TopicDecision[] = [];
   const profile = businessProfile(ai.profile);
-  while (choices.length < context.topics.length) {
-    const { topics, request } = evaluationBatch(context, profile, choices);
+  const { siteHash, choices, ordered } = evaluationPlan(
+    context,
+    profile,
+    previous,
+  );
+  while (choices.length < ordered.topics.length) {
+    const { topics, request } = evaluationBatch(ordered, profile, choices);
     const result = await ai.ask(request);
     choices.push(...groundedChoices(topics, request.input.pages, result));
   }
-  const next = await ai.ask(expansionRequest(context, profile, choices));
+  const byId = new Map(choices.map((choice) => [choice.id, choice]));
+  const decisions = context.topics.map((topic) => byId.get(topic.id)!);
+  const next = await ai.ask(expansionRequest(context, profile, decisions));
   return discovery.parse({
+    siteHash,
     country,
     language,
-    choices,
+    choices: decisions,
     seeds: freshSeeds(context, next),
     assessedAt: new Date().toISOString(),
   });

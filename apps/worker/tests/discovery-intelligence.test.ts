@@ -13,6 +13,7 @@ import { expansionRequest, freshSeeds } from "../src/discovery-seeds";
 import {
   groundedChoices,
   evaluationBatch,
+  evaluationPlan,
 } from "../src/discovery-intelligence";
 const offer = "Convert ticket histories into customer-facing release notes.";
 const pages = [
@@ -287,4 +288,47 @@ test("discovery receipt identity stays fixed on retries and changes only on a ne
   expect(fingerprint(undefined)).toEqual(
     requestFingerprints("topic_evaluation\n", "{}"),
   );
+});
+
+test("a measurement round reuses only decisions with the same site, profile and search evidence", () => {
+  const context = {
+    topics: [topic],
+    language: "en",
+    country: "US" as const,
+    company: "Product",
+    pages: [source],
+  };
+  const { siteHash } = evaluationPlan(context, {}, null);
+  const choices = groundedChoices([topic], pages, { decisions: [review] });
+  const previous = {
+    siteHash,
+    choices,
+    language: "en",
+    country: "US",
+    seeds: [],
+    assessedAt: new Date().toISOString(),
+  };
+  const newTopic = { ...topic, id: "new", title: "Changes for developers" };
+  const plan = evaluationPlan(
+    { ...context, topics: [newTopic, topic] },
+    {},
+    previous,
+  );
+  expect(plan.choices).toEqual(choices);
+  const batch = evaluationBatch(plan.ordered, {}, plan.choices);
+  expect(batch.topics).toEqual([newTopic]);
+  expect(batch.request.input.considered).toEqual([topic.title]);
+  expect(
+    evaluationPlan(
+      { ...context, topics: [{ ...topic, peopleAlsoAsk: ["New question"] }] },
+      {},
+      previous,
+    ).choices,
+  ).toHaveLength(0);
+  expect(
+    evaluationPlan({ ...context, pages: [] }, {}, previous).choices,
+  ).toHaveLength(0);
+  expect(
+    evaluationPlan(context, { positioning: "New" }, previous).choices,
+  ).toHaveLength(0);
 });
