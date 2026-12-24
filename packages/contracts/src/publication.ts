@@ -17,7 +17,7 @@ export const nativePageRequest = z
 
 export const nativePageReport = z.object({
   stage: z.optional(z.string()),
-  sandbox: z.optional(z.enum(["docker","agent37"])),
+  sandbox: z.optional(z.enum(["docker", "agent37"])),
   summary: z.optional(z.string()),
   design: messages,
   files: messages,

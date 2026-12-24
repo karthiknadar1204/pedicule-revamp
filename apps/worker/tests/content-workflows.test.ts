@@ -49,7 +49,7 @@ test("content workflows reject partial configuration and unsigned cloud events",
   }
 });
 
-test("Inngest delivers each content event once and rejects malformed IDs", async () => {
+test("Inngest deduplicates events, rejects malformed IDs and survives a worker restart", async () => {
   const [api, gateway, grpc, executor, handler] = await Promise.all([
     port(),
     port(),
@@ -58,15 +58,14 @@ test("Inngest delivers each content event once and rejects malformed IDs", async
     port(),
   ]);
   const baseUrl = "http://" + host + ":" + api;
-  const { server } = contentWorkflowServer(
-    worker,
-    randomBytes(32).toString("base64"),
-    {
+  const key = randomBytes(32).toString("base64");
+  const listen = () =>
+    contentWorkflowServer(worker, key, {
       INNGEST_DEV: "1",
       INNGEST_BASE_URL: baseUrl,
       INNGEST_WORKER_PORT: handler,
-    },
-  )!;
+    })!.server;
+  let server = listen();
   const route = new URL("/api/inngest", server.url);
   const home = await mkdtemp(join(tmpdir(), "worker-inngest-"));
   const dev = Bun.spawn(
@@ -77,6 +76,8 @@ test("Inngest delivers each content event once and rejects malformed IDs", async
       host,
       "--no-discovery",
       "--no-poll",
+      "--retry-interval",
+      "1",
       "--port",
       api,
       "--connect-gateway-port",
@@ -147,9 +148,26 @@ test("Inngest delivers each content event once and rejects malformed IDs", async
       message: "Invalid content event",
       name: "NonRetriableError",
     });
+
+    await server.stop(true);
+    const offline = await client.send({
+      name: events[0]!.name,
+      data: { id: crypto.randomUUID() },
+    });
+    const delivery = async () => (await runs(offline.ids[0]!))[0];
+    await until(
+      "offline delivery",
+      async () => (await delivery())?.status === "Running",
+    );
+    server = listen();
+    const deadline = Date.now() + 65_000;
+    while ((await delivery())?.status === "Running" && Date.now() < deadline)
+      await Bun.sleep(200);
+    expect((await delivery())?.status).toBe("Completed");
+    expect(await runs(offline.ids[0]!)).toHaveLength(1);
   } finally {
     dev.kill("SIGTERM");
     await Promise.all([dev.exited, server.stop(true)]);
     await rm(home, { recursive: true, force: true });
   }
-}, 30_000);
+}, 90_000);
