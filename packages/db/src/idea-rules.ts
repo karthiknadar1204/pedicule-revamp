@@ -110,6 +110,18 @@ export function pageSubjects(pages: CrawlPage[]) {
   });
 }
 
+export function researchValue({
+  volume,
+  difficulty,
+}: {
+  volume: number | null;
+  difficulty: number | null;
+}) {
+  return (
+    (volume ?? 0) * (1 - Math.min(100, Math.max(0, difficulty ?? 50)) / 100)
+  );
+}
+
 export function demandScore(volume: number | null, difficulty: number | null) {
   return (volume ?? 0) / (1 + (difficulty ?? 50) / 20);
 }

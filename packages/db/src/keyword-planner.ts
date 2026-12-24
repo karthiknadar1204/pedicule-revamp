@@ -7,7 +7,7 @@ import {
   validSeed,
 } from "./keyword-seeds";
 import { authority } from "./keyword-authority";
-import { pageTypeOf } from "./idea-rules";
+import { pageTypeOf, researchValue } from "./idea-rules";
 
 type Seed = KeywordResearch["seeds"][number];
 type Metric = Pick<KeywordMetric, "intent" | "volume" | "difficulty">;
@@ -24,10 +24,6 @@ type Planning = {
 };
 
 const day = 86_400_000;
-function opportunity(metric: Metric) {
-  return (metric.volume ?? 0) * (1 - (metric.difficulty ?? 100) / 100);
-}
-
 function relevant({ intent }: Metric) {
   return (
     intent === null ||
@@ -177,7 +173,8 @@ function history(
     .filter((m) => eligible(m, limits))
     .sort(
       (a, b) =>
-        opportunity(b) - opportunity(a) || a.keyword.localeCompare(b.keyword),
+        researchValue(b) - researchValue(a) ||
+        a.keyword.localeCompare(b.keyword),
     )
     .map((m) => m.keyword);
   return {
@@ -242,7 +239,9 @@ export function planKeywords({
   const negative = new Set(excluded.map(normalizeSeed));
   const lowFit = [...negative].map((k) => new Set(seedTerms(k, language)));
   const concept = (keyword: string) =>
-    seedTerms(seedSubject(keyword, language), language).sort().join(" ");
+    [...new Set(seedTerms(seedSubject(keyword, language), language))]
+      .sort()
+      .join(" ");
   const rejectedSubjects = new Set([...negative].map(concept));
   function rejected(keyword: string) {
     if (pageTypeOf(keyword) === "self-promo" || negative.has(keyword))
@@ -263,8 +262,8 @@ export function planKeywords({
     qualified,
     limits,
   } = history(recent, now, language, rejected);
-  const blocked = (phase === "pivot" ? [...expansions.keys()] : exhausted).map(
-    (k) => new Set(seedTerms(k, language)),
+  const blocked = new Set(
+    (phase === "pivot" ? [...expansions.keys()] : exhausted).map(concept),
   );
   const proposedKeys = new Set(proposed.map(normalizeSeed));
   const pool = new Map<string, Seed>();
@@ -275,7 +274,7 @@ export function planKeywords({
       pool.has(keyword) ||
       rejected(keyword) ||
       (!positive.has(keyword) && !proposedKeys.has(keyword)) ||
-      overlaps(new Set(seedTerms(keyword, language)), blocked)
+      blocked.has(concept(keyword))
     )
       return;
     pool.set(keyword, { keyword, source, track: false });
@@ -287,10 +286,15 @@ export function planKeywords({
   for (const word of previous)
     if (!metrics.has(word)) add(word, "Prior research");
   const candidates = [...pool.values()];
+  const investigated = [...new Set([...metrics.keys(), ...previous])];
+  const seen = new Set(investigated.map(concept));
   const fresh = balance(
-    candidates.filter(
-      (s) => !metrics.has(s.keyword) && !previous.has(s.keyword),
-    ),
+    candidates.filter((s) => {
+      const key = concept(s.keyword);
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }),
   );
   const measured = qualified.flatMap((k) => pool.get(k) ?? []);
   const prior = candidates.filter(
@@ -358,6 +362,7 @@ export function planKeywords({
     recover,
     exhausted,
     measured: [...metrics.keys()],
+    investigated,
     qualified,
     ...limits,
   };

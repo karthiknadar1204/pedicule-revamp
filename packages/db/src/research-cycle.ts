@@ -12,7 +12,7 @@ import { researchTopics } from "./research-topics";
 import { reviewedSearches } from "./discovery";
 import { planKeywords } from "./keyword-planner";
 import { loadResearch, nextKeywordWork } from "./keyword-research";
-import { automationKeywordSeeds } from "./keyword-seeds";
+import { automationKeywordSeeds, normalizeSeed } from "./keyword-seeds";
 import { keywordRuns } from "./keyword-schema";
 import { connections } from "./provider-schema";
 import { periodOf } from "./project-usage";
@@ -120,7 +120,7 @@ async function researchInputs(
     now,
   });
   const memory = {
-    measuredSeeds: plan.measured,
+    measuredSeeds: plan.investigated,
     exhaustedSeeds: plan.exhausted,
     minVolume: plan.minVolume,
     difficultyCeiling: plan.maxDifficulty,
@@ -410,9 +410,7 @@ async function advance(tx: Tx, row: Row, job: Locked) {
         inputs.topics,
         inventory,
         inputs.rating,
-        state.round === 0
-          ? []
-          : previous.data.choices.map((c) => c.id),
+        state.round === 0 ? [] : previous.data.choices.map((c) => c.id),
         state.purchaseStage ?? "initial",
       ),
       pages: inputs.pages,
@@ -443,6 +441,15 @@ async function advance(tx: Tx, row: Row, job: Locked) {
     });
     if (work.stage !== "done" && work.tasks > 0) {
       const runId = randomUUID();
+      const groups = previous.data.seedGroups;
+      for (const step of work.steps) {
+        if (!groups || step.operation !== "overview") continue;
+        const pairs = step.keywords.map(normalizeSeed).flatMap((word) => {
+          const group = groups[word];
+          return typeof group === "string" && group ? [[word, group]] : [];
+        });
+        if (pairs.length) step.seedGroups = Object.fromEntries(pairs);
+      }
       await tx.insert(keywordRuns).values({
         ...scope,
         id: runId,

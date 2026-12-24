@@ -246,7 +246,7 @@ test("expansion stays useful in small and competitive markets and considers late
           ],
         },
       ],
-    }),
+    }).seeds,
   ).toEqual(["motoröl", "motor kosten"]);
   expect(proposal.instructions).toContain("Move one step earlier");
   expect(
@@ -271,7 +271,7 @@ test("expansion stays useful in small and competitive markets and considers late
           searches: Array.from({ length: 15 }, (_, i) => "Buchung " + i),
         },
       ],
-    }),
+    }).seeds,
   ).toHaveLength(10);
   expect(request.input.demand).toMatchObject({
     measured: 270,
@@ -306,6 +306,7 @@ test("suggestions distribute searches across subjects and exclude exhausted topi
           "सॉफ्टवेयर सुधार",
           "नई सुविधाएँ",
           "टिकट इतिहास संभालना",
+          "टिकट इतिहास",
           "site:bad.example",
           "new release tool",
           "notes from tickets release",
@@ -323,11 +324,20 @@ test("suggestions distribute searches across subjects and exclude exhausted topi
       },
     ],
   });
-  expect(result).toEqual(["सॉफ्टवेयर सुधार", "सुरक्षित खाते", "नई सुविधाएँ"]);
-  expect(freshSeeds(context, { groups: [] })).toEqual([]);
+  expect(result.seeds).toEqual([
+    "सॉफ्टवेयर सुधार",
+    "सुरक्षित खाते",
+    "नई सुविधाएँ",
+    "टिकट इतिहास संभालना",
+  ]);
+  expect(freshSeeds(context, { groups: [] })).toEqual({
+    seeds: [],
+    seedGroups: {},
+  });
   const many = Array.from({ length: 90 }, (_, index) => "खोज " + index);
   expect(
-    freshSeeds(context, { groups: [{ subject: "तैयारी", searches: many }] }),
+    freshSeeds(context, { groups: [{ subject: "तैयारी", searches: many }] })
+      .seeds,
   ).toHaveLength(30);
 });
 
@@ -356,7 +366,18 @@ test("a measurement round reuses only decisions with the same site, profile and 
     choices,
     language: "en",
     country: "US",
-    seeds: [],
+    ...freshSeeds(context, {
+      groups: [
+        {
+          subject: "Release-Automation",
+          searches: ["publish patch notes", "publish release highlights"],
+        },
+        {
+          subject: "Technical writing",
+          searches: ["document api changes", "Publish patch notes"],
+        },
+      ],
+    }),
     assessedAt: new Date().toISOString(),
   };
   const newTopic = { ...topic, id: "new", title: "Changes for developers" };
@@ -366,6 +387,21 @@ test("a measurement round reuses only decisions with the same site, profile and 
     previous,
   );
   expect(plan.choices).toEqual(choices);
+  expect(plan.proposals).toEqual({
+    seeds: [
+      "publish patch notes",
+      "document api changes",
+      "publish release highlights",
+    ],
+    seedGroups: {
+      "publish patch notes": "release automation",
+      "document api changes": "technical writing",
+      "publish release highlights": "release automation",
+    },
+  });
+  expect(
+    evaluationPlan({ ...context, pages: [] }, {}, previous).proposals.seeds,
+  ).toEqual([]);
   expect(plan.choices[0]?.pitch).toBe(review.competitorPitch);
   const batch = evaluationBatch(plan.ordered, {}, plan.choices);
   expect(batch.topics).toEqual([newTopic]);
@@ -383,4 +419,66 @@ test("a measurement round reuses only decisions with the same site, profile and 
   expect(
     evaluationPlan(context, { positioning: "New" }, previous).choices,
   ).toHaveLength(0);
+});
+
+test("specific buyer needs survive a large research history while equivalents and existing articles stay excluded", () => {
+  const context = {
+    country: "US" as const,
+    language: "en",
+    company: "Photographer",
+    pages: [
+      {
+        ...source,
+        purpose: "article" as const,
+        title: "Product Photos White Background: Shoot, Edit or Hire",
+      },
+    ],
+    topics: [
+      {
+        ...topic,
+        title: "Listing image",
+        keywords: [
+          {
+            keyword: "clean listing images",
+            volume: null,
+            difficulty: null,
+            intent: null,
+            position: null,
+            checkedAt: null,
+          },
+        ],
+      },
+    ],
+    measuredSeeds: [
+      "professional headshots",
+      "headshot retouching cost",
+      ...Array.from({ length: 180 }, (_, i) => "photo setting " + i),
+    ],
+    exhaustedSeeds: ["editing"],
+  };
+  const request = expansionRequest(context, {}, []);
+  expect(request.input.investigated).toHaveLength(182);
+  const result = freshSeeds(context, {
+    groups: [
+      {
+        subject: "Business portraits",
+        searches: [
+          "professional headshot price",
+          "headshot retouching costs",
+          "retouching cost headshot",
+          "headshot professional",
+          "clean listing images",
+          "editing pet photos",
+          "white background product photos",
+          "price professional headshot",
+          "how to edit a professional headshot on a phone",
+        ],
+      },
+    ],
+  });
+  expect(result.seeds).toEqual([
+    "professional headshot price",
+    "clean listing images",
+    "editing pet photos",
+  ]);
 });

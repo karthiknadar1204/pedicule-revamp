@@ -8,7 +8,7 @@ import { pageKey } from "./opportunity-matching";
 import {
   clusterFocus,
   coverageIndex,
-  demandScore,
+  researchValue,
   demandSource,
   formatCapacity,
   pageSubjects,
@@ -100,12 +100,14 @@ export function editorial(topic: Opportunity) {
 }
 
 function cluster(topic: Opportunity) {
-  return normalizeTopic(topic.assessment?.pillar ?? "");
+  return normalizeTopic(
+    topic.keywords[0]?.cluster ?? topic.assessment?.pillar ?? "",
+  );
 }
 
 function opportunityValue(topic: Opportunity) {
   const first = topic.keywords[0];
-  return demandScore(first?.volume ?? null, first?.difficulty ?? null);
+  return first ? researchValue(first) : 0;
 }
 
 function worth(topic: Opportunity) {

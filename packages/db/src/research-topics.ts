@@ -2,7 +2,7 @@ import type { Opportunity, ResearchCycle } from "@repo/contracts";
 import { authority } from "./keyword-authority";
 import {
   coverageIndex,
-  demandScore,
+  researchValue,
   pageTypeOf,
   primaryTerm,
 } from "./idea-rules";
@@ -45,8 +45,6 @@ export function researchTopics(
       first.difficulty === null ||
       first.volume < 10 ||
       first.difficulty > ceiling + 5 ||
-      (first.intent &&
-        !["informational", "commercial"].includes(first.intent)) ||
       known.covers(term)
     )
       continue;
@@ -59,7 +57,7 @@ export function researchTopics(
     candidates.push({
       topic,
       rung,
-      value: demandScore(first.volume, first.difficulty),
+      value: researchValue(first),
     });
   }
   const limit =

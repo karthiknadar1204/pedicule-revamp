@@ -164,7 +164,7 @@ function assessed(
       evergreen,
       pitch,
       intent,
-      pillar,
+      pillar: topic.keywords[0]?.cluster ?? pillar,
       coverageGap,
       competitor,
       audience,

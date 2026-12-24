@@ -173,6 +173,8 @@ export function keywordEvidence(
   const rows = new Map<string, Row>();
   let strength: KeywordResearch["strength"] = null;
   const measured = new Set<string>();
+  const groups = new Map<string, string>();
+  const origins = new Map<string, { seed: string; time: number }>();
   const expanded = new Set<string>();
 
   function entry(keyword: string, source: string) {
@@ -228,6 +230,21 @@ export function keywordEvidence(
         if (includeIdeas) expanded.add(source);
         if (receipt.strength) strength ??= receipt.strength;
         for (const metric of receipt.metrics ?? []) {
+          const key = normalizeSeed(metric.keyword);
+          const subject = step.seedGroups?.[key];
+          if (
+            operation === "overview" &&
+            typeof subject === "string" &&
+            subject &&
+            !groups.has(key)
+          )
+            groups.set(key, subject);
+          if (operation === "suggestions" && keywords[0]) {
+            const time = run.createdAt.getTime();
+            const origin = origins.get(key);
+            if (!origin || time < origin.time)
+              origins.set(key, { seed: normalizeSeed(keywords[0]), time });
+          }
           if (
             measured.has(metric.keyword) ||
             (!includeIdeas &&
@@ -280,7 +297,10 @@ export function keywordEvidence(
     }
   }
   for (const row of rows.values()) {
-    const sample = snapshots.get(normalizeSeed(row.keyword));
+    const key = normalizeSeed(row.keyword);
+    const cluster = groups.get(key) ?? origins.get(key)?.seed;
+    if (cluster) row.cluster = cluster;
+    const sample = snapshots.get(key);
     if (
       !sample?.receipt.results ||
       (row.checkedAt && row.checkedAt >= sample.date)

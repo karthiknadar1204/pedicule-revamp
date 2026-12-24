@@ -60,6 +60,7 @@ export const discovery = z.object({
   siteHash: z.optional(z.string()),
   choices: z.array(choice),
   seeds: texts,
+  seedGroups: z.optional(z.record(z.string(), z.string())),
 });
 export type Discovery = z.infer<typeof discovery>;
 export type TopicDecision = Discovery["choices"][number];
@@ -74,6 +75,7 @@ export const opportunity = z.object({
   keywords: z.array(
     z.object({
       keyword: z.string(),
+      cluster: z.optional(z.string()),
       volume: metric,
       difficulty: metric,
       intent: z.nullable(z.string()),

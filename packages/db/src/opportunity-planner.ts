@@ -456,8 +456,17 @@ export function planTopics(ctx: Context): Opportunity[] {
       questions: topic.questions,
       search: e.search,
       keywords: e.keywords.map(
-        ({ keyword, volume, difficulty, intent, position, checkedAt }) => ({
+        ({
           keyword,
+          cluster,
+          volume,
+          difficulty,
+          intent,
+          position,
+          checkedAt,
+        }) => ({
+          keyword,
+          ...(cluster && { cluster }),
           volume,
           difficulty,
           intent,

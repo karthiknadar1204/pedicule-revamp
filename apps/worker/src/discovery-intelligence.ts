@@ -260,11 +260,14 @@ export function evaluationPlan(
     )
     .digest("hex");
   const parsed = discovery.safeParse(previous);
-  const reusable = new Map(
-    parsed.success && parsed.data.siteHash === siteHash
-      ? parsed.data.choices.map((choice) => [choice.id, choice])
-      : [],
-  );
+  const prior =
+    parsed.success &&
+    parsed.data.siteHash === siteHash &&
+    parsed.data.country === country &&
+    parsed.data.language === language
+      ? parsed.data
+      : null;
+  const reusable = new Map(prior?.choices.map((choice) => [choice.id, choice]));
   const choices: TopicDecision[] = [];
   const unchanged: Opportunity[] = [];
   const pending: Opportunity[] = [];
@@ -279,6 +282,9 @@ export function evaluationPlan(
     siteHash,
     choices,
     ordered: { ...context, topics: [...unchanged, ...pending] },
+    proposals: prior
+      ? { seeds: prior.seeds, seedGroups: prior.seedGroups }
+      : { seeds: [] },
   };
 }
 
@@ -289,11 +295,12 @@ export async function discoverTopics(
 ) {
   const { language, country } = context;
   const profile = businessProfile(ai.profile);
-  const { siteHash, choices, ordered } = evaluationPlan(
-    context,
-    profile,
-    previous,
-  );
+  const {
+    siteHash,
+    choices,
+    ordered,
+    proposals: prior,
+  } = evaluationPlan(context, profile, previous);
   while (choices.length < ordered.topics.length) {
     const { topics, request } = evaluationBatch(ordered, profile, choices);
     const result = await ai.ask(request);
@@ -301,13 +308,10 @@ export async function discoverTopics(
   }
   const byId = new Map(choices.map((choice) => [choice.id, choice]));
   const decisions = context.topics.map((topic) => byId.get(topic.id)!);
-  const prior = discovery.safeParse(previous);
-  const seeds = context.savedOnly
-    ? []
+  const proposals = context.savedOnly
+    ? { seeds: [] }
     : context.proposeSeeds === false
-      ? prior.success
-        ? prior.data.seeds
-        : []
+      ? prior
       : freshSeeds(
           context,
           await ai.ask(expansionRequest(context, profile, decisions)),
@@ -317,7 +321,7 @@ export async function discoverTopics(
     country,
     language,
     choices: decisions,
-    seeds,
+    ...proposals,
     assessedAt: new Date().toISOString(),
   });
 }

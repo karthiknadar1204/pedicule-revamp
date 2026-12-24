@@ -27,6 +27,7 @@ import type {
   KeywordResearch,
   OpportunityQuestion,
 } from "@repo/contracts";
+import { researchTopics } from "../src/research-topics";
 import { planTopics } from "../src/opportunity-planner";
 import { searchQueries, searchDemand } from "../src/search-opportunities";
 
@@ -526,6 +527,42 @@ const byTerm = (
     },
   };
 };
+
+test("AI review only receives distinct measurable candidates and preserves accepted topics after purchases", () => {
+  const queue = inventory([], []);
+  const rows = Array.from({ length: 120 }, (_, i) =>
+    byTerm("subject" + i + " explanation", 200 - i, i % 10, "Explanations"),
+  );
+  const invalid = [
+    byTerm("new niche", 9, 1, "Niche"),
+    byTerm("medical billing", 200, 16, "Billing"),
+    byTerm("best accounting tools", 400, 1, "Billing"),
+  ];
+  const initial = researchTopics(
+    [...invalid, ...rows],
+    queue,
+    null,
+    [],
+    "initial",
+  );
+  expect(initial.length).toBe(30);
+  expect(initial[0]?.id).toBe(rows[0]?.id);
+  const ids = initial.map((t) => t.id);
+  const next = researchTopics(
+    [...rows].reverse(),
+    queue,
+    null,
+    ids,
+    "suggestions",
+  );
+  expect(next).toHaveLength(60);
+  expect(next.slice(0, 30).map((t) => t.id)).toEqual(ids);
+  expect(
+    researchTopics(rows, queue, null, ids, "rank").map((t) => t.id),
+  ).toEqual(ids);
+  expect(researchTopics(rows, queue, null, ids, "wider")).toHaveLength(90);
+  expect(researchTopics(invalid, queue, null, [], "initial")).toEqual([]);
+});
 
 test("DispatchSEO intent rules reject navigational and promotional edits without excluding approved neighboring terms", () => {
   const valid = byTerm(

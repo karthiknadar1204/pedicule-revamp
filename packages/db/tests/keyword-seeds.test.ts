@@ -1141,3 +1141,113 @@ test("an existing difficulty remains available when another seed returns the sam
     { ...sample, difficulty: 0 },
   ]);
 });
+
+test("a completed overview with no provider data blocks equivalent proposals without inventing a measurement", () => {
+  const { now, prior, receipt } = previousResearch();
+  prior.steps = [
+    {
+      operation: "overview",
+      language: "en",
+      keywords: ["clean listing images", "professional headshot"],
+      estimate: 12240,
+      receipts: [{ ...receipt, metrics: [] }],
+    },
+  ];
+  const plan = planKeywords({
+    runs: [prior],
+    now,
+    language: "en",
+    phase: "propose",
+    seeds: [],
+    approved: [],
+    excluded: [],
+    proposed: [
+      "clean listing image",
+      "listing clean images",
+      "how to clean listing images",
+      "headshot professional",
+      "professional headshot cost",
+      "cost professional headshot",
+    ],
+  });
+  expect(plan.measured).toEqual([]);
+  expect(plan.investigated).toEqual([
+    "clean listing images",
+    "professional headshot",
+  ]);
+  expect(plan.seeds.map((s) => s.keyword)).toEqual([
+    "professional headshot cost",
+  ]);
+});
+
+test("first measured topics survive follow-up suggestions, duplicate seeds and difficulty recovery", () => {
+  const { now, prior, receipt } = previousResearch();
+  const listing = {
+    keyword: "clean listing images",
+    volume: 150,
+    intent: "informational",
+    difficulty: 5,
+  };
+  const shop = {
+    keyword: "shop display options",
+    volume: 200,
+    intent: "commercial",
+    difficulty: null,
+  };
+  const overview = {
+    ...prior,
+    createdAt: new Date(now - 1000),
+    steps: [
+      {
+        operation: "overview" as const,
+        keywords: [listing.keyword],
+        estimate: 12120,
+        seedGroups: { [listing.keyword]: "product photography" },
+        receipts: [{ ...receipt, metrics: [listing] }],
+      },
+    ],
+  };
+  const expansion = {
+    ...prior,
+    createdAt: new Date(now - 500),
+    steps: [
+      {
+        operation: "suggestions" as const,
+        keywords: ["shop-display"],
+        estimate: 24000,
+        receipts: [{ ...receipt, metrics: [shop, listing] }],
+      },
+    ],
+  };
+  prior.steps = [
+    {
+      operation: "suggestions",
+      keywords: ["store layout"],
+      estimate: 24000,
+      receipts: [{ ...receipt, metrics: [shop] }],
+    },
+    {
+      operation: "difficulty",
+      keywords: [shop.keyword],
+      estimate: 12120,
+      receipts: [
+        { ...receipt, metrics: [{ ...shop, difficulty: 6, volume: null }] },
+      ],
+    },
+  ];
+  const data = keywordEvidence([prior, expansion, overview], [], now, "en");
+  expect(data.keywords).toMatchObject([
+    {
+      keyword: shop.keyword,
+      cluster: "shop display",
+      difficulty: 6,
+      volume: 200,
+    },
+    {
+      keyword: listing.keyword,
+      cluster: "product photography",
+      difficulty: 5,
+      volume: 150,
+    },
+  ]);
+});

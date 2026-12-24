@@ -91,6 +91,7 @@ export function freshSeeds(
   const limit = proposalLimit(context);
   const wider = context.purchaseStage === "suggestions";
   const seeds: string[] = [];
+  const seedGroups: Record<string, string> = {};
   const subjects = groups.filter(({ subject }) => subject.trim()).slice(0, 6);
   const depth = Math.max(0, ...subjects.map((g) => g.searches.length));
   for (let i = 0; i < depth; i++) {
@@ -118,12 +119,17 @@ export function freshSeeds(
         articles.some((v) => coversArticle(terms, v))
       )
         continue;
+      const subject = normalizeSeed(group.subject);
+      seedGroups[query] =
+        subject.length <= 40 && subject.split(" ").length <= 3
+          ? subject
+          : "proposed";
       seeds.push(query);
       used.add(key);
-      if (seeds.length === limit) return seeds;
+      if (seeds.length === limit) return { seeds, seedGroups };
     }
   }
-  return seeds;
+  return { seeds, seedGroups };
 }
 
 function sample<T>(rows: T[], max: number) {

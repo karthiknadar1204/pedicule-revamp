@@ -128,6 +128,7 @@ export const keywordResearch = z.object({
     z.object({
       ...metric.shape,
       ...features,
+      cluster: z.optional(z.string()),
       depth: z.optional(z.number()),
       source: z.string(),
       checkedAt: z.nullable(z.string()),
