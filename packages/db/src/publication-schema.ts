@@ -49,6 +49,8 @@ export const pageBuilds = pgTable(
     attempts: integer("attempts").notNull().default(0),
     report: jsonb("report").notNull().default({}),
     progress: text("progress"),
+    modelRoutes:
+      jsonb("model_routes").$type<import("@repo/contracts").ModelPins>(),
     progressVersion: integer("progress_version").notNull().default(0),
     artifact: text("artifact"),
     desktop: text("desktop"),

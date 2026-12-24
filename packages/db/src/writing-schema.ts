@@ -42,6 +42,8 @@ export const writingGrants = pgTable(
     method: text("method").$type<WritingRun["method"]>(),
     connectionId: uuid("connection_id"),
     connectionVersion: integer("connection_version"),
+    modelRoutes:
+      jsonb("model_routes").$type<import("@repo/contracts").ModelPins>(),
     createdAt: created(),
     stoppedAt: timestamp("stopped_at", { withTimezone: true }),
     nextAt: timestamp("next_at", { withTimezone: true }).notNull().defaultNow(),

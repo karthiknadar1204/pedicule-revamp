@@ -241,3 +241,19 @@ export const usageEvents = pgTable(
     ),
   ],
 ).enableRLS();
+
+export const automationSettings = pgTable(
+  "model_settings",
+  {
+    ...scope(),
+    version: integer("version").notNull(),
+    roles: jsonb("roles")
+      .$type<import("@repo/contracts").ModelSettings["roles"]>()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.projectId] }),
+    projectKey(t),
+    check("model_settings_version", sql`version>0`),
+  ],
+).enableRLS();
