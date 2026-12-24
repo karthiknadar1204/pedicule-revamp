@@ -106,7 +106,6 @@ export { taskService } from "./tasks";
 export { taskRunner } from "./task-runner";
 export { siteService, startWebsite, DuplicateDomain } from "./sites";
 export { libraryService } from "./library";
-export { projectOpenAIKey } from "./provider-credentials";
 export { spendingService } from "./spending";
 export { checkRunner, recordCallback } from "./check-runner";
 export { checkService } from "./checks";

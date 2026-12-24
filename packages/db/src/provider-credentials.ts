@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { articleModel, isRouter } from "@repo/contracts";
+import { isRouter } from "@repo/contracts";
 import type {
   ConnectionInput,
   CurrentUser,
@@ -12,14 +12,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { connections } from "./provider-schema";
 import { matches, type ProviderScope } from "./provider-targets";
-import {
-  authorize,
-  required,
-  setScope,
-  tenant,
-  WorkspaceError,
-  type Tx,
-} from "./tenant";
+import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
 import { sealSecret, openSecret } from "./vault";
 import { validateProvider, verificationTargets } from "./verify-provider";
 import { providerVerifications } from "./verification-schema";
@@ -110,56 +103,6 @@ async function find(tx: Tx, scope: ProviderScope, id: string) {
     .from(connections)
     .where(and(matches(scope, connections), eq(connections.id, id)));
   return required(row);
-}
-
-export async function openAIConnection(
-  tx: Tx,
-  scope: ProviderScope,
-  model: string,
-) {
-  const [connection] = await tx
-    .select({ id: connections.id, version: connections.version })
-    .from(connections)
-    .where(
-      and(
-        matches(scope, connections),
-        eq(connections.supplier, "openai"),
-        eq(connections.status, "verified"),
-        sql`${connections.verifiedModels} ? ${model}`,
-        sql`pedicule.connection_granted(${scope.workspaceId},${scope.projectId},${connections.ownerId})`,
-      ),
-    )
-    .orderBy(desc(connections.updatedAt), desc(connections.id))
-    .limit(1);
-  return connection;
-}
-
-export function projectOpenAIKey(
-  database: Database,
-  actor: Pick<CurrentUser, "id">,
-  workspaceId: string,
-  projectId: string,
-  vaultKey: string | undefined,
-) {
-  const scope = { workspaceId, projectId };
-  return database.db.transaction(async (tx) => {
-    await setScope(tx, actor.id, workspaceId, projectId, "");
-    const { rows } = await tx.execute<{ owner: boolean }>(
-      sql`select pedicule.owns(${workspaceId}) as owner from projects
-         where workspace_id=${workspaceId} and id=${projectId}`,
-    );
-    if (!rows[0]?.owner) throw new WorkspaceError(403, "FORBIDDEN");
-    const key = await openAIConnection(tx, scope, articleModel);
-    if (!key) throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
-    const { connection, granted } = await find(tx, scope, key.id);
-    if (
-      !granted ||
-      key.version !== connection.version ||
-      connection.status !== "verified"
-    )
-      throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
-    return openCredential(connection, vaultKey);
-  });
 }
 
 export async function usableConnection(

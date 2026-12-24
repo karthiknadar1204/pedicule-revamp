@@ -11,6 +11,7 @@ import {
 } from "@repo/contracts";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select,
@@ -32,6 +33,43 @@ type PlanProps = {
   back: string;
   preview: (input: QuoteInput) => void;
 };
+
+function PlanSelect({
+  name,
+  label,
+  options,
+}: {
+  name: string;
+  label: string;
+  options: { value: string; label: string }[];
+}) {
+  return (
+    <div className="grid gap-2 text-sm">
+      <label htmlFor={"plan-" + name}>{label}</label>
+      <Select
+        name={name}
+        items={options}
+        defaultValue={options[0]?.value}
+        required
+      >
+        <SelectTrigger
+          id={"plan-" + name}
+          aria-label={label}
+          className="w-full"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
 
 export function Plan(props: PlanProps) {
   const [setup, setSetup] = useState(false);
@@ -252,7 +290,7 @@ function Estimate({
                   targetConnections: Object.fromEntries(overrides),
                 }),
                 markets: form.getAll("market"),
-                language: form.get("language"),
+                language: "en",
                 repeats: Number(form.get("repeats")),
                 inputTokens: Number(form.get("inputTokens")),
                 outputTokens: Number(form.get("outputTokens")),
@@ -283,28 +321,28 @@ function Estimate({
         )}
         <div className={styles.grid}>
           {setup ? (
-            <label>
-              Market
-              <select name="market" required>
-                {setupMarkets?.map((market) => (
-                  <option key={market} value={market}>
-                    {market}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <PlanSelect
+              name="market"
+              label="Market"
+              options={(setupMarkets ?? []).map((m) => ({
+                value: m,
+                label: m,
+              }))}
+            />
           ) : (
-            <label>
-              Question set
-              <select name="setId" required>
-                {state.sets.map((set) => (
-                  <option key={set.id} value={set.id}>
-                    Version {set.version} · {set.count}{" "}
-                    {set.count === 1 ? "question" : "questions"}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <PlanSelect
+              name="setId"
+              label="Question set"
+              options={state.sets.map((set) => ({
+                value: set.id,
+                label:
+                  "Version " +
+                  set.version +
+                  " · " +
+                  set.count +
+                  (set.count === 1 ? " question" : " questions"),
+              }))}
+            />
           )}
         </div>
         {setup ? (
@@ -336,7 +374,7 @@ function Estimate({
               <legend>Markets</legend>
               {markets.map((market) => (
                 <label key={market} className={styles.check}>
-                  <input type="checkbox" name="market" value={market} />
+                  <Checkbox name="market" value={market} />
                   {market}
                 </label>
               ))}
@@ -344,13 +382,11 @@ function Estimate({
             <div className={styles.grid}>
               <label>
                 Language
-                <select name="language">
-                  <option value="en">English</option>
-                </select>
+                <Input value="English" readOnly />
               </label>
               <label>
                 Repeats
-                <input
+                <Input
                   type="number"
                   name="repeats"
                   min={1}
@@ -376,7 +412,7 @@ function Estimate({
               <div className={styles.grid}>
                 <label>
                   Input tokens
-                  <input
+                  <Input
                     type="number"
                     name="inputTokens"
                     min={1024}
@@ -387,7 +423,7 @@ function Estimate({
                 </label>
                 <label>
                   Output tokens
-                  <input
+                  <Input
                     type="number"
                     name="outputTokens"
                     min={128}
@@ -398,7 +434,7 @@ function Estimate({
                 </label>
                 <label>
                   Retries
-                  <input
+                  <Input
                     type="number"
                     name="retries"
                     min={0}
@@ -410,11 +446,11 @@ function Estimate({
               </div>
               <div className={styles.grid}>
                 <label className={styles.check}>
-                  <input type="checkbox" name="judgment" />
+                  <Checkbox name="judgment" />
                   Estimate judgment costs
                 </label>
                 <label className={styles.check}>
-                  <input type="checkbox" name="rendering" />
+                  <Checkbox name="rendering" />
                   Include page rendering
                 </label>
               </div>

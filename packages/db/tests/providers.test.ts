@@ -14,13 +14,13 @@ import {
   authSchema,
   libraryService,
   openDatabase,
-  projectOpenAIKey,
   siteService,
   workspaceService,
 } from "../src";
 import { connect } from "../src/connection";
 import { spendingService } from "../src/spending";
-import { setScope } from "../src/tenant";
+import { authorize, required, setScope, tenant } from "../src/tenant";
+import { modelPins, pinnedKey } from "../src/automation";
 
 const config = readDatabaseConfig(process.env);
 const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
@@ -183,15 +183,19 @@ test("previews bind current coverage, ownership, exact counts and expiry", async
 });
 
 test("project keys remain independent across concurrent idempotent reservations", async () => {
-  expect(await projectOpenAIKey(api, owner, w, primary.p, vault)).toBe(
-    primary.key,
-  );
-  expect(await projectOpenAIKey(api, owner, w, secondary.p, vault)).toBe(
-    secondary.key,
-  );
-  await expect(
-    projectOpenAIKey(api, viewer, w, primary.p, vault),
-  ).rejects.toMatchObject({ status: 403 });
+  async function writingKey(actor: typeof owner, projectId: string) {
+    const scope = { workspaceId: w, projectId };
+    return tenant(api, actor).scoped(w, projectId, "read", async (tx, role) => {
+      authorize(role, "spend");
+      const routes = await modelPins(tx, scope, ["writing"]);
+      return pinnedKey(tx, scope, required(routes.writing?.[0]), vault);
+    });
+  }
+  expect(await writingKey(owner, primary.p)).toBe(primary.key);
+  expect(await writingKey(owner, secondary.p)).toBe(secondary.key);
+  await expect(writingKey(viewer, primary.p)).rejects.toMatchObject({
+    status: 403,
+  });
   const attempts = await Promise.all(
     [primary, secondary].map(async ({ service, plan }) => ({
       service,

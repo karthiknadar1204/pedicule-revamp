@@ -431,7 +431,7 @@ export async function processResearch(
         return blockResearch(
           runner,
           job,
-          "Reconnect the project OpenAI account to complete research.",
+          "Reconnect the selected model provider to complete research.",
         );
       if (message.startsWith("A request for this step is incomplete."))
         return blockResearch(

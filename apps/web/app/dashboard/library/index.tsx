@@ -53,7 +53,7 @@ export type Actions = {
 const errors: Record<string, string> = {
   QUOTE_EXPIRED: "This quote expired. Preview a new quote.",
   QUOTE_CHANGED: "The selection changed. Preview a new quote.",
-  PROVIDER_UNAVAILABLE: "Verify your OpenAI connection to generate questions.",
+  PROVIDER_UNAVAILABLE: "Verify the question suggestion model in AI providers.",
   CONNECTION_UNAVAILABLE: "Select a verified key with access to this model.",
   DUPLICATE_NAME: "Choose a different name. This one is already in use.",
   DUPLICATE_QUESTION:

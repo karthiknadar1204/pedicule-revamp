@@ -264,7 +264,7 @@ export async function processEditorial(
       passes: [
         [
           unavailable
-            ? "Reconnect the project OpenAI account before rechecking."
+            ? "Reconnect the selected model provider before rechecking."
             : "Verification did not finish. Check the analysis requests and recheck this draft.",
         ],
       ],

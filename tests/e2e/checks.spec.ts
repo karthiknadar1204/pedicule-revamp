@@ -157,9 +157,8 @@ async function preview(
   await page.goto(dashboard + "&view=providers");
   if (onboarding) {
     await button(page, "Onboarding suggestions").click();
-    await page
-      .getByRole("combobox", { name: "Market", exact: true })
-      .selectOption({ label: "India" });
+    await page.getByRole("combobox", { name: "Market", exact: true }).click();
+    await page.getByRole("option", { name: "India", exact: true }).click();
   } else {
     if (comparison) {
       await checkBox(page, "GPT-5.4 nano").check();
