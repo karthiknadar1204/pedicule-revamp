@@ -1,8 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { publicationEvent } from "./events";
 import { type Inngest, NonRetriableError } from "inngest";
 import { type NativePageReport } from "@repo/contracts";
 import {
+  requestFingerprints,
   nextPageBuild,
   publicationStore,
   WorkspaceError,
@@ -137,9 +138,10 @@ function billableDesign(
 ) {
   const meter = usage(job.report);
   return designer(async (body) => {
-    const fingerprint = createHash("sha256").update(body).digest("hex");
-    if (Object.hasOwn(state.calls, fingerprint))
-      return state.calls[fingerprint]!;
+    const { current: fingerprint, legacy } = requestFingerprints("", body);
+    for (const key of [fingerprint, legacy]) {
+      if (Object.hasOwn(state.calls, key)) return state.calls[key]!;
+    }
     if (state.pending) throw new PreviewError("REQUEST_UNCERTAIN");
     const routes = job.modelRoutes?.[role];
     if (!routes?.length) throw new PreviewError("CONNECTION_UNAVAILABLE");

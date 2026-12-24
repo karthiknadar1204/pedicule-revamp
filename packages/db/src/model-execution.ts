@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import {
+  articleModel,
   automationModel,
   matchesRoute,
   count,
@@ -14,6 +16,18 @@ import {
   type ModelRoute,
   type ObjectFields as Fields,
 } from "@repo/contracts";
+
+export function requestFingerprints(prefix: string, body: string) {
+  const hash = createHash("sha256").update(prefix);
+  const legacy = hash
+    .copy()
+    .update('{"model":')
+    .update(JSON.stringify(articleModel))
+    .update(",")
+    .update(body.slice(1))
+    .digest("hex");
+  return { current: hash.update(body).digest("hex"), legacy };
+}
 
 function object(value: unknown): Fields {
   if (!isObject(value)) throw new Error("Invalid model payload");

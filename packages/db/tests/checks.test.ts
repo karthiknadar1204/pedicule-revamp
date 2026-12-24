@@ -1595,6 +1595,58 @@ test("assessment dispatch refuses missing model pins and changed prices without 
   });
 }, 30000);
 
+test("manual assessment requires the current quote proof before creating a paid check", async () => {
+  const { w, p, plan, checks, spending } = await setup();
+  const quote = await spending.preview(plan);
+  const { id } = await checks.start({
+    quoteId: quote.id,
+    setVersion: quote.setVersion,
+    requestKey: crypto.randomUUID(),
+  });
+  const answer = await retain(w, p, id, "I recommend Accounts.");
+  const request = { requestKey: crypto.randomUUID(), revision: 1 };
+  const stale = (await checks.analysis.history(answer)).quote!;
+  const replacement = await projectCredential(
+    api,
+    owner,
+    w,
+    p,
+    "openai",
+    vault,
+  );
+  const current = (await checks.analysis.history(answer)).quote!;
+  expect(current.proof).not.toBe(stale.proof);
+  const holds = (await spending.get()).holds;
+  for (const proof of [undefined, "", stale.proof]) {
+    await expect(
+      checks.analysis.assess(answer, { ...request, proof }),
+    ).rejects.toMatchObject({ code: "QUOTE_CHANGED" });
+  }
+  expect((await spending.get()).holds).toEqual(holds);
+  const submitted = await checks.analysis.assess(answer, {
+    ...request,
+    proof: current.proof,
+  });
+  expect(submitted.versions[0]?.assessment).toBe("pending");
+  expect(await checks.analysis.assess(answer, request)).toEqual(submitted);
+  await expect(
+    checks.analysis.assess(answer, {
+      ...request,
+      requestKey: crypto.randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "ALREADY_ASSESSED" });
+  const rows = await db<
+    { id: string }[]
+  >`select id from checks where project_id=${p} and input->>'purpose'='assessment'`;
+  expect(rows).toHaveLength(1);
+  const job = (await runner.claim(rows[0]!.id))!;
+  expect(job.credential?.id).toBe(replacement.id);
+  await runner.record(rows[0]!.id, job.lease, {
+    state: "rejected",
+    error: "OPENAI_401",
+  });
+}, 30000);
+
 test("owned product reanalysis updates cached metrics, rival comparisons, insights and report editions while preserving the original", async () => {
   const { w, p, plan, checks, spending } = await setup();
   const reports = reportService(api, owner, w, p);
@@ -1666,6 +1718,7 @@ test("owned product reanalysis updates cached metrics, rival comparisons, insigh
   await checks.analysis.assess(answer, {
     requestKey: crypto.randomUUID(),
     revision: 2,
+    proof: (await checks.analysis.history(answer)).quote!.proof,
   });
   const [assessment] =
     await db`select input->>'question' as content from checks where project_id=${p} and input->>'purpose'='assessment'`;

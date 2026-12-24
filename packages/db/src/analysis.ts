@@ -352,7 +352,7 @@ export function analysisService(
         const connection = vault && (await assessmentRoute(nested, scope, pin));
         if (!connection)
           throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
-        if (input.proof && connection.quote.proof !== input.proof)
+        if (connection.quote.proof !== input.proof)
           throw new WorkspaceError(409, "QUOTE_CHANGED");
         const question = assessmentQuestion(
           data.text,

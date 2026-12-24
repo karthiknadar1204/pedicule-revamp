@@ -82,13 +82,17 @@ export function intelligenceRunner({ db }: Database, vaultKey: string) {
   async function reserve(
     id: string,
     stage: string,
-    fingerprint: string,
+    identity: string | { current: string; legacy: string },
     amount:
       number | { inputTokens: number; outputTokens: number; searches: number },
     selection?: { role: ModelRole; index: number },
   ): Promise<
     Reservation & { key: string | null; route?: ModelPin; fallback?: boolean }
   > {
+    const { current: fingerprint, legacy } =
+      typeof identity === "string"
+        ? { current: identity, legacy: identity }
+        : identity;
     return db.transaction(async (tx) => {
       const role = selection?.role ?? "discovery";
       const index = selection?.index ?? 0;
@@ -118,7 +122,8 @@ export function intelligenceRunner({ db }: Database, vaultKey: string) {
         throw new Error("Project model connection unavailable.");
       const previous = (
         await tx.execute<Reservation & { status: string; model: string }>(sql`
-     SELECT id,result as cached,status,receipt->>'model' as model FROM intelligence_calls WHERE analysis_id=${id} AND fingerprint=${fingerprint} AND status<>'rejected'`)
+     SELECT id,result as cached,status,receipt->>'model' as model FROM intelligence_calls WHERE analysis_id=${id} AND fingerprint IN (${fingerprint},${legacy}) AND status<>'rejected'
+     ORDER BY (status='complete'),created_at DESC LIMIT 1`)
       ).rows[0];
       if (previous?.cached && previous.status === "complete")
         return {

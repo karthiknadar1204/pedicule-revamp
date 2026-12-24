@@ -1,9 +1,8 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { AnalysisContext, intelligenceRunner } from "@repo/db";
 import { count, object, nonblank } from "./answer-evidence";
 import { searchCount, responseOutput } from "./openai-receipt";
-import { executeModel } from "@repo/db";
+import { executeModel, requestFingerprints } from "@repo/db";
 import {
   defaultAutomationModel,
   stageRole,
@@ -127,9 +126,7 @@ export function intelligenceClient(
       maxTokens < 16
     )
       throw new Error("Analysis input exceeded its limits.");
-    const fingerprint = createHash("sha256")
-      .update(stage + "\n" + body)
-      .digest("hex");
+    const fingerprint = requestFingerprints(stage + "\n", body);
     const role = stageRole(stage);
     for (let index = 0; index < 2; index++) {
       const ticket = await runner.reserve(

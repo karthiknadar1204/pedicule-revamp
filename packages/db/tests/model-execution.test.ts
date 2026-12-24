@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
 import {
   automationModels,
@@ -10,6 +11,7 @@ import {
   type ModelRoute,
 } from "@repo/contracts";
 import {
+  requestFingerprints,
   executeModel,
   modelRequest,
   modelResponse,
@@ -259,4 +261,22 @@ test("malformed payloads fail before dispatch without exposing the input", async
       AbortSignal.abort(),
     ),
   ).rejects.toThrow(/^Model request could not be confirmed$/);
+});
+
+test("research and preview checkpoints recognize responses saved before model selection", () => {
+  const req = {
+    store: false,
+    reasoning: { effort: "none" },
+    input: "Review this page",
+  };
+  for (const prefix of ["site_profile\n", ""]) {
+    const hash = (body: object) =>
+      createHash("sha256")
+        .update(prefix + JSON.stringify(body))
+        .digest("hex");
+    expect(requestFingerprints(prefix, JSON.stringify(req))).toEqual({
+      current: hash(req),
+      legacy: hash({ model: "gpt-5.4-mini-2026-03-17", ...req }),
+    });
+  }
 });

@@ -95,6 +95,16 @@ export async function verifyAnalysis(
       )
     ).cached,
   ).toEqual(output);
+  expect(
+    (
+      await runner.reserve(
+        requestId,
+        "profile",
+        { current: "new-profile", legacy: "same" },
+        150000,
+      )
+    ).cached,
+  ).toEqual(output);
   const other = await runner.reserve(requestId, "judgment", "other", 12000);
   await runner.settle(other.id, {
     status: "uncertain",
@@ -104,6 +114,14 @@ export async function verifyAnalysis(
   });
   await expect(
     runner.reserve(requestId, "judgment", "other", 12000),
+  ).rejects.toThrow("incomplete");
+  await expect(
+    runner.reserve(
+      requestId,
+      "judgment",
+      { current: "new-judgment", legacy: "other" },
+      12000,
+    ),
   ).rejects.toThrow("incomplete");
   expect((await project.get()).calls).toHaveLength(3);
   expect((await credential.service.get()).usage.spentMicros).toBe(1_000_026);

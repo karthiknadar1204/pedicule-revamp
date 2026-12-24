@@ -157,4 +157,4 @@ export { analysisService, type AnalysisContext } from "./intelligence";
 export { intelligenceRunner } from "./intelligence-runner";
 export { publicationStore, nextPageBuild, type PageJob } from "./publication";
 export { projectModels } from "./automation";
-export { executeModel } from "./model-execution";
+export { executeModel, requestFingerprints } from "./model-execution";
