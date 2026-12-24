@@ -3,7 +3,8 @@ import {
   researchPage,
   researchSheet,
   researchExpiry,
-  researchMinimum,
+  externalEvidence,
+  type KeywordResponse,
   type ContentBrief,
   type ResearchPage,
   type ResearchSheet,
@@ -13,6 +14,21 @@ import type { Database } from "./index";
 
 export type ResearchJob = {
   brief: ContentBrief;
+  context?: {
+    keyword: string;
+    language: string;
+    rankings: KeywordResponse | null;
+    cached: ResearchSheet | null;
+    guides: {
+      keyword: string;
+      format: string | null;
+      title: string;
+      slug: string;
+      opening: string;
+      headings: string[];
+    }[];
+    comparisons: { title: string[]; headings: string[] }[];
+  };
   previous?: ResearchSheet | null;
   lease: string;
   site: string;
@@ -33,13 +49,21 @@ export function researchRunner({ db }: Database) {
       sql`select pedicule.claim_research(${id}) as job`,
     );
     const job = rows[0]?.job;
-    return job
-      ? {
-          ...job,
-          brief: contentBrief.parse(job.brief),
-          previous: job.previous && researchSheet.parse(job.previous),
-        }
-      : null;
+    if (!job) return null;
+    const result = await db.execute<{ context: ResearchJob["context"] | null }>(
+      sql`select pedicule.research_context(${id},${job.lease}) as context`,
+    );
+    const context = result.rows[0]?.context;
+    if (!context) return null;
+    return {
+      ...job,
+      brief: contentBrief.parse(job.brief),
+      previous: job.previous && researchSheet.parse(job.previous),
+      context: {
+        ...context,
+        cached: context.cached && researchSheet.parse(context.cached),
+      },
+    };
   }
   async function step(
     { brief, lease }: ResearchJob,
@@ -54,7 +78,10 @@ export function researchRunner({ db }: Database) {
       select pedicule.research_step(${brief.id},${lease},${nextUrl},${page && JSON.stringify(page)}::jsonb,${expiry}) as result`);
     return rows[0]?.result ?? null;
   }
-  async function finish({ brief, lease }: ResearchJob, result: ResearchSheet) {
+  async function finish(
+    { brief, lease, site }: ResearchJob,
+    result: ResearchSheet,
+  ) {
     const sheet = researchSheet.parse(result);
     const supported = new Set(
       sheet.sources.filter((s) => !s.error).map((s) => s.url),
@@ -67,8 +94,13 @@ export function researchRunner({ db }: Database) {
     if (
       sheet.status === "ready" &&
       (sheet.reasons.length ||
-        new Set(sheet.facts.map((f) => f.quote)).size < researchMinimum.facts ||
-        new Set(sheet.facts.map((f) => f.url)).size < researchMinimum.sources)
+        !externalEvidence(sheet, new URL(site).hostname).ready ||
+        (brief.topic.action !== "create" &&
+          !sheet.facts.some((f) =>
+            sheet.sources.some(
+              (s) => s.url === f.url && s.kind === "owned" && !s.error,
+            ),
+          )))
     )
       return false;
     const { rows } = await db.execute<{ ok: boolean }>(sql`

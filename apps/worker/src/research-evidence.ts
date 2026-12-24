@@ -2,6 +2,7 @@ import {
   topicTerms,
   mentionsPrice,
   researchExpiry,
+  externalEvidence,
   researchMinimum,
   researchSheet,
   sourceDomain,
@@ -341,13 +342,17 @@ export function summarizeResearch(
   const used = new Set(facts.map((f) => f.url));
   const owned = pages.find((p) => p.kind === "owned" && used.has(p.url));
   const reasons: string[] = [];
-  if (facts.length < researchMinimum.facts)
+  const external = externalEvidence(
+    { sources: pages, facts },
+    brief.context.domain,
+  );
+  if (external.facts < researchMinimum.facts)
     reasons.push(
-      `Found ${facts.length} of ${researchMinimum.facts} required facts.`,
+      `Found ${external.facts} of ${researchMinimum.facts} required external facts.`,
     );
-  if (used.size < researchMinimum.sources)
+  if (external.sources < researchMinimum.sources)
     reasons.push(
-      `Found ${used.size} of ${researchMinimum.sources} required supporting pages.`,
+      `Found ${external.sources} of ${researchMinimum.sources} required external pages.`,
     );
   if (!owned) {
     issues.push({

@@ -95,16 +95,35 @@ function read(url: string, lines: string[]): ResearchPage {
 }
 const own = read(site + "/", [product]);
 const guide = read("https://guide.example/post", tips);
+const manual = read("https://camera.example/manual", [
+  "Set a fixed white balance before shooting product photos.",
+]);
 const assemble = (...pages: ResearchPage[]) =>
   assembleResearch(brief, pages, now, ["Studio"]);
 
-test("the readiness threshold counts verified unique quotations from distinct pages", () => {
-  const sheet = assemble(own, guide);
+test("customer evidence never substitutes for ten independent facts from two outside pages", () => {
+  expect(assemble(own, guide).status).toBe("insufficient");
+  expect(
+    assemble(own, { ...guide, text: [guide.text, manual.text].join("\n") })
+      .status,
+  ).toBe("insufficient");
+  for (const finalUrl of [
+    guide.url + "/?duplicate",
+    site + "/upload",
+    "https://help.studio.example/manual",
+  ]) {
+    expect(assemble(own, guide, { ...manual, finalUrl }).status).toBe(
+      "insufficient",
+    );
+  }
+  const sheet = assemble(own, guide, manual);
   expect(sheet.status).toBe("ready");
   expect(sheet.contribution).toContain("Product listing photos");
-  expect(sheet.facts).toHaveLength(10);
+  expect(sheet.facts).toHaveLength(11);
   for (const { url, quote } of sheet.facts) {
-    expect([own, guide].find((p) => p.url === url)?.text).toContain(quote);
+    expect([own, guide, manual].find((p) => p.url === url)?.text).toContain(
+      quote,
+    );
   }
   expect(sheet.sources[0]).not.toHaveProperty("text");
   const duplicate = read(site + "/", [product, ...tips]);

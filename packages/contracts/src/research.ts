@@ -1,4 +1,5 @@
 import { z } from "zod/mini";
+import { sourceDomain } from "./source-report";
 
 export const researchMinimum = { facts: 10, sources: 2 } as const;
 const timestamp = z.iso.datetime({ offset: true });
@@ -42,6 +43,14 @@ const issue = z.object({
   kind: z.enum(["conflict", "unsupported", "irrelevant"]),
   reason: z.string(),
 });
+export const contributionTypes = [
+  "site_data",
+  "decision_rule",
+  "worked_example",
+  "comparison_table",
+  "market_specific",
+  "verdict",
+] as const;
 export const articleStrategy = z.object({
   title: z.string(),
   description: z.string(),
@@ -51,6 +60,8 @@ export const articleStrategy = z.object({
   reader: z.string(),
   voice: z.string(),
   contribution: z.string(),
+  contributionType: z.optional(z.enum(contributionTypes)),
+  contributionSection: z.optional(z.int()),
   evidence: z.array(z.int()),
   targetWords: z.int(),
   passage: z.nullable(z.string()),
@@ -64,6 +75,10 @@ export const articleStrategy = z.object({
   faq: z.array(z.string()),
 });
 const details = z.object({
+  language: z.optional(z.string()),
+  keyword: z.optional(z.string()),
+  sharedTopics: z.optional(z.array(z.string())),
+  reusedFacts: z.optional(z.int()),
   search: z.enum(["web", "rankings"]),
   peopleAlsoAsk: z.array(z.string()),
   relatedSearches: z.array(z.string()),
@@ -84,6 +99,8 @@ const details = z.object({
     z.object({
       problems: z.array(z.string()),
       reason: z.string(),
+      unjudged: z.optional(z.array(z.string())),
+      repairs: z.optional(z.array(z.string())),
     }),
   ),
 });
@@ -108,6 +125,37 @@ export type ResearchPage = z.infer<typeof researchPage>;
 export type ResearchSheet = z.infer<typeof researchSheet>;
 export type ResearchFact = z.infer<typeof fact>;
 export type ResearchIssue = z.infer<typeof issue>;
+
+export function externalEvidence(
+  { sources, facts }: Pick<ResearchSheet, "sources" | "facts">,
+  domain: string | null,
+) {
+  const own = domain && sourceDomain(domain);
+  const pages = new Map<string, string>();
+  for (const page of sources) {
+    if (page.error || page.kind === "owned") continue;
+    const url = new URL(page.finalUrl ?? page.url);
+    const host = sourceDomain(url.hostname);
+    if (own && (host === own || host.endsWith("." + own))) continue;
+    pages.set(page.url, host + url.pathname.toLowerCase().replace(/\/+$/, ""));
+  }
+  const quotes = new Set<string>();
+  const used = new Set<string>();
+  for (const fact of facts) {
+    const page = pages.get(fact.url);
+    const quote = fact.quote.trim().replace(/\s+/g, " ");
+    if (!page || quotes.has(quote)) continue;
+    quotes.add(quote);
+    used.add(page);
+  }
+  return {
+    facts: quotes.size,
+    sources: used.size,
+    ready:
+      quotes.size >= researchMinimum.facts &&
+      used.size >= researchMinimum.sources,
+  };
+}
 
 export function mentionsPrice(text: string) {
   return /[$€£₹¥]\s*\d|\d\s*(?:USD|GBP|EUR|INR)\b|\bfree (?:trial|plan|tier)\b/i.test(
