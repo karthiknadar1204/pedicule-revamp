@@ -6,7 +6,13 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
-import { baseURL, connectOpenAI, startApi, withSession } from "./api.js";
+import {
+  baseURL,
+  connectOpenAI,
+  connectProvider,
+  startApi,
+  withSession,
+} from "./api.js";
 
 const headers = { Origin: baseURL };
 const button = (root: Page | Locator, name: string) =>
@@ -238,6 +244,8 @@ test("a disabled target-market pair removes six observations without substitutin
         "api.perplexity.ai",
         "generativelanguage.googleapis.com",
         "openrouter.ai",
+        "api.concentrate.ai",
+        "api-gateway.merge.dev",
         "api.dataforseo.com",
       ].includes(hostname)
     )
@@ -428,7 +436,7 @@ test("rotation and revocation hide credentials and cannot silently change the pa
 }) => {
   const setId = await approvedSet(page, api);
   const firstKey = randomBytes(32).toString("base64url");
-  const nextKey = randomBytes(32).toString("base64url");
+  const nextKey = "invalid-" + randomUUID();
   const collectorPassword = randomBytes(20).toString("base64url");
   const collectorLogin = randomUUID() + "@example.org";
   function checkRedaction(value: string) {
@@ -458,6 +466,8 @@ test("rotation and revocation hide credentials and cannot silently change the pa
     "Google",
     "Perplexity",
     "OpenRouter",
+    "Concentrate",
+    "Merge Gateway",
     "DataForSEO",
   ]);
   await page.getByRole("option", { name: "DataForSEO" }).click();
@@ -498,16 +508,24 @@ test("rotation and revocation hide credentials and cannot silently change the pa
   await button(page, "Rotate").click();
   await expect(secret).toHaveValue("");
   await secret.fill(nextKey);
-  const updated = await submit("Rotate key", endpoint);
-  expect(updated).toMatchObject({
-    id: first.id,
-    status: "unverified",
-    version: 2,
-  });
-  expect(updated.masked.endsWith(nextKey.slice(-4))).toBe(true);
+  const rotating = page.waitForResponse(baseURL + endpoint);
+  await button(dialog, "Rotate key").click();
+  const rejected = await rotating;
+  expect(rejected.status()).toBe(409);
+  expect(await rejected.json()).toMatchObject({ code: "VALIDATION_FAILED" });
+  checkRedaction(await rejected.text());
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Your saved key is unchanged",
+  );
+  await expect(secret).toHaveValue("");
+  await button(dialog, "Close").click();
+  const updated = (await read(page, path)).find(
+    (key: { id: string }) => key.id === first.id,
+  );
+  expect(updated).toEqual(first);
   const stale = await page.request.post(endpoint + "/revoke", {
     headers,
-    data: { version: first.version },
+    data: { version: first.version + 1 },
   });
   expect(stale.status()).toBe(409);
   expect(await stale.json()).toMatchObject({ code: "STALE_CONNECTION" });
@@ -535,6 +553,27 @@ test("rotation and revocation hide credentials and cannot silently change the pa
   const revoked = await submit("Revoke key", endpoint + "/revoke");
   expect(revoked).toMatchObject({ id: first.id, status: "revoked" });
   await blocked();
+  await button(page, "Add connection").click();
+  await supplier.click();
+  await page.getByRole("option", { name: "Merge Gateway" }).click();
+  await secret.fill(firstKey);
+  const router = await submit("Save key", path);
+  await button(page, "Verify").click();
+  const picker = dialog.getByRole("combobox", { name: "Model to verify" });
+  await expect(picker).toContainText("GPT-5.4 mini via Merge");
+  await picker.click();
+  await page
+    .getByRole("option", { name: "Claude Haiku 4.5 via Merge + web" })
+    .click();
+  await expect(dialog).toContainText("The response must include a source.");
+  await button(dialog, "Close").click();
+  await button(page, "Rotate").click();
+  await expect(dialog).toContainText(
+    "Rotating clears previous model permissions",
+  );
+  await button(dialog, "Close").click();
+  await button(page, "Revoke").click();
+  await submit("Revoke key", path + "/" + router.id + "/revoke");
   const summary = await read(page, api + "/providers");
   expect(summary.holds).toEqual([]);
   expect(summary.usage).toMatchObject({ spentMicros: 0, spentUnits: 0 });
@@ -608,4 +647,84 @@ test("provider settings respect project grants and separate administrator access
   } finally {
     await admin.close();
   }
+});
+
+test("the model settings drawer saves distinct writing and backup keys without running a model", async ({
+  page,
+  project: { api, dashboard },
+}) => {
+  const openai = await connectOpenAI(page.request, api, false);
+  const anthropic = await connectProvider(
+    page.request,
+    api,
+    "anthropic",
+    false,
+  );
+  const google = await connectProvider(page.request, api, "google", false);
+  const path = api + "/models";
+  expect(await read(page, path)).toEqual({ version: 0, roles: {} });
+  const drawer = page.getByRole("dialog", { name: "Automation models" });
+  const field = (name: string) =>
+    drawer.getByRole("combobox", { name, exact: true });
+  const option = (name: RegExp) => page.getByRole("option", { name });
+  const calls: string[] = [];
+  page.on("request", (r) => {
+    const url = new URL(r.url());
+    if (
+      url.origin !== baseURL ||
+      (url.pathname.startsWith(api + "/") && r.method() !== "GET")
+    )
+      calls.push(r.method() + " " + url.origin + url.pathname);
+  });
+  async function openSettings() {
+    await button(page, "Connections").click();
+    await button(page, "Model settings").click();
+    await expect(drawer).toBeVisible();
+    await expect(field("Article writing")).toBeEnabled();
+  }
+  await page.goto(dashboard + "&view=providers");
+  await openSettings();
+  await expect(field("Article writing backup")).toHaveCount(0);
+  await field("Article writing").click();
+  await option(/^Claude Sonnet 4\.6 · Anthropic/).click();
+  await field("Article writing backup").click();
+  await expect(option(/^Claude Sonnet 4\.6 · Anthropic/)).toHaveCount(0);
+  await option(/^GPT-5\.4 mini · OpenAI/).click();
+  await field("Sentiment and recommendations").click();
+  await option(/^Gemini 3\.1 Flash-Lite · Google/).click();
+  await expect(field("Sentiment and recommendations backup")).toHaveCount(0);
+  const roles = {
+    writing: {
+      primary: { connectionId: anthropic, model: "claude-sonnet-4-6" },
+      fallback: { connectionId: openai, model: "gpt-5.4-mini-2026-03-17" },
+    },
+    assessment: {
+      primary: { connectionId: google, model: "gemini-3.1-flash-lite" },
+    },
+  };
+  const submitted = page.waitForResponse(
+    (r) => r.url() === baseURL + path && r.request().method() === "PATCH",
+  );
+  await button(drawer, "Save models").click();
+  const saved = await submitted;
+  expect(saved.request().postDataJSON()).toEqual({ version: 0, roles });
+  expect(await saved.json()).toEqual({ version: 1, roles });
+  await expect(drawer).toBeHidden();
+  await page.reload();
+  await openSettings();
+  await expect(field("Article writing")).toContainText("Claude Sonnet 4.6");
+  await expect(field("Article writing backup")).toContainText("GPT-5.4 mini");
+  await expect(field("Sentiment and recommendations")).toContainText(
+    "Gemini 3.1 Flash-Lite",
+  );
+  await field("Article writing backup").click();
+  await option(/^No backup$/).click();
+  await button(drawer, "Cancel").click();
+  await expect(drawer).toBeHidden();
+  expect(await read(page, path)).toEqual({ version: 1, roles });
+  expect(calls).toEqual(["PATCH " + baseURL + path]);
+  expect((await read(page, api + "/providers")).usage).toMatchObject({
+    spentMicros: 0,
+    spentUnits: 0,
+  });
 });

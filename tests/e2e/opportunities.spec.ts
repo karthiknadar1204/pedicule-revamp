@@ -858,14 +858,14 @@ async function verifyAgentWriting(
     ).toHaveCount(0);
     await proposed.getByRole("button", { name: "Build preview" }).click();
     await expect(proposed.getByRole("alert")).toContainText(
-      "Verify your OpenAI key",
+      "Verify your selected model key",
     );
     await fitsPhone(page);
     await proposed.getByRole("combobox", { name: "Queue automation" }).click();
     await page.getByRole("option", { name: "Build previews" }).click();
     await proposed.getByRole("button", { name: "Save", exact: true }).click();
     await expect(proposed.getByRole("alert")).toContainText(
-      "Verify your OpenAI key",
+      "Verify your selected model key",
     );
     expect(await (await page.request.get(path)).json()).toMatchObject({
       owner: true,

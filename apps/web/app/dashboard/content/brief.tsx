@@ -2,7 +2,6 @@
 
 import {
   contentBrief,
-  writingCost,
   type ContentBrief,
   type QueueItem,
   type WritingReport,
@@ -33,7 +32,13 @@ import { Research, ResearchBadge } from "./research";
 import { Draft, DraftBadge, draftFor } from "./draft";
 import type { WritingConnection } from "./writing";
 
-function Plan({ brief }: { brief: ContentBrief }) {
+function Plan({
+  brief,
+  estimate,
+}: {
+  brief: ContentBrief;
+  estimate: WritingReport["estimate"];
+}) {
   const {
     topic,
     audience,
@@ -69,15 +74,17 @@ function Plan({ brief }: { brief: ContentBrief }) {
         <dd>{destination ? <Outside href={destination} /> : "New page"}</dd>
         <dt className="text-muted-foreground">Brief cost</dt>
         <dd>{usd(brief.estimatedCostMicros)} · Saved evidence</dd>
-        {["create", "refresh", "improve"].includes(topic.action) && (
-          <>
-            <dt className="text-muted-foreground">Draft estimate</dt>
-            <dd>
-              {usd(writingCost.managed)} standard · {usd(writingCost.batch)}{" "}
-              batch
-            </dd>
-          </>
-        )}
+        {estimate &&
+          ["create", "refresh", "improve"].includes(topic.action) && (
+            <>
+              <dt className="text-muted-foreground">Draft estimate</dt>
+              <dd>
+                {estimate.model} · {usd(estimate.managed)} standard
+                {estimate.batch !== undefined &&
+                  " · " + usd(estimate.batch) + " batch"}
+              </dd>
+            </>
+          )}
       </dl>
       {destination && (
         <PagePreview
@@ -278,7 +285,7 @@ function BriefBody({
           <SheetDescription className="text-foreground">
             {brief.topic.reason}
           </SheetDescription>
-          <Plan brief={brief} />
+          <Plan brief={brief} estimate={draft.estimate} />
         </div>
       </TabsContent>
       <TabsContent value="evidence" keepMounted className={panel}>

@@ -1,4 +1,6 @@
+import { routeSupplier } from "@repo/contracts";
 import type {
+  ArticleReceipt,
   ArticleRevision,
   ContentBrief,
   ResearchSheet,
@@ -28,17 +30,24 @@ import {
   PageComparison,
 } from "./article-comparison";
 import { Outside } from "../../insights/sources/common";
-import { time, usd } from "../providers/format";
+import { suppliers, time, usd } from "../providers/format";
 import { Section } from "./opportunity-evidence";
 import { inFlight, useSaveWriting, type WritingConnection } from "./writing";
 
 const methods = {
-  managed: "OpenAI",
-  batch: "OpenAI Batch",
+  managed: "Standard",
+  batch: "Batch",
   agent: "Connected agent",
   manual: "Manual edit",
   repair: "Automatic repair",
 };
+function receiptLabel(receipt: ArticleReceipt) {
+  const provider = routeSupplier.safeParse(receipt.supplier);
+  const label = provider.success ? suppliers[provider.data] : receipt.supplier;
+  return [label, receipt.model, usd(receipt.costMicros)]
+    .filter(Boolean)
+    .join(" · ");
+}
 const reviews = {
   checking: ["Checking draft", LoaderCircle, "text-chart-2"],
   blocked: ["Blocked", TriangleAlert, "text-chart-4"],
@@ -67,6 +76,8 @@ export function draftFor(report: WritingReport, id: string) {
     revisions,
     run,
     mode: report.mode,
+    estimate:
+      report.mode === "monthly" ? report.activeEstimate : report.estimate,
     next: id === report.nextId,
     manage: report.manage,
   };
@@ -150,7 +161,7 @@ function Progress({ run }: { run: WritingRun }) {
       )}
       <span className="text-xs text-muted-foreground">
         {time(run.createdAt)}
-        {run.receipt && " · " + usd(run.receipt.costMicros)}
+        {run.receipt && " · " + receiptLabel(run.receipt)}
       </span>
     </Card>
   );
@@ -284,10 +295,7 @@ function Preview({
         <p>{plan.contribution}</p>
       </Section>
       {receipt && (
-        <Section
-          title="Provider receipt"
-          caption={receipt.model + " · " + usd(receipt.costMicros)}
-        >
+        <Section title="Provider receipt" caption={receiptLabel(receipt)}>
           <p className="text-[13px]">
             {receipt.inputTokens} input tokens · {receipt.cachedTokens} cached ·{" "}
             {receipt.outputTokens} output tokens
@@ -529,9 +537,9 @@ export function Draft({
             </Button>
           )}
         </div>
-        <span className="text-xs text-muted-foreground">
-          {methods[current.method]} · {time(current.createdAt)} ·{" "}
-          {usd(current.receipt?.costMicros ?? 0)}
+        <span className="text-xs wrap-anywhere text-muted-foreground">
+          {methods[current.method]} · {time(current.createdAt)}
+          {current.receipt && " · " + receiptLabel(current.receipt)}
         </span>
       </div>
       {compare && previous.length ? (

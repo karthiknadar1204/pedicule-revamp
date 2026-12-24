@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  assessmentMicros,
   assessmentOverview,
   type AssessmentApprovalInput,
   type AssessmentOverview,
@@ -42,7 +41,7 @@ function Confirmation({
   const [limit, setLimit] = useState("25");
   const quantity = saved ? option.eligible : Number(limit);
   const valid = Number.isInteger(quantity) && quantity > 0 && quantity <= 1000;
-  const maximumMicros = quantity * assessmentMicros;
+  const maximumMicros = quantity * option.quote.unitMicros;
   return (
     <Modal
       title={saved ? "Assess saved answers" : "Automatic assessment"}
@@ -79,14 +78,14 @@ function Confirmation({
           </>
         )}
         <p>
-          Send excerpts for up to eight confirmed names per answer to OpenAI
-          GPT-5.4 nano for sentiment and recommendations. Skip previously
-          assessed answers and answers without confirmed mentions.
+          Send excerpts for up to eight confirmed names per answer to{" "}
+          {option.quote.model} for sentiment and recommendations. Skip
+          previously assessed answers and answers without confirmed mentions.
         </p>
         <div className={styles.inset}>
           <div className={ui.row}>
             <span>{payers[option.funding]}</span>
-            <strong>{usd(assessmentMicros)} per answer</strong>
+            <strong>{usd(option.quote.unitMicros)} per answer</strong>
           </div>
           <div className={ui.row}>
             <span>Estimated cost</span>
@@ -96,8 +95,7 @@ function Confirmation({
           </div>
         </div>
         <p>
-          OpenAI stores the request and response for background processing. Each
-          answer uses one request with the project’s OpenAI key. Stopping
+          Each answer uses one request with the selected project key. Stopping
           cancels queued requests. Requests already in progress can still incur
           charges.
         </p>
@@ -108,6 +106,7 @@ function Confirmation({
               submit({
                 mode,
                 funding: "customer",
+                proof: option.quote.proof,
                 selection: saved ? option.selection : null,
                 quantity,
                 requestKey,
@@ -181,7 +180,7 @@ function Activity({
             .filter((e) => e !== "STOPPED")
             .map((e) =>
               e === "SUBMISSION_UNCERTAIN"
-                ? "OpenAI did not confirm a submission. The request was not retried."
+                ? "The provider did not confirm a submission. The request was not retried."
                 : e.toLowerCase().replaceAll("_", " "),
             )
             .join(", ")}
@@ -296,12 +295,12 @@ export function AutomaticAssessments({
             <span>
               {option.eligible === 100 ? "100 most recent" : option.eligible}{" "}
               saved {option.eligible === 1 ? "answer" : "answers"} eligible ·{" "}
-              {usd(assessmentMicros)} estimated per answer
+              {usd(option.quote.unitMicros)} estimated per answer
             </span>
           ) : (
             <span>
               {data
-                ? "Enable OpenAI access in Providers to assess mentions."
+                ? "Verify a model connection in Providers to assess mentions."
                 : error
                   ? "Assessment status unavailable"
                   : "Loading assessments…"}

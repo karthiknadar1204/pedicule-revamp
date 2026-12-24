@@ -1,5 +1,4 @@
 import {
-  assessmentMicros,
   extractSources,
   type AnalysisHistory,
   type AnalysisVersion,
@@ -32,10 +31,12 @@ type Props = {
 };
 
 function Assessment({
+  quote,
   version,
   onAssess,
   busy,
 }: {
+  quote: AnalysisHistory["quote"];
   version: AnalysisVersion;
   onAssess: (() => void) | null;
   busy: boolean;
@@ -46,7 +47,7 @@ function Assessment({
       {assessment === "denied" && (
         <p role="status">
           Assessment denied. Tone and recommendation · <strong>Unknown</strong>.
-          Check your OpenAI connection before trying again.
+          Check your selected model connection before trying again.
         </p>
       )}
       {assessment === "pending" && <p role="status">Assessing mentions…</p>}
@@ -59,16 +60,15 @@ function Assessment({
       {costMicros !== null && assessment !== "none" && (
         <p>Assessment cost · {usd(costMicros)}</p>
       )}
-      {onAssess && (
+      {onAssess && quote && (
         <div className={styles.inset}>
           <strong>Assess tone and recommendation</strong>
           <p>
-            Send excerpts for the first eight confirmed brands to GPT-5.4 nano
-            in one request. OpenAI stores the request and response for
-            background processing. Other brands remain unassessed.
+            Send excerpts for the first eight confirmed brands to {quote.model}{" "}
+            in one request. Other brands remain unassessed.
           </p>
           <Button type="button" disabled={busy} onClick={onAssess}>
-            Assess mentions · {usd(assessmentMicros)} estimated
+            Assess mentions · {usd(quote.unitMicros)} estimated
           </Button>
         </div>
       )}
@@ -198,6 +198,7 @@ export function Analysis({
               }
             />
             <Assessment
+              quote={history.quote}
               key={version.revision}
               version={version}
               busy={busy}
@@ -206,6 +207,7 @@ export function Analysis({
                   ? () =>
                       submit({
                         revision: version.revision,
+                        proof: history.quote?.proof,
                       })
                   : null
               }

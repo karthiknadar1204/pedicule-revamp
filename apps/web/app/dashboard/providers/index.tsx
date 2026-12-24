@@ -20,6 +20,7 @@ import { useState, useTransition } from "react";
 import { Modal } from "../modal";
 import { portfolio, workspacePath } from "../paths";
 import { usd } from "./format";
+import { ModelPreferences } from "./model-settings";
 import { ConnectionForm, Connections, type KeyAction } from "./connections";
 import { Plan, Review } from "./plan";
 import { Schedules } from "./schedules";
@@ -56,7 +57,7 @@ const errors: Record<string, string> = {
     "Select a verified key with access to the requested models.",
   STALE_CONNECTION: "This key changed. Refresh to see its current version.",
   VALIDATION_FAILED:
-    "The supplier could not verify access. Check the key and model permissions.",
+    "Verification failed. Your saved key is unchanged. Check the key and model permissions.",
   VAULT_UNAVAILABLE: "Encrypted key storage is unavailable.",
   REQUEST_CONFLICT:
     "This request changed. Check your recent runs before trying again.",
@@ -252,6 +253,7 @@ export function Providers({
         {section === "Connections" && (
           <>
             <Connections state={state} open={open} />
+            {spend && <ModelPreferences path={path} state={state} />}
             {spend && (
               <p className="text-sm text-muted-foreground">
                 Usage for {state.usage.period} · {state.usage.spentUnits}{" "}
@@ -335,7 +337,11 @@ export function Providers({
                 </button>
               </>
             ) : (
-              <ConnectionForm action={panel} save={request} />
+              <ConnectionForm
+                action={panel}
+                targets={state.targets}
+                save={request}
+              />
             )}
             {error && <p role="alert">{error}</p>}
           </fieldset>

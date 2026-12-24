@@ -1,6 +1,5 @@
 import {
   writingReport,
-  writingCost,
   type WritingReport,
   type WritingUpdate,
 } from "@repo/contracts";
@@ -32,7 +31,7 @@ import {
 } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMutation } from "../mutation";
-import { usd } from "../providers/format";
+import { suppliers, usd } from "../providers/format";
 
 export type WritingConnection = {
   endpoint: string;
@@ -47,7 +46,11 @@ type Settings = WritingConnection & {
 };
 const errors = {
   WRITING_UNAVAILABLE:
-    "Verify your OpenAI key in Connections or use a connected agent.",
+    "Check the project’s automation settings or use a connected agent.",
+  CONNECTION_UNAVAILABLE:
+    "Verify the selected writing key in AI providers and reopen writing settings.",
+  BATCH_UNAVAILABLE:
+    "The writing model changed. Reopen writing settings and choose standard delivery.",
   NO_READY_BRIEF:
     "No eligible brief is ready. Refresh the queue to check the latest research.",
   WRITING_ACTIVE:
@@ -109,12 +112,15 @@ function WritingForm({
   close,
 }: Settings & { close: () => void }) {
   const { pending, error, submit } = useSaveWriting({ endpoint, onSave });
-  const [method, setMethod] = useState(data.method ?? "managed");
+  const [delivery, setMethod] = useState(data.method ?? "managed");
   const [frequency, setFrequency] = useState<"once" | "monthly">(
     data.mode === "monthly" ? "monthly" : "once",
   );
   const monthly = frequency === "monthly";
-  const cost = writingCost[method];
+  const { estimate, activeEstimate } = data;
+  const canBatch = data.batchAvailable && estimate?.batch !== undefined;
+  const method = canBatch ? delivery : "managed";
+  const providers = "/dashboard?" + scope + "&view=providers";
   const busy = data.runs.some(inFlight);
 
   function save(input: WritingUpdate) {
@@ -132,6 +138,11 @@ function WritingForm({
         <div className="grid gap-1">
           <strong>{writingStatus(data)}</strong>
           <span className="text-xs text-muted-foreground">
+            {activeEstimate &&
+              activeEstimate.model +
+                " · " +
+                suppliers[activeEstimate.supplier] +
+                " · "}
             {usd(data.spentMicros)} provider usage
           </span>
         </div>
@@ -166,26 +177,43 @@ function WritingForm({
       )}
       {busy && (
         <p role="status" className="text-[13px] text-muted-foreground">
-          A draft is in progress. You can stop new requests. OpenAI can still
-          charge for work already sent.
+          A draft is in progress. Stopping new requests won’t cancel charges for
+          work already sent.
         </p>
       )}
       {active ? (
         <Tabs
-          defaultValue={
-            data.mode === "agent" || !data.available ? "agent" : "openai"
-          }
+          defaultValue={data.mode === "agent" ? "agent" : "api"}
           className="gap-5"
         >
           <TabsList aria-label="Writing provider" className="w-full">
-            <TabsTrigger value="openai">OpenAI</TabsTrigger>
+            <TabsTrigger value="api">API key</TabsTrigger>
             <TabsTrigger value="agent">Your agent</TabsTrigger>
           </TabsList>
-          <TabsContent value="openai" className="grid gap-4">
-            {!data.available ? (
+          <TabsContent value="api" className="grid gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="grid gap-1">
+                <span className="text-xs text-muted-foreground">
+                  Writing model
+                </span>
+                <strong>
+                  {estimate
+                    ? estimate.model + " · " + suppliers[estimate.supplier]
+                    : "No verified model"}
+                </strong>
+              </div>
+              <Link
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+                prefetch={false}
+                href={providers}
+              >
+                AI providers
+              </Link>
+            </div>
+            {!data.available || !estimate ? (
               <p>
-                Verify an OpenAI key in Connections to write drafts with this
-                project.
+                Verify a provider key and select an article writing model in AI
+                providers.
               </p>
             ) : (
               <>
@@ -202,6 +230,7 @@ function WritingForm({
                     <Label htmlFor="delivery">Delivery</Label>
                     <Select
                       items={deliveries}
+                      disabled={!canBatch}
                       value={method}
                       onValueChange={(v) => v && setMethod(v)}
                     >
@@ -241,7 +270,11 @@ function WritingForm({
                   {method === "batch"
                     ? "Batch requests can take up to 24 hours."
                     : "Standard requests start as soon as possible."}{" "}
-                  Estimated provider cost per draft · {usd(cost)}.
+                  {!canBatch &&
+                    "Batch delivery is unavailable for this model. "}
+                  Estimated provider cost per draft ·{" "}
+                  {usd(estimate[method] ?? estimate.managed)}. Actual usage may
+                  vary. Editorial checks are separate.
                   {monthly &&
                     " Eligible briefs are drafted in queue order until you stop writing."}
                 </p>
@@ -279,7 +312,7 @@ function WritingForm({
               brief and <code>submit_article_draft</code> to save a revision.
             </p>
             {data.mode === "monthly" && (
-              <p>Switching to agent writing stops automatic OpenAI drafts.</p>
+              <p>Switching to agent writing stops automatic drafting.</p>
             )}
             <div className="flex flex-wrap gap-2">
               {data.mode !== "agent" && (

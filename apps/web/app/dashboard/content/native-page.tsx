@@ -46,7 +46,7 @@ const statusLabels = {
 const errors: Record<string, string> = {
   QUEUE_CHANGED: "The queue changed. Refresh to see the latest draft.",
   STALE_DRAFT: "Open the latest revision to build this page.",
-  CONNECTION_UNAVAILABLE: "Verify your OpenAI key in Connections.",
+  CONNECTION_UNAVAILABLE: "Verify your selected model key in Connections.",
   GITHUB_READ_ONLY:
     "Allow the GitHub App to write repository contents and pull requests to open a PR.",
   GITHUB_CHANGED:
@@ -55,9 +55,10 @@ const errors: Record<string, string> = {
     "The saved preview could not be decrypted. Restore the original encryption key and retry.",
   INTERRUPTED:
     "The preview was interrupted. Retry when the build service is available.",
-  RATE_LIMITED: "OpenAI is rate limiting this project. Try again later.",
+  RATE_LIMITED:
+    "The model provider is rate limiting this project. Try again later.",
   REQUEST_UNCERTAIN:
-    "OpenAI may have received the request. Check provider usage before starting another build.",
+    "The model provider may have received the request. Check provider usage before starting another build.",
   SANDBOX_UNAVAILABLE:
     "The isolated build environment could not start. Check the sandbox connection and retry.",
   GITHUB_UNSAFE:
@@ -261,7 +262,16 @@ function Details({ report }: { report: NativePageReport }) {
       )}
       {report.usage && (
         <p className="mt-3 tabular-nums text-muted-foreground">
-          OpenAI · {report.usage.input.toLocaleString("en")} input tokens ·{" "}
+          {report.calls?.length
+            ? Array.from(
+                new Set(
+                  report.calls.map(
+                    (call) => call.supplier + " · " + call.model,
+                  ),
+                ),
+              ).join(" / ") + " · "
+            : null}
+          {report.usage.input.toLocaleString("en")} input tokens ·{" "}
           {report.usage.output.toLocaleString("en")} output tokens
         </p>
       )}
@@ -318,8 +328,8 @@ function QueueMode({
         {selected === "off"
           ? "Build pages individually."
           : "Applies to every eligible draft in this queue until switched off."}{" "}
-        Previews share relevant source files with OpenAI. Pull requests create
-        GitHub branches and never merge automatically.
+        Previews share relevant source files with the selected model providers.
+        Pull requests create GitHub branches and never merge automatically.
       </p>
     </div>
   );

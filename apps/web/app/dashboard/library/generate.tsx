@@ -72,23 +72,28 @@ export function Generate({ state, path, back, actions, preview }: Props) {
       <p role="status">Checking verified project keys…</p>
     );
   const { providers, settings } = access;
-  const nano = providers.targets.find((t) => t.id === "nano");
-  const markets = nano?.markets.filter(
-    (m) => !nano.disabledMarkets.includes(m),
+  const selectedRoute = providers.automation?.onboarding;
+  const target = providers.targets.find(
+    (t) => t.id === selectedRoute?.targetId,
+  );
+  const markets = target?.markets.filter(
+    (m) => !target.disabledMarkets.includes(m),
   );
   const sources = providers.connections.filter(
     (c) =>
       settings.customerReady &&
-      c.supplier === nano?.supplier &&
+      c.supplier === target?.supplier &&
       c.status === "verified" &&
-      c.verifiedModels.includes(nano.model),
+      c.verifiedModels.includes(target.model),
   );
-  const key = sources.find((item) => item.id === selected) ?? sources[0];
-  if (!nano?.price || nano.unavailable || !markets?.length || !key)
+  const key =
+    sources.find((item) => item.id === selected) ??
+    sources.find((item) => item.id === selectedRoute?.connectionId);
+  if (!target?.price || target.unavailable || !markets?.length || !key)
     return (
       <div className={styles.stack}>
         <p>
-          Enable a market and verify an OpenAI key in Connections to generate
+          Enable a market and verify a model key in Connections to generate
           questions.
         </p>
         <Link
@@ -129,16 +134,16 @@ export function Generate({ state, path, back, actions, preview }: Props) {
             {quote.products[0]} · {nameOf(state.buyers, variation.buyerId)} ·{" "}
             {quote.plan.markets[0]} · English
           </p>
-          <p>One GPT-5.4 nano request · No search or retries</p>
+          <p>One {target.assistant} request · No search or retries</p>
           <p>
             Estimated cost {usd(quote.cost.total)} USD · Expires{" "}
             {time(quote.expiresAt)}
           </p>
         </div>
         <p>
-          OpenAI will receive your company, product, buyer, topic and market and
-          store the request and response for background processing. Review the
-          suggestions before adding drafts.
+          {target.assistant} will receive your company, product, buyer, topic
+          and market and store the request and response for background
+          processing. Review the suggestions before adding drafts.
         </p>
         {!quote.eligible ? (
           <p role="alert">{quote.coverage[0]?.reason}</p>
@@ -172,7 +177,7 @@ export function Generate({ state, path, back, actions, preview }: Props) {
             buyerId: data.get("buyer"),
             count: Number(data.get("count")),
           },
-          targetIds: ["nano"],
+          targetIds: [target.id],
           markets: [data.get("market")],
           language: "en",
           repeats: 1,
@@ -247,7 +252,7 @@ export function Generate({ state, path, back, actions, preview }: Props) {
           onChange={setSelected}
         />
       </div>
-      <p>One request using your OpenAI key.</p>
+      <p>One request using your project key.</p>
       {error && <p role="alert">{error}</p>}
       <button className={ui.primary}>Preview cost</button>
     </form>

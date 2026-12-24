@@ -56,7 +56,7 @@ export function AnalysisSettings({
   function update(body: AnalysisUpdate) {
     run(async (send) => {
       await send(endpoint + "/intelligence", "POST", body, {
-        SETUP_INCOMPLETE: "Check the project connections and OpenAI access.",
+        SETUP_INCOMPLETE: "Check the project connections and model access.",
       });
       router.refresh();
     });
@@ -85,7 +85,7 @@ export function AnalysisSettings({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Badge variant="secondary">{states[data.status]}</Badge>
               <span className="text-muted-foreground">
-                OpenAI · GPT-5.4 mini
+                {data.models.join(" / ")}
               </span>
             </div>
             {id && (
@@ -107,7 +107,7 @@ export function AnalysisSettings({
             {active && id && (
               <>
                 <p className="text-muted-foreground">
-                  Analysis uses the project’s OpenAI key until you stop it.
+                  Analysis uses the selected models until you stop it.
                 </p>
                 {manage && (
                   <Button
@@ -125,7 +125,7 @@ export function AnalysisSettings({
               (data.available ? (
                 <>
                   <p className="text-muted-foreground">
-                    Use this project’s OpenAI key for website analysis, topic
+                    Use the selected models for website analysis, topic
                     discovery, research, article planning and draft checks.
                   </p>
                   <Button
@@ -143,7 +143,7 @@ export function AnalysisSettings({
                   </Button>
                 </>
               ) : (
-                <p>Verify an OpenAI key in Connections to start analysis.</p>
+                <p>Verify model access in Connections to start analysis.</p>
               ))}
             {error && <p role="alert">{error}</p>}
           </Card>
@@ -212,6 +212,12 @@ export function AnalysisSettings({
                     </div>
                     <p className="text-xs text-muted-foreground">
                       {time(c.createdAt)} · {c.status}
+                      {c.model && (
+                        <>
+                          {" "}
+                          · {[c.supplier, c.model].filter(Boolean).join(" · ")}
+                        </>
+                      )}
                     </p>
                   </div>
                   <span className="tabular-nums">
