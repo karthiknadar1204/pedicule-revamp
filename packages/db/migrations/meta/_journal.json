@@ -414,6 +414,13 @@
       "when": 1798100863486,
       "tag": "0058_writing_cadence",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798101018519,
+      "tag": "0059_immutable_research_attempts",
+      "breakpoints": true
     }
   ]
 }
