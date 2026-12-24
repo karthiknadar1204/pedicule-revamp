@@ -24,6 +24,7 @@ import { tenant, authorize, required, WorkspaceError, type Tx } from "./tenant";
 export type AnalysisContext = {
   modelRoutes?: ModelPins;
   cycle?: string;
+  savedOnly?: boolean;
   exhaustedSeeds?: string[];
   measuredSeeds?: string[];
   difficultyCeiling?: number;

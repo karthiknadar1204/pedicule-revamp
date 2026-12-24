@@ -220,6 +220,32 @@ export async function verifyResearchCycles(
     project.update({ ...input, requestId: randomUUID() }),
   ).rejects.toMatchObject({ code: "RESEARCH_UNCERTAIN" });
   await db`update keyword_runs set status='partial' where id=${unsettled.id}`;
+  const saved = randomUUID();
+  await expect(
+    project.update({
+      ...repeat,
+      requestId: randomUUID(),
+      research: { ...repeat.research, savedOnly: true },
+    }),
+  ).rejects.toMatchObject({ code: "SETUP_INCOMPLETE" });
+  await project.update({
+    ...input,
+    requestId: saved,
+    research: { ...research, savedOnly: true },
+  });
+  const review = await finish(saved, ["unmeasured new buyer need"]);
+  expect(review.context.savedOnly).toBe(true);
+  await wake();
+  expect((await project.get()).research).toMatchObject({
+    phase: "complete",
+    mode: "once",
+    savedOnly: true,
+    round: 0,
+    spentMicros: 0,
+  });
+  expect(
+    await db`select id from keyword_runs where analysis_id=${saved}`,
+  ).toHaveLength(0);
   const schedule = randomUUID();
   await project.update({ ...repeat, requestId: schedule });
   const active = await finish(schedule, []);

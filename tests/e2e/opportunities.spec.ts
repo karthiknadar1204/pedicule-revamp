@@ -253,6 +253,15 @@ test("34.8 · owners choose one-time keyword research or explicitly enable ongoi
       });
       await expect(mode).toContainText("AI analysis only");
       await expect(drawer.getByRole("status")).toHaveText("Stopped");
+      await select("Review saved keywords");
+      expect((await submit("Review saved keywords")).research).toEqual({
+        mode: "once",
+        savedOnly: true,
+        connectionId,
+        version: 1,
+      });
+      await expect(drawer.getByText(/Saved keyword review · US/)).toBeVisible();
+      await submit("Stop research");
       await select("Ongoing keyword research");
       const response = await page.request.get(endpoint);
       await expect(response).toBeOK();

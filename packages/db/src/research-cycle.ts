@@ -145,6 +145,8 @@ export async function beginResearch(
   ctx: AnalysisContext,
   request: Request,
 ) {
+  if (request.savedOnly && request.mode !== "once")
+    throw new WorkspaceError(409, "SETUP_INCOMPLETE");
   const key = await keywordConnection(tx, ctx, request.connectionId);
   if (!key || request.version !== key.version)
     throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
@@ -186,7 +188,15 @@ export async function beginResearch(
     error: null,
     assessedAt: null,
   };
-  return { state, context: { ...ctx, ...memory, cycle: randomUUID() } };
+  return {
+    state,
+    context: {
+      ...ctx,
+      ...memory,
+      savedOnly: request.savedOnly,
+      cycle: randomUUID(),
+    },
+  };
 }
 
 async function persist(
@@ -316,7 +326,7 @@ async function advance(tx: Tx, row: Row, job: Locked) {
     });
   }
   const queue = await queueCapacity(tx, scope, grantId);
-  let enough = queue.room === 0;
+  let enough = !!state.savedOnly || queue.room === 0;
   if (!enough && state.round < 3) {
     const { report, pages } = await opportunityData(tx, { ...scope, country });
     const viable = selectBriefs(queue, report.topics, pages).filter((t) =>

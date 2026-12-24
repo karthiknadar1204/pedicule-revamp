@@ -62,7 +62,7 @@ const review: Parameters<typeof groundedChoices>[2]["decisions"][number] = {
   page: 1,
   quote: offer,
   fit: 0.95,
-  pitch: 0.05,
+  competitorPitch: 0.05,
   evergreen: 0.95,
   intent: "informational",
   audience: "Release managers",
@@ -315,6 +315,7 @@ test("a measurement round reuses only decisions with the same site, profile and 
     previous,
   );
   expect(plan.choices).toEqual(choices);
+  expect(plan.choices[0]?.pitch).toBe(review.competitorPitch);
   const batch = evaluationBatch(plan.ordered, {}, plan.choices);
   expect(batch.topics).toEqual([newTopic]);
   expect(batch.request.input.considered).toEqual([topic.title]);

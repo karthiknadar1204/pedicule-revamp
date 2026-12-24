@@ -19,12 +19,14 @@ import { time } from "../providers/format";
 
 const modes = [
   { value: "analysis", label: "AI analysis only" },
+  { value: "saved", label: "Review saved keywords" },
   { value: "once", label: "One-time keyword research" },
   { value: "continuous", label: "Ongoing keyword research" },
 ] as const;
 
 const actions = {
   analysis: "Start analysis",
+  saved: "Review saved keywords",
   once: "Run research once",
   continuous: "Enable ongoing research",
 };
@@ -55,7 +57,8 @@ export function ResearchStart({
       ...(mode !== "analysis" &&
         connection && {
           research: {
-            mode,
+            mode: mode === "saved" ? "once" : mode,
+            ...(mode === "saved" && { savedOnly: true as const }),
             connectionId: connection.id,
             version: connection.version,
           },
@@ -84,7 +87,13 @@ export function ResearchStart({
           </SelectContent>
         </Select>
       </div>
-      {keywords ? (
+      {mode === "saved" ? (
+        <p className="text-muted-foreground">
+          Review existing keyword and ranking results with your AI model and add
+          qualifying briefs. Only AI usage is charged. This ends before writing
+          or publishing.
+        </p>
+      ) : keywords ? (
         <>
           <p>
             {mode === "once"
@@ -138,8 +147,12 @@ export function ResearchResults({
   return (
     <div className="grid gap-3 border-y py-3">
       <span className="font-medium">
-        {research.mode === "once" ? "One-time research" : "Ongoing research"} ·{" "}
-        {market}
+        {research.savedOnly
+          ? "Saved keyword review"
+          : research.mode === "once"
+            ? "One-time research"
+            : "Ongoing research"}{" "}
+        · {market}
         {round > 0 && " · Round " + round}
       </span>
       {active && phase === "measuring" && !!research.pendingRankings && (

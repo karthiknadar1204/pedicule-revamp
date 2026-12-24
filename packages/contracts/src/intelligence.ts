@@ -3,6 +3,7 @@ import { resourceId } from "./workspaces";
 const mode = z.enum(["once", "continuous"]);
 const version = z.int().check(z.positive());
 const researchRequest = z.strictObject({
+  savedOnly: z.optional(z.literal(true)),
   mode,
   connectionId: resourceId,
   version,
@@ -10,6 +11,7 @@ const researchRequest = z.strictObject({
 const time = z.nullable(z.iso.datetime({ offset: true }));
 const count = z.int().check(z.nonnegative());
 export const researchCycle = z.object({
+  savedOnly: z.optional(z.literal(true)),
   mode,
   phase: z.enum([
     "discovery",
