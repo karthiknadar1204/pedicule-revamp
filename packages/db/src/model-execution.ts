@@ -1,7 +1,6 @@
 import {
   automationModel,
-  defaultAutomationModel,
-  isRouter,
+  matchesRoute,
   count,
   monitoringEndpoint,
   monitoringId,
@@ -182,18 +181,6 @@ export function modelRequest(route: ModelRoute, body: string): Fields {
       }),
     }),
   };
-}
-
-function matchesRoute(route: ModelRoute, actual: string) {
-  if (actual === route.model) return true;
-  if (route.supplier === "google") return actual === route.model + "-001";
-  if (!isRouter(route.supplier)) return false;
-  const direct = route.model.replace(/^openai\//, "");
-  const model = actual.replace(/^openai\//, "");
-  return (
-    model === direct ||
-    (model === defaultAutomationModel.model && model.startsWith(direct + "-"))
-  );
 }
 
 export function modelResponse(

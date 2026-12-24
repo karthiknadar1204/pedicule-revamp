@@ -167,11 +167,11 @@ export function spendingService(
             )
             .orderBy(desc(promptSets.version))
         : [];
-      const catalog=await targets(tx,scope);
+      const catalog = await targets(tx, scope);
       return {
-        manager: can(role,"connections.manage"),
+        manager: can(role, "connections.manage"),
         targets: catalog,
-        automation: owner ? await utilityRoutes(tx,scope,catalog) : undefined,
+        automation: owner ? await utilityRoutes(tx, scope, catalog) : undefined,
         sets: sets.map((s) => ({
           ...s,
           createdAt: s.createdAt.toISOString(),
@@ -231,8 +231,14 @@ export function spendingService(
   ) {
     if (plan.funding !== "customer" || !plan.connectionId)
       throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
-    const ids = new Set([plan.connectionId, ...Object.values(plan.targetConnections ?? {})]);
-    const assigned = new Map<string, Awaited<ReturnType<typeof usableConnection>>>();
+    const ids = new Set([
+      plan.connectionId,
+      ...Object.values(plan.targetConnections ?? {}),
+    ]);
+    const assigned = new Map<
+      string,
+      Awaited<ReturnType<typeof usableConnection>>
+    >();
     for (const id of ids)
       assigned.set(id, await usableConnection(tx, scope, id, vaultKey));
     return estimate(tx, scope, plan, assigned, assessmentId);
@@ -244,7 +250,13 @@ export function spendingService(
       quote.data.plan,
       quote.data.assessmentId,
     );
-    if (current.connectionVersion !== quote.data.connectionVersion || !isDeepStrictEqual(current.targetConnections,quote.data.targetConnections))
+    if (
+      current.connectionVersion !== quote.data.connectionVersion ||
+      !isDeepStrictEqual(
+        current.targetConnections,
+        quote.data.targetConnections,
+      )
+    )
       throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
     if (!isDeepStrictEqual(current, quote.data))
       throw new WorkspaceError(409, "QUOTE_CHANGED");

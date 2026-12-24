@@ -69,18 +69,30 @@ export function supportsRole(
   return true;
 }
 
-export function fallbackAllowed(status:number){
-  return status===402||status===404||status===429;
+export function fallbackAllowed(status: number) {
+  return status === 402 || status === 404 || status === 429;
 }
 
-export function stageRole(stage:string): ModelRole{
- switch(stage){
- case "site_profile":case "topic_evaluation":case "keyword_expansion":return "discovery";
- case "research_search":return "research";
- case "extract_facts":return "extraction";
- case "plan":return "planning";
- case "editorial_quality":case "editorial_claims":case "review_plan":case "judge_facts":return "judging";
- case "repair_sections":return "repair";
- default:throw new Error("Unassigned model role");
- }
+export function stageRole(stage: string): ModelRole {
+  switch (stage) {
+    case "site_profile":
+    case "topic_evaluation":
+    case "keyword_expansion":
+      return "discovery";
+    case "research_search":
+      return "research";
+    case "extract_facts":
+      return "extraction";
+    case "plan":
+      return "planning";
+    case "editorial_quality":
+    case "editorial_claims":
+    case "review_plan":
+    case "judge_facts":
+      return "judging";
+    case "repair_sections":
+      return "repair";
+    default:
+      throw new Error("Unassigned model role");
+  }
 }

@@ -10,7 +10,33 @@ import {
 } from "./receipt-values";
 import { responseOutput, searchCount } from "./response-output";
 import { isRouter, monitoringProtocol } from "./monitoring-endpoints";
-import { automationModels, modelCost, routedCostMicros } from "./model-routing";
+import {
+  automationModels,
+  modelCost,
+  routedCostMicros,
+  type ModelRoute,
+} from "./model-routing";
+
+export function matchesRoute({ supplier, model }: ModelRoute, actual: string) {
+  if (actual === model) return true;
+  if (supplier === "google") return actual === model + "-001";
+  if (supplier === "perplexity") return "perplexity/" + actual === model;
+  if (!isRouter(supplier)) return false;
+  const [provider, slug] = model.split("/");
+  if (!provider || !slug) return false;
+  const returned = actual.startsWith(provider + "/")
+    ? actual.slice(provider.length + 1)
+    : actual;
+  const direct = slug.startsWith("claude-")
+    ? slug.replace(/(\d)\.(\d)/, "$1-$2")
+    : slug;
+  if (returned === slug || returned === direct) return true;
+  if (provider === "google") return returned === direct + "-001";
+  const version = automationModels.find(
+    (m) => m.supplier === provider && m.model.startsWith(direct + "-"),
+  );
+  return returned === version?.model;
+}
 
 export type ModelOutput =
   | { refused: true }

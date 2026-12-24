@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import {
   automationModels,
@@ -20,7 +21,8 @@ import type { Database } from "./index";
 import { connections, automationSettings } from "./provider-schema";
 import { openCredential } from "./provider-credentials";
 import { matches, targets, type ProviderScope } from "./provider-targets";
-import { tenant, authorize, WorkspaceError, type Tx } from "./tenant";
+import { projects } from "./workspace-schema";
+import { required, tenant, authorize, WorkspaceError, type Tx } from "./tenant";
 
 async function settings(tx: Tx, scope: ProviderScope) {
   const [current] = await tx
@@ -147,7 +149,18 @@ export async function assessmentRoute(
     )
   )
     return;
-  return route;
+  const price = route.target.price!;
+  const unitMicros =
+    Math.ceil((price.input * 8192) / 1000000) +
+    Math.ceil((price.output * 1024) / 1000000) +
+    price.observation;
+  const proof = createHash("sha256")
+    .update(JSON.stringify([route.pin, price.id, unitMicros]))
+    .digest("hex");
+  return {
+    ...route,
+    quote: { unitMicros, model: route.target.assistant, proof },
+  };
 }
 export async function utilityRoutes(
   tx: Tx,
@@ -174,6 +187,21 @@ export function projectModels(
       update ? "write" : "read",
       async (tx, role) => {
         authorize(role, "spend");
+        required(
+          (
+            await tx
+              .select({ id: projects.id })
+              .from(projects)
+              .where(
+                and(
+                  eq(projects.workspaceId, scope.workspaceId),
+                  eq(projects.id, scope.projectId),
+                ),
+              )
+          )[0],
+        );
+        if (update && !modelSettings.safeParse(update).success)
+          throw new WorkspaceError(400, "INVALID_INPUT");
         const current = await settings(tx, scope);
         const pool = await choices(tx, scope);
         if (update) {

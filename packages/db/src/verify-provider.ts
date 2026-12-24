@@ -1,6 +1,7 @@
 import {
   count,
   isRouter,
+  matchesRoute,
   monitoringEndpoint,
   monitoringId,
   monitoringOutput,
@@ -174,7 +175,7 @@ export async function validateProvider(
       body: JSON.stringify(body),
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(search ? 45_000 : 20_000),
+      signal: AbortSignal.timeout(search ? 25_000 : 20_000),
     });
     if (!response.ok) {
       await response.body?.cancel();
@@ -189,13 +190,17 @@ export async function validateProvider(
     if (
       !("text" in result) ||
       !nonblank(result.text) ||
-      !nonblank(result.model)
+      !nonblank(result.model) ||
+      !matchesRoute(route, result.model)
     )
       return { ...failed, receipt };
+    const sourced =
+      !!result.citations?.length ||
+      result.searches?.some((action) => action.urls.length > 0);
     if (
-      search &&
-      !result.citations?.length &&
-      !result.searches?.some((item) => item.urls.length)
+      search
+        ? !sourced
+        : sourced || usage.searchCalls || result.searches?.length
     )
       return { ...failed, receipt };
     const models = available.map((t) => t.model);

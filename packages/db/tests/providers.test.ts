@@ -2,7 +2,13 @@ import { projectCredential } from "./project-credential";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
-import type { QuoteInput } from "@repo/contracts";
+import {
+  monitoringEndpoint,
+  verificationBody,
+  type QuoteInput,
+} from "@repo/contracts";
+import { verificationTargets } from "../src/verify-provider";
+import { providerVerifications } from "../src/verification-schema";
 import { sql } from "drizzle-orm";
 import {
   authSchema,
@@ -322,17 +328,93 @@ test("connection versions are encrypted, project-scoped and unavailable without 
   await expect(service.preview(customer)).rejects.toMatchObject({
     code: "CONNECTION_UNAVAILABLE",
   });
-  const rotated = await credentials.rotate(row.id, {
-    version: row.version,
-    key: crypto.randomUUID(),
-  });
-  expect(await sealed()).not.toBe(original);
   await expect(
-    credentials.revoke(row.id, { version: row.version }),
+    credentials.rotate(row.id, {
+      version: row.version,
+      key: crypto.randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+  expect(await sealed()).toBe(original);
+  expect(await credentials.list()).toContainEqual(row);
+  await expect(
+    credentials.revoke(row.id, { version: row.version + 1 }),
   ).rejects.toMatchObject({ code: "STALE_CONNECTION" });
-  await credentials.revoke(row.id, { version: rotated.version });
+  await credentials.revoke(row.id, { version: row.version });
   expect(await sealed()).toBeNull();
   await expect(service.preview(customer)).rejects.toMatchObject({
     code: "CONNECTION_UNAVAILABLE",
   });
+});
+
+test("catalog targets resolve to supported requests and isolate router search proofs", async () => {
+  const { service, p } = primary;
+  const catalog = await service.targets();
+  const key = crypto.randomUUID();
+  await api.db.transaction(async (tx) => {
+    await setScope(tx, owner.id, w, p, "");
+    for (const target of catalog) {
+      if (target.channel === "app") continue;
+      const { model, supplier, search } = target;
+      expect(monitoringEndpoint(supplier, model, key)).not.toBeNull();
+      expect(verificationBody(supplier, model, search)).not.toBeNull();
+      const routed = target.channel === "router";
+      const candidates = await verificationTargets(
+        tx,
+        supplier,
+        routed ? target.id : undefined,
+      );
+      expect(candidates).toContainEqual(
+        expect.objectContaining({ model, search: routed && search }),
+      );
+      if (routed) expect(candidates).toHaveLength(1);
+    }
+    await expect(
+      verificationTargets(tx, "openrouter", "merge-gpt"),
+    ).rejects.toMatchObject({ code: "CONNECTION_UNAVAILABLE" });
+    await expect(
+      verificationTargets(tx, "google", "nano"),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  });
+});
+
+test("verification receipts count towards project usage and exclude other projects and viewers", async () => {
+  const { service, p, plan } = primary;
+  const before = (await service.get()).usage;
+  const other = (await secondary.service.get()).usage;
+  const receipt = {
+    workspaceId: w,
+    projectId: p,
+    connectionId: plan.connectionId,
+    version: 1,
+    supplier: "openai",
+    model: "gpt-5.4-nano-2026-03-17",
+    search: false,
+    inputTokens: 8,
+    outputTokens: 1,
+    cachedTokens: 0,
+    searches: 0,
+    costMicros: 3,
+  } as const;
+  await api.db.transaction(async (tx) => {
+    await setScope(tx, owner.id, w, p, "");
+    await tx.insert(providerVerifications).values(receipt);
+    expect(await tx.select().from(providerVerifications)).toContainEqual(
+      expect.objectContaining(receipt),
+    );
+    await setScope(tx, viewer.id, w, p, "");
+    expect(await tx.select().from(providerVerifications)).toEqual([]);
+  });
+  await expect(
+    api.db.transaction(async (tx) => {
+      await setScope(tx, owner.id, w, p, "");
+      await tx
+        .insert(providerVerifications)
+        .values({ ...receipt, connectionId: secondary.plan.connectionId });
+    }),
+  ).rejects.toThrow();
+  expect((await service.get()).usage).toMatchObject({
+    spentMicros: before.spentMicros + 3,
+    spentUnits: before.spentUnits + 1,
+  });
+  expect((await secondary.service.get()).usage).toEqual(other);
 });

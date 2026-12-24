@@ -1,6 +1,7 @@
 import {
   utilityTarget,
   isRouter,
+  matchesRoute,
   monitoringEndpoint,
   monitoringOutput,
   monitoringUsage,
@@ -253,6 +254,8 @@ function finish(
   const observedAt = output.observedAt ?? receivedAt;
   if (!nonblank(text) || !nonblank(model) || !observedAt)
     return rejectedAnswer("INCOMPLETE_ANSWER", costMicros);
+  if (!matchesRoute(input.route, model))
+    return rejectedAnswer("UNEXPECTED_MODEL", costMicros);
   const onboarding = input.purpose === "onboarding";
   const assessment = input.purpose === "assessment";
   if (assessment && (!utilityTarget(input.route) || searchRan))
