@@ -8,6 +8,7 @@ import {
 } from "@repo/contracts";
 import type { Database } from "./index";
 import type { AnalysisContext } from "./intelligence";
+import { excludedSearches } from "./discovery";
 import { planKeywords } from "./keyword-planner";
 import { loadResearch, researchPlan } from "./keyword-research";
 import { automationKeywordSeeds } from "./keyword-seeds";
@@ -15,9 +16,14 @@ import { keywordRuns } from "./keyword-schema";
 import { connections } from "./provider-schema";
 import { periodOf } from "./project-usage";
 import { matches, type ProviderScope } from "./provider-targets";
-import { fill, getDiscovery } from "./replenish-content";
+import {
+  fill,
+  getDiscovery,
+  queueCapacity,
+  selectBriefs,
+} from "./replenish-content";
 import { opportunityData } from "./opportunities";
-import { briefProgress, progress } from "./queue-progress";
+
 import { required, setScope, WorkspaceError, type Tx } from "./tenant";
 
 type Request = NonNullable<
@@ -79,6 +85,7 @@ async function researchInputs(
   scope: ProviderScope,
   country: KeywordCountry,
   proposed: readonly string[],
+  excluded: readonly string[],
   phase: "propose" | "expand" | "pivot",
 ) {
   const { profile, runs, settings } = await loadResearch(
@@ -94,6 +101,7 @@ async function researchInputs(
     runs,
     language,
     proposed,
+    excluded,
     seeds: profile.seeds,
     phase,
     now,
@@ -158,6 +166,7 @@ export async function beginResearch(
     ctx,
     ctx.country,
     [],
+    [],
     "propose",
   );
   if (ctx.language.split("-")[0]?.toLowerCase() !== language)
@@ -195,27 +204,6 @@ async function persist(
   );
   if (!rows[0]?.ok) throw new WorkspaceError(409, "QUEUE_CHANGED");
 }
-async function capacity(tx: Tx, grantId: string) {
-  const { rows } = await tx.execute<{
-    topic: string;
-    phase: string | null;
-    title: string;
-  }>(
-    sql`select b.topic_id as topic,${progress} as phase,b.data#>>'{topic,title}' as title ${briefProgress} where b.grant_id=${grantId}`,
-  );
-  const occupied = rows.filter(
-    (row) =>
-      row.phase &&
-      ["queued", "researching", "planned", "writing"].includes(row.phase),
-  );
-  return {
-    room: Math.max(0, 6 - occupied.length),
-    existing: new Set(
-      rows.flatMap((row) => [row.topic, row.title.toLowerCase().trim()]),
-    ),
-  };
-}
-
 async function advance(tx: Tx, row: Row, job: Locked) {
   const { id, workspaceId, projectId, actorId } = row;
   const scope = { workspaceId, projectId };
@@ -251,7 +239,14 @@ async function advance(tx: Tx, row: Row, job: Locked) {
   const phase =
     state.round === 0 ? "propose" : state.round === 1 ? "expand" : "pivot";
   const { plan, memory, stats, runs, settings, domain, language, now } =
-    await researchInputs(tx, scope, country, previous.data.seeds, phase);
+    await researchInputs(
+      tx,
+      scope,
+      country,
+      previous.data.seeds,
+      excludedSearches(context.topics, previous.data.choices),
+      phase,
+    );
   Object.assign(state, stats, {
     assessedAt: previous.data.assessedAt,
     nextAt: null,
@@ -320,17 +315,14 @@ async function advance(tx: Tx, row: Row, job: Locked) {
       description: site.description,
     });
   }
-  const { room, existing } = await capacity(tx, grantId);
-  let enough = room === 0;
-  if (!enough) {
-    const { report } = await opportunityData(tx, { ...scope, country });
-    const viable = report.topics.filter(
-      (t) =>
-        !existing.has(t.id) &&
-        !existing.has(t.title.toLowerCase().trim()) &&
-        ["create", "refresh", "improve"].includes(t.action),
+  const queue = await queueCapacity(tx, scope, grantId);
+  let enough = queue.room === 0;
+  if (!enough && state.round < 3) {
+    const { report, pages } = await opportunityData(tx, { ...scope, country });
+    const viable = selectBriefs(queue, report.topics, pages).filter((t) =>
+      ["create", "refresh", "improve"].includes(t.action),
     );
-    enough = viable.length >= room;
+    enough = viable.length >= queue.room;
   }
   if (!enough && state.round < 3) {
     const work = researchPlan(
@@ -369,7 +361,7 @@ async function advance(tx: Tx, row: Row, job: Locked) {
   state.added = await fill(tx, scope, grantId, actorId);
   state.phase = state.mode === "once" ? "complete" : "waiting";
   if (state.mode === "continuous") {
-    const after = await capacity(tx, grantId);
+    const after = await queueCapacity(tx, scope, grantId);
     state.nextAt = new Date(
       now + refreshDelay(state.added, state.previousAdded, after.room),
     ).toISOString();

@@ -236,6 +236,7 @@ test("research uses current owned pages, approved questions, confirmed rivals an
     const plan = planKeywords({
       runs: [],
       seeds: broad.seeds,
+      excluded: [],
       proposed: Array.from({ length: 50 }, (_, i) => "camera model " + i),
       now: Date.now(),
       language: broad.language,
@@ -441,6 +442,7 @@ test("rounds prioritize measured phrases, remember empty expansions and avoid re
   const input = {
     runs: [prior],
     seeds: [],
+    excluded: [],
     proposed: [
       "wheat bread",
       "wheat breads",
@@ -584,6 +586,7 @@ test("automatic measurement reuses alternate spellings while manual quotes prese
   const plan = planKeywords({
     runs,
     seeds: [],
+    excluded: [],
     proposed: ["Coffee Grinder"],
     language: "en",
     now,
@@ -642,4 +645,76 @@ test("automatic rank history remains scoped to the language and deduplicates dro
     ]);
     expect(request.rankDepth).toBe(100);
   }
+});
+
+test("low-fit terms cannot re-enter paid rounds through measurements, questions, tracked seeds or difficulty checks", () => {
+  const { prior, now } = previousResearch();
+  const input = {
+    runs: [prior],
+    seeds: [{ keyword: "barley breads", source: "Website", track: true }],
+    proposed: ["barley bread machine", "bread proofing basket"],
+    now,
+    language: "en",
+  } as const;
+  const excluded = [
+    "ＢARLEY-Bread",
+    "bread_grinders",
+    "sourdough starter",
+    "proof pizza dough",
+  ];
+  for (const phase of ["propose", "expand", "pivot"] as const) {
+    const original = planKeywords({ ...input, phase, excluded: [] });
+    const plan = planKeywords({ ...input, phase, excluded });
+    expect(original.qualified).toContain("barley bread");
+    expect(plan.qualified).toEqual([]);
+    expect(plan.measured).toEqual(original.measured);
+    expect(plan.seeds.map((seed) => seed.keyword)).toEqual([
+      "bread proofing basket",
+    ]);
+    expect(plan.expand).toEqual(["bread proofing basket"]);
+    const work = researchPlan(
+      [prior],
+      plan.seeds,
+      "en",
+      prior.domain,
+      now,
+      plan.expand,
+    );
+    for (const step of work.steps)
+      if (step.operation !== "domain")
+        expect(step.keywords).toEqual(["bread proofing basket"]);
+    const empty = planKeywords({ ...input, phase, excluded, proposed: [] });
+    expect(
+      researchPlan([prior], empty.seeds, "en", prior.domain, now, empty.expand)
+        .tasks,
+    ).toBe(0);
+  }
+});
+
+test("a rejected high-volume group cannot raise the threshold for a relevant niche", () => {
+  const { prior, now } = previousResearch();
+  const overview = prior.steps.find((step) => step.operation === "overview")!;
+  overview.receipts[0]!.metrics!.push({
+    keyword: "pizza-ovens",
+    volume: 17000,
+    difficulty: 4,
+    intent: "commercial",
+  });
+  const input = {
+    runs: [prior],
+    seeds: [],
+    proposed: [],
+    language: "en",
+    phase: "expand",
+    now,
+  } as const;
+  const original = planKeywords({ ...input, excluded: [] });
+  expect(original.qualified).toEqual(["pizza ovens"]);
+  expect(original.minVolume).toBe(50);
+  const niche = planKeywords({ ...input, excluded: ["pizza oven"] });
+  expect(niche.measured).toEqual(original.measured);
+  expect(niche.qualified).toEqual(["barley bread"]);
+  expect(niche.expand[0]).toBe("barley bread");
+  expect(niche.minVolume).toBe(10);
+  expect(niche.maxDifficulty).toBe(15);
 });

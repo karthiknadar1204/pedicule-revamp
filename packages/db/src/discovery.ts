@@ -72,6 +72,43 @@ function defer(topic: Opportunity, reason: string): Opportunity {
   };
 }
 
+function current(
+  topic: Opportunity,
+  choice: TopicDecision | undefined,
+): choice is TopicDecision {
+  return (
+    !!choice &&
+    choice.evidence ===
+      createHash("sha256").update(discoveryEvidence(topic)).digest("hex")
+  );
+}
+
+function suitable({ fit, evergreen, pitch }: TopicDecision) {
+  return fit >= 0.7 && evergreen >= 0.5 && pitch < 0.5;
+}
+
+export function excludedSearches(
+  topics: readonly Opportunity[],
+  choices: readonly TopicDecision[],
+) {
+  const byId = new Map(choices.map((c) => [c.id, c]));
+  return topics.flatMap((topic) => {
+    const choice = byId.get(topic.id);
+    if (!current(topic, choice)) return [];
+    if (
+      suitable(choice) &&
+      !["gap", "defer"].includes(choice.action) &&
+      ["informational", "commercial"].includes(choice.intent)
+    )
+      return [];
+    return [
+      topic.title,
+      ...topic.keywords.map((k) => k.keyword),
+      ...topic.search.map((s) => s.query),
+    ];
+  });
+}
+
 function assessed(
   topic: Opportunity,
   pages: CrawlPage[],
@@ -132,7 +169,7 @@ function assessed(
       result,
       "A current customer page must support the proposed work.",
     );
-  if (fit < 0.7 || evergreen < 0.5 || pitch >= 0.5)
+  if (!suitable(choice))
     return defer(
       result,
       "This topic is too promotional, short-lived or poorly aligned with the intended audience.",
@@ -222,11 +259,7 @@ export function applyDiscovery(
   return report.topics
     .map((topic) => {
       const choice = decisions.get(topic.id);
-      if (
-        !choice ||
-        choice.evidence !==
-          createHash("sha256").update(discoveryEvidence(topic)).digest("hex")
-      )
+      if (!current(topic, choice))
         return defer(topic, "Awaiting an assessment of the current evidence.");
       return assessed(
         topic,

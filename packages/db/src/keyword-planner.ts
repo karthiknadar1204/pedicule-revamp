@@ -11,6 +11,7 @@ type Planning = {
   runs: readonly KeywordRun[];
   seeds: readonly Seed[];
   proposed: readonly string[];
+  excluded: readonly string[];
   now: number;
   language: string;
   phase: "propose" | "expand" | "pivot";
@@ -53,7 +54,34 @@ export function keywordThresholds(
     : { ...wider, minVolume: 10 };
 }
 
-function history(runs: KeywordRun[], now: number, language: string) {
+function excludedTerms(excluded: readonly string[], language: string) {
+  const lowFit = [...new Set(excluded.map(normalizeSeed))].map(
+    (keyword) => new Set(seedTerms(keyword, language)),
+  );
+  return lowFit;
+}
+
+export function matchingThresholds(
+  metrics: readonly (Metric & { keyword: string })[],
+  rating: number | null,
+  excluded: readonly string[],
+  language: string,
+) {
+  const lowFit = excludedTerms(excluded, language);
+  return keywordThresholds(
+    metrics.filter(
+      (m) => !overlaps(new Set(seedTerms(m.keyword, language)), lowFit),
+    ),
+    rating,
+  );
+}
+
+function history(
+  runs: KeywordRun[],
+  now: number,
+  language: string,
+  lowFit: Set<string>[],
+) {
   const metrics = new Map<string, KeywordMetric>();
   const expansions = new Map<string, Set<string>>();
   const previous = new Set<string>();
@@ -106,8 +134,11 @@ function history(runs: KeywordRun[], now: number, language: string) {
       }
     }
   }
-  const limits = keywordThresholds([...metrics.values()], rating);
-  const recover = [...metrics.values()]
+  const suitable = [...metrics.values()].filter(
+    (m) => !overlaps(new Set(seedTerms(m.keyword, language)), lowFit),
+  );
+  const limits = keywordThresholds(suitable, rating);
+  const recover = suitable
     .filter(
       (m) =>
         relevant(m) &&
@@ -116,17 +147,14 @@ function history(runs: KeywordRun[], now: number, language: string) {
         !previous.has(m.keyword),
     )
     .sort((a, b) => b.volume! - a.volume!);
-  const unresolved = new Set(recover.map((m) => m.keyword));
+  const viable = new Set(recover.map((m) => m.keyword));
   const widest = { minVolume: 10, maxDifficulty: authority(rating) + 5 };
+  for (const metric of suitable)
+    if (eligible(metric, widest)) viable.add(metric.keyword);
   const exhausted = [...expansions]
-    .filter(
-      ([, terms]) =>
-        ![...terms].some(
-          (k) => unresolved.has(k) || eligible(metrics.get(k)!, widest),
-        ),
-    )
+    .filter(([, terms]) => ![...terms].some((keyword) => viable.has(keyword)))
     .map(([seed]) => seed);
-  const qualified = [...metrics.values()]
+  const qualified = suitable
     .filter((m) => eligible(m, limits))
     .sort(
       (a, b) =>
@@ -185,10 +213,12 @@ export function planKeywords({
   runs,
   seeds,
   proposed,
+  excluded,
   now,
   language,
   phase,
 }: Planning) {
+  const lowFit = excludedTerms(excluded, language);
   const recent = [...runs].sort(
     (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
   );
@@ -201,10 +231,13 @@ export function planKeywords({
     exhausted,
     qualified,
     limits,
-  } = history(recent, now, language);
-  const blocked = (phase === "pivot" ? [...expansions.keys()] : exhausted).map(
-    (k) => new Set(seedTerms(k, language)),
-  );
+  } = history(recent, now, language, lowFit);
+  const blocked = [
+    ...lowFit,
+    ...(phase === "pivot" ? [...expansions.keys()] : exhausted).map(
+      (k) => new Set(seedTerms(k, language)),
+    ),
+  ];
   const availableKeyword = (keyword: string) =>
     !overlaps(new Set(seedTerms(keyword, language)), blocked);
   const pool = new Map<string, Seed>();

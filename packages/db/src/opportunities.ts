@@ -1,4 +1,4 @@
-import { keywordThresholds } from "./keyword-planner";
+import { keywordThresholds, matchingThresholds } from "./keyword-planner";
 import {
   ownsSourcePage,
   keywordLocations,
@@ -11,7 +11,7 @@ import {
 } from "@repo/contracts";
 import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
-import { readDiscovery, applyDiscovery } from "./discovery";
+import { readDiscovery, applyDiscovery, excludedSearches } from "./discovery";
 import { market } from "./research-market";
 import { savedResearch } from "./keyword-research";
 import { expansion } from "./search-opportunities";
@@ -181,6 +181,15 @@ export async function discoveryInputs(tx: Tx, scope: Scope) {
 export async function opportunityData(tx: Tx, scope: Scope) {
   const inputs = await discoveryInputs(tx, scope);
   const review = await readDiscovery(tx, scope);
+  if (review && review !== "pending" && inputs.report.thresholds) {
+    const { topics, rating } = inputs.report;
+    inputs.report.thresholds = matchingThresholds(
+      topics.flatMap((t) => t.keywords),
+      rating,
+      excludedSearches(topics, review.choices),
+      review.language,
+    );
+  }
   if (review)
     inputs.report.topics = applyDiscovery(
       inputs.report,

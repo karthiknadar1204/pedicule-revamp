@@ -4,7 +4,8 @@ import {
   type TopicDecision,
   type OpportunityReport,
 } from "@repo/contracts";
-import { applyDiscovery } from "../src/discovery";
+import { applyDiscovery, excludedSearches } from "../src/discovery";
+import { selectBriefs } from "../src/replenish-content";
 
 import { expect, test } from "bun:test";
 import type {
@@ -338,6 +339,27 @@ test("a qualifying Search Console query can become a new article only with revie
       .update(discoveryEvidence(candidate))
       .digest("hex"),
   };
+  expect(excludedSearches([candidate], [choice])).toEqual([]);
+  for (const rejected of [
+    { fit: 0.04 },
+    { pitch: 0.75 },
+    { action: "defer" as const },
+    { action: "gap" as const },
+    { intent: "navigational" },
+  ]) {
+    const excluded = excludedSearches(
+      [candidate],
+      [{ ...choice, ...rejected }],
+    );
+    expect(excluded).toContain(candidate.title);
+    expect(excluded).toContain(candidate.search[0]!.query);
+  }
+  expect(
+    excludedSearches(
+      [candidate],
+      [{ ...choice, action: "defer", evidence: "stale" }],
+    ),
+  ).toEqual([]);
   const decide = (changes: Partial<TopicDecision>) =>
     applyDiscovery(report, [home], false, {
       country: "US",
@@ -400,4 +422,45 @@ test("only page-one results affect competition and actual follow-up questions re
   expect(topic?.sources.map((s) => s.url)).toEqual([first.url]);
   expect(topic?.peopleAlsoAsk).toEqual(["How can I export invoices?"]);
   expect(topic?.relatedSearches).toEqual(["export billing history"]);
+});
+
+test("only one active brief can change a published article, while independent articles can still enter the queue", () => {
+  const topic = planTopics(research)[0]!;
+  const first = {
+    ...topic,
+    action: "improve" as const,
+    pages: [{ url: guide.url, title: "PDF guide", evidence: guide.text }],
+  };
+  const second = {
+    ...first,
+    action: "refresh" as const,
+    id: "refresh",
+    title: "PDF tutorial",
+    pages: [{ ...first.pages[0]!, url: guide.url + "/" }],
+  };
+  const independent = {
+    ...first,
+    id: "new",
+    title: "New formats",
+    action: "create" as const,
+  };
+  const queue = { rows: [], room: 6, otherRoom: 6 };
+  const candidates = [first, second, independent];
+  expect(selectBriefs(queue, candidates, [guide])).toEqual([
+    first,
+    independent,
+  ]);
+  const rows = [
+    {
+      topic: first.id,
+      title: first.title,
+      position: 1,
+      phase: "queued",
+      googleOnly: false,
+      destination: guide.url,
+    },
+  ];
+  expect(selectBriefs({ ...queue, rows }, candidates, [guide])).toEqual([
+    independent,
+  ]);
 });

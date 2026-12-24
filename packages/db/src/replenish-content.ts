@@ -1,4 +1,9 @@
-import { type ContentBrief } from "@repo/contracts";
+import { pageKey } from "./opportunity-matching";
+import {
+  type ContentBrief,
+  type CrawlPage,
+  type Opportunity,
+} from "@repo/contracts";
 import { and, eq, sql } from "drizzle-orm";
 import { market } from "./research-market";
 import { assignees } from "./action-report";
@@ -23,59 +28,59 @@ export async function getDiscovery(tx: Tx, scope: ProviderScope) {
   return { country, topics, pages };
 }
 
-export async function fill(
+export async function queueCapacity(
   tx: Tx,
   scope: ProviderScope,
   grantId: string,
-  ownerId: string,
 ) {
   const { workspaceId: w, projectId: p } = scope;
-  const grant = await contentAuthorization(tx, scope);
-  const repo = grant.repository;
-  if (
-    !grant.active ||
-    grant.grantId !== grantId ||
-    !repo ||
-    !grant.authorizedAt
-  )
-    return 0;
-  const existing = await tx.execute<{
+  const { rows } = await tx.execute<{
     topic: string;
     position: number;
+    destination: string | null;
     phase: string | null;
     googleOnly: boolean;
     title: string;
   }>(sql`
-   select b.topic_id as topic,b.position,${progress} as phase,
+   select b.topic_id as topic,b.position, case when b.data#>>'{topic,action}' in ('improve','refresh') then b.data->>'destination' end as destination,${progress} as phase,
     b.data#>>'{topic,title}' as title,
     b.data#>>'{topic,action}'='create' and jsonb_array_length(b.data#>'{topic,search}')>0
       and not exists (select from jsonb_array_elements(b.data#>'{topic,keywords}') k where k->>'volume' is not null)
       as "googleOnly"
    ${briefProgress}
    where b.workspace_id=${w} and b.project_id=${p} and b.grant_id=${grantId}`);
-  let room =
+  const room =
     6 -
-    existing.rows.filter(
+    rows.filter(
       ({ phase }) =>
         phase &&
         ["queued", "researching", "planned", "writing"].includes(phase),
     ).length;
-  let otherRoom =
-    6 - existing.rows.filter((row) => row.phase === "other").length;
-  if (room <= 0 && otherRoom <= 0) return 0;
-  const country = await market(tx, scope);
-  const {
-    report: { topics, ...context },
-    pages,
-  } = await opportunityData(tx, { ...scope, country });
-  const seen = new Set(existing.rows.map((r) => r.topic));
-  let googleRoom =
-    Math.floor((existing.rows.length + 6) / 2) -
-    existing.rows.filter((row) => row.googleOnly).length;
-  const titles = new Set(
-    existing.rows.map((row) => row.title.trim().toLowerCase()),
+  const otherRoom = 6 - rows.filter((row) => row.phase === "other").length;
+  return { rows, room: Math.max(0, room), otherRoom: Math.max(0, otherRoom) };
+}
+
+export function selectBriefs(
+  queue: Awaited<ReturnType<typeof queueCapacity>>,
+  topics: Opportunity[],
+  pages: CrawlPage[],
+) {
+  const { rows } = queue;
+  let { room, otherRoom } = queue;
+  const articles = new Set(
+    pages.filter((p) => p.purpose === "article").map((p) => pageKey(p.url)),
   );
-  const selections = topics
+  const edits = new Set(
+    rows.flatMap((r) =>
+      r.phase && r.destination ? [pageKey(r.destination)] : [],
+    ),
+  );
+  const seen = new Set(rows.map((r) => r.topic));
+  let googleRoom =
+    Math.floor((rows.length + 6) / 2) -
+    rows.filter((row) => row.googleOnly).length;
+  const titles = new Set(rows.map((row) => row.title.trim().toLowerCase()));
+  return topics
     .filter((t) => {
       const title = t.title.trim().toLowerCase();
       if (
@@ -87,6 +92,13 @@ export async function fill(
         return false;
       if (["create", "improve", "refresh"].includes(t.action)) {
         if (room <= 0) return false;
+        if (t.action !== "create" && t.pages[0]) {
+          const key = pageKey(t.pages[0].url);
+          if (articles.has(key)) {
+            if (edits.has(key)) return false;
+            edits.add(key);
+          }
+        }
         if (
           t.action === "create" &&
           t.search.length &&
@@ -104,6 +116,32 @@ export async function fill(
       return true;
     })
     .slice(0, 6);
+}
+
+export async function fill(
+  tx: Tx,
+  scope: ProviderScope,
+  grantId: string,
+  ownerId: string,
+) {
+  const { workspaceId: w, projectId: p } = scope;
+  const grant = await contentAuthorization(tx, scope);
+  const repo = grant.repository;
+  if (
+    !grant.active ||
+    grant.grantId !== grantId ||
+    !repo ||
+    !grant.authorizedAt
+  )
+    return 0;
+  const queue = await queueCapacity(tx, scope, grantId);
+  if (queue.room <= 0 && queue.otherRoom <= 0) return 0;
+  const country = await market(tx, scope);
+  const {
+    report: { topics, ...context },
+    pages,
+  } = await opportunityData(tx, { ...scope, country });
+  const selections = selectBriefs(queue, topics, pages);
   if (!selections.length) return 0;
   const { rows } = await tx.execute<{ id: string; name: string }>(sql`
    select p.id,b.name from prompts p join prompt_revisions r on (r.prompt_id,r.revision)=(p.id,p.revision)
@@ -124,7 +162,7 @@ export async function fill(
     version: 1,
   };
   const period = await insightPeriod(tx, scope);
-  let position = existing.rows.reduce((n, r) => Math.max(n, r.position), 0);
+  let position = queue.rows.reduce((n, r) => Math.max(n, r.position), 0);
   for (const topic of selections) {
     const brief = buildContentBrief(
       { ...scope, ...period, policy, context, pages, buyers },
