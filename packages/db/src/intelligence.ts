@@ -23,6 +23,7 @@ import { getDiscovery } from "./replenish-content";
 import { tenant, authorize, required, WorkspaceError, type Tx } from "./tenant";
 
 export type AnalysisContext = {
+  screen?: import("./research-topics").ResearchScreen;
   modelRoutes?: ModelPins;
   cycle?: string;
   indexedCount?: number;
@@ -81,16 +82,6 @@ export function analysisService(
     SELECT i.id,case when i.research is not null then i.research || jsonb_build_object(
       'spentMicros',(select coalesce(sum(k.spent_micros),0) from keyword_runs k where k.analysis_id=i.id),
       'reviewedTopics',coalesce(jsonb_array_length(i.discovery->'choices'),0),
-      'attempts',coalesce((select jsonb_agg(jsonb_build_object(
-        'briefId',b.id,'title',b.data#>>'{topic,title}',
-        'pending',coalesce(i.research->>'phase'='evidence' and i.research->>'evidenceBrief'=b.id::text and i.research->>'evidenceFinished'='false',false),
-        'facts',coalesce(jsonb_array_length(r.sheet->'facts'),0),
-        'sources',(select count(distinct f->>'url') from jsonb_array_elements(r.sheet->'facts') f),
-        'reason',r.sheet#>>'{reasons,0}') order by t.n)
-        from jsonb_array_elements_text(i.research->'triedBriefs') with ordinality t(id,n)
-        join content_briefs b on b.id=t.id::uuid and b.grant_id=i.grant_id
-          and b.workspace_id=i.workspace_id and b.project_id=i.project_id
-        left join brief_research r on r.brief_id=b.id), '[]'::jsonb),
       'pendingRankings',(select count(*) from keyword_runs k,
         jsonb_array_elements(k.steps) s, jsonb_array_elements(s->'receipts') r
         where k.analysis_id=i.id and k.id=(i.research->>'runId')::uuid and k.status='running'

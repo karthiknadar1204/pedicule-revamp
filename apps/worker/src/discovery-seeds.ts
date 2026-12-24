@@ -1,6 +1,6 @@
 import { type Opportunity, type TopicDecision } from "@repo/contracts";
 import { z } from "zod";
-import { normalizeSeed, seedSubject, seedTerms, validSeed } from "@repo/db";
+import { normalizeSeed, seedConcept, seedTerms, validSeed } from "@repo/db";
 import {
   fitsIntelligenceRequest,
   type IntelligenceContext,
@@ -21,6 +21,7 @@ type DiscoveryContext = Pick<
   | "indexedCount"
   | "focus"
   | "clusters"
+  | "screen"
 >;
 
 const queries = z.object({
@@ -45,13 +46,6 @@ function coversArticle(candidate: Set<string>, article: Set<string>) {
     (candidate.size >= 3 && shared === candidate.size) ||
     shared / (article.size + candidate.size - shared) >= 0.6
   );
-}
-
-function equivalentKey(text: string, language: string) {
-  const subject = seedSubject(text, language);
-  const normalized =
-    language === "hi" ? subject.replace(/\s+(?:कैसे|क्या है)$/u, "") : subject;
-  return [...words(normalized, language)].sort().join(" ");
 }
 
 function blockedTerms({
@@ -79,7 +73,7 @@ function blockedTerms({
     articles: pages.flatMap((p) =>
       p.purpose === "article" && p.title ? [words(p.title, language)] : [],
     ),
-    used: new Set(known.map((text) => equivalentKey(text, language))),
+    used: new Set(known.map((text) => seedConcept(text, language))),
   };
 }
 
@@ -110,7 +104,7 @@ export function freshSeeds(
       )
         continue;
       const terms = words(query, context.language);
-      const key = equivalentKey(query, context.language);
+      const key = seedConcept(query, context.language);
       if (
         (!wider && terms.size < 2) ||
         !key ||
@@ -184,13 +178,19 @@ export function expansionRequest(
   const difficult = demand.filter(
     (k) => difficultyCeiling !== undefined && k.difficulty! > difficultyCeiling,
   );
+  const summary = context.screen?.demand ?? {
+    measured: tested.length,
+    withDemand: demand.length,
+    tooDifficult: difficult.length,
+    strictKept: demand.length - difficult.length,
+  };
   const strategy =
     context.purchaseStage === "suggestions" &&
     (context.indexedCount ?? 0) >= 5 &&
-    difficult.length >= 10 &&
-    difficult.length >= demand.length - difficult.length
+    summary.tooDifficult >= 10 &&
+    summary.tooDifficult >= summary.strictKept
       ? "Most searches with demand are too difficult. Move one step earlier in the same customer’s workflow. Explore the problems, prerequisites, decisions and mistakes they encounter before looking for the product category."
-      : tested.length && minVolume !== undefined && !demand.length
+      : summary.measured && minVolume !== undefined && !summary.withDemand
         ? "Demand is thin. Broaden toward common tasks for these same customers without leaving the product's demonstrated use cases."
         : "Seek neglected customer needs, specific workflows and unanswered follow-up questions within the site's expertise.";
   const target =
@@ -215,9 +215,7 @@ export function expansionRequest(
         demand: {
           minVolume,
           difficultyCeiling,
-          measured: tested.length,
-          withDemand: demand.length,
-          tooDifficult: difficult.length,
+          ...summary,
           indexedArticles: context.indexedCount ?? 0,
         },
         examples: sample(examples, Math.min(8, size)),

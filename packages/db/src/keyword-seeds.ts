@@ -74,6 +74,14 @@ export function seedSubject(text: string, language: string) {
   return current;
 }
 
+export function seedConcept(text: string, language: string) {
+  const lang = language.split(/[-_]/)[0]!.toLowerCase();
+  const subject = seedSubject(text, lang);
+  const normalized =
+    lang === "hi" ? subject.replace(/\s+(?:कैसे|क्या है)$/u, "") : subject;
+  return [...new Set(seedTerms(normalized, lang))].sort().join(" ");
+}
+
 function englishVariant(text: string) {
   return text.replaceAll(" ", "").replace(/([^s])s$/, "$1");
 }

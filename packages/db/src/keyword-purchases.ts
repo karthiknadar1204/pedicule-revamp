@@ -1,6 +1,6 @@
 import type { planKeywords } from "./keyword-planner";
 import type { KeywordRun, KeywordStep } from "./keyword-schema";
-import { normalizeSeed, validSeed } from "./keyword-seeds";
+import { normalizeSeed, seedConcept, validSeed } from "./keyword-seeds";
 
 type Stage = NonNullable<KeywordStep["researchStage"]>;
 type ResearchOrder = {
@@ -19,7 +19,7 @@ type ResearchOrder = {
 
 const day = 86_400_000;
 const runLimit = 300_000;
-const widerStop = 250_000;
+export const widerStop = 250_000;
 const snapshotMicros = 6000;
 const labsMicros = (rows: number) => 12_000 + 120 * rows;
 const suggestionsMicros = labsMicros(100);
@@ -94,18 +94,23 @@ export function nextKeywordWork({
     };
   }
   const short = room > 0 && needed > 0;
-  if (short && !issued.length && plan.seeds.length) {
+  if (
+    short &&
+    !issued.length &&
+    plan.phase !== "pivot" &&
+    (plan.seeds.length || plan.expand.length)
+  ) {
     const words = plan.seeds.map((s) => s.keyword);
-    const steps = [
-      step("overview", "overview", words, labsMicros(words.length)),
-    ];
+    const steps = words.length
+      ? [step("overview", "overview", words, labsMicros(words.length))]
+      : [];
     if (
       !successful.some(
         (s) => s.operation === "domain" && s.keywords[0] === domain,
       )
     )
       steps.push(step("overview", "domain", [domain], 24_036));
-    return order("overview", steps);
+    if (steps.length) return order("overview", steps);
   }
   if (short) {
     const attempts = issued.filter((s) => s.operation === "difficulty");
@@ -115,27 +120,35 @@ export function nextKeywordWork({
       !attempts.some((s) =>
         s.receipts.some((r) => r.metrics?.some((m) => m.difficulty !== null)),
       );
-    const bought = issued.reduce(
-      (count, item) =>
-        item.operation === "difficulty" ? count + item.keywords.length : 0,
-      0,
+    const last = current.at(-1);
+    const pool = last?.steps.filter(
+      (s) => s.operation === "overview" || s.operation === "suggestions",
+    );
+    const fresh = new Set(
+      pool?.flatMap((s) =>
+        s.receipts.flatMap(
+          (r) => r.metrics?.map((m) => normalizeSeed(m.keyword)) ?? [],
+        ),
+      ),
     );
     const floor = has("suggestions") || has("wider") ? 10 : 50;
     const recover = plan.recover
-      .filter((m) => m.volume! >= floor && !asked.includes(m.keyword))
+      .filter(
+        (m) =>
+          m.volume! >= floor &&
+          !asked.includes(m.keyword) &&
+          fresh.has(m.keyword),
+      )
       .slice(
         0,
-        Math.max(
-          0,
-          Math.min(200 - bought, Math.floor((remaining - 12_000) / 120)),
-        ),
+        Math.max(0, Math.min(200, Math.floor((remaining - 12_000) / 120))),
       )
       .map((m) => m.keyword);
     if (!barren && recover.length)
       return order("difficulty", [
         step("difficulty", "difficulty", recover, labsMicros(recover.length)),
       ]);
-    const primary = !has("suggestions");
+    const primary = !has("suggestions") && plan.phase !== "pivot";
     const stage = primary ? "suggestions" : "wider";
     const limit = primary
       ? Math.min(8, 2 + needed)
@@ -149,19 +162,24 @@ export function nextKeywordWork({
       const index = seeds.indexOf(normalizeSeed(focus));
       if (index > 0) seeds.unshift(...seeds.splice(index, 1));
     }
-    const available =
-      primary || (barren && spent < widerStop) ? remaining : widerStop - spent;
+    const widerCapacity =
+      spent >= widerStop
+        ? 0
+        : Math.floor((remaining - (barren ? 0 : 50_000)) / 30_000);
     const capacity = Math.max(
       0,
-      Math.min(limit, Math.floor(available / suggestionsMicros)),
+      Math.min(
+        limit,
+        primary ? Math.floor(remaining / suggestionsMicros) : widerCapacity,
+      ),
     );
     const purchased = new Set(
       [...successful, ...issued]
         .filter((s) => s.operation === "suggestions")
-        .map((s) => normalizeSeed(s.keywords[0]!)),
+        .map((s) => seedConcept(s.keywords[0]!, language)),
     );
     const candidates = seeds
-      .filter((k) => !purchased.has(k))
+      .filter((k) => !purchased.has(seedConcept(k, language)))
       .slice(0, capacity);
     if (candidates.length)
       return order(

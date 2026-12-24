@@ -8,7 +8,8 @@ import {
 } from "@repo/contracts";
 import type { Database } from "./index";
 import type { AnalysisContext } from "./intelligence";
-import { researchTopics } from "./research-topics";
+import { screenResearch } from "./research-topics";
+import { widerStop } from "./keyword-purchases";
 import { reviewedSearches } from "./discovery";
 import { planKeywords } from "./keyword-planner";
 import { loadResearch, nextKeywordWork } from "./keyword-research";
@@ -100,6 +101,8 @@ async function researchInputs(
   proposed: readonly string[],
   review: ReturnType<typeof reviewedSearches>,
   phase: "propose" | "expand" | "pivot",
+  room: number,
+  refused: string[],
 ) {
   const { profile, runs, settings } = await loadResearch(
     tx,
@@ -114,7 +117,9 @@ async function researchInputs(
     runs,
     language,
     proposed,
-    ...review,
+    approved: review.approved,
+    excluded: [...new Set([...review.excluded, ...refused])],
+    room,
     seeds: profile.seeds,
     phase,
     now,
@@ -134,6 +139,41 @@ async function researchInputs(
   };
   return { plan, stats, memory, runs, settings, language, domain, now };
 }
+async function priorRefusals(tx: Tx, ctx: AnalysisContext) {
+  const { rows } = await tx.execute<{ refused: string[] }>(sql`
+    select discovery->'refused' as refused from content_intelligence
+    where workspace_id=${ctx.workspaceId} and project_id=${ctx.projectId} and grant_id=${ctx.grantId}
+      and discovery->>'country'=${ctx.country} and discovery->>'language'=${ctx.language}
+      and jsonb_typeof(discovery->'refused')='array'
+    order by created_at desc limit 1`);
+  return rows[0]?.refused ?? [];
+}
+
+function measurements(
+  stage: ResearchCycle["purchaseStage"],
+  input: Awaited<ReturnType<typeof researchInputs>>,
+  cycle: string[],
+) {
+  const measured = new Set<string>();
+  for (const run of input.runs) {
+    for (const step of run.steps) {
+      if (
+        stage === "wider" &&
+        (step.researchStage !== "wider" || !cycle.includes(run.id))
+      )
+        continue;
+      if ((!stage || stage === "overview") && step.operation !== "overview")
+        continue;
+      if (stage === "overview" && !cycle.includes(run.id)) continue;
+      if (stage === "suggestions" && step.operation !== "suggestions") continue;
+      if (step.receipts[0]?.status !== "complete") continue;
+      for (const row of step.receipts[0].metrics ?? [])
+        measured.add(normalizeSeed(row.keyword));
+    }
+  }
+  return input.plan.metrics.filter((m) => measured.has(m.keyword));
+}
+
 async function outstanding(
   tx: Tx,
   scope: ProviderScope,
@@ -176,20 +216,24 @@ export async function beginResearch(
      or exists(select from page_builds where launch_id=${ctx.grantId} and status in ('queued','building','publishing'))`);
     if (busy.rowCount) throw new WorkspaceError(409, "QUEUE_CHANGED");
   }
-  const { memory, stats, language } = await researchInputs(
+  if (request.articlesPerWeek && request.mode === "continuous")
+    await tx.execute(sql`update content_connections set articles_per_week=${request.articlesPerWeek}
+      where workspace_id=${ctx.workspaceId} and project_id=${ctx.projectId} and launch_id=${ctx.grantId}`);
+  const capacity = await queueCapacity(tx, ctx, ctx.grantId);
+  const refused = await priorRefusals(tx, ctx);
+  const input = await researchInputs(
     tx,
     ctx,
     ctx.country,
     [],
     { approved: [], excluded: [] },
     "propose",
+    capacity.backlogRoom,
+    refused,
   );
+  const { memory, stats, language } = input;
   if (ctx.language.split("-")[0]?.toLowerCase() !== language)
     throw new WorkspaceError(409, "SETUP_INCOMPLETE");
-  if (request.articlesPerWeek && request.mode === "continuous")
-    await tx.execute(sql`update content_connections set articles_per_week=${request.articlesPerWeek}
-      where workspace_id=${ctx.workspaceId} and project_id=${ctx.projectId} and launch_id=${ctx.grantId}`);
-  const capacity = await queueCapacity(tx, ctx, ctx.grantId);
   const state: State = {
     ...request,
     ...stats,
@@ -212,13 +256,16 @@ export async function beginResearch(
     context: {
       ...ctx,
       ...memory,
-      topics: researchTopics(
-        ctx.topics,
-        capacity,
-        ctx.rating ?? null,
-        [],
-        "initial",
-      ),
+      ...screenResearch({
+        topics: ctx.topics,
+        queue: capacity,
+        rating: ctx.rating ?? null,
+        previous: null,
+        stage: request.savedOnly ? "suggestions" : "initial",
+        refused,
+        raw: measurements(undefined, input, []),
+        savedOnly: !!request.savedOnly,
+      }),
       focus: capacity.focus,
       clusters: capacity.clusters,
       indexedCount: capacity.indexed,
@@ -285,13 +332,17 @@ async function advance(tx: Tx, row: Row, job: Locked) {
       "Keyword proposals were not saved. Check the analysis requests.",
     );
   const phase =
-    state.round === 0
+    state.round === 0 && !state.purchaseStage
       ? "propose"
       : state.purchaseStage === "suggestions" || state.purchaseStage === "wider"
         ? "pivot"
         : "expand";
   if (state.phase === "waiting") {
     const capacity = await queueCapacity(tx, scope, grantId);
+    if (!capacity.backlogRoom && !capacity.room) {
+      state.nextAt = new Date(Date.now() + day).toISOString();
+      return persist(tx, id, state, null);
+    }
     const last = Date.parse(state.lastCycleAt ?? previous.data.assessedAt);
     const deadline =
       last +
@@ -313,19 +364,80 @@ async function advance(tx: Tx, row: Row, job: Locked) {
     if (due)
       state.widerBackoff =
         (state.lastYield ?? state.added) === 0 && state.previousAdded === 0;
-    state.reviewOnly = !due;
+    state.reviewOnly = !due || capacity.backlogRoom === 0;
     state.cycleRunIds = [];
     state.purchaseStage = undefined;
   }
+  const capacity = await queueCapacity(tx, scope, grantId);
+  const refused = previous.data.refused ?? context.screen?.refused ?? [];
+  const inputsForResearch = await researchInputs(
+    tx,
+    scope,
+    country,
+    previous.data.seeds,
+    reviewedSearches(context.topics, previous.data.choices),
+    phase,
+    capacity.backlogRoom,
+    refused,
+  );
   const { plan, memory, stats, runs, settings, domain, language, now } =
-    await researchInputs(
-      tx,
-      scope,
+    inputsForResearch;
+  const workFor = (room: number, needed: number, shortlist: string[]) =>
+    nextKeywordWork({
+      runs,
+      language,
+      domain,
+      now,
+      plan,
+      cycleRunIds: state.cycleRunIds ?? [],
+      shortlist,
+      room,
+      needed,
+      focus: capacity.focus,
+      widerBackoff: state.widerBackoff,
+    });
+  const enqueue = async (work: ReturnType<typeof nextKeywordWork>) => {
+    if (work.stage === "done" || !work.tasks)
+      throw new WorkspaceError(409, "QUEUE_CHANGED");
+    const runId = randomUUID();
+    const groups = previous.data.seedGroups;
+    for (const step of work.steps) {
+      if (!groups || step.operation !== "overview") continue;
+      const pairs = step.keywords.map(normalizeSeed).flatMap((word) => {
+        const group = groups[word];
+        return typeof group === "string" && group ? [[word, group]] : [];
+      });
+      if (pairs.length) step.seedGroups = Object.fromEntries(pairs);
+    }
+    await tx.insert(keywordRuns).values({
+      ...scope,
+      id: runId,
+      analysisId: id,
+      actorId,
+      connectionId: key.id,
+      version: key.version,
+      domain,
       country,
-      previous.data.seeds,
-      reviewedSearches(context.topics, previous.data.choices),
-      phase,
+      settings,
+      steps: work.steps,
+      period: periodOf(new Date(now)),
+      reservedMicros: work.estimateMicros,
+      reservedUnits: work.tasks,
+    });
+    return persist(
+      tx,
+      id,
+      {
+        ...state,
+        phase: "measuring",
+        round: state.round + 1,
+        runId,
+        purchaseStage: work.stage,
+        cycleRunIds: [...(state.cycleRunIds ?? []), runId],
+      },
+      null,
     );
+  };
   Object.assign(state, stats, {
     assessedAt: previous.data.assessedAt,
     nextAt: null,
@@ -355,13 +467,22 @@ async function advance(tx: Tx, row: Row, job: Locked) {
       (!run.steps.some((s) =>
         s.receipts.some((r) => r.status === "complete"),
       ) &&
-        !run.steps.every(
-          (s) => s.operation === "difficulty" || s.operation === "snapshot",
-        ))
+        run.steps.some((s) => s.researchStage === "suggestions"))
     )
       return block(
         "Check the DataForSEO charges and task results before restarting research.",
       );
+    if (state.purchaseStage === "difficulty") {
+      const source = state.cycleRunIds
+        ?.slice(0, -1)
+        .reverse()
+        .map((id) => runs.find((r) => r.id === id)?.steps[0]?.researchStage)
+        .find((stage) => stage && stage !== "difficulty");
+      state.purchaseStage = source ?? "suggestions";
+    } else if (state.purchaseStage !== "rank") {
+      const recovery = workFor(capacity.room || 1, capacity.backlogRoom, []);
+      if (recovery.stage === "difficulty") return enqueue(recovery);
+    }
   }
   if (state.phase === "waiting" || state.phase === "measuring") {
     const inputs = await getDiscovery(tx, scope);
@@ -394,25 +515,36 @@ async function advance(tx: Tx, row: Row, job: Locked) {
         runId: null,
       });
     } else state.phase = "evaluating";
-    const inventory = await queueCapacity(tx, scope, grantId);
+    const reviewOnly = !!(state.savedOnly || state.reviewOnly);
+    const spent = runs
+      .filter((r) => state.cycleRunIds?.includes(r.id))
+      .reduce((n, r) => n + r.spentMicros, 0);
     return persist(tx, id, state, {
       ...memory,
-      focus: inventory.focus,
-      clusters: inventory.clusters,
-      indexedCount: inventory.indexed,
+      focus: capacity.focus,
+      clusters: capacity.clusters,
+      indexedCount: capacity.indexed,
       purchaseStage: state.purchaseStage,
       proposeSeeds:
-        !state.reviewOnly &&
-        inventory.backlogRoom > 0 &&
-        (state.round === 0 || state.purchaseStage === "suggestions"),
+        !reviewOnly &&
+        capacity.backlogRoom > 0 &&
+        (state.round === 0 ||
+          (state.purchaseStage === "suggestions" && spent < widerStop)),
       cycle: randomUUID(),
-      topics: researchTopics(
-        inputs.topics,
-        inventory,
-        inputs.rating,
-        state.round === 0 ? [] : previous.data.choices.map((c) => c.id),
-        state.purchaseStage ?? "initial",
-      ),
+      ...screenResearch({
+        topics: inputs.topics,
+        queue: capacity,
+        rating: inputs.rating,
+        previous: state.round === 0 ? null : previous.data,
+        stage: reviewOnly ? "suggestions" : (state.purchaseStage ?? "initial"),
+        refused,
+        raw: measurements(
+          state.purchaseStage,
+          inputsForResearch,
+          state.cycleRunIds ?? [],
+        ),
+        savedOnly: reviewOnly,
+      }),
       pages: inputs.pages,
       company: site.company,
       description: site.description,
@@ -426,59 +558,69 @@ async function advance(tx: Tx, row: Row, job: Locked) {
     maxDifficulty: inventory.maxDifficulty,
   });
   if (!state.savedOnly && !state.reviewOnly) {
-    const work = nextKeywordWork({
-      runs,
-      language,
-      domain,
-      now,
-      plan,
-      cycleRunIds: state.cycleRunIds ?? [],
-      shortlist: inventory.shortlist,
-      room: inventory.researchRoom,
-      focus: inventory.focus,
-      widerBackoff: state.widerBackoff,
-      needed: inventory.backlogRoom,
-    });
-    if (work.stage !== "done" && work.tasks > 0) {
-      const runId = randomUUID();
-      const groups = previous.data.seedGroups;
-      for (const step of work.steps) {
-        if (!groups || step.operation !== "overview") continue;
-        const pairs = step.keywords.map(normalizeSeed).flatMap((word) => {
-          const group = groups[word];
-          return typeof group === "string" && group ? [[word, group]] : [];
-        });
-        if (pairs.length) step.seedGroups = Object.fromEntries(pairs);
+    const screen = context.screen;
+    const canExpand =
+      !previous.data.judgeError &&
+      (previous.data.widerBatches ?? 0) < 3 &&
+      (previous.data.batches ?? 0) < 9;
+    const work = workFor(
+      canExpand ? inventory.researchRoom : 0,
+      inventory.backlogRoom,
+      inventory.shortlist,
+    );
+    if (
+      canExpand &&
+      inventory.researchRoom &&
+      (work.stage === "done" || work.stage === "rank")
+    ) {
+      if (screen?.stage === "initial" || screen?.stage === "overview") {
+        return persist(
+          tx,
+          id,
+          { ...state, phase: "evaluating", purchaseStage: "suggestions" },
+          {
+            ...memory,
+            ...screenResearch({
+              topics: (await getDiscovery(tx, scope)).topics,
+              queue: capacity,
+              rating: context.rating ?? null,
+              previous: previous.data,
+              stage: "suggestions",
+              refused,
+              raw: measurements(
+                "suggestions",
+                inputsForResearch,
+                state.cycleRunIds ?? [],
+              ),
+              savedOnly: false,
+            }),
+            purchaseStage: "suggestions",
+            proposeSeeds: true,
+            cycle: randomUUID(),
+          },
+        );
       }
-      await tx.insert(keywordRuns).values({
-        ...scope,
-        id: runId,
-        analysisId: id,
-        actorId,
-        connectionId: key.id,
-        version: key.version,
-        domain,
-        country,
-        settings,
-        steps: work.steps,
-        period: periodOf(new Date(now)),
-        reservedMicros: work.estimateMicros,
-        reservedUnits: work.tasks,
-      });
-      return persist(
-        tx,
-        id,
-        {
-          ...state,
-          phase: "measuring",
-          round: state.round + 1,
-          runId,
-          purchaseStage: work.stage,
-          cycleRunIds: [...(state.cycleRunIds ?? []), runId],
-        },
-        null,
-      );
+      if (
+        screen?.stage === "wider" &&
+        context.topics.length > previous.data.choices.length
+      )
+        return persist(
+          tx,
+          id,
+          { ...state, phase: "evaluating" },
+          {
+            screen: {
+              ...screen,
+              stage: "finish",
+              batches: previous.data.batches ?? 0,
+              widerBatches: previous.data.widerBatches ?? 0,
+            },
+            proposeSeeds: false,
+            cycle: randomUUID(),
+          },
+        );
     }
+    if (work.stage !== "done") return enqueue(work);
   }
   state.added = await fill(tx, scope, grantId, actorId);
   const after = await queueCapacity(tx, scope, grantId);
@@ -488,7 +630,10 @@ async function advance(tx: Tx, row: Row, job: Locked) {
   if (state.preparePlan) return advanceEvidence(tx, id, scope, grantId, state);
   state.phase = state.mode === "once" ? "complete" : "waiting";
   if (state.phase === "waiting") {
-    if (!state.reviewOnly || inventory.approved > 0) {
+    if (
+      (!state.reviewOnly && !inventory.fullAtStart) ||
+      inventory.approved > 0
+    ) {
       state.lastCycleAt = new Date(now).toISOString();
       state.lastYield = inventory.approved;
     }
@@ -519,7 +664,14 @@ async function advanceEvidence(
       null,
     );
   if (state.evidenceBrief) {
-    if (!state.evidenceFinished)
+    if (!state.evidenceFinished) {
+      const attempt = state.attempts?.find(
+        (item) => item.briefId === state.evidenceBrief,
+      );
+      if (attempt) {
+        attempt.pending = false;
+        attempt.reason = "The research job did not finish.";
+      }
       return persist(
         tx,
         id,
@@ -532,6 +684,7 @@ async function advanceEvidence(
         },
         null,
       );
+    }
     const [sheet] = (
       await tx.execute<{
         ready: boolean;
@@ -548,6 +701,15 @@ async function advanceEvidence(
       from brief_research r join content_briefs b on b.id=r.brief_id
       where b.grant_id=${grantId} and r.brief_id=${state.evidenceBrief}`)
     ).rows;
+    const attempt = state.attempts?.find(
+      (item) => item.briefId === state.evidenceBrief,
+    );
+    if (attempt) {
+      attempt.pending = false;
+      attempt.facts = sheet?.facts ?? 0;
+      attempt.sources = sheet?.sources ?? 0;
+      attempt.reason = sheet?.reason ?? null;
+    }
     state.plannedFacts = sheet?.facts ?? 0;
     state.plannedSources = sheet?.sources ?? 0;
     if (sheet?.ready) return finish("ready");
@@ -586,6 +748,17 @@ async function advanceEvidence(
       evidenceBrief: briefId,
       evidenceFinished: false,
       triedBriefs: [...tried, briefId],
+      attempts: [
+        ...(state.attempts ?? []),
+        {
+          briefId,
+          title: required(row).title,
+          pending: true,
+          facts: 0,
+          sources: 0,
+          reason: null,
+        },
+      ],
       nextAt: new Date(Date.now() + 30 * 60_000).toISOString(),
     },
     null,

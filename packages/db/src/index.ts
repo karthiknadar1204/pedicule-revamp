@@ -162,6 +162,13 @@ export {
   validSeed,
   normalizeSeed,
   seedTerms,
+  seedConcept,
   seedSubject,
 } from "./keyword-seeds";
+export {
+  admittedCount,
+  nextReview,
+  type ResearchScreen,
+} from "./research-topics";
+export { passesJudge, primaryTerm } from "./idea-rules";
 export { dispatchKeywordCycles } from "./research-cycle";

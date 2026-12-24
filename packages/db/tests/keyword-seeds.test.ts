@@ -238,6 +238,7 @@ test("research uses current owned pages, approved questions, confirmed rivals an
     ])
       expect(broad.seeds.map((seed) => seed.keyword)).not.toContain(excluded);
     const plan = planKeywords({
+      room: 1,
       runs: [],
       seeds: broad.seeds,
       approved: broad.seeds.map((s) => s.keyword),
@@ -307,7 +308,7 @@ test("domain strength and measured search demand widen when too few candidates c
     { intent: "transactional", volume: 1000, difficulty: 0 },
     { intent: "commercial", volume: 1000, difficulty: null },
   ];
-  expect(keywordThresholds(terms, 10)).toEqual({
+  expect(keywordThresholds(terms, 10, 1)).toEqual({
     minVolume: 50,
     maxDifficulty: 15,
   });
@@ -322,15 +323,15 @@ test("domain strength and measured search demand widen when too few candidates c
       2,
     ),
   ).toEqual({ minVolume: 20, maxDifficulty: 20 });
-  expect(keywordThresholds(terms, null)).toEqual({
+  expect(keywordThresholds(terms, null, 1)).toEqual({
     minVolume: 20,
     maxDifficulty: 15,
   });
-  expect(keywordThresholds(terms.slice(1), null)).toEqual({
+  expect(keywordThresholds(terms.slice(1), null, 1)).toEqual({
     minVolume: 10,
     maxDifficulty: 15,
   });
-  expect(keywordThresholds(terms.slice(2), 40)).toEqual({
+  expect(keywordThresholds(terms.slice(2), 40, 1)).toEqual({
     minVolume: 10,
     maxDifficulty: 40,
   });
@@ -487,7 +488,7 @@ test("rounds prioritize measured phrases, remember empty expansions and avoid re
     language: "en",
     phase: "expand",
   } as const;
-  const plan = planKeywords({ ...input, now });
+  const plan = planKeywords({ room: 1, ...input, now });
   expect(plan.qualified).toEqual(["barley bread"]);
   expect(plan.exhausted).toEqual(["wheat bread"]);
   expect(plan.expand[0]).toBe("barley bread");
@@ -539,18 +540,19 @@ test("rounds prioritize measured phrases, remember empty expansions and avoid re
     ],
   };
   const resolved = planKeywords({
+    room: 1,
     ...input,
     now: now + 200,
     runs: [prior, rechecked],
   });
   expect(resolved.exhausted).toEqual(["wheat bread", "rye bread"]);
   expect(resolved.seeds.map((s) => s.keyword)).not.toContain("bread grinder");
-  const pivot = planKeywords({ ...input, phase: "pivot", now });
+  const pivot = planKeywords({ room: 1, ...input, phase: "pivot", now });
   expect(pivot.expand[0]).toBe("oven temperature");
-  const aging = planKeywords({ ...input, now: now + 7 * 86400000 });
+  const aging = planKeywords({ room: 1, ...input, now: now + 7 * 86400000 });
   expect(aging.seeds.map((s) => s.keyword)).not.toContain("sourdough starter");
   expect(aging.exhausted).toEqual(["wheat bread"]);
-  const expired = planKeywords({ ...input, now: now + 30 * 86400000 });
+  const expired = planKeywords({ room: 1, ...input, now: now + 30 * 86400000 });
   expect(expired.exhausted).toEqual([]);
   expect(expired.expand).toContain("wheat bread");
   expect(expired.measured).toEqual([]);
@@ -600,6 +602,7 @@ test("automatic measurement reuses alternate spellings while manual quotes prese
     ],
   });
   const plan = planKeywords({
+    room: 1,
     runs,
     seeds: [],
     excluded: [],
@@ -656,8 +659,8 @@ test("low-fit terms cannot re-enter paid rounds through measurements, questions,
     "proof pizza dough",
   ];
   for (const phase of ["propose", "expand", "pivot"] as const) {
-    const original = planKeywords({ ...input, phase, excluded: [] });
-    const plan = planKeywords({ ...input, phase, excluded });
+    const original = planKeywords({ room: 1, ...input, phase, excluded: [] });
+    const plan = planKeywords({ room: 1, ...input, phase, excluded });
     expect(original.qualified).toContain("barley bread");
     expect(plan.qualified).toEqual([]);
     expect(plan.measured).toEqual(original.measured);
@@ -680,7 +683,13 @@ test("low-fit terms cannot re-enter paid rounds through measurements, questions,
     for (const step of work.steps)
       if (step.operation !== "domain")
         expect(step.keywords).toEqual(["bread proofing basket"]);
-    const empty = planKeywords({ ...input, phase, excluded, proposed: [] });
+    const empty = planKeywords({
+      room: 1,
+      ...input,
+      phase,
+      excluded,
+      proposed: [],
+    });
     expect(nextKeywordWork({ ...order, plan: empty }).tasks).toBe(0);
   }
 });
@@ -703,10 +712,10 @@ test("a rejected high-volume group cannot raise the threshold for a relevant nic
     phase: "expand",
     now,
   } as const;
-  const original = planKeywords({ ...input, excluded: [] });
+  const original = planKeywords({ room: 1, ...input, excluded: [] });
   expect(original.qualified).toEqual(["pizza ovens"]);
   expect(original.minVolume).toBe(50);
-  const niche = planKeywords({ ...input, excluded: ["pizza oven"] });
+  const niche = planKeywords({ room: 1, ...input, excluded: ["pizza oven"] });
   expect(niche.measured).toEqual(original.measured);
   expect(niche.qualified).toEqual(["barley bread"]);
   expect(niche.expand[0]).toBe("barley bread");
@@ -726,7 +735,7 @@ test("a pivot cannot buy raw heading fragments or unrelated follow-up questions 
     phase: "pivot",
     now,
   } as const;
-  const empty = planKeywords(input);
+  const empty = planKeywords({ room: 1, ...input });
   expect(
     nextKeywordWork({
       runs: [prior],
@@ -741,6 +750,7 @@ test("a pivot cannot buy raw heading fragments or unrelated follow-up questions 
     }).tasks,
   ).toBe(0);
   const withReview = planKeywords({
+    room: 1,
     ...input,
     proposed: ["bread proofing basket"],
   });
@@ -779,6 +789,7 @@ test("a positive phrase can survive a rejected broader subject and an unmeasured
     },
   ];
   const plan = planKeywords({
+    room: 1,
     runs: [prior],
     seeds: [],
     approved: ["professional headshot samples"],
@@ -824,6 +835,7 @@ test("difficulty recovery preserves volume, includes previously measured keyword
   ];
   const request = (runs: KeywordRun[], when: number) => {
     const plan = planKeywords({
+      room: 1,
       runs,
       seeds: [],
       approved: [],
@@ -868,10 +880,25 @@ test("difficulty recovery preserves volume, includes previously measured keyword
   kd.steps[0]!.receipts[0]!.metrics = [
     { keyword: "carpenter 228", volume: null, intent: null, difficulty: 0 },
   ];
-  const next = request([kd, prior], now + 10);
+  expect(request([kd, prior], now + 10).stage).toBe("done");
+  const expansion = {
+    ...prior,
+    id: randomUUID(),
+    createdAt: new Date(now + 20),
+    spentMicros: 12_000,
+    steps: [
+      {
+        ...prior.steps[0]!,
+        operation: "suggestions" as const,
+        researchStage: "suggestions" as const,
+        keywords: ["woodwork"],
+      },
+    ],
+  };
+  const next = request([expansion, kd, prior], now + 20);
   expect(next.stage).toBe("difficulty");
   expect(next.steps[0]!.keywords[0]).toBe("carpenter 208");
-  expect(next.steps[0]!.keywords).toHaveLength(180);
+  expect(next.steps[0]!.keywords).toHaveLength(200);
   const { keywords } = keywordEvidence([kd, prior], [], now + 10, "en");
   expect(keywords[0]).toMatchObject({
     keyword: "carpenter 228",
@@ -903,6 +930,7 @@ test("a cycle buys primary suggestions once, widens in threes and only snapshots
   ];
   const next = (runs: KeywordRun[], room: number, shortlist: string[]) => {
     const plan = planKeywords({
+      room: 1,
       runs,
       seeds: [],
       approved: [],
@@ -1033,6 +1061,7 @@ test("when overview proposals are empty a site can still expand trusted subjects
     excluded: [],
   };
   const proposal = planKeywords({
+    room: 1,
     ...base,
     runs: [],
     phase: "propose",
@@ -1047,11 +1076,23 @@ test("when overview proposals are empty a site can still expand trusted subjects
     needed: 12,
     focus: "payroll taxes",
   };
-  const primary = nextKeywordWork({
+  const lookup = nextKeywordWork({
     ...input,
     plan: proposal,
     runs: [],
     cycleRunIds: [],
+  });
+  expect(lookup.steps.map((s) => s.operation)).toEqual(["domain"]);
+  const domain = {
+    ...prior,
+    id: randomUUID(),
+    steps: lookup.steps.map((s) => ({ ...s, receipts: [receipt] })),
+  };
+  const primary = nextKeywordWork({
+    ...input,
+    plan: proposal,
+    runs: [domain],
+    cycleRunIds: [domain.id],
   });
   expect(primary.stage).toBe("suggestions");
   expect(primary.steps.flatMap((s) => s.keywords)).toEqual([
@@ -1073,6 +1114,7 @@ test("when overview proposals are empty a site can still expand trusted subjects
     "bank reconciliation",
   ];
   const plan = planKeywords({
+    room: 1,
     ...base,
     runs: [first],
     proposed,
@@ -1126,6 +1168,7 @@ test("an existing difficulty remains available when another seed returns the sam
     receipts: [{ ...receipt, metrics: [{ ...sample, difficulty }] }],
   }));
   const plan = planKeywords({
+    room: 1,
     runs: [prior],
     seeds: [],
     proposed: [],
@@ -1154,6 +1197,7 @@ test("a completed overview with no provider data blocks equivalent proposals wit
     },
   ];
   const plan = planKeywords({
+    room: 1,
     runs: [prior],
     now,
     language: "en",
@@ -1250,4 +1294,107 @@ test("first measured topics survive follow-up suggestions, duplicate seeds and d
       volume: 150,
     },
   ]);
+});
+
+test("a missing suggestion difficulty reuses a measured zero from a previous overview in selection and evidence", () => {
+  const { prior, receipt, now } = previousResearch();
+  const key = "ceramic tile repair";
+  const metric = {
+    keyword: key,
+    volume: 250,
+    difficulty: 0,
+    intent: "informational",
+  };
+  const history = {
+    ...prior,
+    steps: [
+      {
+        operation: "overview" as const,
+        estimate: 12120,
+        keywords: [key],
+        receipts: [{ ...receipt, metrics: [metric] }],
+      },
+    ],
+  };
+  const latest = {
+    ...prior,
+    id: randomUUID(),
+    createdAt: new Date(now + 1),
+    steps: [
+      {
+        operation: "suggestions" as const,
+        estimate: 24000,
+        keywords: ["ceramic tile"],
+        receipts: [{ ...receipt, metrics: [{ ...metric, difficulty: null }] }],
+      },
+    ],
+  };
+  const runs = [latest, history];
+  const plan = planKeywords({
+    room: 4,
+    now: now + 1,
+    runs,
+    phase: "expand",
+    seeds: [],
+    approved: [],
+    excluded: [],
+    proposed: [],
+    language: "en",
+  });
+  expect(plan.recover).toEqual([]);
+  expect(plan.qualified).toEqual([key]);
+  expect(keywordEvidence(runs, [], now + 1, "en").keywords).toMatchObject([
+    metric,
+  ]);
+});
+
+test("exhausted and already expanded seed variants stay excluded across trusted sources", () => {
+  const { prior, receipt, now } = previousResearch();
+  prior.steps = [
+    {
+      operation: "suggestions",
+      estimate: 24000,
+      keywords: ["portfolio builder"],
+      receipts: [{ ...receipt, metrics: [] }],
+    },
+    {
+      operation: "overview",
+      estimate: 12120,
+      keywords: ["banking service"],
+      seedGroups: { "banking service": "business credit" },
+      receipts: [
+        {
+          ...receipt,
+          metrics: [
+            {
+              keyword: "banking service",
+              volume: 100,
+              difficulty: 0,
+              intent: "commercial",
+            },
+          ],
+        },
+      ],
+    },
+  ];
+  for (const source of [
+    "Profile category",
+    "Search Console",
+    "Home heading",
+    "Approved guide",
+  ]) {
+    const plan = planKeywords({
+      room: 3,
+      now,
+      runs: [prior],
+      phase: "propose",
+      seeds: [{ keyword: "portfolio builders", source, track: true }],
+      approved: ["banking service"],
+      excluded: [],
+      proposed: ["building materials"],
+      language: "en",
+    });
+    expect(plan.exhausted).toEqual(["portfolio builder", "business credit"]);
+    expect(plan.expand).not.toContain("portfolio builders");
+  }
 });

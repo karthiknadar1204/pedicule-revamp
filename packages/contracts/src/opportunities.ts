@@ -47,6 +47,7 @@ const choice = z.object({
   ...assessment.shape,
   id: z.string(),
   evidence: z.string(),
+  qualification: z.optional(z.string()),
   action,
   reason: z.string(),
   nextStep: z.string(),
@@ -59,6 +60,10 @@ export const discovery = z.object({
   assessedAt: z.iso.datetime({ offset: true }),
   siteHash: z.optional(z.string()),
   choices: z.array(choice),
+  batches: z.optional(z.number()),
+  widerBatches: z.optional(z.number()),
+  refused: z.optional(texts),
+  judgeError: z.optional(z.string()),
   seeds: texts,
   seedGroups: z.optional(z.record(z.string(), z.string())),
 });

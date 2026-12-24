@@ -146,8 +146,22 @@ export async function verifyResearchCycles(
   const job = required(await reader.claim(item.id));
   expect(await reader.claim(item.id)).toBeNull();
   const evidence = portfolioResearch(source.url, source.text, choice);
+  expect(job.context?.keyword).toBe(
+    (brief.topic.keywords[0]?.keyword ?? brief.topic.title).toLowerCase(),
+  );
+  expect(job.context?.cached).toBeNull();
+  expect(job.context?.rankings).toBeNull();
+  const [stale] =
+    await db`select pedicule.research_context(${item.id},${randomUUID()}) as result`;
+  expect(stale.result).toBeNull();
   for (const page of evidence.pages)
     expect(await reader.step(job, null, page)).not.toBeNull();
+  expect(
+    await reader.finish(job, {
+      ...evidence.sheet,
+      facts: evidence.sheet.facts.slice(0, 10),
+    }),
+  ).toBe(false);
   expect(await reader.finish(job, evidence.sheet)).toBe(true);
   expect(await reader.finish(job, evidence.sheet)).toBe(false);
   await wake();
@@ -158,14 +172,14 @@ export async function verifyResearchCycles(
     research: {
       phase: "complete",
       planStatus: "ready",
-      plannedFacts: 10,
-      plannedSources: 2,
+      plannedFacts: 11,
+      plannedSources: 3,
       attempts: [
         {
           briefId: item.id,
           title: brief.topic.title,
-          facts: 10,
-          sources: 2,
+          facts: 11,
+          sources: 3,
           pending: false,
           reason: null,
         },
@@ -277,7 +291,7 @@ export async function verifyResearchCycles(
     evaluated.context.topics.some((t) =>
       t.keywords.some((k) => k.volume === 18),
     ),
-  ).toBe(true);
+  ).toBe(false);
   await wake();
   const second =
     await db`select id from keyword_runs where analysis_id=${input.requestId} and status='queued'`;
@@ -287,7 +301,7 @@ export async function verifyResearchCycles(
   const stopped =
     await db`select status,spent_micros from keyword_runs where id=${second[0].id}`;
   expect(stopped[0]).toMatchObject({ status: "partial", spent_micros: 0 });
-  for (const problem of ["pending", "price", "failed"]) {
+  for (const problem of ["pending", "price", "failed", "unbilled"]) {
     const requestId = randomUUID();
     await project.update({ ...input, requestId });
     await finish(requestId, [problem + " portfolio templates"]);
@@ -310,12 +324,19 @@ export async function verifyResearchCycles(
     const job = required(await kw.claim(queued.id));
     for (const step of job.steps) {
       const pending = problem === "pending" && step.operation === "rank";
-      const failed = problem === "failed" && step.operation === "overview";
+      const failed =
+        ["failed", "unbilled"].includes(problem) &&
+        step.operation === "overview";
       step.receipts = Array.from(
         { length: step.operation === "rank" ? step.keywords.length : 1 },
         () => ({
           id: randomUUID(),
-          costMicros: problem === "price" ? step.estimate + 1 : 1,
+          costMicros:
+            problem === "price"
+              ? step.estimate + 1
+              : problem === "unbilled"
+                ? 0
+                : 1,
           code: pending ? 20100 : failed ? 50000 : 20000,
           status: pending ? "pending" : failed ? "failed" : "complete",
           metrics: [],
@@ -337,7 +358,9 @@ export async function verifyResearchCycles(
       expect(await kw.save(resumed, "partial")).toBe(true);
     } else expect(await kw.save(job, "partial")).toBe(true);
     await wake();
-    expect((await project.get()).research?.phase).toBe("blocked");
+    expect((await project.get()).research?.phase).toBe(
+      problem === "unbilled" ? "evaluating" : "blocked",
+    );
     expect(
       await db`select id from keyword_runs where analysis_id=${requestId}`,
     ).toHaveLength(1);
@@ -426,6 +449,9 @@ export async function verifyResearchCycles(
 function portfolioResearch(url: string, text: string, choice: TopicDecision) {
   const createdAt = new Date().toISOString();
   const guide = "https://guide.example.org/portfolio";
+  const manual = "https://photo.example.org/composition";
+  const example =
+    "Check the tonal contrast in adjacent black and white photographs.";
   const guidance = [
     "Choose a consistent theme before selecting images.",
     "Pick an opening image that establishes the subject.",
@@ -458,6 +484,16 @@ function portfolioResearch(url: string, text: string, choice: TopicDecision) {
       retrievedAt: createdAt,
       error: null,
     },
+    {
+      url: manual,
+      finalUrl: manual,
+      title: "Using contrast",
+      text: example,
+      kind: "search",
+      position: 3,
+      retrievedAt: createdAt,
+      error: null,
+    },
   ];
   const sheet: ResearchSheet = {
     status: "ready",
@@ -474,6 +510,7 @@ function portfolioResearch(url: string, text: string, choice: TopicDecision) {
         kind: "guidance" as const,
         quote,
       })),
+      { url: manual, kind: "guidance", quote: example },
     ],
     details: {
       search: "rankings",
@@ -505,7 +542,7 @@ function portfolioResearch(url: string, text: string, choice: TopicDecision) {
         sections: choice.outline.map((heading, i) => ({
           heading,
           purpose: choice.nextStep,
-          factIds: i ? [6, 7, 8, 9, 10] : [1, 2, 3, 4, 5],
+          factIds: i ? [6, 7, 8, 9, 10, 11] : [1, 2, 3, 4, 5],
         })),
       },
     },

@@ -4,6 +4,7 @@ import {
   normalizeSeed,
   seedTerms,
   seedSubject,
+  seedConcept,
   validSeed,
 } from "./keyword-seeds";
 import { authority } from "./keyword-authority";
@@ -13,6 +14,7 @@ type Seed = KeywordResearch["seeds"][number];
 type Metric = Pick<KeywordMetric, "intent" | "volume" | "difficulty">;
 type Thresholds = { minVolume: number; maxDifficulty: number };
 type Planning = {
+  room: number;
   runs: readonly KeywordRun[];
   seeds: readonly Seed[];
   proposed: readonly string[];
@@ -44,12 +46,12 @@ function eligible(metric: Metric, { minVolume, maxDifficulty }: Thresholds) {
 export function keywordThresholds(
   metrics: readonly Metric[],
   rating: number | null,
-  room?: number,
+  room: number,
 ): Thresholds {
   const ceiling = authority(rating);
   const ordinary = { minVolume: 50, maxDifficulty: ceiling };
   const enough = (limits: Thresholds) =>
-    metrics.filter((m) => eligible(m, limits)).length >= Math.max(1, room ?? 1);
+    metrics.filter((m) => eligible(m, limits)).length >= Math.max(1, room);
   if (enough(ordinary)) return ordinary;
   const wider = { minVolume: 20, maxDifficulty: ceiling + 5 };
   return enough(wider) ? wider : { ...wider, minVolume: 10 };
@@ -67,7 +69,9 @@ export function recoveryCache(
     for (const step of run.steps) {
       const receipt = step.receipts[0];
       if (
-        !["suggestions", "difficulty"].includes(step.operation) ||
+        !["suggestions", "difficulty", "overview", "related", "ideas"].includes(
+          step.operation,
+        ) ||
         (step.language ?? "en") !== language ||
         receipt?.status !== "complete"
       )
@@ -92,6 +96,8 @@ function history(
   now: number,
   language: string,
   rejected: (key: string) => boolean,
+  approved: Set<string>,
+  room: number,
 ) {
   const metrics = new Map<string, KeywordMetric>();
   const difficulty = recoveryCache(runs, language, now);
@@ -139,7 +145,16 @@ function history(
         expansions.set(seed, group);
       }
       if (step.operation === "overview")
-        for (const word of step.keywords) previous.add(normalizeSeed(word));
+        for (const word of step.keywords) {
+          const key = normalizeSeed(word);
+          previous.add(key);
+          const subject = step.seedGroups?.[key];
+          if (!subject) continue;
+          const label = normalizeSeed(subject);
+          const words = expansions.get(label) ?? new Set<string>();
+          words.add(key);
+          expansions.set(label, words);
+        }
       for (const metric of receipt.metrics ?? []) {
         const keyword = normalizeSeed(metric.keyword);
         if (!validSeed(keyword)) continue;
@@ -152,7 +167,7 @@ function history(
     }
   }
   const suitable = [...metrics.values()].filter((m) => !rejected(m.keyword));
-  const limits = keywordThresholds(suitable, rating);
+  const limits = keywordThresholds(suitable, rating, room);
   const recover = suitable
     .filter(
       (m) =>
@@ -165,7 +180,8 @@ function history(
   const viable = new Set(recover.map((m) => m.keyword));
   const widest = { minVolume: 10, maxDifficulty: authority(rating) + 5 };
   for (const metric of suitable)
-    if (eligible(metric, widest)) viable.add(metric.keyword);
+    if (eligible(metric, widest) && !approved.has(metric.keyword))
+      viable.add(metric.keyword);
   const exhausted = [...expansions]
     .filter(([, terms]) => ![...terms].some((keyword) => viable.has(keyword)))
     .map(([seed]) => seed);
@@ -226,6 +242,7 @@ function distinct(seeds: Seed[], language: string, limit: number) {
 }
 
 export function planKeywords({
+  room,
   runs,
   seeds,
   proposed,
@@ -238,10 +255,7 @@ export function planKeywords({
   const positive = new Set(approved.map(normalizeSeed));
   const negative = new Set(excluded.map(normalizeSeed));
   const lowFit = [...negative].map((k) => new Set(seedTerms(k, language)));
-  const concept = (keyword: string) =>
-    [...new Set(seedTerms(seedSubject(keyword, language), language))]
-      .sort()
-      .join(" ");
+  const concept = (keyword: string) => seedConcept(keyword, language);
   const rejectedSubjects = new Set([...negative].map(concept));
   function rejected(keyword: string) {
     if (pageTypeOf(keyword) === "self-promo" || negative.has(keyword))
@@ -261,7 +275,7 @@ export function planKeywords({
     exhausted,
     qualified,
     limits,
-  } = history(recent, now, language, rejected);
+  } = history(recent, now, language, rejected, positive, room);
   const blocked = new Set(
     (phase === "pivot" ? [...expansions.keys()] : exhausted).map(concept),
   );
@@ -336,14 +350,26 @@ export function planKeywords({
       !rejected(s.keyword) &&
       s.keyword.split(" ").length <= 6,
   );
-  const compact = (k: string) => k.replaceAll(" ", "");
-  const expanded = new Set([...expansions.keys()].map(compact));
+  const expanded = new Set(
+    [...expansions.keys()].flatMap((k) => [
+      concept(k),
+      normalizeSeed(k).replaceAll(" ", ""),
+    ]),
+  );
   function choices(rows: Seed[], limit: number) {
     const variants = new Set(expanded);
     const unused = rows.filter((s) => {
-      const key = compact(s.keyword);
-      if (variants.has(key) || s.keyword.split(" ").length > 6) return false;
+      const key = concept(s.keyword);
+      const compact = normalizeSeed(s.keyword).replaceAll(" ", "");
+      if (
+        !key ||
+        variants.has(key) ||
+        variants.has(compact) ||
+        s.keyword.split(" ").length > 6
+      )
+        return false;
       variants.add(key);
+      variants.add(compact);
       return true;
     });
     return distinct(unused, language, limit);
@@ -351,6 +377,8 @@ export function planKeywords({
   const trusted = choices(primary, 8);
   const expand = trusted.length ? trusted : choices(available, 8);
   return {
+    metrics: [...metrics.values()],
+    phase,
     seeds: fresh
       .filter((s) => phase !== "propose" || proposedKeys.has(s.keyword))
       .slice(0, 30),

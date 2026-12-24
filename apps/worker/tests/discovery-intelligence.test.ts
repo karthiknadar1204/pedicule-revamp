@@ -4,7 +4,7 @@ import {
   type TopicDecision,
   crawlPage,
 } from "@repo/contracts";
-import { requestFingerprints } from "@repo/db";
+import { nextReview, type ResearchScreen, requestFingerprints } from "@repo/db";
 import {
   fitsIntelligenceRequest,
   intelligenceFingerprint,
@@ -481,4 +481,82 @@ test("specific buyer needs survive a large research history while equivalents an
     "clean listing images",
     "editing pet photos",
   ]);
+});
+
+test("progression limits evaluations by the current rung, available room and cumulative call budgets", () => {
+  const screen: ResearchScreen = {
+    stage: "suggestions",
+    needed: 4,
+    visible: 1,
+    existing: [],
+    destinations: [],
+    direct: [],
+    batches: 0,
+    widerBatches: 0,
+    refused: [],
+    ceiling: 10,
+    demand: { measured: 12, withDemand: 12, tooDifficult: 12, strictKept: 0 },
+  };
+  const eligible = (volume: number, difficulty: number) => ({
+    ...topic,
+    id: "topic-" + volume,
+    keywords: [
+      {
+        keyword: "release history",
+        volume,
+        difficulty,
+        position: null,
+        checkedAt: null,
+        intent: "informational",
+      },
+    ],
+  });
+  const strict = eligible(60, 3);
+  const medium = eligible(20, 11);
+  const low = eligible(15, 14);
+  const candidates = [strict, medium, low];
+  const selected = groundedChoices([strict], pages, { decisions: [review] });
+  expect(nextReview(screen, candidates, [], 0, 0)).toEqual([strict]);
+  expect(nextReview(screen, [medium, low], [], 1, 0)).toEqual([medium]);
+  expect(nextReview(screen, [low], [], 2, 0)).toEqual([low]);
+  expect(nextReview(screen, [medium, low], selected, 1, 0)).toEqual([]);
+  expect(nextReview({ ...screen, needed: 0 }, candidates, [], 0, 0)).toEqual(
+    [],
+  );
+  expect(nextReview({ ...screen, stage: "overview" }, [low], [], 0, 0)).toEqual(
+    [],
+  );
+  expect(
+    nextReview({ ...screen, stage: "overview" }, [strict], [], 3, 0),
+  ).toEqual([]);
+  expect(nextReview(screen, candidates, [], 6, 0)).toEqual([]);
+  const wider = { ...screen, stage: "wider" as const };
+  expect(nextReview(wider, candidates, [], 6, 0)).toEqual(candidates);
+  expect(nextReview(wider, candidates, [], 7, 1)).toEqual([]);
+  expect(
+    nextReview({ ...wider, stage: "finish" }, candidates, [], 7, 1),
+  ).toEqual(candidates);
+  expect(
+    nextReview({ ...wider, stage: "finish" }, candidates, [], 9, 3),
+  ).toEqual([]);
+  const request = expansionRequest(
+    {
+      screen,
+      pages: [source],
+      topics: [],
+      language: "en",
+      country: "US",
+      company: "Releases",
+      indexedCount: 5,
+      purchaseStage: "suggestions",
+    },
+    {},
+    [],
+  );
+  expect(request.input.demand).toMatchObject({
+    tooDifficult: 12,
+    withDemand: 12,
+    measured: 12,
+  });
+  expect(request.instructions).toContain("Move one step earlier");
 });
