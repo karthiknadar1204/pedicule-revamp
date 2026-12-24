@@ -21,6 +21,8 @@
     "@repo/google": "workspace:*",
     "better-auth": "1.7.31",
     "hono": "5.0.4",
+    "inngest": "4.28.1",
+    "modern-tar": "0.7.7",
     "playwright-core": "1.66.1",
     "standardwebhooks": "1.4.2",
     "zod": "4.6.7"

@@ -40,3 +40,6 @@ yarn-error.log*
 # Browser tests
 test-results/
 playwright-report/
+
+# Local Inngest state
+.inngest/
