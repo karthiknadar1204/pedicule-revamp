@@ -88,11 +88,10 @@ async function shot(page: Page) {
   return bytes.toString("base64");
 }
 
-export async function validatePage(
+export async function renderPage(
   box: Sandbox,
   job: Reader,
   proposal: Proposal,
-  ask: Designer,
 ) {
   const origin = new URL(job.brief.destination ?? job.site).origin;
   const cache = new Map<string, ReturnType<Sandbox["read"]>>();
@@ -326,37 +325,52 @@ export async function validatePage(
     if (issues.length)
       throw new PreviewError("VISUAL_REVIEW", issues.join("\n").slice(0, 1200));
     const small = await shot(page);
-    const verdict = await ask(
-      judgment,
-      "Compare the existing site reference (first image, top of a representative page), proposed desktop and mobile renders. Flag placeholder text, generic CTA labels or unfinished UI. Inspect the actual typography, spacing, legibility, navigation, branding, CTA, and whether the proposed text fits its component. Look for overlap, clipping, missing assets, inaccessible text, and unrelated styling. Verify every new claim against the original passage or the supplied reviewed article. For an update, only the short passage is meant to change. Verify that the new sentence gives visitors a concrete reason, decision or action relevant to the article. Reject edits that merely append filler or restate the original without helping the visitor. Do not demand a full article inside a short description. Report only concrete regressions or unsupported claims in problems. Return an empty array for a pass and summarize in one short sentence.",
-      {
-        design: proposal.design,
-        sidebar: desktop.sidebar,
-        path: proposal.path,
-        change: proposal.summary,
-        passage: job.brief.research?.details?.plan?.passage,
-        copy: proposal.expected,
-        article: job.draft.article,
-      },
-      [example.toString("base64"), wide, small],
-      1400,
-    );
-    if (verdict.problems.length)
-      throw new PreviewError(
-        "VISUAL_REVIEW",
-        verdict.problems.join("\n").slice(0, 1000),
-      );
     checks.push(
       "Desktop 1440px",
       "Mobile 390px",
       links.size + " internal links",
       "Rendered copy",
-      verdict.summary,
     );
     if ((await resource(proposal.path)).static)
       checks.push("Pre-rendered HTML");
-    return { desktop: wide, mobile: small, checks };
+    return {
+      wide,
+      small,
+      checks,
+      example: example.toString("base64"),
+      sidebar: desktop.sidebar,
+    };
   } finally {
     await browser.close();
   }
+}
+
+export type Render = Awaited<ReturnType<typeof renderPage>>;
+export async function reviewPage(
+  job: Reader,
+  proposal: Proposal,
+  { wide, small, example, sidebar, checks }: Render,
+  ask: Designer,
+) {
+  const verdict = await ask(
+    judgment,
+    "Compare the existing site reference (first image, top of a representative page), proposed desktop and mobile renders. Flag placeholder text, generic CTA labels or unfinished UI. Inspect the actual typography, spacing, legibility, navigation, branding, CTA, and whether the proposed text fits its component. Look for overlap, clipping, missing assets, inaccessible text, and unrelated styling. Verify every new claim against the original passage or the supplied reviewed article. For an update, only the short passage is meant to change. Verify that the new sentence gives visitors a concrete reason, decision or action relevant to the article. Reject edits that merely append filler or restate the original without helping the visitor. Do not demand a full article inside a short description. Report only concrete regressions or unsupported claims in problems. Return an empty array for a pass and summarize in one short sentence.",
+    {
+      design: proposal.design,
+      sidebar: sidebar,
+      path: proposal.path,
+      change: proposal.summary,
+      passage: job.brief.research?.details?.plan?.passage,
+      copy: proposal.expected,
+      article: job.draft.article,
+    },
+    [example, wide, small],
+    1400,
+  );
+  if (verdict.problems.length)
+    throw new PreviewError(
+      "VISUAL_REVIEW",
+      verdict.problems.join("\n").slice(0, 1000),
+    );
+  return { desktop: wide, mobile: small, checks: [...checks, verdict.summary] };
 }

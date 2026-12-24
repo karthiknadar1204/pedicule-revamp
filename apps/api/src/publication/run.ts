@@ -1,3 +1,6 @@
+import { createHash, randomUUID } from "node:crypto";
+import { publicationEvent } from "./events";
+import { type Inngest, NonRetriableError } from "inngest";
 import { type NativePageReport } from "@repo/contracts";
 import {
   nextPageBuild,
@@ -19,25 +22,21 @@ import {
   designer,
   inspectSite,
   propose,
-  type Designer,
+  requestDesign,
+  type Usage,
+  type Feedback,
   type Proposal,
 } from "./design";
-import { PreviewError, sandbox } from "./sandbox";
-import { validatePage } from "./validate";
+import { PreviewError, sandbox, sandboxProvider } from "./sandbox";
+import { renderPage, reviewPage, type Render } from "./validate";
 
 type App = NonNullable<ReturnType<typeof appCredentials>>;
 type Store = ReturnType<typeof publicationStore>;
-type Meter = {
-  spentMicros: number;
-  spentUnits: number;
-  usage: { input: number; output: number };
-  generatedAt: string;
-};
-function usage(report: Record<string, unknown>): Meter {
+function usage(report: Record<string, unknown>): Usage {
   return {
     spentMicros: Number(report.spentMicros ?? 0),
     spentUnits: Number(report.spentUnits ?? 0),
-    usage: (report.usage as Meter["usage"]) ?? { input: 0, output: 0 },
+    usage: (report.usage as Usage["usage"]) ?? { input: 0, output: 0 },
     generatedAt: new Date().toISOString(),
   };
 }
@@ -69,82 +68,6 @@ function correction(error: unknown, proposal: Proposal | undefined) {
     prior: proposal ?? null,
   };
 }
-async function build(app: App, store: Store, job: PageJob, ask: Designer) {
-  const save = (report: NativePageReport) =>
-    store.checkpoint(job, { status: "building", report });
-  await save({ stage: "Reading the website and its design system" });
-  const source = await repositorySource(app, job.repository);
-  const context = await inspectSite(job, source, ask).finally(() =>
-    source.close(),
-  );
-  const archive = await repositoryArchive(app, job.repository);
-  let feedback: ReturnType<typeof correction> | null = null;
-  for (let round = 0; round < 3; round++) {
-    let proposal: Proposal | undefined;
-    try {
-      await save({
-        stage: round
-          ? "Correcting the page · " + round + " of 2"
-          : "Preparing native page changes",
-      });
-      proposal = await propose(job, source, context, ask, feedback);
-      const { summary, design, path, setup, files } = proposal;
-      await save({
-        stage: "Building the site in isolation",
-        summary,
-        design,
-        path,
-        files: [...new Set([...Object.keys(setup), ...Object.keys(files)])],
-      });
-      const box = await sandbox(job.repository, archive);
-      try {
-        if (Object.keys(setup).length) await box.compile(setup);
-        await box.build(
-          path === proposal.reference && !proposal.index
-            ? {}
-            : { ...setup, ...files },
-        );
-        await save({ stage: "Checking desktop and mobile layouts" });
-        const { desktop, mobile, checks } = await validatePage(
-          box,
-          job,
-          proposal,
-          ask,
-        );
-        await store.checkpoint(job, {
-          status: job.kind === "preview" ? "preview" : "publishing",
-          report: { checks, stage: "Page verified" },
-          desktop,
-          mobile,
-          artifact: JSON.stringify(proposal),
-        });
-        return proposal;
-      } finally {
-        await box.cleanup();
-      }
-    } catch (error) {
-      feedback = correction(error, proposal);
-      if (feedback.code === "VISUAL_REVIEW" && feedback.message)
-        await save({ checks: feedback.message.split("\n") });
-      if (
-        round === 2 ||
-        ![
-          "GITHUB_UNSAFE",
-          "INVALID_PATH",
-          "UNSAFE_EDIT",
-          "MISSING_PASSAGE",
-          "VISUAL_REVIEW",
-          "BUILD_FAILED",
-          "DESIGN_FAILED",
-        ].includes(feedback.code) ||
-        (feedback.code === "BUILD_FAILED" && !feedback.message)
-      )
-        throw error;
-    }
-  }
-  throw new PreviewError("DESIGN_FAILED");
-}
-
 async function publish(app: App, store: Store, job: PageJob, page: Proposal) {
   if (!job.publish || job.kind !== "pull_request")
     throw new WorkspaceError(409, "REVIEW_REQUIRED");
@@ -184,50 +107,317 @@ async function publish(app: App, store: Store, job: PageJob, page: Proposal) {
   });
 }
 
-export async function runPublication(
-  database: Database,
-  vault: string,
-  app: App,
+type Progress = {
+  round: number;
+  feedback: Feedback | null;
+  calls: Record<string, string | null>;
+  pending?: { requestId: string; attempt: number };
+  proposal?: Proposal;
+  render?: Render;
+};
+
+function saved(job: PageJob): Progress {
+  return job.progress
+    ? JSON.parse(job.progress)
+    : { round: 0, feedback: null, calls: {} };
+}
+
+function phase(job: PageJob, state: Progress) {
+  if (job.artifact) return "publish";
+  if (state.render) return "review";
+  if (state.proposal) return "build";
+  return "prepare";
+}
+
+function billableDesign(
+  store: Store,
+  job: PageJob,
+  state: Progress,
+  key: () => Promise<string>,
 ) {
-  const due = await nextPageBuild(database);
-  if (!due) return;
-  const { w, p, actor, revision } = due;
-  const owner = { id: actor };
-  const store = publicationStore(database, owner, w, p, revision, vault);
-  const job = await store.claim();
-  if (!job) return;
-  const key = () => projectOpenAIKey(database, owner, w, p, vault);
+  const meter = usage(job.report);
+  return designer(async (body) => {
+    const fingerprint = createHash("sha256").update(body).digest("hex");
+    if (Object.hasOwn(state.calls, fingerprint))
+      return state.calls[fingerprint]!;
+    if (state.pending) throw new PreviewError("REQUEST_UNCERTAIN");
+    const credential = await key();
+    const requestId = randomUUID();
+    state.pending = { requestId, attempt: job.attempts };
+    await store.saveProgress(job, JSON.stringify(state));
+    let result: string | null;
+    try {
+      result = await requestDesign(credential, requestId, body, meter);
+    } catch (error) {
+      if (error instanceof PreviewError && error.code === "RATE_LIMITED") {
+        delete state.pending;
+        await store.saveProgress(job, JSON.stringify(state));
+      }
+      if (error instanceof PreviewError) throw error;
+      throw new PreviewError("REQUEST_UNCERTAIN");
+    }
+    state.calls[fingerprint] = result;
+    delete state.pending;
+    await store.checkpoint(job, {
+      status: "building",
+      report: meter,
+      progress: JSON.stringify(state),
+    });
+    return result;
+  });
+}
+
+async function compile(
+  app: App,
+  job: PageJob,
+  proposal: Proposal,
+  round: number,
+  attempt: number,
+) {
+  const archive = await repositoryArchive(app, job.repository);
+  const box = await sandbox(
+    job.repository,
+    archive,
+    [job.id, job.attempts, round, attempt].join("-"),
+  );
   try {
-    if (job.attempts > 2) throw new PreviewError("INTERRUPTED");
-    if (job.artifact && job.kind === "preview") {
-      await store.checkpoint(job, {
-        status: "preview",
-        report: { stage: "Page verified" },
+    const { setup, files, path, reference, index } = proposal;
+    if (Object.keys(setup).length) await box.compile(setup);
+    await box.build(path === reference && !index ? {} : { ...setup, ...files });
+    return await renderPage(box, job, proposal);
+  } finally {
+    await box.cleanup();
+  }
+}
+
+type Services = { database: Database; vault: string; app: App };
+type Scope = NonNullable<Awaited<ReturnType<typeof nextPageBuild>>>;
+function scoped(
+  { database, vault }: Services,
+  { w, p, actor, revision }: Scope,
+) {
+  const owner = { id: actor };
+  return {
+    store: publicationStore(database, owner, w, p, revision, vault),
+    key: () => projectOpenAIKey(database, owner, w, p, vault),
+  };
+}
+
+async function claim(services: Services) {
+  const scope = await nextPageBuild(services.database);
+  if (!scope) return null;
+  const { store } = scoped(services, scope);
+  const job = await store.claim();
+  if (!job) return null;
+  const state = saved(job);
+  return {
+    ...scope,
+    id: job.id,
+    lease: job.lease,
+    stage: phase(job, state),
+    round: state.round,
+  };
+}
+type Ticket = NonNullable<Awaited<ReturnType<typeof claim>>>;
+type Stage = Pick<Ticket, "stage" | "round">;
+
+async function advance(
+  services: Services,
+  ticket: Ticket,
+  expected: Stage,
+  attempt: number,
+): Promise<Stage | null> {
+  const { app } = services;
+  const { store, key } = scoped(services, ticket);
+  const job = await store.resume(ticket);
+  if (!job) return null;
+  const state = saved(job);
+  const stage = phase(job, state);
+  const { round } = state;
+  if (stage !== expected.stage || round !== expected.round)
+    return { stage, round };
+  const save = (report: NativePageReport) =>
+    store.checkpoint(job, {
+      status: "building",
+      report,
+      progress: JSON.stringify(state),
+    });
+  try {
+    if (state.pending?.attempt === job.attempts) return null;
+    if (state.pending) throw new PreviewError("REQUEST_UNCERTAIN");
+    if (job.attempts > 3) throw new PreviewError("INTERRUPTED");
+    if (job.artifact) {
+      if (job.kind === "preview")
+        await store.checkpoint(job, {
+          status: "preview",
+          report: { stage: "Page verified" },
+        });
+      else {
+        await key();
+        await publish(app, store, job, JSON.parse(job.artifact));
+      }
+      return null;
+    }
+    const ask = billableDesign(store, job, state, key);
+    if (!state.proposal) {
+      await save({
+        stage: round
+          ? "Correcting the page · " + round + " of 2"
+          : "Reading the website and its design system",
       });
-      return;
+      const source = await repositorySource(app, job.repository);
+      try {
+        const context = await inspectSite(job, source, ask);
+        await save({ stage: "Preparing native page changes" });
+        state.proposal = await propose(
+          job,
+          source,
+          context,
+          ask,
+          state.feedback,
+        );
+      } finally {
+        await source.close();
+      }
+      const { summary, design, path, setup, files } = state.proposal;
+      state.feedback = null;
+      await save({
+        stage: "Page changes prepared",
+        summary,
+        design,
+        path,
+        files: [...new Set([...Object.keys(setup), ...Object.keys(files)])],
+      });
+      return { stage: "build", round };
     }
-    const ask = designer(
-      async () => {
-        await store.checkpoint(job, { status: "building", report: {} });
-        return key();
-      },
-      async (meter) =>
-        store.checkpoint(job, { status: "building", report: meter }),
-      usage(job.report),
+    if (!state.render) {
+      await save({
+        stage: "Building the site in isolation",
+        sandbox: sandboxProvider(),
+      });
+      state.render = await compile(app, job, state.proposal, round, attempt);
+      await save({ stage: "Desktop and mobile previews captured" });
+      return { stage: "review", round };
+    }
+    const { desktop, mobile, checks } = await reviewPage(
+      job,
+      state.proposal,
+      state.render,
+      ask,
     );
-    const page = job.artifact
-      ? (JSON.parse(job.artifact) as Proposal)
-      : await build(app, store, job, ask);
-    if (job.kind === "pull_request") {
-      await key();
-      await publish(app, store, job, page);
-    }
+    const preview = job.kind === "preview";
+    await store.checkpoint(job, {
+      status: preview ? "preview" : "publishing",
+      report: { checks, stage: "Page verified" },
+      desktop,
+      mobile,
+      artifact: JSON.stringify(state.proposal),
+    });
+    return preview ? null : { stage: "publish", round };
   } catch (error) {
-    const code = problem(error);
-    console.warn(JSON.stringify({ event: "page_build_failed", code }));
+    const feedback = correction(error, state.proposal);
+    const { code, message } = feedback;
+    if (
+      error instanceof WorkspaceError &&
+      ["STALE_DRAFT", "QUEUE_CHANGED", "REVIEW_REQUIRED", "FORBIDDEN"].includes(
+        code,
+      )
+    )
+      return null;
+    const transient =
+      ["GITHUB_UNAVAILABLE", "SANDBOX_UNAVAILABLE", "RATE_LIMITED"].includes(
+        code,
+      ) ||
+      (code === "BUILD_FAILED" && !message);
+    if (transient && attempt < 2) throw error;
+    if (
+      !job.artifact &&
+      !state.pending &&
+      !transient &&
+      round < 2 &&
+      (error instanceof PreviewError || error instanceof GithubError) &&
+      [
+        "GITHUB_UNSAFE",
+        "INVALID_PATH",
+        "UNSAFE_EDIT",
+        "MISSING_PASSAGE",
+        "VISUAL_REVIEW",
+        "BUILD_FAILED",
+        "DESIGN_FAILED",
+      ].includes(code)
+    ) {
+      delete state.render;
+      delete state.proposal;
+      state.feedback = feedback;
+      state.round++;
+      await save({
+        stage: "Reviewing corrections",
+        ...(code === "VISUAL_REVIEW" && message
+          ? { checks: message.split("\n") }
+          : {}),
+      });
+      return { stage: "prepare", round: state.round };
+    }
+    if (
+      !(
+        error instanceof PreviewError ||
+        error instanceof GithubError ||
+        error instanceof WorkspaceError
+      ) &&
+      attempt < 2
+    )
+      throw error;
     await store.checkpoint(job, {
       status: "failed",
       report: { error: code, stage: "Build stopped" },
     });
+    throw new NonRetriableError(code);
   }
+}
+
+function interrupted() {
+  return new Error("Publication step interrupted");
+}
+
+export function publicationFunction(client: Inngest, services: Services) {
+  return client.createFunction(
+    {
+      id: "native-publication",
+      triggers: [{ event: publicationEvent }, { cron: "* * * * *" }],
+      concurrency: 1,
+      retries: 2,
+    },
+    async ({ step, attempt }) => {
+      const ticket = await step.run("claim", async () => {
+        try {
+          return await claim(services);
+        } catch {
+          throw new Error("Failed to claim publication");
+        }
+      });
+      if (!ticket) return;
+      let next: Stage | null = ticket;
+      while (next) {
+        const current: Stage = next;
+        next = await step.run(current.stage + "-" + current.round, async () => {
+          try {
+            return await advance(services, ticket, current, attempt);
+          } catch (error) {
+            if (error instanceof NonRetriableError) throw error;
+            if (
+              error instanceof WorkspaceError &&
+              [
+                "STALE_DRAFT",
+                "QUEUE_CHANGED",
+                "REVIEW_REQUIRED",
+                "FORBIDDEN",
+              ].includes(error.code)
+            )
+              return null;
+            throw interrupted();
+          }
+        });
+      }
+    },
+  );
 }

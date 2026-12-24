@@ -1,3 +1,4 @@
+import { publicationClient, publicationEvent } from "./events";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
@@ -19,6 +20,7 @@ export function publicationRoutes(
   database: Database,
   vault: string | undefined,
 ) {
+  const workflows = publicationClient(process.env);
   const routes = new Hono<{ Variables: Identity }>();
   const path = "/workspaces/:workspaceId/projects/:projectId/pages/:revisionId";
   routes.onError((err, c) => {
@@ -69,6 +71,12 @@ export function publicationRoutes(
         await key();
       }
       await store.enqueue(mode, automatic, sha);
+      if (mode !== "off" && workflows)
+        void workflows
+          .send({ name: publicationEvent, data: {} })
+          .catch(() =>
+            console.warn(JSON.stringify({ event: "publication_wake_delayed" })),
+          );
       return c.json(nativePageState.parse(await store.get()), 202);
     },
   );

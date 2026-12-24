@@ -55,8 +55,11 @@ const errors: Record<string, string> = {
     "The saved preview could not be decrypted. Restore the original encryption key and retry.",
   INTERRUPTED:
     "The preview was interrupted. Retry when the build service is available.",
+  RATE_LIMITED: "OpenAI is rate limiting this project. Try again later.",
+  REQUEST_UNCERTAIN:
+    "OpenAI may have received the request. Check provider usage before starting another build.",
   SANDBOX_UNAVAILABLE:
-    "The preview service could not start Docker. Check the service and retry.",
+    "The isolated build environment could not start. Check the sandbox connection and retry.",
   GITHUB_UNSAFE:
     "The proposed change was outside the allowed public page files. Build a new preview.",
   BUILD_FAILED:
@@ -249,6 +252,12 @@ function Details({ report }: { report: NativePageReport }) {
             </ul>
           </section>
         ) : null,
+      )}
+      {report.sandbox && (
+        <p>
+          Build environment ·{" "}
+          {report.sandbox === "docker" ? "Local Docker" : "Agent37 VM"}
+        </p>
       )}
       {report.usage && (
         <p className="mt-3 tabular-nums text-muted-foreground">

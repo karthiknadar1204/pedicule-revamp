@@ -1,5 +1,3 @@
-import { runPublication } from "./publication/run";
-import { appCredentials } from "@repo/github";
 import { githubHooks } from "./github-routes";
 import { readApiConfig, readAuthConfig, readGoogleConfig } from "@repo/config";
 import { slackInteractions } from "./slack-routes";
@@ -29,16 +27,7 @@ const notifications = deliveryConfig(
   config.PROVIDER_VAULT_KEY,
 );
 const slack = readSlackConfig(process.env);
-const publishing = appCredentials(process.env);
-const vault = config.PROVIDER_VAULT_KEY;
 export const dispatchers = [
-  ...(publishing && vault
-    ? [
-        dispatchLoop("publication", 12000, 1200000, () =>
-          runPublication(database, vault, publishing),
-        ),
-      ]
-    : []),
   dispatchLoop("content", 15_000, 90_000, () => dispatchContent(database)),
   ...(config.PROVIDER_VAULT_KEY
     ? [dispatchLoop("writing", 15_000, 90_000, () => dispatchWriting(database))]

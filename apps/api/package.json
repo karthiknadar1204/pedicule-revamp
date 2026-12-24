@@ -4,12 +4,13 @@
   "type": "module",
   "scripts": {
     "dev": "bun --watch src/server.ts",
-    "build": "bun build src/server.ts --target bun --outfile dist/index.js",
+    "build": "bun build src/server.ts --target bun --outfile dist/index.js && bun build src/publication/server.ts --target bun --outfile dist/publisher.js",
     "start": "bun dist/index.js",
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
     "test": "bun test tests/app.test.ts tests/collector.test.ts tests/native-design.test.ts",
-    "test:integration": "bun test tests/server.test.ts tests/readiness.test.ts tests/auth.test.ts tests/workspaces.test.ts tests/provider-webhooks.test.ts tests/github.test.ts tests/slack.test.ts tests/mail-webhooks.test.ts tests/agents.test.ts tests/agent-spend.test.ts tests/contents.test.ts"
+    "test:integration": "PUBLICATION_SANDBOX=docker bun test tests/server.test.ts tests/readiness.test.ts tests/auth.test.ts tests/workspaces.test.ts tests/provider-webhooks.test.ts tests/github.test.ts tests/slack.test.ts tests/mail-webhooks.test.ts tests/agents.test.ts tests/agent-spend.test.ts tests/contents.test.ts tests/sandbox.test.ts",
+    "start:publisher": "bun dist/publisher.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",

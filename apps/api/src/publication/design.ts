@@ -45,7 +45,7 @@ export type Proposal = {
 };
 type Source = Awaited<ReturnType<typeof repositorySource>>;
 export type Reader = Pick<PageJob, "draft" | "brief" | "site" | "repository">;
-type Usage = {
+export type Usage = {
   spentMicros: number;
   spentUnits: number;
   generatedAt: string;
@@ -67,12 +67,48 @@ const result = z.object({
     input_tokens_details: z.object({ cached_tokens: z.int() }),
   }),
 });
-export function designer(
-  key: () => Promise<string>,
-  record: (usage: Usage) => Promise<void>,
-  initial: Usage,
+export async function requestDesign(
+  key: string,
+  requestId: string,
+  body: string,
+  usage: Usage,
 ) {
-  const usage = { ...initial, usage: { ...initial.usage } };
+  const response = await fetch("https://api.openai.com/v1/responses", {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(150000),
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + key,
+      "X-Client-Request-Id": requestId,
+    },
+    body,
+  });
+  if (response.status === 429) throw new PreviewError("RATE_LIMITED");
+  if (response.status >= 500) throw new PreviewError("REQUEST_UNCERTAIN");
+  if (!response.ok)
+    throw new PreviewError(
+      response.status === 401 ? "CONNECTION_UNAVAILABLE" : "DESIGN_FAILED",
+      "OpenAI status " + response.status,
+    );
+  const data = result.parse(await response.json());
+  const {
+    input_tokens: i,
+    output_tokens: o,
+    input_tokens_details: { cached_tokens: c },
+  } = data.usage;
+  usage.usage.input += i;
+  usage.usage.output += o;
+  usage.spentUnits++;
+  usage.spentMicros += Math.ceil(((i - c) * 750 + c * 75 + o * 4500) / 1000);
+  usage.generatedAt = new Date().toISOString();
+
+  const text = data.output
+    .flatMap((x) => x.content ?? [])
+    .find((x) => x.type === "output_text")?.text;
+  return data.status === "completed" && text ? text : null;
+}
+export function designer(request: (body: string) => Promise<string | null>) {
   return async function ask<T>(
     schema: z.ZodType<T>,
     instructions: string,
@@ -82,15 +118,8 @@ export function designer(
   ) {
     const format = z.toJSONSchema(schema, { target: "draft-7" });
     delete format.$schema;
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.timeout(150000),
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + (await key()),
-      },
-      body: JSON.stringify({
+    const text = await request(
+      JSON.stringify({
         model: articleModel,
         store: false,
         reasoning: { effort: "none" },
@@ -120,33 +149,12 @@ export function designer(
           },
         },
       }),
-    });
-    if (!response.ok)
-      throw new PreviewError(
-        response.status === 401 ? "CONNECTION_UNAVAILABLE" : "DESIGN_FAILED",
-        "OpenAI status " + response.status,
-      );
-    const data = result.parse(await response.json());
-    const {
-      input_tokens: i,
-      output_tokens: o,
-      input_tokens_details: { cached_tokens: c },
-    } = data.usage;
-    usage.usage.input += i;
-    usage.usage.output += o;
-    usage.spentUnits++;
-    usage.spentMicros += Math.ceil(((i - c) * 750 + c * 75 + o * 4500) / 1000);
-    usage.generatedAt = new Date().toISOString();
-    await record(usage);
-    if (data.status !== "completed")
+    );
+    if (!text)
       throw new PreviewError(
         "DESIGN_FAILED",
         "Return shorter files within the output limit.",
       );
-    const text = data.output
-      .flatMap((x) => x.content ?? [])
-      .find((x) => x.type === "output_text")?.text;
-    if (!text) throw new PreviewError("DESIGN_FAILED");
     return schema.parse(JSON.parse(text));
   };
 }
@@ -365,7 +373,11 @@ export async function inspectSite(job: Reader, source: Source, ask: Designer) {
 }
 const instructions = `You are editing a website repository. Use the supplied public source as the authority on design and file conventions. Identify actual typography, colors, spacing, card/button treatments, metadata and shared shell. List concrete design evidence with its source paths in design. Summary is one plain sentence for the user. All route fields are URL pathnames starting with /. Use a single pathname like / for reference, never a file path or a URL. Reference is an existing, comparable, public page (the homepage is acceptable). Do not change global styles, shared components, runtime configuration, scripts, dependencies, authentication, or unrelated content. Provide small literal find and replace edits. Each find must match exactly once, including whitespace, in the named file. Use empty find exclusively for a new file. Preserve existing formats. Never add executable scripts, code comments, raw HTML injection, client effects, actions, remote assets or requests. Only safe static content and presentation. Preserve the original language.
 For create: use the site's real article collection if one exists. Inspect neighboring files and metadata. Reuse the existing renderer, URL scheme and SEO fields. Follow layout and content conventions. Never add a competing content system. When no general editorial surface exists, create only the necessary reusable listing, article template and sitemap support as phase setup. Existing specialized datasets are not a general blog. Use actual site header, footer, typography, spacing, colors, buttons, and metadata helpers. New templates should have cards with description, date and reading time, a responsive sticky desktop contents rail linking to H2s, a small product link, and no rail on mobile. Setup must build independently with empty content. Then add this article in a separate content phase. For existing surfaces only use content phase. Include every heading and paragraph of the reviewed draft verbatim, without fact IDs. Use the supplied slug. Ensure the real listing links to the page, the sitemap includes it and internal links work. Return path and index for testing. When fixing a problem always return the full revised plan relative to original files.`;
-type Feedback = { code: string; message: string; prior: Proposal | null };
+export type Feedback = {
+  code: string;
+  message: string;
+  prior: Proposal | null;
+};
 
 async function repairTemplate(
   job: Reader,
