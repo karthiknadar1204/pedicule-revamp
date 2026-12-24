@@ -162,6 +162,18 @@ function matchesPull(
   );
 }
 
+async function verifyPull(
+  client: Client,
+  repo: ConnectedRepository,
+  number: number,
+  head: Ref,
+  base: Ref,
+) {
+  const current = pull.parse(await client.get("/pulls/" + number));
+  if (current.number !== number || !matchesPull(current, repo, head, base))
+    throw new GithubError("GITHUB_CHANGED");
+}
+
 function collision(error: unknown) {
   return (
     error instanceof GithubError &&
@@ -214,11 +226,11 @@ export async function publishRepository(
         (parent.parents.length !== 1 || parent.parents[0]?.sha !== repo.sha))
     )
       throw new GithubError("GITHUB_CHANGED");
-    if (input.base) {
-      const setup = await existingPull(client, repo, base.branch);
-      if (!setup || !matchesPull(setup, repo, base, repo))
-        throw new GithubError("GITHUB_CHANGED");
-    }
+    const setup = input.base
+      ? await existingPull(client, repo, base.branch)
+      : undefined;
+    if (input.base && (!setup || !matchesPull(setup, repo, base, repo)))
+      throw new GithubError("GITHUB_CHANGED");
     const initial = await treeEntries(client, parent.tree.sha);
     if (initial.sha !== parent.tree.sha)
       throw new GithubError("GITHUB_CHANGED");
@@ -256,6 +268,9 @@ export async function publishRepository(
       throw new GithubError("GITHUB_CHANGED");
     if (!request) {
       await verifyBase(client, repo, base);
+      if (setup) await verifyPull(client, repo, setup.number, base, repo);
+      if ((await refSha(client, branch)) !== head)
+        throw new GithubError("GITHUB_CHANGED");
       await guard();
       try {
         request = pull.parse(
@@ -275,8 +290,8 @@ export async function publishRepository(
         if (!request) throw error;
       }
     }
-    if (!matchesPull(request, repo, { branch, sha: head }, base))
-      throw new GithubError("GITHUB_CHANGED");
+    if (setup) await verifyPull(client, repo, setup.number, base, repo);
+    await verifyPull(client, repo, request.number, { branch, sha: head }, base);
     return {
       branch,
       sha: head,
