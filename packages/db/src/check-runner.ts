@@ -80,8 +80,10 @@ export function checkRunner({ db }: Database) {
     } catch {
       result = null;
     }
-    const saved = await db.execute<{ saved: boolean }>(
-      sql`select pedicule.save_analysis(${id},${result}::jsonb,${MENTION_RULE}) as saved`,
+    const saved = await saveReceipt(() =>
+      db.execute<{ saved: boolean }>(
+        sql`select pedicule.save_analysis(${id},${result}::jsonb,${MENTION_RULE}) as saved`,
+      ),
     );
     return saved.rows[0]?.saved === true;
   }

@@ -1786,7 +1786,34 @@ test("a receipt survives a PostgreSQL lock timeout and a new worker settles the 
   const charges = await db<{ receipt: string; units: number }[]>`
     select receipt, units from usage_events where attempt_id=${job.input.attemptId}`;
   expect(charges).toEqual([{ receipt, units: 1 }]);
-  await analyzeRetained(1);
+  const [analysisId] = await runner.dueAnalyses();
+  expect(analysisId).toBeDefined();
+  const analysisWriter = openDatabase({
+    ...workerConfig,
+    DATABASE_POOL_MAX: 1,
+  });
+  try {
+    await analysisWriter.db.execute(sql`set lock_timeout = '25ms'`);
+    const { saved } = await db.begin(async (tx) => {
+      await tx`select id from analysis_versions where id=${analysisId!} for update`;
+      const loaded = once(analysisWriter.db.$client, "release");
+      const saved = checkRunner(analysisWriter).analyze(analysisId!);
+      await loaded;
+      const [error] = await once(analysisWriter.db.$client, "release");
+      expect(error).toMatchObject({ code: "55P03" });
+      return { saved };
+    });
+    expect(await saved).toBe(true);
+    expect(await runner.analyze(analysisId!)).toBe(false);
+    expect(await runner.dueAnalyses()).toEqual([]);
+    expect(
+      await db<
+        typeof charges
+      >`select receipt,units from usage_events where attempt_id=${job.input.attemptId}`,
+    ).toEqual(charges);
+  } finally {
+    await analysisWriter.close();
+  }
 }, 15000);
 
 test("one comparison binds five project keys and isolates revocation, failures and charges", async () => {

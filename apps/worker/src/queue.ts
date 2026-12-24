@@ -394,7 +394,11 @@ export function startCheckConsumer(
         const id = resourceId.safeParse(job.data?.analysisId);
         if (!id.success || Object.keys(job.data).length !== 1)
           throw new Error("Invalid analysis message");
-        await runner.analyze(id.data);
+        try {
+          await runner.analyze(id.data);
+        } catch {
+          throw new Error("Answer analysis failed");
+        }
         return;
       }
       const id = resourceId.safeParse(job.data?.checkId);
