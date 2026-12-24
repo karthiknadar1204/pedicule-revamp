@@ -41,6 +41,7 @@
       "cache": false
     },
     "worker#test:integration": {
+      "env": ["DISPATCHSEO_ROOT"],
       "passThroughEnv": ["WORKER_DATABASE_URL", "DATABASE_POOL_MAX"],
       "dependsOn": ["build"],
       "cache": false

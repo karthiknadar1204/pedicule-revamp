@@ -1,11 +1,23 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { contentBrief, researchPage, type ResearchPage } from "@repo/contracts";
 import {
   attributable,
   reconcileClaims,
   balanceEvidence,
 } from "../src/research-claims";
-import { coverage, researchTargets } from "../src/brief-research";
+import {
+  coverage,
+  researchTargets,
+  reusableFacts,
+} from "../src/brief-research";
+import {
+  distinctOutline,
+  overlap,
+  repairMetadata,
+  sharedTopics,
+  terms,
+} from "../src/research-comparison";
 import {
   competitiveDepth,
   pagePassages,
@@ -463,7 +475,7 @@ test("only distinct target passages and traceable section evidence can pass plan
     intent: "A clear label in a shop listing",
     reader: "Online sellers",
     voice: "Brief and precise",
-    contribution: "A legibility check before publishing",
+    contribution: "A practical legibility check before publishing",
     evidence: [1, 2],
     targetWords: 170,
     passage: product,
@@ -488,12 +500,101 @@ test("only distinct target passages and traceable section evidence can pass plan
     plan,
   };
   const inputs = { brief, sources: [own, guide], facts: sheet.facts, details };
-  const proposal = { skip: null, plan: { ...plan, passageId: 1, contributionType:"site_data", contributionSection:1,evidence:[1] } };
+  const article = {
+    ...brief,
+    topic: { ...brief.topic, action: "create" as const },
+  };
+  const longTitle = {
+    ...plan,
+    slug: "the-and-a",
+    title: plan.title + " and another forty characters to exceed the limit",
+    description: plan.description.repeat(4),
+  };
+  expect(repairMetadata(longTitle, article, undefined, 2026)).toHaveLength(4);
+  expect(longTitle.title.startsWith(article.topic.title)).toBe(true);
+  expect(longTitle.title.length).toBeLessThanOrEqual(62);
+  expect(longTitle.description.length).toBeLessThanOrEqual(158);
+  expect(longTitle.slug).toBe("product-listing-photos");
+  const sameHeading = {
+    title: longTitle.title,
+    url: site + "/" + longTitle.slug,
+    opening: plan.contribution,
+    headings: plan.sections.map((s) => s.heading),
+  };
+  const recent = { ...article, recentGuides: [sameHeading] };
+  expect(repairMetadata(longTitle, recent, undefined, 2026)).toHaveLength(1);
+  expect(longTitle.slug).toBe("product-listing-photos-2026");
+  expect(distinctOutline(longTitle, recent, undefined)).toHaveLength(3);
+  const lease = crypto.randomUUID();
+  const fingerprint = (value: string) =>
+    createHash("sha256")
+      .update(lease + value)
+      .digest("hex");
+  const corpus = {
+    lease,
+    context: {
+      language: "en",
+      keyword: article.topic.title.toLowerCase(),
+      guides: [],
+      rankings: null,
+      cached: null,
+      comparisons: [
+        {
+          title: terms(longTitle.title, "en").map(fingerprint),
+          headings: sameHeading.headings.map((h) =>
+            fingerprint(h.toLowerCase()),
+          ),
+        },
+      ],
+    },
+  };
+  expect(distinctOutline(longTitle, article, corpus)).toHaveLength(2);
+  expect(
+    distinctOutline(longTitle, article, {
+      ...corpus,
+      lease: crypto.randomUUID(),
+    }),
+  ).toEqual([]);
+  const proposal = {
+    skip: null,
+    plan: {
+      ...plan,
+      passageId: 1,
+      contributionType: "site_data",
+      contributionSection: 1,
+      evidence: [1],
+    },
+  };
   expect(planProposal(2, 1).safeParse(proposal).success).toBe(true);
   expect(planProposal(1, 1).safeParse(proposal).success).toBe(false);
-  expect(planProposal(2, 1).safeParse({...proposal,plan:{...proposal.plan,evidence:[3]}}).success).toBe(false);
-  expect(planIssues({...plan, contributionType:"site_data",contributionSection:1,evidence:[2]},inputs).join(" ")).toContain("supporting facts");
-  expect(planIssues({...plan, contributionType:"site_data",contributionSection:2,evidence:[2]},inputs).join(" ")).toContain("customer's own evidence");
+  expect(
+    planProposal(2, 1).safeParse({
+      ...proposal,
+      plan: { ...proposal.plan, evidence: [3] },
+    }).success,
+  ).toBe(false);
+  expect(
+    planIssues(
+      {
+        ...plan,
+        contributionType: "site_data",
+        contributionSection: 1,
+        evidence: [2],
+      },
+      inputs,
+    ).join(" "),
+  ).toContain("supporting facts");
+  expect(
+    planIssues(
+      {
+        ...plan,
+        contributionType: "site_data",
+        contributionSection: 2,
+        evidence: [2],
+      },
+      inputs,
+    ).join(" "),
+  ).toContain("customer's own evidence");
   expect(planProposal(2, 0).safeParse(proposal).success).toBe(false);
   expect(
     planProposal(2, 0).safeParse({
@@ -532,3 +633,209 @@ test("only distinct target passages and traceable section evidence can pass plan
   details.pageText = own.text + "\n" + own.text;
   expect(planIssues(plan, inputs).join(" ")).toContain("unique");
 });
+
+test("only exact market rankings and fresh evidence for the same retrieval are eligible", () => {
+  const sheet = assemble(own, guide, manual);
+  expect(reusableFacts(guide, sheet, now)).toHaveLength(9);
+  expect(reusableFacts(own, sheet, now)).toEqual([]);
+  expect(reusableFacts(guide, sheet, new Date(sheet.expiresAt))).toEqual([]);
+  expect(
+    reusableFacts(
+      { ...guide, retrievedAt: "2026-12-22T00:00:00Z" },
+      sheet,
+      now,
+    ),
+  ).toEqual([]);
+  expect(reusableFacts({ ...guide, text: tips[0]! }, sheet, now)).toHaveLength(
+    1,
+  );
+  const unrelated = "https://other.example/unrelated";
+  const scoped = {
+    brief: {
+      ...brief,
+      topic: {
+        ...brief.topic,
+        sources: [
+          {
+            url: unrelated,
+            title: "An unrelated term in the same topic",
+            position: 1,
+          },
+        ],
+      },
+    },
+    lease: crypto.randomUUID(),
+    brands: ["Studio"],
+    exclusions: [],
+    citations: [],
+    site,
+    context: {
+      keyword: "product listing photos",
+      language: "en",
+      rankings: null,
+      cached: null,
+      guides: [],
+      comparisons: [],
+    },
+  };
+  const results = Array.from({ length: 25 }, (_, i) => ({
+    title: "Camera",
+    domain: "camera.example",
+    position: i + 1,
+    url: "https://camera.example/research/" + (i + 1),
+  }));
+  expect(researchTargets(scoped, []).filter((t) => t.kind !== "owned")).toEqual(
+    [],
+  );
+  const ranked = researchTargets(
+    {
+      ...scoped,
+      context: {
+        ...scoped.context,
+        rankings: {
+          results: [...results].reverse(),
+          status: "complete",
+          id: null,
+          costMicros: 0,
+          code: 20000,
+        },
+      },
+    },
+    [],
+  );
+  expect(ranked.filter((t) => t.kind !== "owned").map((t) => t.url)).toEqual(
+    results.slice(0, 20).map((t) => t.url),
+  );
+});
+
+test("coverage requires shared headings across three or more sources and excludes the keyword", () => {
+  const source = {
+    url: manual.url,
+    title: manual.title,
+    words: 320,
+    headings: [
+      "Setting exposure",
+      "Listing photos for the product",
+      "Lighting mistakes",
+    ],
+  };
+  const second = {
+    ...source,
+    url: guide.url,
+    headings: ["Mistakes with lighting", "Image framing"],
+  };
+  const third = {
+    ...source,
+    url: "https://tutorial.example/photo",
+    headings: [],
+  };
+  expect(
+    sharedTopics({ coverage: [source, second] }, brief.topic.title),
+  ).toEqual(["Lighting mistakes", "Setting exposure", "Image framing"]);
+  expect(
+    sharedTopics({ coverage: [source, second, third] }, brief.topic.title),
+  ).toEqual(["Lighting mistakes"]);
+  expect(
+    sharedTopics(
+      { coverage: [source, third, { ...third, url: second.url }] },
+      brief.topic.title,
+    ),
+  ).toEqual([]);
+});
+
+test("overlapping claim text cannot manufacture independent corroboration from the same page", () => {
+  const claim =
+    "Use directional lighting to show small scratches on a surface.";
+  const fact = {
+    kind: "guidance" as const,
+    claim,
+    quote: claim,
+    url: manual.url,
+  };
+  const checked = reconcileClaims(
+    [
+      fact,
+      {
+        ...fact,
+        claim: "Use directional lighting to show scratches on a surface.",
+        quote: "Use directional lighting to show scratches on a surface.",
+      },
+      { ...fact, url: guide.url },
+    ],
+    {
+      approved: [1, 2, 3],
+      rivalSources: [],
+      rejected: [],
+      duplicates: [],
+      gaps: [],
+    },
+    [],
+    "en",
+  );
+  expect(checked.facts).toEqual([{ ...fact, support: 2 }]);
+});
+
+const dispatchRoot = process.env.DISPATCHSEO_ROOT;
+if (dispatchRoot)
+  test("source comparisons agree with DispatchSEO's text, depth, heading and outline rules", async () => {
+    const reference = await import(
+      dispatchRoot + "/src/lib/writer/evidence.ts"
+    );
+    const similarity = await import(dispatchRoot + "/src/lib/similarity.ts");
+    const phrases = [
+      "Quick lighting setup",
+      "Setup for lighting",
+      "What is product lighting?",
+      "The product guide",
+      "Café photos",
+      "Framing the subject",
+      "日本語写真入門",
+      "คู่มือการถ่ายภาพ",
+      "如何为产品拍照",
+    ];
+    for (const language of ["en", "ja", "zh", "th"]) {
+      const keywords = new Set<string>(
+        reference.tokens("product photos", language),
+      );
+      for (const heading of phrases) {
+        const topic = reference.normalizeTopic(heading, keywords, language);
+        const coverage = [
+          {
+            url: guide.url,
+            title: guide.title,
+            headings: [heading],
+            words: 440,
+          },
+        ];
+        expect(sharedTopics({ language, coverage }, "product photos")).toEqual(
+          topic.length >= 4 ? [heading] : [],
+        );
+        for (const claim of phrases) {
+          expect(
+            overlap(terms(heading, language), terms(claim, language)),
+          ).toBe(reference.jaccard(heading, claim, language));
+          expect(overlap(terms(heading, "en"), terms(claim, "en"))).toBe(
+            similarity.titleOverlap(heading, claim),
+          );
+        }
+      }
+    }
+    for (const sizes of [
+      [],
+      [150],
+      [151],
+      [300, 600],
+      [770, 815, 921],
+      [410, 900, 2200, 8000],
+    ]) {
+      const coverage = sizes.map((words) => ({
+        url: guide.url,
+        title: guide.title,
+        headings: [],
+        words,
+      }));
+      expect(competitiveDepth(coverage)).toBe(
+        reference.targetWords(sizes.map((wordCount) => ({ wordCount }))),
+      );
+    }
+  });
