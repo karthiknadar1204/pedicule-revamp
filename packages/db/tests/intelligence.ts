@@ -45,6 +45,20 @@ export async function verifyAnalysis(
   expect(job.attempts).toBe(2);
   expect(await runner.claim(requestId)).toBeNull();
   expect(job.context.site).toBe("https://studio.example.org/");
+  const profile = {
+    positioning: job.context.description,
+    audiences: ["Photographers"],
+    products: ["Portfolio builder"],
+    language: job.context.language,
+    voice: "Direct",
+    topics: ["Portfolio design"],
+    facts: [],
+  };
+  expect(await runner.profile(job, profile)).toBe(true);
+  expect(
+    await intelligenceRunner(worker, vault).resume(requestId, job.lease),
+  ).toMatchObject({ profile, attempts: 2 });
+  expect(await runner.resume(requestId, interrupted.lease)).toBeNull();
   const calls = await Promise.allSettled([
     runner.reserve(requestId, "profile", "same", 150000),
     runner.reserve(requestId, "profile", "same", 150000),
@@ -94,6 +108,7 @@ export async function verifyAnalysis(
   expect((await project.get()).calls).toHaveLength(3);
   expect((await credential.service.get()).usage.spentMicros).toBe(1_000_026);
   expect(await runner.finish(job, null, "No confirmed results.")).toBe(true);
+  expect(await runner.resume(requestId, job.lease)).toBeNull();
   expect(await runner.active(grantId)).toBeUndefined();
   expect((await project.get()).status).toBe("blocked");
   await project.update({ op: "stop", requestId });
@@ -102,12 +117,14 @@ export async function verifyAnalysis(
     ...input,
     requestId: crypto.randomUUID(),
   });
+  const current = required(await runner.claim(required(started.id)));
   await credential.service.credentials.rotate(credential.id, {
     version: credential.version,
     key: crypto.randomUUID(),
   });
   expect((await project.get()).active).toBe(false);
   expect(await runner.claim(started.id!)).toBeNull();
+  expect(await runner.resume(current.id, current.lease)).toBeNull();
   await expect(
     runner.reserve(requestId, "profile", "third", 5000),
   ).rejects.toThrow("authorized");

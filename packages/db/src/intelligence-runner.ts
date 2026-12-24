@@ -39,6 +39,12 @@ export function intelligenceRunner({ db }: Database, vaultKey: string) {
     const job = rows[0];
     return job?.due_at ? job : null;
   }
+  async function resume(id: string, lease: string) {
+    const { rows } = await db.execute<Claim>(sql`
+      SELECT id,lease,context,profile,due_at,attempts FROM content_intelligence
+      WHERE id=${id} AND lease=${lease} AND due_at>clock_timestamp()`);
+    return rows[0] ?? null;
+  }
   async function active(grant: string) {
     return (
       await db.execute<{ id: string; profile: object; ready: boolean }>(sql`
@@ -110,5 +116,15 @@ export function intelligenceRunner({ db }: Database, vaultKey: string) {
     if (!rows[0]?.ok)
       throw new Error("Analysis receipt could not be recorded.");
   }
-  return { due, claim, retry, active, profile, finish, reserve, settle };
+  return {
+    due,
+    claim,
+    resume,
+    retry,
+    active,
+    profile,
+    finish,
+    reserve,
+    settle,
+  };
 }

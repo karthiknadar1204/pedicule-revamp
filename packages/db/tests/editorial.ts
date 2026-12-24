@@ -213,12 +213,49 @@ export async function verifyEditorial({
   });
   const pageClaims = await Promise.all([pages.claim(), pages.claim()]);
   expect(pageClaims.filter(Boolean)).toHaveLength(1);
-  const page = required(pageClaims.find(Boolean));
+  const original = required(pageClaims.find(Boolean));
   const report = {
     spentMicros: 2250,
     spentUnits: 2,
     generatedAt: new Date().toISOString(),
   };
+  const progress = JSON.stringify({
+    design: crypto.randomUUID(),
+    call: crypto.randomUUID(),
+  });
+  const restart = publicationStore(api, owner, w, p, draft.id, vault);
+  const duplicate = required(await restart.resume(original));
+  expect(
+    await restart.resume({ id: original.id, lease: crypto.randomUUID() }),
+  ).toBeNull();
+  await expect(
+    publicationStore(api, admin, w, p, draft.id, vault).resume(original),
+  ).rejects.toMatchObject({ status: 403 });
+  await pages.saveProgress(original, progress);
+  await expect(restart.saveProgress(duplicate, "late")).rejects.toMatchObject({
+    code: "STALE_DRAFT",
+  });
+  await expect(
+    restart.checkpoint(duplicate, { status: "failed", report: {} }),
+  ).rejects.toMatchObject({ code: "STALE_DRAFT" });
+  const resumed = required(await restart.resume(original));
+  expect(resumed).toMatchObject({ progress, attempts: 1, artifact: null });
+  await db`update page_builds set due=now()+interval '15 seconds' where id=${original.id}`;
+  await restart.checkpoint(resumed, { status: "building", progress, report });
+  const [row] =
+    await db`select progress, due>now()+interval '1 minute' as renewed from page_builds where id=${original.id}`;
+  expect(row.renewed).toBe(true);
+  expect(row.progress).not.toContain(progress);
+  expect(JSON.stringify(await pages.get())).not.toContain(progress);
+  await db`update page_builds set due=now()-interval '1 second' where id=${original.id}`;
+  expect(await pages.resume(resumed)).toBeNull();
+  const page = required(await restart.claim());
+  expect(page).toMatchObject({ progress, attempts: 2, report });
+  expect(page.lease).not.toBe(original.lease);
+  expect(await pages.resume(resumed)).toBeNull();
+  await expect(pages.saveProgress(resumed, "late")).rejects.toMatchObject({
+    code: "STALE_DRAFT",
+  });
   const artifact = crypto.randomUUID();
   const desktop = Buffer.from("desktop").toString("base64");
   const mobile = Buffer.from("mobile").toString("base64");
@@ -236,10 +273,11 @@ export async function verifyEditorial({
   });
   expect((await pages.image("desktop")).toString()).toBe("desktop");
   expect((await pages.image("mobile")).toString()).toBe("mobile");
-  expect(
-    (await db`select artifact from page_builds where id=${page.id}`)[0]!
-      .artifact,
-  ).not.toContain(artifact);
+  expect(await pages.resume(page)).toBeNull();
+  const [savedPage] =
+    await db`select artifact,progress from page_builds where id=${page.id}`;
+  expect(savedPage.artifact).not.toContain(artifact);
+  expect(savedPage.progress).toBeNull();
   await expect(
     pages.checkpoint(page, { status: "preview", report }),
   ).rejects.toMatchObject({ code: "STALE_DRAFT" });
@@ -290,8 +328,14 @@ export async function verifyEditorial({
   const rebuilt = required(await pages.claim());
   expect(rebuilt).toMatchObject({ kind: "preview", artifact: null, report });
   expect(await pages.get()).toMatchObject({ images: false });
+  await pages.saveProgress(rebuilt, progress);
+  await pages.enqueue("off", true, sha);
+  expect(await pages.resume(rebuilt)).toBeNull();
+  await pages.enqueue("preview", false, sha);
+  const restarted = required(await pages.claim());
+  expect(restarted).toMatchObject({ progress: null, report });
   const refreshedArtifact = crypto.randomUUID();
-  await pages.checkpoint(rebuilt, {
+  await pages.checkpoint(restarted, {
     status: "preview",
     artifact: refreshedArtifact,
     desktop,
@@ -322,6 +366,9 @@ export async function verifyEditorial({
     spentUnits: before.spentUnits + 2,
   });
   const manual = required((await writing.update(edit)).revisions[0]);
+  await expect(pages.resume(promotion)).rejects.toMatchObject({
+    code: "STALE_DRAFT",
+  });
   await expect(
     pages.checkpoint(promotion, { status: "opened", report: {} }),
   ).rejects.toMatchObject({ code: "STALE_DRAFT" });

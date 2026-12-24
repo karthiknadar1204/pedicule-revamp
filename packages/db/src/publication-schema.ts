@@ -48,6 +48,8 @@ export const pageBuilds = pgTable(
     due: timestamp("due", { withTimezone: true }).notNull().defaultNow(),
     attempts: integer("attempts").notNull().default(0),
     report: jsonb("report").notNull().default({}),
+    progress: text("progress"),
+    progressVersion: integer("progress_version").notNull().default(0),
     artifact: text("artifact"),
     desktop: text("desktop"),
     mobile: text("mobile"),
