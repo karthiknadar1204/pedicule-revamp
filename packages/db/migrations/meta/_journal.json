@@ -393,6 +393,13 @@
       "when": 1798097362633,
       "tag": "0055_research_inventory",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798100715087,
+      "tag": "0056_screen_refresh",
+      "breakpoints": true
     }
   ]
 }
