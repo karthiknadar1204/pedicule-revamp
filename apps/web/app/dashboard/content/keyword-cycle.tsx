@@ -45,6 +45,7 @@ export function ResearchStart({
   update: (body: AnalysisUpdate) => void;
 }) {
   const [mode, setMode] = useState<(typeof modes)[number]["value"]>("analysis");
+  const [weekly, setWeekly] = useState(String(data.articlesPerWeek ?? 3));
   const connection = data.keywordConnection;
   const keywords = mode !== "analysis";
   const needsKey = !data.available || (keywords && !connection);
@@ -59,6 +60,7 @@ export function ResearchStart({
           research: {
             mode: mode === "saved" ? "once" : mode,
             ...(mode === "saved" && { savedOnly: true as const }),
+            ...(mode === "continuous" && { articlesPerWeek: Number(weekly) }),
             connectionId: connection.id,
             version: connection.version,
           },
@@ -87,6 +89,32 @@ export function ResearchStart({
           </SelectContent>
         </Select>
       </div>
+      {mode === "continuous" && (
+        <div className="grid gap-2">
+          <Label htmlFor="weekly-articles">Weekly article target</Label>
+          <Select
+            value={weekly}
+            disabled={pending}
+            onValueChange={(value) => value && setWeekly(value)}
+          >
+            <SelectTrigger id="weekly-articles" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {Array.from({ length: 7 }, (_, i) => (
+                <SelectItem key={i} value={String(i + 1)}>
+                  {i + 1}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">
+            Keep up to {Math.max(6, 2 * Number(weekly))} briefs in the queue and{" "}
+            {8 * Number(weekly)} ideas in total. Writing and publishing have
+            separate controls.
+          </p>
+        </div>
+      )}
       {mode === "saved" ? (
         <p className="text-muted-foreground">
           Review existing keyword and ranking results with your AI model and add
@@ -97,14 +125,14 @@ export function ResearchStart({
         <>
           <p>
             {mode === "once"
-              ? "Find buyer searches, measure demand and add briefs to the queue. This run ends before writing or publishing."
-              : "Keep AI analysis on and refresh research every 4–7 days. After two cycles without new briefs, the next check runs in 28 days."}
+              ? "Find buyer searches, measure demand and prepare one evidence-backed plan. If a topic lacks sources, try up to two more. No writing or publishing."
+              : "Check inventory daily and refresh research every 4–7 days. After two empty cycles, wait 28 days for paid keyword lookups. AI can still reassess saved results."}
           </p>
           <p className="text-xs text-muted-foreground">
             Your AI models and DataForSEO
-            {connection && " " + connection.masked} charge for usage. Each cycle
-            has up to 3 rounds, with up to 30 seed phrases and 6 tracked
-            rankings per round.
+            {connection && " " + connection.masked} charge for usage. Research
+            reuses saved data, then measures new terms and checks the first page
+            for shortlisted searches. Web research and planning use your AI key.
           </p>
         </>
       ) : (
@@ -143,6 +171,13 @@ export function ResearchResults({
   active: boolean;
 }) {
   const { market, nextAt, assessedAt, round, phase } = research;
+  const stages = {
+    overview: "Measuring demand",
+    difficulty: "Checking missing difficulty scores",
+    suggestions: "Finding related buyer searches",
+    wider: "Exploring nearby topics",
+    rank: "Checking Google’s first page",
+  };
   const href = "/content?" + scope + "&country=" + encodeURIComponent(market);
   return (
     <div className="grid gap-3 border-y py-3">
@@ -153,7 +188,12 @@ export function ResearchResults({
             ? "One-time research"
             : "Ongoing research"}{" "}
         · {market}
-        {round > 0 && " · Round " + round}
+        {round > 0 && " · " + round + (round === 1 ? " batch" : " batches")}
+        {active && phase === "measuring" && research.purchaseStage && (
+          <span className="block text-xs font-normal text-muted-foreground">
+            {stages[research.purchaseStage]}
+          </span>
+        )}
       </span>
       {active && phase === "measuring" && !!research.pendingRankings && (
         <p role="status" className="text-xs text-muted-foreground">
@@ -165,8 +205,8 @@ export function ResearchResults({
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           ["Measured", research.measured],
-          ["Qualified", research.qualified],
-          ["Skipped phrases", research.exhausted],
+          ["Qualified terms", research.qualified],
+          ["In reserve", research.backlogCount ?? "—"],
           ["Briefs added", research.added],
         ].map(([label, count]) => (
           <div key={label}>
@@ -175,6 +215,48 @@ export function ResearchResults({
           </div>
         ))}
       </dl>
+      {!!research.qualifiedKeywords?.length && (
+        <details className="text-xs">
+          <summary className="cursor-pointer font-medium">
+            Qualified searches
+          </summary>
+          <ul className="mt-2 grid gap-1 text-muted-foreground">
+            {research.qualifiedKeywords.map((k) => (
+              <li key={k}>{k}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {research.planStatus && (
+        <div className="grid gap-1 rounded-lg bg-muted/50 p-3">
+          <p className="font-medium">
+            {
+              {
+                researching: "Gathering sources",
+                ready: "Plan verified",
+                insufficient: "More evidence needed",
+                empty: "No eligible brief needs a plan",
+              }[research.planStatus]
+            }
+          </p>
+          {research.planTitle && <p>{research.planTitle}</p>}
+          {research.plannedFacts !== undefined && (
+            <p className="text-xs text-muted-foreground">
+              {research.plannedFacts} supported facts ·{" "}
+              {research.plannedSources} supporting pages
+            </p>
+          )}
+          {research.planReason && (
+            <p className="text-xs text-muted-foreground">
+              {research.planReason}
+            </p>
+          )}
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">
+        Briefs can also come from Search Console and buyer questions. Saved
+        ideas move into the queue as room opens.
+      </p>
       <div className="grid gap-1 text-xs text-muted-foreground">
         <p>
           Minimum monthly searches {research.minVolume} · Maximum difficulty{" "}

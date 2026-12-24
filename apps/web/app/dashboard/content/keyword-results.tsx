@@ -35,6 +35,9 @@ type Entry = KeywordResearch["keywords"][number];
 
 const operations = {
   ideas: "Keyword ideas",
+  suggestions: "Keyword suggestions",
+  difficulty: "Keyword difficulty",
+  snapshot: "Google first page",
   related: "Related searches",
   overview: "Keyword metrics",
   rank: "Google results",

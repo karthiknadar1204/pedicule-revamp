@@ -79,7 +79,7 @@ function discoveryProject(
       await owner.db.insert(crawlPages).values({...version,taskId});
       const keyword = title.toLowerCase();
       const receipt = {id:crypto.randomUUID(),status:"complete",code:20000,costMicros:12120,
-        metrics:[{keyword,volume:1300,difficulty:8,intent:"transactional"}]};
+        metrics:[{keyword,volume:1300,difficulty:8,intent:activate ? "commercial" : "transactional"}]};
       const steps = [{operation:"overview",keywords:[keyword],estimate:12120,receipts:[receipt]}];
       if (checkpoints) {
         const results = checkpoints.filter(r => r.kind === "search").map(({url,title,position}) =>
@@ -266,9 +266,22 @@ test("34.8 · owners choose one-time keyword research or explicitly enable ongoi
       const response = await page.request.get(endpoint);
       await expect(response).toBeOK();
       expect(await response.json()).toMatchObject({ active: false });
+      const cadence = drawer.getByRole("combobox", {
+        name: "Weekly article target",
+      });
+      await expect(cadence.locator('[data-slot="select-value"]')).toHaveText(
+        "3",
+      );
+      await cadence.click();
+      await page.getByRole("option", { name: "5", exact: true }).click();
+      await expect(
+        drawer.getByText(/10 briefs in the queue and 40 ideas/),
+      ).toBeVisible();
+      await fitsPhone(page);
       const continuous = await submit("Enable ongoing research");
       expect(continuous.research).toEqual({
         mode: "continuous",
+        articlesPerWeek: 5,
         connectionId,
         version: 1,
       });

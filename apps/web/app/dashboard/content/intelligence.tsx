@@ -26,6 +26,7 @@ const phases = {
   discovery: "Finding buyer searches",
   measuring: "Measuring keywords",
   evaluating: "Reviewing opportunities",
+  evidence: "Researching the selected brief",
   waiting: "Research scheduled",
   complete: "Research complete",
   blocked: "Needs attention",
@@ -43,6 +44,7 @@ const states = {
 };
 
 function analysisStatus(data: AnalysisReport, grantId: string | null) {
+  if (data.pausedReason) return "Search visibility pause";
   if (data.status === "stopped") return states.stopped;
   if (data.status === "blocked") return states.blocked;
   if (data.active && !grantId) return "Automation paused";
@@ -73,7 +75,9 @@ export function AnalysisSettings({
     active &&
     grantId &&
     research &&
-    ["discovery", "measuring", "evaluating"].includes(research.phase);
+    ["discovery", "measuring", "evaluating", "evidence"].includes(
+      research.phase,
+    );
   const status = analysisStatus(data, grantId);
   const spent = calls.reduce((sum, c) => sum + c.spentMicros, 0);
   const used = calls.filter((call) => call.status !== "rejected").length;
@@ -151,6 +155,22 @@ export function AnalysisSettings({
                 Pending AI estimate {usd(held)} · Awaiting provider confirmation
               </p>
             )}
+            {data.pausedReason && (
+              <div className="grid gap-2">
+                <p role="alert" className="text-chart-4">
+                  {data.pausedReason}
+                </p>
+                {manage && grantId && (
+                  <Button
+                    variant="outline"
+                    disabled={pending}
+                    onClick={() => update({ op: "resume", grantId })}
+                  >
+                    Resume after review
+                  </Button>
+                )}
+              </div>
+            )}
             {problem && (
               <p role="alert" className="text-chart-4">
                 {problem}
@@ -191,7 +211,7 @@ export function AnalysisSettings({
                 Enable automation in the queue to run analysis.
               </p>
             )}
-            {!active && manage && grantId && (
+            {!active && manage && grantId && !data.pausedReason && (
               <ResearchStart
                 data={data}
                 grantId={grantId}

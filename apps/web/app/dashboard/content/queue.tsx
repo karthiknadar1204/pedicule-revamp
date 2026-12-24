@@ -197,7 +197,11 @@ export function ContentQueueView({
               variant="secondary"
               className={active ? "text-chart-3" : "text-muted-foreground"}
             >
-              {active ? "Automation on" : "Automation off"}
+              {analysis.pausedReason
+                ? "Automation paused"
+                : active
+                  ? "Automation on"
+                  : "Automation off"}
             </Badge>
             {pending && (
               <LoaderCircle
@@ -214,11 +218,11 @@ export function ContentQueueView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {((active && grantId) || analysis.id) && (
+          {(((active || analysis.pausedReason) && grantId) || analysis.id) && (
             <AnalysisSettings
               scope={scope}
               data={analysis}
-              grantId={active ? grantId : null}
+              grantId={active || analysis.pausedReason ? grantId : null}
               endpoint={endpoint}
               manage={writing.manage}
             />
@@ -233,18 +237,21 @@ export function ContentQueueView({
               topic={items.find((item) => item.id === writing.nextId)?.title}
             />
           )}
-          {control && grantId && automation !== "inactive" && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={pending}
-              onClick={() =>
-                change({ op: active ? "revoke" : "enable", grantId })
-              }
-            >
-              {active ? "Turn off automation" : "Enable automation"}
-            </Button>
-          )}
+          {!analysis.pausedReason &&
+            control &&
+            grantId &&
+            automation !== "inactive" && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={pending}
+                onClick={() =>
+                  change({ op: active ? "revoke" : "enable", grantId })
+                }
+              >
+                {active ? "Turn off automation" : "Enable automation"}
+              </Button>
+            )}
         </div>
       </header>
       {error && <p role="alert">{error}</p>}
