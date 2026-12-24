@@ -4,7 +4,7 @@ import {
   type TopicDecision,
   type OpportunityReport,
 } from "@repo/contracts";
-import { applyDiscovery, excludedSearches } from "../src/discovery";
+import { applyDiscovery, reviewedSearches } from "../src/discovery";
 import { selectBriefs } from "../src/replenish-content";
 
 import { expect, test } from "bun:test";
@@ -339,7 +339,9 @@ test("a qualifying Search Console query can become a new article only with revie
       .update(discoveryEvidence(candidate))
       .digest("hex"),
   };
-  expect(excludedSearches([candidate], [choice])).toEqual([]);
+  expect(reviewedSearches([candidate], [choice]).approved).toContain(
+    candidate.title,
+  );
   for (const rejected of [
     { fit: 0.04 },
     { pitch: 0.75 },
@@ -347,7 +349,7 @@ test("a qualifying Search Console query can become a new article only with revie
     { action: "gap" as const },
     { intent: "navigational" },
   ]) {
-    const excluded = excludedSearches(
+    const { excluded } = reviewedSearches(
       [candidate],
       [{ ...choice, ...rejected }],
     );
@@ -355,11 +357,11 @@ test("a qualifying Search Console query can become a new article only with revie
     expect(excluded).toContain(candidate.search[0]!.query);
   }
   expect(
-    excludedSearches(
+    reviewedSearches(
       [candidate],
       [{ ...choice, action: "defer", evidence: "stale" }],
     ),
-  ).toEqual([]);
+  ).toEqual({ approved: [], excluded: [] });
   const decide = (changes: Partial<TopicDecision>) =>
     applyDiscovery(report, [home], false, {
       country: "US",

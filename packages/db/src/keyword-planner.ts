@@ -11,6 +11,7 @@ type Planning = {
   runs: readonly KeywordRun[];
   seeds: readonly Seed[];
   proposed: readonly string[];
+  approved: readonly string[];
   excluded: readonly string[];
   now: number;
   language: string;
@@ -213,6 +214,7 @@ export function planKeywords({
   runs,
   seeds,
   proposed,
+  approved,
   excluded,
   now,
   language,
@@ -238,7 +240,9 @@ export function planKeywords({
       (k) => new Set(seedTerms(k, language)),
     ),
   ];
+  const vetted = new Set([...proposed, ...approved].map(normalizeSeed));
   const availableKeyword = (keyword: string) =>
+    vetted.has(keyword) &&
     !overlaps(new Set(seedTerms(keyword, language)), blocked);
   const pool = new Map<string, Seed>();
   function add(text: string, source: string, track: boolean) {
@@ -298,7 +302,9 @@ export function planKeywords({
   const selected = new Map<string, Seed>();
   for (const keyword of [...expand, ...ranks])
     selected.set(keyword, pool.get(keyword)!);
-  for (const { keyword } of recover.slice(0, rounds.rank))
+  for (const { keyword } of recover
+    .filter((m) => availableKeyword(m.keyword))
+    .slice(0, rounds.rank))
     selected.set(keyword, {
       keyword,
       source: "Difficulty check",

@@ -87,26 +87,28 @@ function suitable({ fit, evergreen, pitch }: TopicDecision) {
   return fit >= 0.7 && evergreen >= 0.5 && pitch < 0.5;
 }
 
-export function excludedSearches(
+export function reviewedSearches(
   topics: readonly Opportunity[],
   choices: readonly TopicDecision[],
 ) {
   const byId = new Map(choices.map((c) => [c.id, c]));
-  return topics.flatMap((topic) => {
+  const approved: string[] = [];
+  const excluded: string[] = [];
+  for (const topic of topics) {
     const choice = byId.get(topic.id);
-    if (!current(topic, choice)) return [];
-    if (
+    if (!current(topic, choice)) continue;
+    const accepted =
       suitable(choice) &&
-      !["gap", "defer"].includes(choice.action) &&
-      ["informational", "commercial"].includes(choice.intent)
-    )
-      return [];
-    return [
+      ["create", "improve", "refresh"].includes(choice.action) &&
+      ["informational", "commercial"].includes(choice.intent);
+    const terms = accepted ? approved : excluded;
+    terms.push(
       topic.title,
       ...topic.keywords.map((k) => k.keyword),
       ...topic.search.map((s) => s.query),
-    ];
-  });
+    );
+  }
+  return { approved, excluded };
 }
 
 function assessed(

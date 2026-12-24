@@ -8,7 +8,7 @@ import {
 } from "@repo/contracts";
 import type { Database } from "./index";
 import type { AnalysisContext } from "./intelligence";
-import { excludedSearches } from "./discovery";
+import { reviewedSearches } from "./discovery";
 import { planKeywords } from "./keyword-planner";
 import { loadResearch, researchPlan } from "./keyword-research";
 import { automationKeywordSeeds } from "./keyword-seeds";
@@ -85,7 +85,7 @@ async function researchInputs(
   scope: ProviderScope,
   country: KeywordCountry,
   proposed: readonly string[],
-  excluded: readonly string[],
+  review: ReturnType<typeof reviewedSearches>,
   phase: "propose" | "expand" | "pivot",
 ) {
   const { profile, runs, settings } = await loadResearch(
@@ -101,7 +101,7 @@ async function researchInputs(
     runs,
     language,
     proposed,
-    excluded,
+    ...review,
     seeds: profile.seeds,
     phase,
     now,
@@ -166,7 +166,7 @@ export async function beginResearch(
     ctx,
     ctx.country,
     [],
-    [],
+    { approved: [], excluded: [] },
     "propose",
   );
   if (ctx.language.split("-")[0]?.toLowerCase() !== language)
@@ -244,7 +244,7 @@ async function advance(tx: Tx, row: Row, job: Locked) {
       scope,
       country,
       previous.data.seeds,
-      excludedSearches(context.topics, previous.data.choices),
+      reviewedSearches(context.topics, previous.data.choices),
       phase,
     );
   Object.assign(state, stats, {

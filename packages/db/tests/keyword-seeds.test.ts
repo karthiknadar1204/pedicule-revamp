@@ -236,6 +236,7 @@ test("research uses current owned pages, approved questions, confirmed rivals an
     const plan = planKeywords({
       runs: [],
       seeds: broad.seeds,
+      approved: broad.seeds.map((s) => s.keyword),
       excluded: [],
       proposed: Array.from({ length: 50 }, (_, i) => "camera model " + i),
       now: Date.now(),
@@ -442,6 +443,12 @@ test("rounds prioritize measured phrases, remember empty expansions and avoid re
   const input = {
     runs: [prior],
     seeds: [],
+    approved: [
+      "barley bread",
+      "bread grinder",
+      "how to proof pizza dough",
+      "sourdough starter",
+    ],
     excluded: [],
     proposed: [
       "wheat bread",
@@ -587,6 +594,7 @@ test("automatic measurement reuses alternate spellings while manual quotes prese
     runs,
     seeds: [],
     excluded: [],
+    approved: ["bread grinder"],
     proposed: ["Coffee Grinder"],
     language: "en",
     now,
@@ -652,6 +660,12 @@ test("low-fit terms cannot re-enter paid rounds through measurements, questions,
   const input = {
     runs: [prior],
     seeds: [{ keyword: "barley breads", source: "Website", track: true }],
+    approved: [
+      "barley bread",
+      "bread grinder",
+      "how to proof pizza dough",
+      "sourdough starter",
+    ],
     proposed: ["barley bread machine", "bread proofing basket"],
     now,
     language: "en",
@@ -703,6 +717,7 @@ test("a rejected high-volume group cannot raise the threshold for a relevant nic
   const input = {
     runs: [prior],
     seeds: [],
+    approved: ["barley bread", "pizza ovens"],
     proposed: [],
     language: "en",
     phase: "expand",
@@ -717,4 +732,30 @@ test("a rejected high-volume group cannot raise the threshold for a relevant nic
   expect(niche.expand[0]).toBe("barley bread");
   expect(niche.minVolume).toBe(10);
   expect(niche.maxDifficulty).toBe(15);
+});
+
+test("a pivot cannot buy raw heading fragments or unrelated follow-up questions when the model finds no new subjects", () => {
+  const { prior, now } = previousResearch();
+  const input = {
+    runs: [prior],
+    seeds: [{ keyword: "should you bake", source: "Website", track: true }],
+    proposed: [],
+    approved: [],
+    excluded: [],
+    language: "en",
+    phase: "pivot",
+    now,
+  } as const;
+  const empty = planKeywords(input);
+  expect(
+    researchPlan([prior], empty.seeds, "en", prior.domain, now, empty.expand)
+      .tasks,
+  ).toBe(0);
+  const withReview = planKeywords({
+    ...input,
+    proposed: ["bread proofing basket"],
+  });
+  expect(withReview.seeds.map((s) => s.keyword)).toEqual([
+    "bread proofing basket",
+  ]);
 });

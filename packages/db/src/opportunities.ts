@@ -11,7 +11,7 @@ import {
 } from "@repo/contracts";
 import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
-import { readDiscovery, applyDiscovery, excludedSearches } from "./discovery";
+import { readDiscovery, applyDiscovery, reviewedSearches } from "./discovery";
 import { market } from "./research-market";
 import { savedResearch } from "./keyword-research";
 import { expansion } from "./search-opportunities";
@@ -186,7 +186,7 @@ export async function opportunityData(tx: Tx, scope: Scope) {
     inputs.report.thresholds = matchingThresholds(
       topics.flatMap((t) => t.keywords),
       rating,
-      excludedSearches(topics, review.choices),
+      reviewedSearches(topics, review.choices).excluded,
       review.language,
     );
   }
