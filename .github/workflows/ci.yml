@@ -30,6 +30,13 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
+      - name: Check out DispatchSEO for comparison tests
+        run: |
+          reference="$RUNNER_TEMP/dispatchseo"
+          git init --quiet "$reference"
+          git -C "$reference" fetch --depth=1 https://github.com/NeoZi12/dispatchseo.git 3926fea583125148786e5f0df4cbe95847fe0dc5
+          git -C "$reference" checkout --quiet --detach FETCH_HEAD
+          echo "DISPATCHSEO_ROOT=$reference" >> "$GITHUB_ENV"
       - run: bunx turbo run lint check-types build test db:check
       - working-directory: tests/e2e
         run: bunx playwright install --with-deps --only-shell chromium

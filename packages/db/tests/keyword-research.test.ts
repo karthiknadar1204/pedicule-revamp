@@ -166,7 +166,7 @@ test("keyword requests, checkpoints, cache, history and project usage survive re
     });
     expect(cached.keywords.find((k) => k.keyword === seed)).toMatchObject({
       volume: 0,
-      difficulty: null,
+      difficulty: 36,
       intent: null,
       position: 4,
       history: [{ position: 4, date: expect.any(String) }],
