@@ -1,6 +1,7 @@
 import type { readGoogleConfig } from "@repo/config";
 import type { googleRunner } from "@repo/db";
 import {
+  confirmZeroImpressions,
   googleBatch,
   GoogleError,
   inspectPage,
@@ -25,7 +26,7 @@ export async function importGoogle(
       !tokens.services.includes(request.property.service)
     )
       throw new GoogleError("reconnect");
-    const batch = await withGoogleAccess(
+    const { batch, confirmed } = await withGoogleAccess(
       credentials,
       tokens,
       false,
@@ -39,10 +40,18 @@ export async function importGoogle(
             ),
           );
         }
-        return result;
+        const confirmed =
+          request.report === "pairs" && result.next === null
+            ? await confirmZeroImpressions(
+                token,
+                request.property,
+                await runner.probes(job),
+              )
+            : [];
+        return { batch: result, confirmed };
       },
     );
-    await runner.complete(job, batch);
+    await runner.complete(job, batch, confirmed);
   } catch (error) {
     await runner.fail(job, error instanceof GoogleError ? error.kind : "retry");
     if (!(error instanceof GoogleError))

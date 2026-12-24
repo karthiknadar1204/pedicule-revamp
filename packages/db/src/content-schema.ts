@@ -8,6 +8,7 @@ import {
   jsonb,
   pgTable,
   primaryKey,
+  smallint,
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -20,6 +21,15 @@ export const contentConnections = pgTable(
     workspaceId: uuid("workspace_id").notNull(),
     projectId: uuid("project_id").notNull(),
     repository: jsonb("repository").$type<ConnectedRepository>().notNull(),
+    articlesPerWeek: smallint("articles_per_week").notNull().default(3),
+    ideaBacklog: jsonb("idea_backlog")
+      .$type<Record<string, unknown>[]>()
+      .notNull()
+      .default([]),
+    searchHealth: jsonb("search_health")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
     requireApproval: boolean("require_approval").notNull().default(false),
     queueRevokedAt: timestamp("queue_revoked_at", { withTimezone: true }),
     queueDueAt: timestamp("queue_due_at", { withTimezone: true })
@@ -30,6 +40,7 @@ export const contentConnections = pgTable(
     }),
   },
   (t) => [
+    check("article_frequency", sql`${t.articlesPerWeek} between 1 and 7`),
     primaryKey({ columns: [t.workspaceId, t.projectId] }),
     foreignKey({
       name: "content_connection_site",

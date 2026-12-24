@@ -386,6 +386,13 @@
       "when": 1798092958023,
       "tag": "0054_crawl_rewrite_hints",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798097362633,
+      "tag": "0055_research_inventory",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,7 @@
 import type { ContentBrief } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   foreignKey,
   integer,
@@ -22,6 +23,7 @@ export const contentBriefs = pgTable(
     grantId: uuid("grant_id").notNull(),
     topicId: text("topic_id").notNull(),
     actionId: uuid("action_id").notNull().unique(),
+    manuallyOrdered: boolean("manually_ordered").notNull().default(false),
     position: integer("position").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
     data: jsonb("data").$type<ContentBrief>().notNull(),

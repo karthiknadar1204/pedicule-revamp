@@ -10,3 +10,4 @@ export {
 export { googleProperties } from "./properties";
 export { googleBatch } from "./reports";
 export { inspectPage } from "./inspection";
+export { confirmZeroImpressions } from "./search-health";

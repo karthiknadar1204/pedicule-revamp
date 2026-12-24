@@ -10,6 +10,7 @@ import { reportDays } from "./report-records";
 import { scheduleOccurrences, schedules } from "./schedule-schema";
 import { scheduleAccess } from "./schedules";
 import type { Tx } from "./tenant";
+import { currentResearchHealth } from "./research-health";
 
 type Assessment = {
   key: string;
@@ -215,6 +216,21 @@ async function collectionAlerts(
   timeZone: string,
 ) {
   const alerts: Assessment[] = [];
+  const health = await currentResearchHealth(tx, scope);
+  if (
+    health.rule &&
+    health.reason &&
+    health.pausedAt &&
+    health.announced?.[health.rule] === health.pausedAt
+  )
+    alerts.push(
+      warning(
+        "research",
+        health.rule,
+        "Content automation paused",
+        health.reason,
+      ),
+    );
   const links = await readGoogleLinks(tx, scope.workspaceId, scope.projectId);
   for (const { error, property } of links) {
     if (!error) continue;

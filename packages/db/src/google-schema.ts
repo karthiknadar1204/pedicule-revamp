@@ -214,6 +214,7 @@ export const searchInspections = pgTable(
     page: text("page").notNull(),
     verdict: text("verdict"),
     coverage: text("coverage"),
+    indexedAt: time("indexed_at"),
     lastCrawledAt: time("last_crawled_at"),
     checkedAt: time("checked_at").notNull(),
     error: text("error"),
