@@ -560,15 +560,15 @@ test("only distinct target passages and traceable section evidence can pass plan
     plan: {
       ...plan,
       passageId: 1,
-      contributionType: "site_data",
+      contributionType: "site_data" as const,
       contributionSection: 1,
       evidence: [1],
     },
   };
-  expect(planProposal(2, 1).safeParse(proposal).success).toBe(true);
-  expect(planProposal(1, 1).safeParse(proposal).success).toBe(false);
+  expect(planProposal("improve", 2, 1).safeParse(proposal).success).toBe(true);
+  expect(planProposal("improve", 1, 1).safeParse(proposal).success).toBe(false);
   expect(
-    planProposal(2, 1).safeParse({
+    planProposal("improve", 2, 1).safeParse({
       ...proposal,
       plan: { ...proposal.plan, evidence: [3] },
     }).success,
@@ -595,13 +595,57 @@ test("only distinct target passages and traceable section evidence can pass plan
       inputs,
     ).join(" "),
   ).toContain("customer's own evidence");
-  expect(planProposal(2, 0).safeParse(proposal).success).toBe(false);
+  const newPage = planProposal("create", 3, 0);
+  const guidePlan = {
+    ...proposal.plan,
+    title: "Product listing photos with legible labels",
+    format: "Tutorial",
+    passageId: null,
+    passage: null,
+    targetWords: 900,
+    sections: [
+      ...plan.sections,
+      { heading: "Keep photos sharp", purpose: "Prevent blur", factIds: [3] },
+    ],
+  };
+  for (const format of [
+    "Tutorial",
+    "Comparison",
+    "Reference",
+    "Original study",
+    "Opinion",
+  ]) {
+    expect(
+      newPage.safeParse({ skip: null, plan: { ...guidePlan, format } }).success,
+    ).toBe(true);
+  }
+  const mismatch = { ...guidePlan, format: "Page improvement" };
+  expect(newPage.safeParse({ skip: null, plan: mismatch }).success).toBe(false);
   expect(
-    planProposal(2, 0).safeParse({
-      skip: null,
-      plan: { ...proposal.plan, passageId: null },
-    }).success,
-  ).toBe(true);
+    newPage.safeParse({ skip: null, plan: { ...guidePlan, passageId: 1 } })
+      .success,
+  ).toBe(false);
+  const standalone = { ...inputs, brief: article };
+  expect(planIssues(mismatch, standalone).join(" ")).toContain(
+    "article format",
+  );
+  expect(planIssues(guidePlan, standalone)).toEqual([]);
+  for (const action of ["improve", "refresh"] as const) {
+    const edit = planProposal(action, 2, 1);
+    expect(edit.safeParse(proposal).success).toBe(true);
+    expect(
+      edit.safeParse({
+        skip: null,
+        plan: { ...proposal.plan, passageId: null },
+      }).success,
+    ).toBe(false);
+    expect(
+      edit.safeParse({
+        skip: null,
+        plan: { ...proposal.plan, format: "Tutorial" },
+      }).success,
+    ).toBe(false);
+  }
   expect(planIssues(plan, inputs)).toEqual([]);
   const evidence = sheet.facts.slice(0, 10).map((_, i) => i + 1);
   expect(evidence).toHaveLength(10);

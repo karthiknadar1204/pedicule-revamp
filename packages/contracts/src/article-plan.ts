@@ -20,6 +20,8 @@ export function planArticle(brief: ContentBrief): WritingPlan | null {
   if (research.details) {
     const { plan, reviews, pageText } = research.details;
     if (!plan || reviews.at(-1)?.problems.length !== 0) return null;
+    if (topic.action === "create" && plan.format === "Page improvement")
+      return null;
     if (
       topic.action !== "create" &&
       (!pageText || !plan.passage || !pageText.includes(plan.passage))
