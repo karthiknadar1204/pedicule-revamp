@@ -4,6 +4,7 @@ import {
   keywordPlan,
   keywordReceipts,
   rankPlan,
+  rankReceipt,
 } from "../src/keyword-provider";
 
 const market = {
@@ -292,4 +293,21 @@ test("country-specific checks recover page-one questions, related queries and de
     aiOverview: true,
     results: [{ position: 32, domain: "exemple.fr" }],
   });
+});
+
+test("a shorter Google result settles the original ranking task at its lower final cost", () => {
+  const plan = rankPlan(id, 6600);
+  const result = [{ items: [] }];
+  const settled = rankReceipt(plan, receipt(plan, 20000, 0.006, result));
+  expect(settled).toMatchObject({ status: "complete", costMicros: 6000, id });
+  expect(rankReceipt(plan, receipt(plan, 20000, 0, result)).costMicros).toBe(
+    6600,
+  );
+  expect(rankReceipt(plan, receipt(plan, 40602, 0, [])).costMicros).toBe(6600);
+  expect(() =>
+    rankReceipt(plan, receipt(plan, 20000, 0.0072, result)),
+  ).toThrow();
+  expect(() =>
+    rankReceipt(plan, { ...receipt(plan, 20000, 0.006, result), cost: 0.0054 }),
+  ).toThrow();
 });

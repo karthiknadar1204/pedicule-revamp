@@ -297,7 +297,7 @@ export function keywordReceipts(plan: Plan, data: unknown): KeywordResponse[] {
   if (
     new Set(receipts.map((row) => row.id)).size !== rows.length ||
     receipts.reduce((sum, row) => sum + row.costMicros, 0) !== total ||
-    (plan.id && total !== 0 && total !== plan.postedMicros)
+    (plan.id && total > (plan.postedMicros ?? 0))
   )
     throw new Error("Inconsistent DataForSEO charges");
   return plan.id ? receipts.map((r) => ({ ...r, costMicros: 0 })) : receipts;
@@ -321,14 +321,15 @@ async function dispatch(credential: string, plan: Plan) {
   const raw = await response.text();
   if (!response.ok || raw.includes(token) || raw.includes(credential))
     throw new Error("Unverified DataForSEO response");
-  return keywordReceipts(plan, JSON.parse(raw));
+  return JSON.parse(raw) as unknown;
 }
 
 export async function submitKeywords(
   credential: string,
   request: Research,
 ): Promise<KeywordResponse[]> {
-  return dispatch(credential, keywordPlan(request));
+  const plan = keywordPlan(request);
+  return keywordReceipts(plan, await dispatch(credential, plan));
 }
 
 export async function collectRank(
@@ -336,7 +337,25 @@ export async function collectRank(
   taskId: string,
   postedMicros: number,
 ): Promise<KeywordResponse> {
-  const [result] = await dispatch(credential, rankPlan(taskId, postedMicros));
-  if (!result) throw new Error("Missing ranking task");
-  return result;
+  const plan = rankPlan(taskId, postedMicros);
+  return rankReceipt(plan, await dispatch(credential, plan));
+}
+
+export function rankReceipt(plan: Plan, response: unknown): KeywordResponse {
+  const [result] = keywordReceipts(plan, response);
+  if (
+    !result ||
+    !plan.id ||
+    plan.postedMicros === undefined ||
+    !object(response)
+  )
+    throw new Error("Missing ranking task");
+  const finalCost = micros(response.cost);
+  return {
+    ...result,
+    costMicros:
+      result.status === "complete" && finalCost > 0
+        ? finalCost
+        : plan.postedMicros,
+  };
 }

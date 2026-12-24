@@ -45,7 +45,7 @@ export async function processKeywords(runner: KeywordRunner, id: string) {
             receipt.id,
             receipt.costMicros,
           );
-          Object.assign(receipt, result, { costMicros: receipt.costMicros });
+          Object.assign(receipt, result);
         } catch {
           console.warn(JSON.stringify({ event: "keyword_collection_delayed" }));
         }
