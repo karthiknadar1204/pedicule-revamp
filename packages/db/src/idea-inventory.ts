@@ -8,6 +8,8 @@ import { pageKey } from "./opportunity-matching";
 import {
   clusterFocus,
   coverageIndex,
+  alreadyRanks,
+  passesJudge,
   researchValue,
   demandSource,
   formatCapacity,
@@ -46,6 +48,10 @@ export function targets(weekly: number) {
   };
 }
 
+function holdsSlot(row: Entry) {
+  return row.active && (row.phase !== "blocked" || row.draftTitles.length > 0);
+}
+
 export function capacity(
   rows: Entry[],
   backlog: PendingIdea[],
@@ -55,11 +61,11 @@ export function capacity(
   const visible = rows.filter(
     (r) =>
       r.phase &&
-      ["queued", "researching", "planned", "writing"].includes(r.phase),
+      ["queued", "researching", "awaiting plan", "planned"].includes(r.phase),
   ).length;
   const count = visible + backlog.length;
   const clusters = rows
-    .filter((r) => r.active)
+    .filter(holdsSlot)
     .flatMap((r) => (r.cluster ? [r.cluster] : []));
   return {
     room: Math.max(0, limits.visible - visible),
@@ -136,19 +142,26 @@ export function chooseIdeas(
   thresholds: Thresholds,
   pendingOnly: boolean,
 ) {
-  const { rows, grantId, country, focus, now } = queue;
+  const { rows, grantId, country, now } = queue;
+  const existing = new Map(topics.map((t) => [t.id, t]));
+  const active = rows.filter(holdsSlot).map((row) => {
+    const current = existing.get(row.topic);
+    const origin = current?.keywords[0]?.cluster;
+    return current &&
+      origin &&
+      normalizeTopic(primaryTerm(current)) === normalizeTopic(row.keyword)
+      ? { ...row, cluster: origin }
+      : row;
+  });
   const subjects = coverageIndex(pageSubjects(pages));
   const taken = coverageIndex(
     rows.flatMap((r) => [r.title, r.keyword, ...r.draftTitles]),
   );
   const ids = new Set(rows.map((r) => r.topic));
   const destinations = new Set(
-    rows.flatMap((r) =>
-      r.destination && r.active ? [pageKey(r.destination)] : [],
-    ),
+    active.flatMap((r) => (r.destination ? [pageKey(r.destination)] : [])),
   );
-  const active = rows.filter((r) => r.active);
-  const existing = new Map(topics.map((t) => [t.id, t]));
+
   const saved: PendingIdea[] = [];
   const newIdeas: PendingIdea[] = [];
   const clusters = new Set(
@@ -160,7 +173,9 @@ export function chooseIdeas(
   const covered = (topic: Opportunity) =>
     ids.has(topic.id) ||
     taken.covers(primaryTerm(topic)) ||
-    (topic.action === "create" && subjects.covers(primaryTerm(topic)));
+    (topic.action === "create" &&
+      (subjects.covers(primaryTerm(topic)) ||
+        alreadyRanks(primaryTerm(topic), topic.search)));
   const destination = (topic: Opportunity) =>
     topic.action !== "create" && topic.pages[0]
       ? pageKey(topic.pages[0].url)
@@ -173,13 +188,18 @@ export function chooseIdeas(
     const pillar = cluster(topic);
     if (pillar) clusters.add(pillar);
   }
-  for (const item of queue.backlog) {
+  for (const item of [...queue.backlog].sort(
+    (a, b) => Date.parse(a.addedAt) - Date.parse(b.addedAt),
+  )) {
     const fresh = existing.get(item.topic.id);
-    if (fresh?.assessment && !editorial(fresh)) continue;
-    const topic =
-      fresh && editorial(fresh) && (fresh.assessment || !item.topic.assessment)
-        ? fresh
-        : item.topic;
+    if (
+      fresh &&
+      (!editorial(fresh) || (item.topic.assessment && !fresh.assessment))
+    )
+      continue;
+    if (!fresh && !pendingOnly && item.topic.assessment) continue;
+    const topic = fresh ?? item.topic;
+    if (topic.assessment && !passesJudge(topic.assessment)) continue;
     const page = destination(topic);
     if (
       covered(topic) ||
@@ -215,18 +235,40 @@ export function chooseIdeas(
   const demand = topics
     .filter(editorial)
     .map((topic) => ({ topic, source: demandSource(topic, thresholds) }));
+  const focus = clusterFocus(
+    active.flatMap((r) => (r.cluster ? [r.cluster] : [])),
+  );
+  const candidates = demand
+    .filter(
+      (r) =>
+        r.source === "measured" &&
+        !covered(r.topic) &&
+        pageTypeOf(primaryTerm(r.topic)) !== "self-promo",
+    )
+    .sort((a, b) => opportunityValue(b.topic) - opportunityValue(a.topic));
+  const distinct = coverageIndex([]);
+  const pool = candidates.filter(({ topic }) => {
+    const term = primaryTerm(topic);
+    if (distinct.covers(term)) return false;
+    distinct.add(term);
+    return true;
+  });
+  const shortlist =
+    pendingOnly || room === 0 || pool.length < 2
+      ? []
+      : pool
+          .slice(0, Math.min(12, room + 4))
+          .map(({ topic }) => primaryTerm(topic));
   const ordered = [
     ...demand
       .filter((r) => r.source === "search")
       .sort((a, b) => impressions(b.topic) - impressions(a.topic)),
-    ...demand
-      .filter((r) => r.source === "measured")
-      .sort(
-        ({ topic: a }, { topic: b }) =>
-          Number(cluster(b) === focus) - Number(cluster(a) === focus) ||
-          worth(b) - worth(a) ||
-          opportunityValue(b) - opportunityValue(a),
-      ),
+    ...pool.sort(
+      ({ topic: a }, { topic: b }) =>
+        Number(cluster(b) === focus) - Number(cluster(a) === focus) ||
+        worth(b) - worth(a) ||
+        opportunityValue(b) - opportunityValue(a),
+    ),
     ...demand.filter((r) => r.source === "questions"),
   ];
   for (const { topic, source } of ordered) {
@@ -292,15 +334,6 @@ export function chooseIdeas(
     ...other,
   ];
   const qualified = [...qualifications.values()];
-  const shortlist =
-    qualified.length < 2
-      ? []
-      : newIdeas
-          .map((i) => i.topic)
-          .filter((t) => qualifications.has(t.id))
-          .sort((a, b) => opportunityValue(b) - opportunityValue(a))
-          .slice(0, Math.min(12, room + 4))
-          .map(primaryTerm);
   const remaining = Math.max(0, queue.room - admitted.length);
   const backlogRoom = Math.max(0, room - newIdeas.length);
   const researchRoom =
@@ -312,6 +345,7 @@ export function chooseIdeas(
     shortlist,
     selected,
     approved: newIdeas.length,
+    fullAtStart: room === 0,
     room: remaining,
     researchRoom,
     backlogRoom,
@@ -320,7 +354,7 @@ export function chooseIdeas(
     short:
       targets(queue.weekly).visible - queue.room + admitted.length <
       targets(queue.weekly).refill,
-    focus: queue.focus,
+    focus,
     clusters: [...clusters],
     ...thresholds,
   };

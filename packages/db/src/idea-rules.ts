@@ -110,6 +110,39 @@ export function pageSubjects(pages: CrawlPage[]) {
   });
 }
 
+function rankingWords(text: string) {
+  const normalized = text.toLowerCase();
+  if (
+    /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(
+      normalized,
+    )
+  )
+    return new Set(
+      Array.from(
+        new Intl.Segmenter(undefined, { granularity: "word" }).segment(
+          normalized,
+        ),
+      )
+        .filter((s) => s.isWordLike)
+        .map((s) => s.segment),
+    );
+  return new Set(
+    normalized.match(/[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*/gu) ?? [],
+  );
+}
+
+export function alreadyRanks(keyword: string, queries: Opportunity["search"]) {
+  const terms = rankingWords(keyword);
+  if (!terms.size) return false;
+  return queries.some(({ query, position }) => {
+    if (position === null || position > 20) return false;
+    const words = rankingWords(query);
+    let shared = 0;
+    for (const word of terms) if (words.has(word)) shared++;
+    return shared / (terms.size + words.size - shared) >= 0.8;
+  });
+}
+
 export function researchValue({
   volume,
   difficulty,

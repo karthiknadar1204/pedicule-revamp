@@ -11,6 +11,7 @@ import {
   type TopicDecision,
 } from "@repo/contracts";
 import {
+  alreadyRanks,
   demandSource,
   passesJudge,
   primaryTerm,
@@ -215,6 +216,7 @@ function assessed(
       topic.action === "consolidate" ||
       topic.action === "refresh" ||
       topic.keywords.some((k) => k.position !== null && k.position <= 10) ||
+      alreadyRanks(primaryTerm(topic), topic.search) ||
       topic.search.some((s) => s.position !== null && s.position <= 10) ||
       topic.pages.some((x) =>
         pages.some((p) => p.url === x.url && p.purpose === "article"),

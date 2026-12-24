@@ -1,5 +1,5 @@
 import { chooseIdeas } from "./idea-inventory";
-import type { QueueCapacity } from "./idea-queue";
+import { queueCapacity, type QueueCapacity } from "./idea-queue";
 import { authority } from "./keyword-authority";
 import { keywordThresholds } from "./keyword-planner";
 import {
@@ -121,7 +121,19 @@ export function discoverOpportunities(
   );
 }
 
-export async function discoveryInputs(tx: Tx, scope: Scope) {
+async function openSlots(tx: Tx, scope: Scope) {
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    select launch_id as id from content_connections
+    where workspace_id=${scope.workspaceId} and project_id=${scope.projectId} and queue_revoked_at is null and launch_id is not null`);
+  if (!rows[0]) return 0;
+  return (await queueCapacity(tx, scope, rows[0].id)).room;
+}
+
+export async function discoveryInputs(
+  tx: Tx,
+  scope: Scope,
+  room: number | null,
+) {
   const { workspaceId, projectId, country } = scope;
   const research = await savedResearch(tx, { workspaceId, projectId }, country);
   const { domain, researchedAt, seeds, competitors } = research;
@@ -154,7 +166,13 @@ export async function discoveryInputs(tx: Tx, scope: Scope) {
   }
   const rating = research.strength?.rating ?? null;
   const policy = research.automated
-    ? { thresholds: keywordThresholds(keywords, rating) }
+    ? {
+        thresholds: keywordThresholds(
+          keywords,
+          rating,
+          room ?? (await openSlots(tx, scope)),
+        ),
+      }
     : {};
   const topics = planTopics({
     questions,
@@ -190,7 +208,7 @@ export async function discoveryInputs(tx: Tx, scope: Scope) {
 }
 
 export async function opportunityData(tx: Tx, scope: Scope) {
-  const inputs = await discoveryInputs(tx, scope);
+  const inputs = await discoveryInputs(tx, scope, null);
   const review = await readDiscovery(tx, scope);
   if (review && review !== "pending" && review.thresholds)
     inputs.report.thresholds = review.thresholds;
@@ -214,6 +232,7 @@ export async function qualifiedIdeas(
   const { report, pages, truncated, measurements } = await discoveryInputs(
     tx,
     scope,
+    queue.room,
   );
   const review = await readDiscovery(tx, scope);
   const ceiling = authority(report.rating);
@@ -249,7 +268,7 @@ export async function qualifiedIdeas(
       : report.topics;
     const inventory = chooseIdeas(
       queue,
-      topics,
+      pendingOnly && (!review || review === "pending") ? [] : topics,
       pages,
       thresholds,
       pendingOnly || review === "pending",

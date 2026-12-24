@@ -45,7 +45,7 @@ export async function queueCapacity(
    select b.topic_id as topic,b.position, case when a.status in ('accepted','paused') and b.data#>>'{topic,action}' in ('improve','refresh') then b.data->>'destination' end as destination,${progress} as phase,
     b.data#>>'{topic,title}' as title,b.created_at as "createdAt",a.status<>'returned' as active,
     coalesce(b.data#>>'{topic,keywords,0,keyword}',b.data#>>'{topic,title}') as keyword,
-    b.data#>>'{topic,assessment,pillar}' as cluster,
+    coalesce(b.data#>>'{topic,keywords,0,cluster}',b.data#>>'{topic,assessment,pillar}') as cluster,
     array(select distinct unnest(array[v.data#>>'{article,title}',replace(v.data#>>'{article,slug}','-',' ')]) from article_revisions v where v.brief_id=b.id) as "draftTitles",
     jsonb_array_length(b.data#>'{topic,search}')>0
       and not exists (select from jsonb_array_elements(b.data#>'{topic,keywords}') k where k->>'volume' is not null)

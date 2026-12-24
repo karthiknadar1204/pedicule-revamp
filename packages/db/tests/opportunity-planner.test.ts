@@ -312,7 +312,7 @@ test("a qualifying Search Console query can become a new article only with revie
     search: [
       {
         query,
-        position: 17,
+        position: 21,
         days: 9,
         complete: true,
         impressions: 85,
@@ -645,7 +645,7 @@ test("first-page competition and open clusters rank candidates, while young site
     false,
   );
   expect(selection.qualified).toEqual([a.title, c.title, b.title]);
-  expect(selection.shortlist).toEqual([b.title, c.title, a.title]);
+  expect(selection.shortlist).toEqual([b.title, c.title, a.title, d.title]);
   const mature = chooseIdeas(
     { ...inventory([row], []), ageDays: 90 },
     [c, d, b, a],
@@ -732,7 +732,7 @@ test("Search Console fills the last visible slot first and research seeks one me
         complete: true,
         impressions: 30,
         clicks: 1,
-        position: 11,
+        position: 21,
       },
     ],
   };
@@ -866,6 +866,9 @@ test("Search Console counts each query day once, combining demand by query but k
   expect(searchDemand(ready)).toEqual([
     { query: "invoice pdfs", impressions: 36, days: 5, position: 13 },
   ]);
+  expect(searchDemand(ready.map((p) => ({ ...p, position: null })))).toEqual(
+    [],
+  );
   expect(searchDemand(ready.map((p) => ({ ...p, complete: false })))).toEqual(
     [],
   );
@@ -1003,3 +1006,92 @@ if (dispatch)
         );
       }
   });
+
+test("one available slot compares every distinct candidate before deciding on the winner", () => {
+  const queue = { ...inventory([], []), room: 1, backlogRoom: 1 };
+  const candidates = [
+    "invoice terms",
+    "tracking payments",
+    "deferred revenue",
+    "forecast costs",
+  ].map((word, i) => byTerm(word, 500 - i * 50, 3, "Accounting"));
+  const last = candidates[3]!;
+  last.factors.push({
+    label: "Page-one competition",
+    points: 2,
+    reason: "community",
+  });
+  const result = chooseIdeas(queue, candidates, [home], thresholds, false);
+  expect(result.shortlist).toEqual(candidates.map((t) => t.title));
+  expect(result.qualified).toEqual([last.title]);
+  expect(result.selected).toEqual([last]);
+  expect(
+    chooseIdeas(
+      { ...queue, backlogRoom: 0 },
+      candidates,
+      [home],
+      thresholds,
+      false,
+    ),
+  ).toMatchObject({ shortlist: [], fullAtStart: true });
+});
+
+test("a blocked attempt releases a destination and old group but never permits the same idea twice", () => {
+  const prior = {
+    topic: "old",
+    position: 1,
+    destination: home.url,
+    phase: "blocked",
+    googleOnly: false,
+    title: "company policy",
+    keyword: "company policy",
+    active: true,
+    createdAt: new Date(),
+    draftTitles: [],
+    cluster: "departments",
+  };
+  const next = {
+    ...byTerm("signing terms", 90, 2, "Contracts"),
+    action: "improve" as const,
+  };
+  const repeat = { ...next, id: prior.topic };
+  const queue = inventory([prior], []);
+  expect(queue.clusters).toEqual([]);
+  expect(
+    chooseIdeas(queue, [repeat, next], [home], thresholds, false).selected,
+  ).toEqual([next]);
+  const writing = inventory([{ ...prior, phase: "writing" }], []);
+  expect(writing.room).toBe(6);
+  expect(
+    chooseIdeas(writing, [next], [home], thresholds, false).selected,
+  ).toEqual([]);
+});
+
+test("new guides respect near-identical Search Console rankings through position twenty", () => {
+  const topic = byTerm(
+    "invoice design for small businesses",
+    250,
+    3,
+    "Billing",
+  );
+  const signal = {
+    query: "invoice design for small businesses today",
+    position: 20,
+    impressions: 90,
+    days: 10,
+    complete: true,
+    page: home.url,
+    clicks: 1,
+  };
+  const pick = (query: string, position: number) =>
+    chooseIdeas(
+      inventory([], []),
+      [{ ...topic, search: [{ ...signal, query, position }] }],
+      [home],
+      thresholds,
+      false,
+    ).qualified;
+  expect(pick(signal.query, 20)).toEqual([]);
+  expect(pick(signal.query, 21)).toEqual([topic.title]);
+  expect(pick("unrelated guide", 17)).toEqual([topic.title]);
+});

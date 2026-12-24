@@ -53,10 +53,10 @@ export function searchDemand(pages: SearchRow[]) {
     groups.set(key, group);
   }
   return [...groups].flatMap(([query, group]) => {
-    if (group.some((r) => !r.complete)) return [];
+    if (group.some((r) => !r.complete || r.position === null)) return [];
     const impressions = group.reduce((n, s) => n + s.impressions, 0);
     const position =
-      group.reduce((n, s) => n + (s.position ?? 100) * s.impressions, 0) /
+      group.reduce((n, s) => n + s.position! * s.impressions, 0) /
       Math.max(1, impressions);
     const days = Math.max(...group.map((s) => s.queryDays ?? s.days ?? 0));
     return expansion(query, { impressions, position, days })

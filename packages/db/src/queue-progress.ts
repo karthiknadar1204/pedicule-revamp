@@ -7,7 +7,8 @@ export const progress = sql`case
   when d.revision is not null then coalesce(d.review->>'status','verifying')
   when j.status in ('failed','uncertain','stopped') then 'blocked'
   when j.status in ('planned','sending','batch') then 'writing'
-  when r.sheet->>'status'='ready' and (r.sheet->>'expiresAt')::timestamptz>now() then 'planned'
+  when r.sheet->>'status'='ready' and (r.sheet->>'expiresAt')::timestamptz>now() then
+    case when jsonb_typeof(r.sheet#>'{details,plan}')='object' then 'planned' else 'awaiting plan' end
   when r.brief_id is not null then 'researching'
   else 'queued' end`;
 

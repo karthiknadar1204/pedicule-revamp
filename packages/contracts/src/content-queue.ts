@@ -66,6 +66,7 @@ export const queueItem = z.object({
       z.enum([
         "queued",
         "researching",
+        "awaiting plan",
         "planned",
         "writing",
         "verifying",

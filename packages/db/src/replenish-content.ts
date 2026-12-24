@@ -3,6 +3,7 @@ import { prioritize, queueCapacity } from "./idea-queue";
 import { editorial } from "./idea-inventory";
 import {
   alreadyCovered,
+  alreadyRanks,
   demandSource,
   pageSubjects,
   pageTypeOf,
@@ -11,7 +12,11 @@ import {
 import { applyDiscovery, readDiscovery } from "./discovery";
 import { authority } from "./keyword-authority";
 export { queueCapacity } from "./idea-queue";
-import { type ContentBrief, type Opportunity } from "@repo/contracts";
+import {
+  externalEvidence,
+  type ContentBrief,
+  type Opportunity,
+} from "@repo/contracts";
 import { and, eq, sql } from "drizzle-orm";
 import { market } from "./research-market";
 import { assignees } from "./action-report";
@@ -31,7 +36,7 @@ export async function getDiscovery(tx: Tx, scope: ProviderScope) {
   const {
     report: { topics, rating },
     pages,
-  } = await discoveryInputs(tx, { ...scope, country });
+  } = await discoveryInputs(tx, { ...scope, country }, null);
   return { country, topics, pages, rating };
 }
 
@@ -50,6 +55,82 @@ export async function researchInventory(
   return { ...inventory, indexed: queue.indexed };
 }
 
+export async function currentBriefFilter(
+  tx: Tx,
+  scope: ProviderScope,
+  grantId: string,
+) {
+  const country = await market(tx, scope);
+  const { report, pages, truncated } = await discoveryInputs(
+    tx,
+    { ...scope, country },
+    null,
+  );
+  const review = await readDiscovery(tx, { ...scope, country });
+  const thresholds = {
+    minVolume: 10,
+    maxDifficulty: authority(report.rating) + 5,
+  };
+  const assessed = review
+    ? applyDiscovery({ ...report, thresholds }, pages, truncated, review)
+    : report.topics;
+  const choices = new Map(assessed.filter(editorial).map((t) => [t.id, t]));
+  const subjects = pageSubjects(pages);
+  const { rows } = await tx.execute<{
+    brief: string;
+    title: string;
+    slug: string;
+  }>(sql`
+    select distinct b.id brief,d.data#>>'{article,title}' as title,replace(d.data#>>'{article,slug}','-',' ') as slug
+    from article_revisions d join content_briefs b on b.id=d.brief_id
+    where b.workspace_id=${scope.workspaceId} and b.project_id=${scope.projectId} and b.grant_id=${grantId}`);
+  return (
+    brief: Pick<ContentBrief, "topic" | "id" | "country" | "research">,
+  ) => {
+    if (
+      brief.research &&
+      !externalEvidence(brief.research, report.domain).ready
+    )
+      return false;
+    const { topic, id } = brief;
+    if (
+      brief.country !== country ||
+      review === "pending" ||
+      (!review && topic.assessment)
+    )
+      return false;
+    const choice = choices.get(topic.id);
+    if (
+      !choice ||
+      choice.action !== topic.action ||
+      primaryTerm(choice) !== primaryTerm(topic) ||
+      !demandSource(choice, thresholds) ||
+      pageTypeOf(primaryTerm(topic)) === "self-promo"
+    )
+      return false;
+    if (topic.action === "create") {
+      const text = primaryTerm(topic);
+      return (
+        !truncated &&
+        !alreadyRanks(text, choice.search) &&
+        !choice.keywords.some((k) => k.position !== null && k.position <= 10) &&
+        !alreadyCovered(text, [
+          ...subjects,
+          ...rows
+            .filter((r) => r.brief !== id)
+            .flatMap((r) => [r.title, r.slug])
+            .filter(Boolean),
+        ])
+      );
+    }
+    return (
+      !!topic.pages[0] &&
+      !!choice.pages[0] &&
+      pageKey(topic.pages[0].url) === pageKey(choice.pages[0].url)
+    );
+  };
+}
+
 export async function selectEvidenceBrief(
   tx: Tx,
   scope: ProviderScope,
@@ -57,23 +138,7 @@ export async function selectEvidenceBrief(
   excluded: readonly string[],
 ) {
   const country = await market(tx, scope);
-  const { report, pages, truncated } = await discoveryInputs(tx, {
-    ...scope,
-    country,
-  });
-  const review = await readDiscovery(tx, { ...scope, country });
-  if (!review || review === "pending") return null;
-  const thresholds = {
-    minVolume: 10,
-    maxDifficulty: authority(report.rating) + 5,
-  };
-  const eligible = applyDiscovery(
-    { ...report, thresholds },
-    pages,
-    truncated,
-    review,
-  );
-  const choices = new Map(eligible.filter(editorial).map((t) => [t.id, t]));
+  const eligible = await currentBriefFilter(tx, scope, grantId);
   const { rows } = await tx.execute<{
     id: string;
     topic: Opportunity;
@@ -90,29 +155,10 @@ export async function selectEvidenceBrief(
       and not exists(select from writing_runs j where j.brief_id=b.id and j.status in ('planned','sending','batch','uncertain'))
       and not coalesce(r.sheet->>'status'='ready' and jsonb_typeof(r.sheet#>'{details,plan}')='object' and (r.sheet->>'expiresAt')::timestamptz>now(),false)
     order by b.position,b.id`);
-  const subjects = pageSubjects(pages);
-  const candidates = rows.filter(({ id, topic }) => {
-    if (
-      excluded.includes(id) ||
-      !demandSource(topic, thresholds) ||
-      pageTypeOf(primaryTerm(topic)) === "self-promo"
-    )
-      return false;
-    const choice = choices.get(topic.id);
-    if (
-      !choice ||
-      choice.action !== topic.action ||
-      primaryTerm(choice) !== primaryTerm(topic)
-    )
-      return false;
-    if (topic.action === "create")
-      return !alreadyCovered(primaryTerm(topic), subjects);
-    return (
-      !!topic.pages[0] &&
-      !!choice.pages[0] &&
-      pageKey(topic.pages[0].url) === pageKey(choice.pages[0].url)
-    );
-  });
+  const candidates = rows.filter(
+    ({ id, topic }) =>
+      !excluded.includes(id) && eligible({ id, topic, country }),
+  );
   const [next] = await prioritize(tx, grantId, candidates);
   return next?.id ?? null;
 }
