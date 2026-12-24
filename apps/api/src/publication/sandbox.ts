@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import type { ConnectedRepository } from "@repo/contracts";
 
+import { agent37 } from "./agent37";
+import { buildArchive } from "./sandbox-archive";
+import { PreviewError } from "./sandbox-error";
+export { PreviewError } from "./sandbox-error";
+
 const image = "node:24-bookworm-slim";
+const networkLabel = "org.pedicule.preview=true";
 const restrictions = [
   "--user=1000:1000",
   "--cap-drop=ALL",
@@ -56,15 +62,11 @@ fetch(url,{redirect:"manual",signal:AbortSignal.timeout(8000)}).then(async r=>{
  process.stdout.write(Buffer.concat(chunks));
 }).catch(()=>process.exit(1))})();`;
 
-export class PreviewError extends Error {
-  constructor(
-    readonly code: string,
-    readonly diagnostics = "",
-  ) {
-    super(code);
-  }
-}
-function docker(args: string[], input?: Uint8Array | string, timeout = 30000) {
+function localDocker(
+  args: string[],
+  input?: Uint8Array | string,
+  timeout = 30000,
+) {
   return new Promise<Buffer>((resolve, reject) => {
     const out: Buffer[] = [];
     let size = 0;
@@ -118,8 +120,31 @@ function publicConfig(repo: ConnectedRepository) {
   );
 }
 
-export async function sandbox(repo: ConnectedRepository, archive: Uint8Array) {
+export function sandboxProvider() {
+  const selected = process.env.PUBLICATION_SANDBOX;
+  if (selected === "agent37" || selected === "docker") return selected;
+  if (selected === undefined && process.env.NODE_ENV !== "production")
+    return "docker";
+  throw new PreviewError("SANDBOX_UNAVAILABLE");
+}
+
+export async function sandbox(
+  repo: ConnectedRepository,
+  archive: Uint8Array,
+  attempt?: string,
+) {
+  const backend = sandboxProvider();
   const name = "pedicule-" + randomUUID();
+  const bundle = await buildArchive(archive);
+  const vm =
+    backend === "agent37"
+      ? await agent37(
+          attempt ? "pedicule-" + attempt : name,
+          image,
+          restrictions,
+        )
+      : null;
+  const docker = vm?.docker ?? localDocker;
   const gateway = name + "-assets";
   const postgres = name + "-postgres";
   const password = randomUUID();
@@ -132,12 +157,31 @@ export async function sandbox(repo: ConnectedRepository, archive: Uint8Array) {
     timeout?: number,
   ) => docker(["exec", "-i", "-w", cwd, name, ...args], stdin, timeout);
   const cleanup = async () => {
+    if (vm) return vm.close();
     for (const id of [name, gateway, postgres])
       await docker(["rm", "-f", id]).catch(() => undefined);
     await docker(["network", "rm", network]).catch(() => undefined);
   };
   try {
-    await docker(["network", "create", "--internal", network]);
+    if (!vm) {
+      await docker([
+        "network",
+        "prune",
+        "--force",
+        "--filter",
+        "label=" + networkLabel,
+        "--filter",
+        "until=20m",
+      ]);
+    }
+    await docker([
+      "network",
+      "create",
+      "--label",
+      networkLabel,
+      "--internal",
+      network,
+    ]);
     await docker([
       "run",
       "--rm",
@@ -224,14 +268,9 @@ export async function sandbox(repo: ConnectedRepository, archive: Uint8Array) {
         "--strip-components=1",
         "--no-same-owner",
         "--no-same-permissions",
-        "--exclude=.env*",
-        "--exclude=.git",
-        "--exclude=.npmrc",
-        "--exclude=.yarnrc*",
-        "--exclude=node_modules",
       ],
       "/site",
-      archive,
+      bundle,
     );
     const tool = (
       await execute(

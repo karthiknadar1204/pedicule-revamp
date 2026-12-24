@@ -75,10 +75,17 @@ test("literal credentials never appear in provider context", () => {
     "const githubAccessToken = '" + value + "';",
     "const clientSecret = '" + value + "';",
     "ghp_" + value,
+    "AKIA" + "ABCD1234".repeat(2),
+    "ASIA" + "ABCD1234".repeat(2),
     "sk-proj-" + value,
     "file\x00bytes",
   ])
     expect(safeSourceText(content)).toBe(false);
+  expect(
+    safeSourceText(
+      "https://registry.npmjs.org/get-east-asian-width/-/get-east-asian-width-1.3.1.tgz",
+    ),
+  ).toBe(true);
   expect(
     safeSourceText("const clientSecret = process.env.CLIENT_SECRET;"),
   ).toBe(true);

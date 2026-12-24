@@ -18,10 +18,14 @@ const sourceExtension =
 const disallowedWrite =
   /(?:^|\/)(?:.*\.config|(?:readme|license|changelog|codeowners|package(?:-lock)?|tsconfig(?:\..+)?|jsconfig|components|turbo|wrangler|vercel|netlify|robots|middleware|proxy|instrumentation(?:-client)?|route|actions?|server|_app|_document|_error|global-error|error|loading|layout|app|main|root|hooks|(?:next|node)-env|service[-.]worker|sw|_redirects|_headers))\.[^/]+$|\.(?:d\.[cm]?ts|test\.[^/]+|spec\.[^/]+|ya?ml|toml|txt|svg)$/i;
 const secrets =
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|xox[baprs]-|sk-(?:live-|proj-)?|(?:AKIA|ASIA)|AIza|sk_live_|rk_live_)[a-zA-Z0-9_.-]{16,}|\beyJ[\w-]{12,}\.[\w-]{12,}\.[\w-]+|\b\w+:\/\/[^\s/:@"'<>]+:[^/\s"'<>]+@|(?:api[_-]?key|access[_-]?token|secret|password|private[_-]?key|auth[_-]?token|database[_-]?url)["']?\s*[:=]\s*["'\x60][^"'\x60\r\n]{4,}["'\x60]|\bBearer\s+[\w+./=-]{12,}/i;
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|xox[baprs]-|sk-(?:live-|proj-)?|AIza|sk_live_|rk_live_)[a-zA-Z0-9_.-]{16,}|\beyJ[\w-]{12,}\.[\w-]{12,}\.[\w-]+|\b\w+:\/\/[^\s/:@"'<>]+:[^/\s"'<>]+@|(?:api[_-]?key|access[_-]?token|secret|password|private[_-]?key|auth[_-]?token|database[_-]?url)["']?\s*[:=]\s*["'\x60][^"'\x60\r\n]{4,}["'\x60]|\bBearer\s+[\w+./=-]{12,}/i;
 
 export function safeSourceText(content: string) {
-  return !content.includes("\0") && !secrets.test(content);
+  return (
+    !content.includes("\0") &&
+    !/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/.test(content) &&
+    !secrets.test(content)
+  );
 }
 
 function inside(path: string, root: string) {
