@@ -29,12 +29,13 @@ const day = 86400000;
 type Seeds = KeywordResearch["seeds"];
 type Row = KeywordResearch["keywords"][number];
 
-function researchPlan(
+export function researchPlan(
   runs: KeywordRun[],
   seeds: Seeds,
   language: string,
   domain: string | null,
   now: number,
+  expand?: readonly string[],
 ) {
   const steps: KeywordStep[] = [];
   const ranks = rankSchedule(runs, seeds, now);
@@ -48,7 +49,7 @@ function researchPlan(
         continue;
       if (receipts[0]?.status === "complete") {
         for (const item of receipts[0].metrics ?? [])
-          overview.add(item.keyword);
+          if (!expand || item.difficulty !== null) overview.add(item.keyword);
       }
       const hits = fresh.get(operation) ?? new Set<string>();
       for (const keyword of keywords) {
@@ -84,7 +85,7 @@ function researchPlan(
       seeds.map((s) => s.keyword),
       (n) => 12000 + 120 * n,
     );
-    for (const phrase of wider ? [main, wider.keyword] : [main]) {
+    for (const phrase of expand ?? (wider ? [main, wider.keyword] : [main])) {
       add("ideas", [phrase], () => 14400);
       add("related", [phrase], () => 13200);
     }
@@ -233,12 +234,16 @@ function evidence(runs: KeywordRun[], seeds: Seeds, now: number) {
   return { keywords, strength };
 }
 
-async function loadResearch(
+export async function loadResearch(
   tx: Tx,
   scope: ProviderScope,
   country: KeywordCountry,
+  candidateSource?: typeof keywordSeeds,
 ) {
-  const profile = await keywordSeeds(tx, { ...scope, country });
+  const profile = await (candidateSource ?? keywordSeeds)(tx, {
+    ...scope,
+    country,
+  });
   const { domain } = profile;
 
   const settings = `dataforseo:google:${profile.language}:suggestions20:related10:tracked:v2`;
@@ -281,6 +286,7 @@ export async function savedResearch(
   return {
     ...profile,
     ...evidence(completed, profile.seeds, now),
+    automated: completed.some((run) => run.analysisId),
     researchedAt: completed[0]?.createdAt.toISOString() ?? null,
   };
 }

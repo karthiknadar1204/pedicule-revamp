@@ -24,6 +24,7 @@ export const apiReadiness = z.discriminatedUnion("status", [
       "content",
       "writing",
       "publication",
+      "keyword_cycles",
     ]),
   }),
 ]);

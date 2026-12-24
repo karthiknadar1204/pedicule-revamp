@@ -1,5 +1,7 @@
 import {
   analysisReport,
+  can,
+  type ResearchCycle,
   analysisRoles,
   type ModelPins,
   type CurrentUser,
@@ -11,6 +13,7 @@ import {
 } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import type { Database } from "./index";
+import { beginResearch, keywordConnection } from "./research-cycle";
 import { periodOf } from "./project-usage";
 import { modelPins, requirePins } from "./automation";
 import { contentAuthorization } from "./content-authorization";
@@ -20,6 +23,11 @@ import { tenant, authorize, required, WorkspaceError, type Tx } from "./tenant";
 
 export type AnalysisContext = {
   modelRoutes?: ModelPins;
+  cycle?: string;
+  exhaustedSeeds?: string[];
+  measuredSeeds?: string[];
+  difficultyCeiling?: number;
+  minVolume?: number;
   grantId: string;
   workspaceId: string;
   projectId: string;
@@ -42,7 +50,7 @@ export function analysisService(
   available: boolean,
 ) {
   const project = tenant(database, actor);
-  async function report(tx: Tx) {
+  async function report(tx: Tx, owner: boolean) {
     const [run] = (
       await tx.execute<{
         id: string;
@@ -51,10 +59,17 @@ export function analysisService(
         status: string;
         error: string | null;
         active: boolean;
+        research: ResearchCycle | null;
       }>(sql`
-    SELECT i.id,i.expires_at as "expiresAt",i.profile,
+    SELECT i.id,case when i.research is not null then i.research || jsonb_build_object(
+      'spentMicros',(select coalesce(sum(k.spent_micros),0) from keyword_runs k where k.analysis_id=i.id)) end as research,i.expires_at as "expiresAt",i.profile,
      i.error,i.stopped_at is null and (i.expires_at is null or i.expires_at>now()) as active,
-     case when i.stopped_at is not null or i.expires_at<=now() then 'stopped'
+     case when i.stopped_at is not null and i.research->>'phase'='complete' then
+        case when (i.discovery->>'assessedAt')::timestamptz < now()-interval '7 days' then 'stale' else 'ready' end
+       when i.stopped_at is not null or i.expires_at<=now() then 'stopped'
+       when i.research->>'phase'='blocked' then 'blocked'
+       when i.error is null and i.research->>'phase' in ('discovery','evaluating','measuring') then case when i.profile is null then 'profiling' else 'discovery' end
+       when i.error is null and (i.discovery->>'assessedAt')::timestamptz < now()-interval '7 days' then 'stale'
       when i.error is not null then 'blocked' when i.discovery is not null then 'ready'
       when i.profile is not null then 'discovery' when i.attempts>0 then 'profiling' else 'queued' end status
     FROM content_intelligence i JOIN content_connections c ON c.launch_id=i.grant_id
@@ -94,6 +109,19 @@ export function analysisService(
       error: null,
       profile: null,
       ...run,
+      keywordConnection:
+        owner && available
+          ? await keywordConnection(tx, { workspaceId: w, projectId: p })
+          : null,
+      research: run?.research
+        ? {
+            ...run.research,
+            ...(run.error
+              ? { error: run.error, phase: "blocked", nextAt: null }
+              : {}),
+            ...(!run.active ? { nextAt: null } : {}),
+          }
+        : null,
       expiresAt: run?.expiresAt ? new Date(run.expiresAt).toISOString() : null,
       available:
         available && analysisRoles.every((role) => models[role]?.length),
@@ -147,14 +175,17 @@ export function analysisService(
       grantId: u.grantId,
       repository: access.repository,
     };
-    await tx.execute(sql`INSERT INTO content_intelligence(id,grant_id,workspace_id,project_id,actor_id,period,context,connection_id,connection_version)
-  VALUES(${u.requestId},${u.grantId},${w},${p},${actor.id},${period},${JSON.stringify(context)}::jsonb,${connection.connectionId},${connection.version})`);
+    const automation = u.research
+      ? await beginResearch(tx, context, u.research)
+      : null;
+    await tx.execute(sql`INSERT INTO content_intelligence(id,grant_id,workspace_id,project_id,actor_id,period,context,connection_id,connection_version,research,research_due_at)
+  VALUES(${u.requestId},${u.grantId},${w},${p},${actor.id},${period},${JSON.stringify(automation?.context ?? context)}::jsonb,${connection.connectionId},${connection.version},${automation ? JSON.stringify(automation.state) : null}::jsonb,${automation ? sql`now()` : null})`);
   }
   return {
     get: () =>
       project.scoped(w, p, "read", async (tx, role) => {
         authorize(role, "reports.read");
-        return report(tx);
+        return report(tx, can(role, "spend"));
       }),
     update: (input: AnalysisUpdate) =>
       project.scoped(w, p, "write", async (tx, role) => {
@@ -164,7 +195,7 @@ export function analysisService(
           await tx.execute(
             sql`UPDATE content_intelligence SET stopped_at=now() WHERE id=${input.requestId} AND workspace_id=${w} AND project_id=${p} AND stopped_at IS NULL`,
           );
-        return report(tx);
+        return report(tx, can(role, "spend"));
       }),
   };
 }

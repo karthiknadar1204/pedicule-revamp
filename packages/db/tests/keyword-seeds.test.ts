@@ -11,7 +11,9 @@ import {
   workspaceService,
 } from "../src";
 import { connect } from "../src/connection";
-import { keywordSeeds } from "../src/keyword-seeds";
+import { automationKeywordSeeds, keywordSeeds } from "../src/keyword-seeds";
+import { keywordThresholds, planKeywords } from "../src/keyword-planner";
+import type { KeywordRun } from "../src/keyword-schema";
 import { tenant } from "../src/tenant";
 
 test("research uses current owned pages, approved questions, confirmed rivals and relevant local queries", async () => {
@@ -41,6 +43,10 @@ test("research uses current owned pages, approved questions, confirmed rivals an
     const discover = (country: KeywordCountry, projectId: string) =>
       tenant(api, user).scoped(w, projectId, "read", (tx) =>
         keywordSeeds(tx, { workspaceId: w, projectId, country }),
+      );
+    const automatic = (country: KeywordCountry, projectId: string) =>
+      tenant(api, user).scoped(w, projectId, "read", (tx) =>
+        automationKeywordSeeds(tx, { workspaceId: w, projectId, country }),
       );
     const site = siteService(api, user, w, p);
     await site.add({ url });
@@ -120,7 +126,7 @@ test("research uses current owned pages, approved questions, confirmed rivals an
     await owner`insert into site_crawls(workspace_id,project_id,task_id,checkpoint)
       values (${w},${p},${scan},'{"url":"https://studio.invalid/","exclusions":["/private"]}')`;
     await owner`insert into site_content_versions(workspace_id,project_id,url,version,data)
-      values (${w},${p},${url},1,'{"purpose":"home","title":"AI Photo Editor for Products, Portraits & Old Photos | Studio"}')`;
+      values (${w},${p},${url},1,'{"purpose":"home","title":"AI Photo Editor for Products, Portraits & Old Photos | Studio","headings":["Product collages","Photo background replacement","Wedding photo filters","Watercolor photo styles","Bulk photo exporter","Document photo repair","Product catalog layouts","Photo lighting presets","Portrait photo editor","Photo print sizes","Group photo retouching","Photo cropping"]}')`;
     await owner`insert into site_crawl_pages(workspace_id,project_id,task_id,url,version)
       values (${w},${p},${scan},${url},1)`;
     const refresh = randomUUID();
@@ -208,6 +214,64 @@ test("research uses current owned pages, approved questions, confirmed rivals an
       competitors: [],
       seeds: [],
     });
+    const broad = await automatic("IN", p);
+    expect(broad.seeds.length).toBeGreaterThan(10);
+    expect(broad.seeds.filter((seed) => seed.track).length).toBeGreaterThan(3);
+    expect(broad.seeds.map((seed) => seed.keyword)).toEqual(
+      expect.arrayContaining([
+        "photo cropping",
+        "product catalog layouts",
+        "photo restoration",
+      ]),
+    );
+    for (const excluded of [
+      "site:editor %",
+      "unrelated payment gateway",
+      "photo background",
+      "photo effects",
+      "draft alternatives",
+    ])
+      expect(broad.seeds.map((seed) => seed.keyword)).not.toContain(excluded);
+    const plan = planKeywords({
+      runs: [],
+      seeds: broad.seeds,
+      proposed: Array.from({ length: 50 }, (_, i) => "camera model " + i),
+      now: Date.now(),
+      language: broad.language,
+      phase: "propose",
+    });
+    expect(plan.seeds).toHaveLength(30);
+    expect(plan.seeds.filter((seed) => seed.track)).toHaveLength(6);
+    expect(plan.expand).toHaveLength(3);
+    expect(
+      new Set(
+        plan.expand.map((k) => plan.seeds.find((s) => s.keyword === k)?.source),
+      ).size,
+    ).toBe(3);
+    expect(result.seeds.length).toBeLessThanOrEqual(10);
+    expect((await automatic("IN", other)).seeds).toEqual([]);
+    const hindi = siteService(api, user, w, other);
+    await hindi.add({ url: "https://merchant.invalid/" });
+    await hindi.save({
+      company: "Merchant",
+      market: "India",
+      language: "hi",
+      timeZone: "Asia/Kolkata",
+      reviewed: true,
+      products: ["दुकान का प्रबंधन"],
+      description: "बिक्री प्रबंधन। ग्राहक खाता बही।",
+      exclusions: [],
+      subdomains: [],
+    });
+    const next = await automatic("IN", other);
+    expect(next.language).toBe("hi");
+    expect(next.seeds.map((seed) => seed.keyword)).toEqual(
+      expect.arrayContaining([
+        "दुकान का प्रबंधन",
+        "बिक्री प्रबंधन",
+        "ग्राहक खाता बही",
+      ]),
+    );
     await library.review({ items, status: "paused" });
     await google.invalidate(grant);
     const after = await discover("IN", p);
@@ -218,3 +282,239 @@ test("research uses current owned pages, approved questions, confirmed rivals an
     await Promise.all([owner.close(), api.close()]);
   }
 }, 30000);
+
+test("domain strength and measured search demand widen only when the ordinary threshold excludes every candidate", () => {
+  const terms = [
+    { intent: "informational", volume: 90, difficulty: 13 },
+    { intent: "commercial", volume: 10, difficulty: 10 },
+    { intent: "navigational", volume: 10000, difficulty: 0 },
+    { intent: "transactional", volume: 1000, difficulty: 0 },
+    { intent: "commercial", volume: 1000, difficulty: null },
+  ];
+  expect(keywordThresholds(terms, 10)).toEqual({
+    minVolume: 50,
+    maxDifficulty: 15,
+  });
+  expect(keywordThresholds(terms, null)).toEqual({
+    minVolume: 20,
+    maxDifficulty: 15,
+  });
+  expect(keywordThresholds(terms.slice(1), null)).toEqual({
+    minVolume: 10,
+    maxDifficulty: 15,
+  });
+  expect(keywordThresholds(terms.slice(2), 40)).toEqual({
+    minVolume: 10,
+    maxDifficulty: 40,
+  });
+});
+
+test("rounds prioritize measured phrases, remember empty expansions and avoid repeating fresh rank tasks", () => {
+  const now = Date.UTC(2026, 11, 24);
+  const receipt = {
+    id: randomUUID(),
+    costMicros: 14000,
+    code: 20000,
+    status: "complete",
+  } as const;
+  const prior: KeywordRun = {
+    id: randomUUID(),
+    workspaceId: randomUUID(),
+    projectId: randomUUID(),
+    actorId: randomUUID(),
+    connectionId: randomUUID(),
+    analysisId: null,
+    version: 1,
+    domain: "site.invalid",
+    country: "US",
+    settings: "en",
+    period: "2026-12",
+    status: "partial",
+    reservedMicros: 0,
+    reservedUnits: 0,
+    spentMicros: 70000,
+    spentUnits: 5,
+    lease: null,
+    createdAt: new Date(now),
+    nextAt: new Date(now),
+    steps: [
+      {
+        operation: "overview",
+        keywords: ["barley bread", "modern ovens"],
+        estimate: 14000,
+        language: "en",
+        receipts: [
+          {
+            ...receipt,
+            metrics: [
+              {
+                keyword: "barley bread",
+                intent: "informational",
+                difficulty: 13,
+                volume: 10,
+              },
+              {
+                keyword: "modern ovens",
+                intent: "commercial",
+                difficulty: 16,
+                volume: 2000,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        operation: "ideas",
+        keywords: ["wheat-bread"],
+        estimate: 14000,
+        language: "en",
+        receipts: [
+          {
+            ...receipt,
+            metrics: [
+              {
+                keyword: "buy toast",
+                intent: "transactional",
+                difficulty: 0,
+                volume: 3000,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        operation: "related",
+        keywords: ["rye bread"],
+        estimate: 14000,
+        language: "en",
+        receipts: [
+          {
+            ...receipt,
+            metrics: [
+              {
+                keyword: "bread grinder",
+                intent: "informational",
+                difficulty: null,
+                volume: 20,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        operation: "ideas",
+        keywords: ["oven temperature"],
+        estimate: 14000,
+        language: "en",
+        receipts: [{ ...receipt, status: "failed", code: 50000 }],
+      },
+      {
+        operation: "related",
+        keywords: ["coffee beans"],
+        estimate: 14000,
+        language: "fr",
+        receipts: [{ ...receipt, metrics: [] }],
+      },
+      {
+        operation: "rank",
+        keywords: ["barley bread"],
+        estimate: 14000,
+        depth: 100,
+        language: "en",
+        receipts: [
+          {
+            ...receipt,
+            results: [],
+            peopleAlsoAsk: ["How to proof pizza dough?"],
+            relatedSearches: ["sourdough starter", "site:bad"],
+          },
+        ],
+      },
+    ],
+  };
+  const input = {
+    runs: [prior],
+    seeds: [],
+    proposed: [
+      "wheat bread",
+      "wheat breads",
+      "modern ovens",
+      "oven temperature",
+      "coffee beans",
+      "site:bad",
+      "<skip>",
+      "test%20",
+    ],
+    language: "en",
+    phase: "expand",
+  } as const;
+  const plan = planKeywords({ ...input, now });
+  expect(plan.qualified).toEqual(["barley bread"]);
+  expect(plan.exhausted).toEqual(["wheat bread"]);
+  expect(plan.expand[0]).toBe("barley bread");
+  expect(plan.expand).toContain("oven temperature");
+  const keywords = plan.seeds.map((s) => s.keyword);
+  expect(keywords).toEqual(
+    expect.arrayContaining([
+      "bread grinder",
+      "how to proof pizza dough",
+      "sourdough starter",
+      "coffee beans",
+    ]),
+  );
+  for (const excluded of [
+    "site:bad",
+    "test%20",
+    "<skip>",
+    "wheat bread",
+    "wheat breads",
+    "modern ovens",
+    "buy toast",
+  ])
+    expect(keywords).not.toContain(excluded);
+  expect(plan.seeds.find((s) => s.keyword === "barley bread")?.track).toBe(
+    false,
+  );
+  const rechecked = {
+    ...prior,
+    id: randomUUID(),
+    createdAt: new Date(now + 100),
+    steps: [
+      {
+        operation: "overview" as const,
+        keywords: ["bread grinder"],
+        estimate: 14000,
+        language: "en",
+        receipts: [
+          {
+            ...receipt,
+            metrics: [
+              {
+                keyword: "bread grinder",
+                intent: "informational",
+                difficulty: 18,
+                volume: 20,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const resolved = planKeywords({
+    ...input,
+    now: now + 200,
+    runs: [prior, rechecked],
+  });
+  expect(resolved.exhausted).toEqual(["wheat bread", "rye bread"]);
+  expect(resolved.seeds.map((s) => s.keyword)).not.toContain("bread grinder");
+  const pivot = planKeywords({ ...input, phase: "pivot", now });
+  expect(pivot.expand[0]).toBe("oven temperature");
+  const aging = planKeywords({ ...input, now: now + 7 * 86400000 });
+  expect(aging.seeds.map((s) => s.keyword)).not.toContain("sourdough starter");
+  expect(aging.exhausted).toEqual(["wheat bread"]);
+  const expired = planKeywords({ ...input, now: now + 30 * 86400000 });
+  expect(expired.exhausted).toEqual([]);
+  expect(expired.expand).toContain("wheat bread");
+  expect(expired.measured).toEqual([]);
+});

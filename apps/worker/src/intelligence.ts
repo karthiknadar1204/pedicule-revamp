@@ -79,10 +79,61 @@ function jsonSchema(schema: z.ZodType) {
   delete result.$schema;
   return result;
 }
+const maxInputBytes = 96000;
+
+function requestBody(req: Request, schema: z.ZodType | null) {
+  const { maxTokens, webSearch } = req;
+  return JSON.stringify({
+    store: false,
+    reasoning: { effort: "none" },
+    max_output_tokens: maxTokens,
+    instructions: boundary + "\n" + req.instructions,
+    input: JSON.stringify(req.input),
+    ...(webSearch
+      ? {
+          tools: [{ type: "web_search", search_context_size: "medium" }],
+          tool_choice: "required",
+          max_tool_calls: 1,
+          include: ["web_search_call.action.sources"],
+        }
+      : {}),
+    ...(schema
+      ? {
+          text: {
+            format: {
+              type: "json_schema",
+              name: "analysis",
+              strict: true,
+              schema: jsonSchema(schema),
+            },
+          },
+        }
+      : {}),
+  });
+}
+
+export function fitsIntelligenceRequest(
+  request: Request & { schema: z.ZodType },
+) {
+  return (
+    Buffer.byteLength(requestBody(request, request.schema)) <= maxInputBytes
+  );
+}
+
+export function intelligenceFingerprint(
+  stage: string,
+  body: string,
+  cycle: string | undefined,
+) {
+  const prefix = cycle ? cycle + "\n" + stage : stage;
+  return requestFingerprints(prefix + "\n", body);
+}
+
 export function intelligenceClient(
   runner: Runner,
   id: string,
   profile: unknown,
+  discovery?: { lease: string; cycle: string | undefined },
 ): Intelligence {
   let model: string = defaultAutomationModel.model;
   async function request(
@@ -90,43 +141,17 @@ export function intelligenceClient(
     schema: z.ZodType | null,
   ): Promise<SearchResult> {
     const { stage, maxTokens, webSearch } = req;
-    const body = JSON.stringify({
-      store: false,
-      reasoning: { effort: "none" },
-      max_output_tokens: maxTokens,
-      instructions: boundary + "\n" + req.instructions,
-      input: JSON.stringify(req.input),
-      ...(webSearch
-        ? {
-            tools: [{ type: "web_search", search_context_size: "medium" }],
-            tool_choice: "required",
-            max_tool_calls: 1,
-            include: ["web_search_call.action.sources"],
-          }
-        : {}),
-      ...(schema
-        ? {
-            text: {
-              format: {
-                type: "json_schema",
-                name: "analysis",
-                strict: true,
-                schema: jsonSchema(schema),
-              },
-            },
-          }
-        : {}),
-    });
+    const body = requestBody(req, schema);
     const bytes = Buffer.byteLength(body);
     if (
       !/^[a-z0-9_-]{1,80}$/i.test(stage) ||
-      bytes > 96000 ||
+      bytes > maxInputBytes ||
       maxTokens > 10000 ||
       !Number.isSafeInteger(maxTokens) ||
       maxTokens < 16
     )
       throw new Error("Analysis input exceeded its limits.");
-    const fingerprint = requestFingerprints(stage + "\n", body);
+    const fingerprint = intelligenceFingerprint(stage, body, discovery?.cycle);
     const role = stageRole(stage);
     for (let index = 0; index < 2; index++) {
       const ticket = await runner.reserve(
@@ -138,7 +163,7 @@ export function intelligenceClient(
           outputTokens: maxTokens,
           searches: webSearch ? 1 : 0,
         },
-        { role, index },
+        { role, index, ...(discovery && { lease: discovery.lease }) },
       );
       if (ticket.route) model = ticket.route.model;
       if (ticket.cached) return ticket.cached;

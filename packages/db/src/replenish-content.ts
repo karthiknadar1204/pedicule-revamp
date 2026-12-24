@@ -23,7 +23,7 @@ export async function getDiscovery(tx: Tx, scope: ProviderScope) {
   return { country, topics, pages };
 }
 
-async function fill(
+export async function fill(
   tx: Tx,
   scope: ProviderScope,
   grantId: string,
@@ -158,7 +158,12 @@ export async function replenishContent(
     await setScope(tx, ownerId, workspaceId, projectId, "");
     try {
       return await tx.transaction(async (inner) => {
-        const count = await fill(inner, scope, grantId, ownerId);
+        const busy = await inner.execute(
+          sql`select 1 from content_intelligence where grant_id=${grantId} and stopped_at is null and research->>'phase' in ('discovery','measuring','evaluating','blocked')`,
+        );
+        const count = busy.rowCount
+          ? 0
+          : await fill(inner, scope, grantId, ownerId);
         await inner
           .update(contentConnections)
           .set({ queueDueAt: sql`now()+interval '20 hours'` })

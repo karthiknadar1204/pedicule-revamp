@@ -1,6 +1,19 @@
 import { expect, test } from "bun:test";
-import type { Opportunity } from "@repo/contracts";
-import { groundedChoices } from "../src/discovery-intelligence";
+import {
+  type Opportunity,
+  type TopicDecision,
+  crawlPage,
+} from "@repo/contracts";
+import { requestFingerprints } from "@repo/db";
+import {
+  fitsIntelligenceRequest,
+  intelligenceFingerprint,
+} from "../src/intelligence";
+import { expansionRequest, freshSeeds } from "../src/discovery-seeds";
+import {
+  groundedChoices,
+  evaluationBatch,
+} from "../src/discovery-intelligence";
 const offer = "Convert ticket histories into customer-facing release notes.";
 const pages = [
   {
@@ -12,6 +25,20 @@ const pages = [
     headings: [],
   },
 ];
+const source = crawlPage.parse({
+  url: pages[0]!.url,
+  title: pages[0]!.title,
+  description: null,
+  canonical: null,
+  language: "en",
+  purpose: "product",
+  headings: [],
+  subject: null,
+  links: [],
+  fingerprint: "0".repeat(64),
+  facts: [],
+  text: offer,
+});
 const topic: Opportunity = {
   id: "ticket history",
   title: "Release notes from tickets",
@@ -57,6 +84,8 @@ test("topic decisions can cite only the observed customer pages and ranking doma
     competitor: "tools.example",
   });
   expect(decide({ page: 2 })).toMatchObject({ url: null, quote: null });
+  for (const candidate of [0, -1, 2, 0.5])
+    expect(() => decide({ candidate })).toThrow("Unknown or repeated");
   expect(
     decide({
       quote: "An unverified capability.",
@@ -67,4 +96,195 @@ test("topic decisions can cite only the observed customer pages and ranking doma
     groundedChoices([topic], pages, { decisions: [review, review] }),
   ).toThrow();
   expect(() => groundedChoices([topic], pages, { decisions: [] })).toThrow();
+});
+
+test("all candidates receive a grounded, replayable decision in bounded requests", () => {
+  const topics = Array.from({ length: 73 }, (_, i) => ({
+    ...topic,
+    id: "subject-" + i,
+    title: "Workflow " + i,
+    relatedSearches: ["release notes changelog"],
+    peopleAlsoAsk: ["How do I automate releases?"],
+  }));
+  const context = {
+    topics,
+    language: "en",
+    country: "US" as const,
+    company: "Product",
+    pages: [source],
+  };
+  const choices: TopicDecision[] = [];
+  while (choices.length < topics.length) {
+    const batch = evaluationBatch(context, {}, choices);
+    const { request } = batch;
+    expect(request.input.candidates.length).toBeGreaterThan(0);
+    expect(request.input.candidates.length).toBeLessThanOrEqual(12);
+    expect(request.input.candidates[0]?.related).toContain(
+      "release notes changelog",
+    );
+    expect(request.input.candidates[0]?.questions).toContain(
+      "How do I automate releases?",
+    );
+    expect(fitsIntelligenceRequest(request)).toBe(true);
+    const next = evaluationBatch(context, {}, choices);
+    expect(next.request.input).toEqual(request.input);
+    const decisions = request.input.candidates
+      .map(({ candidate }) => ({ ...review, candidate }))
+      .reverse();
+    expect(request.schema.safeParse({ decisions: [] }).success).toBe(false);
+    expect(
+      request.schema.safeParse({
+        decisions: decisions.map((d) => ({ ...d, fit: 1.1 })),
+      }).success,
+    ).toBe(false);
+    choices.push(
+      ...groundedChoices(
+        batch.topics,
+        request.input.pages,
+        request.schema.parse({ decisions }),
+      ),
+    );
+  }
+  expect(choices.map((d) => d.id)).toEqual(topics.map((t) => t.id));
+  expect(choices.every((d) => d.quote === offer && d.url === source.url)).toBe(
+    true,
+  );
+  expect(choices[0]?.evidence).not.toEqual(choices[72]?.evidence);
+});
+
+test("large multilingual evidence yields smaller requests while preserving relevant pages", () => {
+  const text = "सॉफ्टवेयर प्रक्रिया ".repeat(900);
+  const documents = Array.from({ length: 40 }, (_, i) => ({
+    ...source,
+    language: "hi",
+    text,
+    title: "शीर्षक " + i,
+    description: text.slice(0, 500),
+    headings: Array(6).fill(text.slice(0, 120)) as string[],
+    url: source.url + "notes/" + i,
+  }));
+  const topics = documents.slice(28).map((p) => ({
+    ...topic,
+    title: p.title,
+    id: p.url,
+    peopleAlsoAsk: Array.from({ length: 4 }, (_, i) => text.slice(0, 211) + i),
+    relatedSearches: Array.from(
+      { length: 4 },
+      (_, i) => text.slice(0, 130) + i,
+    ),
+    pages: [{ title: p.title, url: p.url, evidence: text.slice(0, 420) }],
+  }));
+  const context = {
+    company: "प्रकाशन",
+    country: "IN" as const,
+    language: "hi",
+    topics,
+    pages: documents,
+  };
+  const { request, topics: included } = evaluationBatch(context, {}, []);
+  expect(fitsIntelligenceRequest(request)).toBe(true);
+  expect(included.length).toBeGreaterThan(0);
+  expect(included.length).toBeLessThan(topics.length);
+  const urls = request.input.pages.map((p) => p.url);
+  for (const item of included) expect(urls).toContain(item.id);
+  expect(request.input.language).toBe("hi");
+});
+
+test("expansion stays useful in small and competitive markets and considers late decisions", () => {
+  const topics = Array.from({ length: 270 }, (_, i) => ({
+    ...topic,
+    id: "topic" + i,
+    title: "Dokumentation " + i,
+    keywords: [
+      {
+        keyword: "Hilfe " + i,
+        volume: 480,
+        difficulty: 59,
+        intent: "informational",
+        position: null,
+        checkedAt: null,
+      },
+    ],
+  }));
+  const context = {
+    country: "DE" as const,
+    language: "de",
+    company: "Fahrzeug",
+    pages: [source],
+    topics,
+    minVolume: 50,
+    difficultyCeiling: 20,
+    exhaustedSeeds: ["Schwache Themen"],
+    measuredSeeds: ["Anleitungen schreiben"],
+  };
+  const choices = topics.flatMap((t) =>
+    groundedChoices([t], pages, { decisions: [review] }),
+  );
+  const request = expansionRequest(context, {}, choices);
+  expect(request.input.demand).toMatchObject({
+    measured: 270,
+    withDemand: 270,
+    tooDifficult: 270,
+  });
+  expect(request.input.language).toBe("de");
+  expect(request.input.examples.at(-1)?.subject).toBe("Dokumentation 269");
+  expect(request.input.exhausted).toContain("Schwache Themen");
+  expect(request.input.investigated).toContain("Anleitungen schreiben");
+  expect(fitsIntelligenceRequest(request)).toBe(true);
+  const thin = expansionRequest({ ...context, minVolume: 500 }, {}, choices);
+  expect(thin.input.demand.withDemand).toBe(0);
+  expect(thin.instructions).not.toBe(request.instructions);
+});
+
+test("suggestions distribute searches across subjects and exclude exhausted topics, paid variants and brands", () => {
+  const context = {
+    country: "IN" as const,
+    language: "hi",
+    company: "Release tool",
+    pages: [source],
+    topics: [topic],
+    measuredSeeds: ["कंप्यूटर मरम्मत"],
+    exhaustedSeeds: ["टिकट इतिहास"],
+  };
+  const result = freshSeeds(context, {
+    groups: [
+      {
+        subject: "उपकरण",
+        searches: [
+          "सॉफ्टवेयर सुधार",
+          "नई सुविधाएँ",
+          "टिकट इतिहास संभालना",
+          "site:bad.example",
+          "new release tool",
+          "notes from tickets release",
+        ],
+      },
+      {
+        subject: "खाते",
+        searches: [
+          "सुरक्षित खाते",
+          "मरम्मत-कंप्यूटर",
+          "सुधार सॉफ्टवेयर",
+          "मरम्मत कंप्यूटर कैसे",
+          "अ".repeat(81) + " काम",
+        ],
+      },
+    ],
+  });
+  expect(result).toEqual(["सॉफ्टवेयर सुधार", "सुरक्षित खाते", "नई सुविधाएँ"]);
+  expect(freshSeeds(context, { groups: [] })).toEqual([]);
+  const many = Array.from({ length: 90 }, (_, index) => "खोज " + index);
+  expect(
+    freshSeeds(context, { groups: [{ subject: "तैयारी", searches: many }] }),
+  ).toHaveLength(30);
+});
+
+test("discovery receipt identity stays fixed on retries and changes only on a new cycle", () => {
+  const fingerprint = (cycle: string | undefined) =>
+    intelligenceFingerprint("topic_evaluation", "{}", cycle);
+  expect(fingerprint("one")).toEqual(fingerprint("one"));
+  expect(fingerprint("one")).not.toEqual(fingerprint("two"));
+  expect(fingerprint(undefined)).toEqual(
+    requestFingerprints("topic_evaluation\n", "{}"),
+  );
 });

@@ -35,6 +35,8 @@ export const intelligence = pgTable(
     error: text("error"),
     connectionId: uuid("connection_id"),
     connectionVersion: integer("connection_version"),
+    research: jsonb("research"),
+    researchDueAt: timestamp("research_due_at", { withTimezone: true }),
     context: jsonb("context").$type<AnalysisContext>().notNull(),
     profile: jsonb("profile").$type<Record<string, unknown>>(),
     discovery: jsonb("discovery").$type<Record<string, unknown>>(),
@@ -44,6 +46,9 @@ export const intelligence = pgTable(
       .on(t.grantId)
       .where(sql`${t.stoppedAt} is null`),
     index("analysis_project").on(t.workspaceId, t.projectId, t.createdAt),
+    index("research_cycle_due")
+      .on(t.researchDueAt)
+      .where(sql`${t.stoppedAt} is null and ${t.researchDueAt} is not null`),
     index("analysis_due")
       .on(t.dueAt)
       .where(sql`${t.stoppedAt} is null`),

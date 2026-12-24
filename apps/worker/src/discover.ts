@@ -12,20 +12,18 @@ export async function processDiscovery(
 ) {
   const job = lease ? await runner.resume(id, lease) : await runner.claim(id);
   if (!job) return null;
+  const ai = intelligenceClient(runner, id, job.profile, {
+    lease: job.lease,
+    cycle: job.context.cycle,
+  });
   try {
     if (!lease) {
       if (job.profile) return job.lease;
-      const profile = await understandSite(
-        intelligenceClient(runner, id, null),
-        job.context,
-      );
+      const profile = await understandSite(ai, job.context);
       return (await runner.profile(job, profile)) ? job.lease : null;
     }
     if (!job.profile) throw new Error("Profile unavailable");
-    const discovery = await discoverTopics(
-      intelligenceClient(runner, id, job.profile),
-      job.context,
-    );
+    const discovery = await discoverTopics(ai, job.context);
     await runner.finish(job, discovery, null);
   } catch (error) {
     const temporary =

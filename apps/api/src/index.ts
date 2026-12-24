@@ -6,6 +6,7 @@ import {
   deliveryConfig,
   dispatchAssessments,
   dispatchContent,
+  dispatchKeywordCycles,
   dispatchWriting,
   dispatchNotifications,
   readSlackConfig,
@@ -30,7 +31,14 @@ const slack = readSlackConfig(process.env);
 export const dispatchers = [
   dispatchLoop("content", 15_000, 90_000, () => dispatchContent(database)),
   ...(config.PROVIDER_VAULT_KEY
-    ? [dispatchLoop("writing", 15_000, 90_000, () => dispatchWriting(database))]
+    ? [
+        dispatchLoop("keyword_cycles", 10_000, 90_000, () =>
+          dispatchKeywordCycles(database),
+        ),
+        dispatchLoop("writing", 15_000, 90_000, () =>
+          dispatchWriting(database),
+        ),
+      ]
     : []),
   dispatchLoop("assessments", 4000, 30_000, () =>
     dispatchAssessments(database, config.PROVIDER_VAULT_KEY),

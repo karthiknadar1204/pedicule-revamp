@@ -1,8 +1,42 @@
 import { z } from "zod/mini";
 import { resourceId } from "./workspaces";
+const mode = z.enum(["once", "continuous"]);
+const version = z.int().check(z.positive());
+const researchRequest = z.strictObject({
+  mode,
+  connectionId: resourceId,
+  version,
+});
+const time = z.nullable(z.iso.datetime({ offset: true }));
+const count = z.int().check(z.nonnegative());
+export const researchCycle = z.object({
+  mode,
+  phase: z.enum([
+    "discovery",
+    "measuring",
+    "evaluating",
+    "waiting",
+    "complete",
+    "blocked",
+  ]),
+  round: count,
+  market: z.string(),
+  nextAt: time,
+  assessedAt: time,
+  measured: count,
+  qualified: count,
+  exhausted: count,
+  added: count,
+  spentMicros: count,
+  minVolume: count,
+  maxDifficulty: count,
+  error: z.nullable(z.string()),
+});
+export type ResearchCycle = z.infer<typeof researchCycle>;
 export const analysisUpdate = z.discriminatedUnion("op", [
   z.strictObject({
     op: z.literal("start"),
+    research: z.optional(researchRequest),
     grantId: resourceId,
     requestId: resourceId,
   }),
@@ -26,6 +60,10 @@ const profile = z.object({
 });
 export const analysisReport = z.object({
   active: z.boolean(),
+  keywordConnection: z.nullable(
+    z.object({ id: resourceId, version, masked: z.string() }),
+  ),
+  research: z.nullable(researchCycle),
   available: z.boolean(),
   models: z.array(z.string()),
   id: z.nullable(resourceId),
@@ -36,6 +74,7 @@ export const analysisReport = z.object({
     "profiling",
     "discovery",
     "ready",
+    "stale",
     "blocked",
     "stopped",
   ]),

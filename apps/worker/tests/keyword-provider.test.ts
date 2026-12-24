@@ -148,7 +148,19 @@ test("Ranking requests reject higher-priced operators and preserve submission or
     "filetype：pdf",
   ])
     expect(() => rank([word])).toThrow();
-  expect(() => rank(["a", "b", "c", "d"])).toThrow();
+  const group = Array.from({ length: 30 }, (_, i) => "group " + i);
+  expect(rank(group.slice(0, 6)).tasks).toHaveLength(6);
+  expect(() => rank(group.slice(0, 7))).toThrow();
+  expect(
+    keywordPlan({ ...market, operation: "overview", keywords: group }).tasks[0],
+  ).toMatchObject({ keywords: group });
+  expect(() =>
+    keywordPlan({
+      ...market,
+      operation: "overview",
+      keywords: [...group, "extra"],
+    }),
+  ).toThrow();
   const plan = rank(["photo editor", "image editor"]);
   expect(plan.tasks[0]).toMatchObject({
     priority: 1,

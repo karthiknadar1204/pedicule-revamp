@@ -78,6 +78,7 @@ function assessed(
   truncated: boolean,
   rating: number | null,
   choice: TopicDecision,
+  thresholds: OpportunityReport["thresholds"],
 ): Opportunity {
   const {
     fit,
@@ -140,9 +141,9 @@ function assessed(
   const measured =
     key &&
     key.volume !== null &&
-    key.volume >= 50 &&
+    key.volume >= (thresholds?.minVolume ?? 50) &&
     key.difficulty !== null &&
-    key.difficulty <= authority(rating);
+    key.difficulty <= (thresholds?.maxDifficulty ?? authority(rating));
   const queries = topic.search.filter(
     (s) => s.complete && expansion(s.query, s),
   );
@@ -227,7 +228,14 @@ export function applyDiscovery(
           createHash("sha256").update(discoveryEvidence(topic)).digest("hex")
       )
         return defer(topic, "Awaiting an assessment of the current evidence.");
-      return assessed(topic, pages, truncated, report.rating, choice);
+      return assessed(
+        topic,
+        pages,
+        truncated,
+        report.rating,
+        choice,
+        report.thresholds,
+      );
     })
     .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
 }

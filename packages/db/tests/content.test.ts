@@ -1,3 +1,4 @@
+import { verifyResearchCycles } from "./research-cycle";
 import { projectCredential } from "./project-credential";
 import { verifyAnalysis } from "./intelligence";
 import { expect, test } from "bun:test";
@@ -749,6 +750,7 @@ async function contentScenario(
     }
     if (scenario === "analysis") {
       await verifyAnalysis(api, worker, owner, admin, w, p, job);
+      await verifyResearchCycles(api, worker, db, owner, admin, w, p, job);
       return;
     }
     expect(report.items).toHaveLength(1);

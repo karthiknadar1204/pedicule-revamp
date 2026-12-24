@@ -54,7 +54,7 @@ export function intelligenceRunner({ db }: Database, vaultKey: string) {
   async function active(grant: string) {
     return (
       await db.execute<{ id: string; profile: object; ready: boolean }>(sql`
-    SELECT id,profile,discovery is not null as ready FROM content_intelligence WHERE grant_id=${grant} AND error IS NULL`)
+    SELECT id,profile,discovery is not null as ready FROM content_intelligence WHERE grant_id=${grant} AND error IS NULL AND (research IS NULL OR (research->>'mode'='continuous' AND research->>'phase'='waiting'))`)
     ).rows[0];
   }
   async function retry(job: Claim) {
@@ -85,7 +85,7 @@ export function intelligenceRunner({ db }: Database, vaultKey: string) {
     identity: string | { current: string; legacy: string },
     amount:
       number | { inputTokens: number; outputTokens: number; searches: number },
-    selection?: { role: ModelRole; index: number },
+    selection?: { role: ModelRole; index: number; lease?: string },
   ): Promise<
     Reservation & { key: string | null; route?: ModelPin; fallback?: boolean }
   > {
@@ -94,6 +94,12 @@ export function intelligenceRunner({ db }: Database, vaultKey: string) {
         ? { current: identity, legacy: identity }
         : identity;
     return db.transaction(async (tx) => {
+      if (selection?.lease) {
+        const active =
+          await tx.execute(sql`update content_intelligence set due_at=now()+interval '10 minutes'
+          where id=${id} and lease=${selection.lease} and due_at>clock_timestamp()`);
+        if (active.rowCount !== 1) throw new Error("Discovery lease expired.");
+      }
       const role = selection?.role ?? "discovery";
       const index = selection?.index ?? 0;
       const run = (

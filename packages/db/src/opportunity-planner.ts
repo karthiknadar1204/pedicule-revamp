@@ -1,3 +1,5 @@
+import { authority } from "./keyword-authority";
+export { authority } from "./keyword-authority";
 import {
   topicTerms,
   sourceDomain,
@@ -28,20 +30,13 @@ type Context = {
   domain: string | null;
   competitors: string[];
   rating: number | null;
+  thresholds?: { minVolume: number; maxDifficulty: number };
   truncated: boolean;
   year: number;
 };
 type Evidence = ReturnType<typeof examine>;
 type Decision = Pick<Opportunity, "action" | "reason" | "nextStep">;
 type Index = ReturnType<typeof pageIndex>;
-
-export function authority(rating: number | null) {
-  const strength = rating ?? 0;
-  if (strength >= 35) return 35;
-  if (strength >= 20) return 25;
-  if (strength >= 10) return 15;
-  return 10;
-}
 
 function demand(k: Keyword) {
   return (k.volume ?? 0) / (1 + (k.difficulty ?? 50) / 20);
@@ -117,10 +112,10 @@ function examine(topic: Topic, ctx: Context, index: Index) {
   const gap = questions.map((q) => unsupported(index, q.text)).find(Boolean);
   const feature = guideFeature(index, title, questions);
   const key = keywords[0];
-  const ceiling = authority(ctx.rating);
+  const ceiling = ctx.thresholds?.maxDifficulty ?? authority(ctx.rating);
   const eligible =
     !!key &&
-    (key.volume ?? 0) >= 50 &&
+    (key.volume ?? 0) >= (ctx.thresholds?.minVolume ?? 50) &&
     key.difficulty !== null &&
     key.difficulty <= ceiling;
   const qualified = search.filter((s) => s.complete && expansion(s.query, s));

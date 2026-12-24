@@ -372,6 +372,13 @@
       "when": 1798091246814,
       "tag": "0052_writing_estimates",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798092322116,
+      "tag": "0053_autonomous_research",
+      "breakpoints": true
     }
   ]
 }

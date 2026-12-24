@@ -18,6 +18,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { intelligence } from "./intelligence-schema";
 import { projects } from "./workspace-schema";
 
 export type KeywordStep = {
@@ -37,6 +38,9 @@ export const keywordRuns = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     workspaceId: uuid("workspace_id").notNull(),
     projectId: uuid("project_id").notNull(),
+    analysisId: uuid("analysis_id").references(() => intelligence.id, {
+      onDelete: "cascade",
+    }),
     actorId: text("actor_id").notNull(),
     connectionId: uuid("connection_id").notNull(),
     version: integer("version").notNull(),

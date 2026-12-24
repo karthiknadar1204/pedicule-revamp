@@ -107,6 +107,9 @@ export const opportunity = z.object({
 });
 export type Opportunity = z.infer<typeof opportunity>;
 export const opportunityReport = z.object({
+  thresholds: z.optional(
+    z.object({ minVolume: z.number(), maxDifficulty: z.number() }),
+  ),
   country: keywordCountry,
   domain: z.nullable(z.string()),
   rating: metric,
@@ -152,5 +155,8 @@ export function discoveryEvidence(topic: Opportunity) {
       s.impressions,
     ]),
     topic.sources.map((s) => [s.title, s.url, s.position]),
+    ...(topic.peopleAlsoAsk?.length || topic.relatedSearches?.length
+      ? [topic.peopleAlsoAsk ?? [], topic.relatedSearches ?? []]
+      : []),
   ]);
 }

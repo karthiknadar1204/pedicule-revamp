@@ -15,7 +15,7 @@ type Discovery = Pick<
   KeywordResearch,
   "domain" | "competitors" | "seeds" | "language"
 >;
-function normalize(text: string) {
+export function normalizeSeed(text: string) {
   return text
     .normalize("NFKC")
     .toLowerCase()
@@ -23,19 +23,34 @@ function normalize(text: string) {
     .trim();
 }
 
-function terms(text: string) {
-  return normalize(text)
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean)
-    .map((word) => word.replace(/^([a-z]{4,}?)(?:ing|ors?|s)$/, "$1"));
+export function seedTerms(text: string, language: string) {
+  const words = normalizeSeed(text)
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .filter(Boolean);
+  return language === "en"
+    ? words.map((word) => word.replace(/^([a-z]{4,}?)(?:ing|ors?|s)$/, "$1"))
+    : words;
 }
 
-function variant(text: string) {
+export function validSeed(keyword: string) {
+  return (
+    keyword.length >= 3 &&
+    keyword.length <= 80 &&
+    /^[\p{L}\p{N}][\p{L}\p{M}\p{N}'’]*(?: [\p{L}\p{N}][\p{L}\p{M}\p{N}'’]*){0,9}$/u.test(
+      keyword,
+    ) &&
+    !/\b(?:terms of use|privacy policy|sign in|log in|contact us|about us|faq)\b/.test(
+      keyword,
+    )
+  );
+}
+
+function englishVariant(text: string) {
   return text.replaceAll(" ", "").replace(/([^s])s$/, "$1");
 }
 
-function phrases(text: string) {
-  return normalize(text)
+function englishPhrases(text: string) {
+  return normalizeSeed(text)
     .split(
       /\s*(?:[|,;!?&—–]|\.(?=\s|$)|\b(?:which|what|who|where|how|is|are|can|do|does|i|my|to|a|an|the|of|for|in|and|or|with|without|into|turn|turns|help|make|add|create|that|while|look|looks|feel|feels|seem|seems)\b)\s*/,
     )
@@ -62,7 +77,19 @@ async function searchTerms(tx: Tx, scope: Scope) {
   return rows;
 }
 
-export async function keywordSeeds(tx: Tx, scope: Scope): Promise<Discovery> {
+export function keywordSeeds(tx: Tx, scope: Scope) {
+  return collectSeeds(tx, scope, false);
+}
+
+export function automationKeywordSeeds(tx: Tx, scope: Scope) {
+  return collectSeeds(tx, scope, true);
+}
+
+async function collectSeeds(
+  tx: Tx,
+  scope: Scope,
+  automatic: boolean,
+): Promise<Discovery> {
   const { workspaceId, projectId } = scope;
   const {
     rows: [profile],
@@ -109,6 +136,15 @@ export async function keywordSeeds(tx: Tx, scope: Scope): Promise<Discovery> {
     from site s`);
   const language = keywordLanguage(scope.country, profile?.language ?? null);
   if (!profile) return { domain: null, competitors: [], seeds: [], language };
+  const terms = (text: string) => seedTerms(text, language);
+  const variant = language === "en" ? englishVariant : normalizeSeed;
+  const phrases =
+    language === "en"
+      ? englishPhrases
+      : (text: string) =>
+          normalizeSeed(text)
+            .split(/\s*[|,;!?&—–.:،؛؟।]\s*/u)
+            .filter(Boolean);
   const domain = sourceDomain(profile.hostname);
   const competitors = [
     ...new Set(
@@ -118,14 +154,16 @@ export async function keywordSeeds(tx: Tx, scope: Scope): Promise<Discovery> {
     ),
   ];
   const brands = [profile.company, ...profile.aliases, domain.split(".")[0]!]
-    .map(normalize)
+    .map(normalizeSeed)
     .filter(Boolean);
   const hosts = new Set([domain]);
   const owned = (url: string) => ownsSourcePage(url, hosts, profile.exclusions);
   const pages = profile.pages.filter((page) => owned(page.url));
-  const titles = pages.flatMap(({ title }) =>
-    title ? phrases(title).slice(0, 1) : [],
-  );
+  const titles = pages.flatMap(({ title }) => {
+    if (!title) return [];
+    const parts = phrases(title);
+    return automatic ? parts : parts.slice(0, 1);
+  });
   const published = pages.map(
     (page) =>
       new Set(
@@ -135,7 +173,7 @@ export async function keywordSeeds(tx: Tx, scope: Scope): Promise<Discovery> {
       ),
   );
   const products = profile.products.map((product) => {
-    const name = normalize(product);
+    const name = normalizeSeed(product);
     const brand = brands.find((b) => name.startsWith(b + " "));
     return brand ? name.slice(brand.length + 1) : name;
   });
@@ -143,7 +181,7 @@ export async function keywordSeeds(tx: Tx, scope: Scope): Promise<Discovery> {
   const words = new Set(
     [...titles, ...products, ...topics, profile.description]
       .flatMap(terms)
-      .filter((word) => word.length >= 4),
+      .filter((word) => word.length >= (language === "en" ? 4 : 2)),
   );
   const relevant = (term: string) =>
     terms(term).some((word) => words.has(word));
@@ -151,24 +189,18 @@ export async function keywordSeeds(tx: Tx, scope: Scope): Promise<Discovery> {
   const seen = new Set(brands.map(variant));
   let tracked = 0;
   function add(text: string, source: string, page: boolean) {
-    const keyword = normalize(text);
+    const keyword = normalizeSeed(text);
     const key = variant(keyword);
     if (
       seen.has(key) ||
-      keyword.length < 3 ||
-      keyword.length > 80 ||
-      seeds.length >= 10 ||
-      !/^[\p{L}\p{N}][\p{L}\p{M}\p{N}'’]*(?: [\p{L}\p{M}\p{N}'’]+){1,9}$/u.test(
-        keyword,
-      ) ||
-      /\b(?:terms of use|privacy policy|sign in|log in|contact us|about us|faq)\b/.test(
-        keyword,
-      )
+      !validSeed(keyword) ||
+      (!automatic &&
+        (seeds.length >= 10 || (language === "en" && !keyword.includes(" "))))
     )
       return false;
     const tokens = terms(keyword);
     const track =
-      tracked < 3 &&
+      (automatic || tracked < 3) &&
       (page ||
         (source !== "Competitor" &&
           published.some((words) => tokens.every((t) => words.has(t)))));
@@ -178,26 +210,38 @@ export async function keywordSeeds(tx: Tx, scope: Scope): Promise<Discovery> {
     return true;
   }
   for (const row of await searchTerms(tx, scope)) {
-    if (tracked === 3) break;
+    if (!automatic && tracked === 3) break;
     if (relevant(row.keyword) && row.pages.every(owned))
       add(row.keyword, "Search Console", true);
   }
-  for (const title of titles.slice(0, 3)) add(title, "Website", true);
-  for (const product of products.slice(0, 2))
+  for (const title of automatic ? titles : titles.slice(0, 3))
+    add(title, "Website", true);
+  for (const product of automatic ? products : products.slice(0, 2))
     add(product, "Business profile", false);
   for (const topic of new Set(topics)) {
-    if (seeds.length >= 6) break;
+    if (!automatic && seeds.length >= 6) break;
     add(topic, "Buyer question", false);
   }
-  for (const rival of profile.rivals.slice(0, 2))
-    add(rival.name + " alternatives", "Competitor", false);
+  if (language === "en") {
+    for (const rival of automatic ? profile.rivals : profile.rivals.slice(0, 2))
+      add(rival.name + " alternatives", "Competitor", false);
+  }
   for (const { question } of profile.questions) {
-    phrases(question).some(
-      (term) => relevant(term) && add(term, "Buyer question", false),
-    );
+    for (const term of phrases(question)) {
+      if (relevant(term) && add(term, "Buyer question", false) && !automatic)
+        break;
+    }
   }
   for (const term of phrases(profile.description))
     add(term, "Business profile", false);
-  for (const title of titles.slice(3)) add(title, "Website", true);
+  if (automatic) {
+    for (const { headings } of pages) {
+      for (const term of (headings ?? []).flatMap(phrases)) {
+        if (relevant(term)) add(term, "Website", true);
+      }
+    }
+  } else {
+    for (const title of titles.slice(3)) add(title, "Website", true);
+  }
   return { domain, competitors, seeds, language };
 }

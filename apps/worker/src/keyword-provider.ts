@@ -64,7 +64,7 @@ export function keywordPlan({
     !count(locationCode) ||
     !locationCode ||
     !keywords.length ||
-    keywords.length > 10 ||
+    keywords.length > (operation === "overview" ? 30 : 10) ||
     keywords.some(
       (word) =>
         !nonblank(word) ||
@@ -76,7 +76,7 @@ export function keywordPlan({
   const market = { language_code: language, location_code: locationCode };
   if (operation === "rank") {
     if (
-      keywords.length > 3 ||
+      keywords.length > 6 ||
       keywords.some((word) => /[:%]/u.test(word.normalize("NFKC")))
     )
       throw new Error("Invalid ranking keywords");

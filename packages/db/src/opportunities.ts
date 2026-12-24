@@ -1,3 +1,4 @@
+import { keywordThresholds } from "./keyword-planner";
 import {
   ownsSourcePage,
   keywordLocations,
@@ -146,6 +147,9 @@ export async function discoveryInputs(tx: Tx, scope: Scope) {
       });
   }
   const rating = research.strength?.rating ?? null;
+  const policy = research.automated
+    ? { thresholds: keywordThresholds(keywords, rating) }
+    : {};
   const topics = planTopics({
     questions,
     keywords,
@@ -154,6 +158,7 @@ export async function discoveryInputs(tx: Tx, scope: Scope) {
     domain,
     competitors,
     rating,
+    ...policy,
     truncated: site.truncated,
     year: new Date().getUTCFullYear(),
   });
@@ -161,6 +166,7 @@ export async function discoveryInputs(tx: Tx, scope: Scope) {
     country,
     domain,
     rating,
+    ...policy,
     crawledAt: site.crawledAt,
     pages: site.pages.length,
     researchedAt,
