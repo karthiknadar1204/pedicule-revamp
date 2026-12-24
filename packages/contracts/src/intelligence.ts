@@ -3,6 +3,7 @@ import { resourceId } from "./workspaces";
 const mode = z.enum(["once", "continuous"]);
 const version = z.int().check(z.positive());
 const researchRequest = z.strictObject({
+  articlesPerWeek: z.optional(z.int().check(z.gte(1), z.lte(7))),
   savedOnly: z.optional(z.literal(true)),
   mode,
   connectionId: resourceId,
@@ -17,6 +18,7 @@ export const researchCycle = z.object({
     "discovery",
     "measuring",
     "evaluating",
+    "evidence",
     "waiting",
     "complete",
     "blocked",
@@ -27,6 +29,19 @@ export const researchCycle = z.object({
   assessedAt: time,
   measured: count,
   pendingRankings: z.optional(count),
+  backlogCount: z.optional(count),
+  qualifiedKeywords: z.optional(z.array(z.string())),
+  purchaseStage: z.optional(
+    z.enum(["overview", "difficulty", "suggestions", "wider", "rank"]),
+  ),
+  planStatus: z.optional(
+    z.enum(["researching", "ready", "insufficient", "empty"]),
+  ),
+  planTitle: z.optional(z.string()),
+  planReason: z.optional(z.string()),
+  plannedFacts: z.optional(count),
+  plannedSources: z.optional(count),
+  reserveAdded: z.optional(count),
   reviewedTopics: z.optional(count),
   qualified: count,
   exhausted: count,
@@ -44,6 +59,7 @@ export const analysisUpdate = z.discriminatedUnion("op", [
     grantId: resourceId,
     requestId: resourceId,
   }),
+  z.strictObject({ op: z.literal("resume"), grantId: resourceId }),
   z.strictObject({ op: z.literal("stop"), requestId: resourceId }),
 ]);
 const profile = z.object({
@@ -64,6 +80,9 @@ const profile = z.object({
 });
 export const analysisReport = z.object({
   active: z.boolean(),
+  articlesPerWeek: z.optional(count),
+  pausedReason: z.optional(z.string()),
+  backlogCount: z.optional(count),
   keywordConnection: z.nullable(
     z.object({ id: resourceId, version, masked: z.string() }),
   ),

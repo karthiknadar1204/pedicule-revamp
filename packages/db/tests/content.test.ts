@@ -1,3 +1,4 @@
+import { verifySearchHealth } from "./verify-search-health";
 import { verifyResearchCycles } from "./research-cycle";
 import { projectCredential } from "./project-credential";
 import { verifyAnalysis } from "./intelligence";
@@ -546,6 +547,36 @@ async function contentScenario(
       links: [],
       facts: [],
     });
+    const pages = [
+      "templates",
+      "branding",
+      "layout",
+      "domain",
+      "themes",
+      "customization",
+      "fonts",
+    ];
+    if (scenario === "turnover") {
+      const homePage = required(input.state.pages[0]);
+      for (const subject of pages) {
+        const pageUrl = new URL(subject, url).href;
+        homePage.links.push(pageUrl);
+        input.state.pages.push({
+          ...homePage,
+          url: pageUrl,
+          canonical: pageUrl,
+          title: "Studio Portfolio " + subject,
+          subject,
+          purpose: "product",
+          text:
+            "Build your portfolio with Studio. Learn how to customize portfolio " +
+            subject +
+            ".",
+          links: [],
+          fingerprint: randomBytes(32).toString("hex"),
+        });
+      }
+    }
     expect(await runner.saveCrawl(scan, 1, input.state, 0, true)).toBe(true);
     await blocked(repository);
     const google = googleService(
@@ -712,12 +743,26 @@ async function contentScenario(
     expect(report).toMatchObject({ grantId: job, automation: "active" });
     if (scenario === "turnover") {
       await db`insert into search_daily(workspace_id,project_id,link_id,date,report,key,source,country,device,dimension,published,clicks,impressions,position)
-      select ${w},${p},${link},current_date-n,'pairs',q,${url},'usa','DESKTOP',gen_random_uuid(),true,1,15,14
+      select ${w},${p},${link},current_date-n,'pairs',q,${url}||split_part(q,' ',2),'usa','DESKTOP',gen_random_uuid(),true,1,15,14
       from generate_series(1,5) n cross join unnest(array['portfolio templates','portfolio branding','portfolio layout','portfolio domain','portfolio themes','portfolio customization','portfolio fonts']) q`;
       expect(await schedule()).toBe(5);
+      const reserve = async () =>
+        (
+          await db`select jsonb_array_length(idea_backlog) as total from content_connections where launch_id=${job}`
+        )[0]?.total;
       const filled = (await queue.report()).items;
       expect(filled).toHaveLength(6);
       expect(await schedule()).toBe(0);
+      expect(await reserve()).toBe(2);
+      const third = required(filled[2]);
+      const order = await queue.update({
+        op: "down",
+        id: third.id,
+        revision: third.revision,
+      });
+      expect(order.items.map((r) => r.id)).toEqual(
+        [0, 1, 3, 2, 4, 5].map((i) => filled[i]!.id),
+      );
       const paused = required(filled[0]);
       await queue.update({
         op: "pause",
@@ -727,6 +772,7 @@ async function contentScenario(
       expect(await due()).toBe(1);
       expect(await replenishContent(api, job)).toBe(1);
       const research = researchRunner(worker);
+      expect(await reserve()).toBe(1);
       const active = required(await research.claim(required(filled[1]).id));
       expect(
         await research.finish(active, {
@@ -742,6 +788,7 @@ async function contentScenario(
       ).toBe(true);
       expect(await due()).toBe(1);
       expect(await replenishContent(api, job)).toBe(1);
+      expect(await reserve()).toBe(0);
       const next = (await queue.report()).items;
       expect(next.filter((i) => i.phase === "queued")).toHaveLength(6);
       expect(next.filter((i) => i.phase === "blocked")).toHaveLength(1);
@@ -753,6 +800,7 @@ async function contentScenario(
     if (scenario === "analysis") {
       await verifyAnalysis(api, worker, owner, admin, w, p, job);
       await verifyResearchCycles(api, worker, db, owner, admin, w, p, job);
+      await verifySearchHealth(db, api, owner, admin, w, p, link);
       return;
     }
     expect(report.items).toHaveLength(1);

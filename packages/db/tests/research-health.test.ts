@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import {
   visibilityDecline,
   searchPause,
@@ -155,3 +156,129 @@ test("indexing pause requires six mature articles, reliable inspections and sett
   articles[2]!.indexedAt = ago(34);
   expect(searchPause(snapshot, [], now)).toBeNull();
 });
+
+function combinations<T extends unknown[]>(
+  ...axes: { [K in keyof T]: T[K][] }
+) {
+  return axes.reduce<unknown[][]>(
+    (cases, axis) => cases.flatMap((c) => axis.map((v) => [...c, v])),
+    [[]],
+  ) as T[];
+}
+
+const dispatchRoot = process.env.DISPATCHSEO_ROOT;
+if (dispatchRoot) {
+  test("DispatchSEO's search health decisions agree across dates, coverage, page counts and indexing rates", async () => {
+    const reference = await import(
+      join(dispatchRoot, "src/lib/autopilot/math.ts")
+    );
+    const gaps = [
+      [],
+      [1],
+      [1, 4],
+      [8, 9, 10],
+      [16, 17, 20, 21, 23],
+      [16, 17, 20, 21, 23, 25, 27, 29, 30, 31, 32, 34, 35],
+    ];
+    for (const [first, weekly, base, period, missing] of combinations(
+      [0, 1, 2, 3, 9, 10, 11],
+      [1, 5, 7, 12, 16, 27, 32, 49, 100, 130, 145],
+      [0, 1, 4, 8, 10, 17, 18, 23, 55, 100],
+      [7, 14],
+      gaps,
+    )) {
+      const days = Array.from({ length: 35 }, (_, i) => ({
+        date: ago(first + i).slice(0, 10),
+        impressions: i < period ? Math.round(weekly / period) : base,
+        pages: [],
+      })).filter((_, i) => !missing.includes(i));
+      const standard = reference.gscCollapse(days, now);
+      const expected = standard.collapsed
+        ? standard
+        : reference.smallSiteCollapse(days, now);
+      const result = visibilityDecline(days, now);
+      expect(Boolean(result)).toBe(expected.collapsed);
+      if (result) {
+        expect(result.impressions).toBe(expected.last7);
+        expect(result.expected).toBe(expected.expected7);
+      }
+    }
+    for (const [age, observed, pageCount, impressions, since] of combinations(
+      [20, 21, 22, 90],
+      [7, 13, 14, 17, 19, 28, 35],
+      [1, 99, 100, 250],
+      [0, 1],
+      [null, ago(25), ago(91)],
+    )) {
+      const articles = Array.from({ length: 5 }, (_, i) => ({
+        url: "https://example.org/a/" + i,
+        publishedAt: ago(age + i + 3),
+        indexedAt: ago(age + i),
+        inspected: true,
+      }));
+      const pages = Array.from({ length: pageCount }, (_, j) => ({
+        page: "http://www.example.org/a/" + j + "/?u=t",
+        impressions,
+      }));
+      const days = timeline(observed, () => 1).map((day) => ({
+        ...day,
+        pages,
+        top_pages: pages,
+      }));
+      const expected = reference.zeroImpressionStreak(
+        articles,
+        days,
+        now,
+        since,
+      );
+      const probes = zeroCandidates(
+        { state: since ? { resumedAt: since } : {}, days, articles },
+        now,
+      );
+      expect(probes.length > 0).toBe(expected.triggered);
+    }
+    const steady = timeline(35, () => 100);
+    for (const [n, age, fraction] of combinations(
+      [0, 1, 2, 5, 6, 8, 10, 100],
+      [2, 8, 27, 28, 29, 55, 56, 57, 120],
+      [0, 0.1, 0.25, 0.39, 0.4, 0.41, 0.59, 0.6, 0.61, 1],
+    )) {
+      const articles = Array.from({ length: n }, (_, i) => ({
+        url: "https://example.org/posts/" + i,
+        publishedAt: ago(age),
+        indexedAt: i < n * fraction ? ago(age - 1) : null,
+        inspected: true,
+      }));
+      const expected = reference.rampQuota({
+        planQuota: 3,
+        now,
+        firstStartAt: ago(120),
+        gscConnected: true,
+        articles,
+      });
+      const result = searchPause(
+        { articles, days: steady, state: {} },
+        [],
+        now,
+      );
+      expect(result?.rule === "low-index").toBe(expected.stage === "pause");
+    }
+    const decline = timeline(35, (i) => (i < 7 ? 0 : 100));
+    for (const resumedAt of [
+      null,
+      ago(1),
+      ago(20),
+      ago(27),
+      ago(28),
+      ago(29),
+      ago(56),
+    ]) {
+      const result = searchPause(
+        { state: resumedAt ? { resumedAt } : {}, articles: [], days: decline },
+        [],
+        now,
+      );
+      expect(result === null).toBe(reference.withinResumeGrace(resumedAt, now));
+    }
+  });
+}

@@ -1,9 +1,17 @@
 import { pageKey } from "./opportunity-matching";
+import { prioritize, queueCapacity } from "./idea-queue";
+import { editorial } from "./idea-inventory";
 import {
-  type ContentBrief,
-  type CrawlPage,
-  type Opportunity,
-} from "@repo/contracts";
+  alreadyCovered,
+  demandSource,
+  pageSubjects,
+  pageTypeOf,
+  primaryTerm,
+} from "./idea-rules";
+import { applyDiscovery, readDiscovery } from "./discovery";
+import { authority } from "./keyword-authority";
+export { queueCapacity } from "./idea-queue";
+import { type ContentBrief, type Opportunity } from "@repo/contracts";
 import { and, eq, sql } from "drizzle-orm";
 import { market } from "./research-market";
 import { assignees } from "./action-report";
@@ -14,108 +22,99 @@ import { buildContentBrief } from "./content-brief";
 import { contentConnections } from "./content-schema";
 import { insightPeriod } from "./detect-insights";
 import type { Database } from "./index";
-import { briefProgress, progress } from "./queue-progress";
-import { opportunityData, discoveryInputs } from "./opportunities";
+import { discoveryInputs, qualifiedIdeas } from "./opportunities";
 import { matches, type ProviderScope } from "./provider-targets";
 import { required, setScope, type Tx } from "./tenant";
 
 export async function getDiscovery(tx: Tx, scope: ProviderScope) {
   const country = await market(tx, scope);
   const {
-    report: { topics },
+    report: { topics, rating },
     pages,
   } = await discoveryInputs(tx, { ...scope, country });
-  return { country, topics, pages };
+  return { country, topics, pages, rating };
 }
 
-export async function queueCapacity(
+export async function researchInventory(
   tx: Tx,
   scope: ProviderScope,
   grantId: string,
 ) {
-  const { workspaceId: w, projectId: p } = scope;
-  const { rows } = await tx.execute<{
-    topic: string;
-    position: number;
-    destination: string | null;
-    phase: string | null;
-    googleOnly: boolean;
-    title: string;
-  }>(sql`
-   select b.topic_id as topic,b.position, case when b.data#>>'{topic,action}' in ('improve','refresh') then b.data->>'destination' end as destination,${progress} as phase,
-    b.data#>>'{topic,title}' as title,
-    b.data#>>'{topic,action}'='create' and jsonb_array_length(b.data#>'{topic,search}')>0
-      and not exists (select from jsonb_array_elements(b.data#>'{topic,keywords}') k where k->>'volume' is not null)
-      as "googleOnly"
-   ${briefProgress}
-   where b.workspace_id=${w} and b.project_id=${p} and b.grant_id=${grantId}`);
-  const room =
-    6 -
-    rows.filter(
-      ({ phase }) =>
-        phase &&
-        ["queued", "researching", "planned", "writing"].includes(phase),
-    ).length;
-  const otherRoom = 6 - rows.filter((row) => row.phase === "other").length;
-  return { rows, room: Math.max(0, room), otherRoom: Math.max(0, otherRoom) };
+  const queue = await queueCapacity(tx, scope, grantId);
+  const { inventory } = await qualifiedIdeas(
+    tx,
+    { ...scope, country: queue.country },
+    queue,
+    false,
+  );
+  return { ...inventory, indexed: queue.indexed };
 }
 
-export function selectBriefs(
-  queue: Awaited<ReturnType<typeof queueCapacity>>,
-  topics: Opportunity[],
-  pages: CrawlPage[],
+export async function selectEvidenceBrief(
+  tx: Tx,
+  scope: ProviderScope,
+  grantId: string,
+  excluded: readonly string[],
 ) {
-  const { rows } = queue;
-  let { room, otherRoom } = queue;
-  const articles = new Set(
-    pages.filter((p) => p.purpose === "article").map((p) => pageKey(p.url)),
+  const country = await market(tx, scope);
+  const { report, pages, truncated } = await discoveryInputs(tx, {
+    ...scope,
+    country,
+  });
+  const review = await readDiscovery(tx, { ...scope, country });
+  if (!review || review === "pending") return null;
+  const thresholds = {
+    minVolume: 10,
+    maxDifficulty: authority(report.rating) + 5,
+  };
+  const eligible = applyDiscovery(
+    { ...report, thresholds },
+    pages,
+    truncated,
+    review,
   );
-  const edits = new Set(
-    rows.flatMap((r) =>
-      r.phase && r.destination ? [pageKey(r.destination)] : [],
-    ),
-  );
-  const seen = new Set(rows.map((r) => r.topic));
-  let googleRoom =
-    Math.floor((rows.length + 6) / 2) -
-    rows.filter((row) => row.googleOnly).length;
-  const titles = new Set(rows.map((row) => row.title.trim().toLowerCase()));
-  return topics
-    .filter((t) => {
-      const title = t.title.trim().toLowerCase();
-      if (
-        seen.has(t.id) ||
-        titles.has(title) ||
-        t.action === "gap" ||
-        t.action === "defer"
-      )
-        return false;
-      if (["create", "improve", "refresh"].includes(t.action)) {
-        if (room <= 0) return false;
-        if (t.action !== "create" && t.pages[0]) {
-          const key = pageKey(t.pages[0].url);
-          if (articles.has(key)) {
-            if (edits.has(key)) return false;
-            edits.add(key);
-          }
-        }
-        if (
-          t.action === "create" &&
-          t.search.length &&
-          !t.keywords.some((k) => k.volume !== null)
-        ) {
-          if (googleRoom <= 0) return false;
-          googleRoom--;
-        }
-        room--;
-      } else {
-        if (otherRoom <= 0) return false;
-        otherRoom--;
-      }
-      titles.add(title);
-      return true;
-    })
-    .slice(0, 6);
+  const choices = new Map(eligible.filter(editorial).map((t) => [t.id, t]));
+  const { rows } = await tx.execute<{
+    id: string;
+    topic: Opportunity;
+    position: number;
+    manual: boolean;
+  }>(sql`
+    select b.id,b.position,b.manually_ordered as manual,b.data->'topic' as topic
+    from content_briefs b join actions a on a.id=b.action_id
+      left join brief_research r on r.brief_id=b.id
+    where (b.workspace_id,b.project_id,b.grant_id)=(${scope.workspaceId},${scope.projectId},${grantId})
+      and b.data->>'country'=${country} and a.status='accepted'
+      and b.data#>>'{topic,action}' in ('create','improve','refresh')
+      and not exists(select from article_revisions d where d.brief_id=b.id)
+      and not exists(select from writing_runs j where j.brief_id=b.id and j.status in ('planned','sending','batch','uncertain'))
+      and not coalesce(r.sheet->>'status'='ready' and jsonb_typeof(r.sheet#>'{details,plan}')='object' and (r.sheet->>'expiresAt')::timestamptz>now(),false)
+    order by b.position,b.id`);
+  const subjects = pageSubjects(pages);
+  const candidates = rows.filter(({ id, topic }) => {
+    if (
+      excluded.includes(id) ||
+      !demandSource(topic, thresholds) ||
+      pageTypeOf(primaryTerm(topic)) === "self-promo"
+    )
+      return false;
+    const choice = choices.get(topic.id);
+    if (
+      !choice ||
+      choice.action !== topic.action ||
+      primaryTerm(choice) !== primaryTerm(topic)
+    )
+      return false;
+    if (topic.action === "create")
+      return !alreadyCovered(primaryTerm(topic), subjects);
+    return (
+      !!topic.pages[0] &&
+      !!choice.pages[0] &&
+      pageKey(topic.pages[0].url) === pageKey(choice.pages[0].url)
+    );
+  });
+  const [next] = await prioritize(tx, grantId, candidates);
+  return next?.id ?? null;
 }
 
 export async function fill(
@@ -134,14 +133,29 @@ export async function fill(
     !grant.authorizedAt
   )
     return 0;
+  const state = await tx.execute<{ paused: boolean; pendingOnly: boolean }>(sql`
+    select pedicule.research_paused(c.launch_id) as paused,
+      exists(select from content_intelligence i where i.grant_id=c.launch_id and i.stopped_at is null and
+             (i.research->>'phase'='blocked' or i.error is not null)) as "pendingOnly"
+    from content_connections c where c.workspace_id=${w} and c.project_id=${p} and c.launch_id=${grantId}
+    for update`);
+  const current = state.rows[0];
+  if (!current || current.paused) return 0;
   const queue = await queueCapacity(tx, scope, grantId);
-  if (queue.room <= 0 && queue.otherRoom <= 0) return 0;
-  const country = await market(tx, scope);
   const {
     report: { topics, ...context },
     pages,
-  } = await opportunityData(tx, { ...scope, country });
-  const selections = selectBriefs(queue, topics, pages);
+    inventory: { selected: selections, backlog },
+  } = await qualifiedIdeas(
+    tx,
+    { ...scope, country: queue.country },
+    queue,
+    current.pendingOnly,
+  );
+  if (JSON.stringify(backlog) !== JSON.stringify(queue.backlog)) {
+    await tx.execute(sql`update content_connections set idea_backlog=${JSON.stringify(backlog)}::jsonb
+      where workspace_id=${w} and project_id=${p} and launch_id=${grantId}`);
+  }
   if (!selections.length) return 0;
   const { rows } = await tx.execute<{ id: string; name: string }>(sql`
    select p.id,b.name from prompts p join prompt_revisions r on (r.prompt_id,r.revision)=(p.id,p.revision)
@@ -197,7 +211,7 @@ export async function replenishContent(
     try {
       return await tx.transaction(async (inner) => {
         const busy = await inner.execute(
-          sql`select 1 from content_intelligence where grant_id=${grantId} and stopped_at is null and research->>'phase' in ('discovery','measuring','evaluating','blocked')`,
+          sql`select 1 from content_intelligence where grant_id=${grantId} and stopped_at is null and error is null and research->>'phase' in ('discovery','measuring','evaluating','evidence')`,
         );
         const count = busy.rowCount
           ? 0

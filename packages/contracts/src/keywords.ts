@@ -57,7 +57,16 @@ const organic = z.object({
   publishedAt: z.optional(z.string()),
 });
 export type OrganicResult = z.infer<typeof organic>;
-const operation = z.enum(["ideas", "related", "overview", "domain", "rank"]);
+const operation = z.enum([
+  "ideas",
+  "related",
+  "overview",
+  "domain",
+  "rank",
+  "difficulty",
+  "snapshot",
+  "suggestions",
+]);
 export type KeywordOperation = z.infer<typeof operation>;
 const features = {
   peopleAlsoAsk: z.optional(z.array(z.string())),

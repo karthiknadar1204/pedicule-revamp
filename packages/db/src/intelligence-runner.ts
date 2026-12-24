@@ -52,10 +52,12 @@ export function intelligenceRunner({ db }: Database, vaultKey: string) {
       WHERE id=${id} AND lease=${lease} AND due_at>clock_timestamp()`);
     return rows[0] ?? null;
   }
-  async function active(grant: string) {
+  async function active(grant: string, briefId?: string) {
     return (
       await db.execute<{ id: string; profile: object; ready: boolean }>(sql`
-    SELECT id,profile,discovery is not null as ready FROM content_intelligence WHERE grant_id=${grant} AND error IS NULL AND (research IS NULL OR (research->>'mode'='continuous' AND research->>'phase'='waiting'))`)
+    SELECT id,profile,discovery is not null as ready FROM content_intelligence WHERE grant_id=${grant} AND error IS NULL AND (research IS NULL OR (research->>'mode'='continuous' AND research->>'phase'='waiting')
+      OR (research->>'mode'='once' AND research->>'phase'='evidence'
+        AND research->>'preparePlan'='true' AND research->>'evidenceBrief'=${briefId ?? null}::text))`)
     ).rows[0];
   }
   async function retry(job: Claim) {

@@ -93,6 +93,7 @@ export const opportunity = z.object({
       page: z.string(),
       impressions: z.number(),
       days: z.optional(z.number()),
+      queryDays: z.optional(z.number()),
       complete: z.optional(z.boolean()),
       clicks: z.number(),
       position: metric,
@@ -154,6 +155,7 @@ export function discoveryEvidence(topic: Opportunity) {
       s.position,
       s.clicks,
       s.impressions,
+      ...(s.queryDays === undefined ? [] : [s.queryDays]),
     ]),
     topic.sources.map((s) => [s.title, s.url, s.position]),
     ...(topic.peopleAlsoAsk?.length || topic.relatedSearches?.length

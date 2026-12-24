@@ -311,3 +311,128 @@ test("a shorter Google result settles the original ranking task at its lower fin
     rankReceipt(plan, { ...receipt(plan, 20000, 0.006, result), cost: 0.0054 }),
   ).toThrow();
 });
+
+test("automatic ideas use filtered suggestions and retain only matching detected languages", () => {
+  const plan = keywordPlan({ ...market, operation: "suggestions" });
+  expect(plan.path).toBe("dataforseo_labs/google/keyword_suggestions/live");
+  expect(plan.tasks[0]).toMatchObject({
+    limit: 100,
+    keyword: "photo editor",
+    location_code: 2840,
+    language_code: "en",
+    filters: [
+      ["keyword_info.search_volume", ">", 0],
+      "and",
+      ["keyword_properties.is_another_language", "=", false],
+    ],
+    order_by: ["keyword_info.search_volume,desc"],
+  });
+  const items = ["es", "fr", "en_GB", "en-US", null].map((language, i) => ({
+    keyword: "phrase " + i,
+    keyword_properties: {
+      detected_language: language,
+      is_another_language: false,
+    },
+  }));
+  const [result] = keywordReceipts(
+    plan,
+    receipt(plan, 20000, 0.0126, [{ items }]),
+  );
+  expect(result?.metrics?.map((row) => row.keyword)).toEqual([
+    "phrase 2",
+    "phrase 3",
+    "phrase 4",
+  ]);
+});
+
+test("bulk difficulty uses a single receipt and keeps absent, zero and invalid scores separate", () => {
+  const terms = Array.from({ length: 200 }, (_, i) => "metric " + i);
+  const plan = keywordPlan({
+    ...market,
+    keywords: terms,
+    operation: "difficulty",
+  });
+  expect(plan.path).toBe("dataforseo_labs/google/bulk_keyword_difficulty/live");
+  expect(plan.tasks).toHaveLength(1);
+  expect(plan.tasks[0]).toMatchObject({
+    keywords: terms,
+    location_code: 2840,
+    language_code: "en",
+  });
+  expect(() =>
+    keywordPlan({
+      ...market,
+      keywords: [...terms, "extra"],
+      operation: "difficulty",
+    }),
+  ).toThrow();
+  const items = [
+    { keyword: "metric 0", keyword_difficulty: 0 },
+    { keyword: "metric 1", keyword_difficulty: 72 },
+    { keyword: "metric 2", keyword_difficulty: 101 },
+    { keyword: "metric 3" },
+  ];
+  const [result] = keywordReceipts(
+    plan,
+    receipt(plan, 20000, 0.01248, [{ items }]),
+  );
+  expect(result?.metrics?.map((row) => row.difficulty)).toEqual([
+    0,
+    72,
+    null,
+    null,
+  ]);
+  expect(result?.costMicros).toBe(12480);
+});
+
+test("a shortlisted query requests the live first page with async AI overviews and settles its charge immediately", () => {
+  const input = {
+    ...market,
+    depth: 10 as const,
+    operation: "snapshot" as const,
+  };
+  const plan = keywordPlan(input);
+  expect(plan.path).toBe("serp/google/organic/live/advanced");
+  expect(plan.tasks[0]).toMatchObject({
+    keyword: "photo editor",
+    location_code: 2840,
+    language_code: "en",
+    depth: 10,
+    load_async_ai_overview: true,
+  });
+  expect(() => keywordPlan({ ...input, depth: 100 })).toThrow();
+  expect(() =>
+    keywordPlan({ ...input, keywords: ["site:example.com"] }),
+  ).toThrow();
+  expect(() =>
+    keywordPlan({ ...input, keywords: ["first term", "second term"] }),
+  ).toThrow();
+  const result = {
+    items: [
+      {
+        type: "organic",
+        rank_absolute: 1,
+        url: "https://example.com/a",
+        title: "A",
+      },
+      { type: "discussions_and_forums" },
+      { type: "ai_overview" },
+    ],
+  };
+  const [check] = keywordReceipts(plan, receipt(plan, 20000, 0.006, [result]));
+  expect(check).toMatchObject({
+    status: "complete",
+    code: 20000,
+    costMicros: 6000,
+    results: [
+      {
+        position: 1,
+        url: "https://example.com/a",
+        title: "A",
+        domain: "example.com",
+      },
+    ],
+    aiOverview: true,
+    forumBlocks: 1,
+  });
+});

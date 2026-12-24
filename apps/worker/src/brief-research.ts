@@ -400,6 +400,7 @@ async function blockResearch(
   );
   const now = new Date();
   const sheet = summarizeResearch(job.brief, pages, now, job.brands, facts, []);
+  sheet.interrupted = true;
   sheet.reasons = [reason];
   sheet.status = "insufficient";
   await runner.finish(job, sheet);
@@ -417,7 +418,7 @@ export async function processResearch(
   );
   if (eligible && intelligence) {
     try {
-      const ai = await intelligence(job.brief.policy.grantId);
+      const ai = await intelligence(job.brief.policy.grantId, job.brief.id);
       if (ai)
         return await managedResearch(runner, job, leased(runner, job, ai));
     } catch (error) {

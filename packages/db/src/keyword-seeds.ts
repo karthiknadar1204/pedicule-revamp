@@ -45,6 +45,35 @@ export function validSeed(keyword: string) {
   );
 }
 
+const questionLead: Record<string, RegExp> = {
+  en: /^(?:what (?:is (?:the |a |an )?|are (?:the )?)|how (?:to|do i|does) |why (?:is|do) )/u,
+  he: /^(?:מה (?:זה|זאת|הם)|מהו|מהי|איך|למה) /u,
+  es: /^(?:qu[eé] es|qué son|c[oó]mo|por qué) /u,
+  de: /^(?:was (?:ist|sind)|wie|warum) /u,
+  fr: /^(?:qu'est-ce que |qu'est-ce qu'|c'est quoi |comment |pourquoi )/u,
+  it: /^(?:cos'è|cosa (?:è|sono)|come) /u,
+  pt: /^(?:o que (?:é|são)|como) /u,
+  nl: /^(?:wat (?:is|zijn)|hoe) /u,
+  ru: /^(?:что такое|как|почему) /u,
+  zh: /^(?:什么是|怎么|为什么) /u,
+  ja: /^(?:とは|なぜ) /u,
+  th: /^(?:คืออะไร|ทำไม) /u,
+};
+export function seedSubject(text: string, language: string) {
+  const lang = language.toLowerCase().split(/[-_]/)[0]!;
+  const local = questionLead[lang];
+  let current = normalizeSeed(text.replace(/[?？]+$/u, ""));
+  for (let index = 0; index < 2; index++) {
+    const base = current.replace(questionLead.en!, "");
+    const next = local && base === current ? base.replace(local, "") : base;
+    if (current === next) break;
+    current = next.trim();
+  }
+  if (lang === "ja") return current.replace(/\s*とは$/u, "");
+  if (lang === "th") return current.replace(/\s*คืออะไร$/u, "");
+  return current;
+}
+
 function englishVariant(text: string) {
   return text.replaceAll(" ", "").replace(/([^s])s$/, "$1");
 }
@@ -75,6 +104,34 @@ async function searchTerms(tx: Tx, scope: Scope) {
       and d.country=${keywordLocations[country].country}
     group by d.key order by sum(d.impressions) desc,d.key limit 100`);
   return rows;
+}
+
+async function recentSubjects(tx: Tx, scope: Scope & { language: string }) {
+  const { workspaceId, projectId, country } = scope;
+  const {
+    rows: [history],
+  } = await tx.execute<{
+    young: boolean;
+    categories: string[];
+    approved: string[];
+    tracked: string[];
+  }>(sql`
+    select now()-p.created_at<interval '90 days' as young,
+     array(select jsonb_array_elements_text(latest.profile->'topics') from
+       (select profile from content_intelligence where grant_id=c.launch_id and profile is not null order by created_at desc limit 1) latest) as categories,
+     array(select b.data#>>'{topic,keywords,0,keyword}' from content_briefs b
+       join actions a on a.id=b.action_id where b.grant_id=c.launch_id and b.data->>'country'=${country}
+       and b.data#>>'{topic,keywords,0,keyword}' is not null and a.status<>'returned'
+       order by (b.data#>>'{topic,keywords,0,volume}')::int desc nulls last limit 3) as approved,
+     array(select distinct term from keyword_runs k cross join lateral jsonb_array_elements(k.steps) s
+       cross join lateral jsonb_array_elements_text(s->'keywords') term
+       where (k.workspace_id,k.project_id)=(p.workspace_id,p.id) and k.country=${country}
+       and k.analysis_id is null and k.status='complete' and s->>'operation'='rank' and k.created_at>=now()-interval '30 days'
+       and coalesce(s->>'language','en')=${scope.language}
+       order by term limit 24) as tracked
+    from projects p left join content_connections c on (c.workspace_id,c.project_id)=(p.workspace_id,p.id) and c.queue_revoked_at is null
+    where (p.workspace_id,p.id)=(${workspaceId},${projectId})`);
+  return history;
 }
 
 export function keywordSeeds(tx: Tx, scope: Scope) {
@@ -213,6 +270,43 @@ async function collectSeeds(
     if (!automatic && tracked === 3) break;
     if (relevant(row.keyword) && row.pages.every(owned))
       add(row.keyword, "Search Console", true);
+  }
+  if (automatic) {
+    const history = await recentSubjects(tx, { ...scope, language });
+    if (history) {
+      const heading =
+        pages.find((p) => URL.parse(p.url)?.pathname === "/")?.headings ?? [];
+      const own = heading
+        .map((text) =>
+          normalizeSeed(text.replace(/\s+[|·•–—-]\s+.*$|[:：].*$/u, "")),
+        )
+        .filter(
+          (k) =>
+            k.length >= 4 &&
+            k.split(" ").length >= 2 &&
+            k.split(" ").length <= 5 &&
+            relevant(k) &&
+            validSeed(k),
+        )
+        .slice(0, 1);
+      if (!history.young) {
+        for (const term of history.tracked)
+          if (relevant(term)) add(term, "Tracked query", true);
+        for (const term of own) add(term, "Home heading", true);
+      }
+      for (const category of [...history.categories, ...products]) {
+        if (category.trim().includes(" "))
+          add(category, "Profile category", false);
+      }
+      for (const term of history.approved)
+        add(
+          seedSubject(term, language).split(" ").slice(0, 2).join(" "),
+          "Approved guide",
+          false,
+        );
+      if (history.young)
+        for (const term of own) add(term, "Home heading", true);
+    }
   }
   for (const title of automatic ? titles : titles.slice(0, 3))
     add(title, "Website", true);

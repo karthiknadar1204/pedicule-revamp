@@ -1,3 +1,4 @@
+import { prioritize } from "./idea-queue";
 import { isDeepStrictEqual } from "node:util";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import {
@@ -65,12 +66,14 @@ async function selectTask(
 ): Promise<WritingTask | null> {
   const { rows } = await tx.execute<{
     data: unknown;
+    position: number;
+    manual: boolean;
     company: string;
     language: string;
     description: string;
     revision: number;
   }>(sql`
- select b.data||jsonb_build_object('research',r.sheet) as data,s.company,s.language,s.description,
+ select b.position,b.manually_ordered as manual,b.data||jsonb_build_object('research',r.sheet) as data,s.company,s.language,s.description,
  coalesce((select max(d.revision) from article_revisions d where d.brief_id=b.id),0) as revision
  from content_briefs b join actions a on b.action_id=a.id join brief_research r on r.brief_id=b.id
  join site_profiles s on (s.workspace_id,s.project_id)=(b.workspace_id,b.project_id)
@@ -81,9 +84,14 @@ async function selectTask(
  and ${id ? sql`b.id=${id}` : sql`not exists(select from article_revisions d where d.brief_id=b.id)`}
  and not exists(select from writing_runs j where j.brief_id=b.id and
  (j.status in ('planned','sending','batch','uncertain') or j.grant_id=${excludeGrant}::uuid))
- order by b.position,b.id limit 6`);
-  for (const { data, company, language, description, revision } of rows) {
+ order by b.position,b.id limit 200`);
+  const tasks = rows.map(({ data, ...row }) => {
     const brief = contentBrief.parse(data);
+    return { ...row, brief, topic: brief.topic };
+  });
+  const ordered =
+    mode === "agent" ? tasks : await prioritize(tx, launchId, tasks);
+  for (const { brief, company, language, description, revision } of ordered) {
     const plan = planArticle(brief);
     if (plan && (mode === "agent" || plan.strategy))
       return writingTask.parse({

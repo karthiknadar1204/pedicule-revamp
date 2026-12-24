@@ -9,6 +9,7 @@
       "outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"]
     },
     "@repo/db#test:migrations": {
+      "env": ["DISPATCHSEO_ROOT"],
       "cache": false,
       "passThroughEnv": [
         "DATABASE_URL",

@@ -1,6 +1,5 @@
 import type { KeywordResearch, KeywordResponse } from "@repo/contracts";
 import type { KeywordRun, KeywordStep } from "./keyword-schema";
-import { normalizeSeed } from "./keyword-seeds";
 
 export function rankPosition(domain: string, receipt: KeywordResponse) {
   return (
@@ -46,13 +45,9 @@ export function rankSchedule(
   runs: KeywordRun[],
   seeds: KeywordResearch["seeds"],
   now: number,
-  automaticLanguage: string | null,
+  language: string,
 ) {
-  const keywords = seeds.filter((s) => s.track).map((s) => s.keyword);
-  const tracked =
-    automaticLanguage === null
-      ? keywords
-      : [...new Set(keywords.map(normalizeSeed))];
+  const tracked = seeds.filter((s) => s.track).map((s) => s.keyword);
   const histories = new Map<
     string,
     { age: number; depth: number; position: number | null }[]
@@ -62,18 +57,12 @@ export function rankSchedule(
     if (age > 35 * day) continue;
     for (const step of [...run.steps].reverse()) {
       if (step.operation !== "rank") continue;
-      if (
-        automaticLanguage !== null &&
-        (step.language ?? "en") !== automaticLanguage
-      )
-        continue;
+      if ((step.language ?? "en") !== language) continue;
       for (const [i, term] of step.keywords.entries()) {
         const receipt = step.receipts[i];
         if (receipt?.status !== "complete" || !receipt.results) continue;
-        if (automaticLanguage === null && step.keywords.indexOf(term) !== i)
-          continue;
-        const keyword = automaticLanguage === null ? term : normalizeSeed(term);
-        histories.get(keyword)?.push({
+        if (step.keywords.indexOf(term) !== i) continue;
+        histories.get(term)?.push({
           age,
           depth: step.depth ?? 10,
           position: rankPosition(run.domain, receipt),

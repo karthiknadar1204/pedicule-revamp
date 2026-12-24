@@ -60,11 +60,19 @@ export function keywordPlan({
       },
     ]);
   }
+  const maxKeywords =
+    operation === "difficulty"
+      ? 200
+      : operation === "overview"
+        ? 30
+        : operation === "rank"
+          ? 6
+          : 1;
   if (
     !count(locationCode) ||
     !locationCode ||
     !keywords.length ||
-    keywords.length > (operation === "overview" ? 30 : 10) ||
+    keywords.length > maxKeywords ||
     keywords.some(
       (word) =>
         !nonblank(word) ||
@@ -74,12 +82,20 @@ export function keywordPlan({
   )
     throw new Error("Invalid research parameters");
   const market = { language_code: language, location_code: locationCode };
-  if (operation === "rank") {
-    if (
-      keywords.length > 6 ||
-      keywords.some((word) => /[:%]/u.test(word.normalize("NFKC")))
-    )
+  if (operation === "rank" || operation === "snapshot") {
+    if (keywords.some((word) => /[:%]/u.test(word.normalize("NFKC"))))
       throw new Error("Invalid ranking keywords");
+    if (operation === "snapshot") {
+      if (depth !== 10) throw new Error("Invalid first-page depth");
+      return batch(organic + "/live/advanced", [
+        {
+          ...market,
+          keyword: keywords[0]!.replaceAll("+", "%2B"),
+          depth,
+          load_async_ai_overview: true,
+        },
+      ]);
+    }
     return batch(
       organic + "/task_post",
       keywords.map((keyword) => ({
@@ -93,6 +109,10 @@ export function keywordPlan({
       })),
     );
   }
+  if (operation === "difficulty")
+    return batch(labs + "/bulk_keyword_difficulty/live", [
+      { ...market, keywords },
+    ]);
   if (operation === "overview")
     return batch(labs + "/keyword_overview/live", [{ ...market, keywords }]);
   const related = operation === "related";
@@ -104,8 +124,12 @@ export function keywordPlan({
       {
         ...market,
         keyword: keywords[0],
-        include_seed_keyword: false,
-        ...(related ? { limit: 10, depth: 1 } : { limit: 20 }),
+        ...(operation === "suggestions"
+          ? { limit: 100 }
+          : {
+              include_seed_keyword: false,
+              ...(related ? { limit: 10, depth: 1 } : { limit: 20 }),
+            }),
         filters: [
           [volume, ">", 0],
           "and",
@@ -128,7 +152,7 @@ export function rankPlan(id: string, postedMicros: number): Plan {
   };
 }
 
-function metrics(items: ObjectFields[]): KeywordMetric[] {
+function metrics(items: ObjectFields[], plan: Plan): KeywordMetric[] {
   return items.flatMap((item) => {
     const data = object(item.keyword_data) ? item.keyword_data : item;
     const info = object(data.keyword_info) ? data.keyword_info : null;
@@ -138,9 +162,19 @@ function metrics(items: ObjectFields[]): KeywordMetric[] {
     const intent = object(data.search_intent_info)
       ? data.search_intent_info.main_intent
       : null;
-    if (!nonblank(data.keyword) || properties?.is_another_language === true)
+    const detected = properties?.detected_language;
+    if (
+      !nonblank(data.keyword) ||
+      properties?.is_another_language === true ||
+      (nonblank(detected) &&
+        detected.toLowerCase().split(/[-_]/)[0] !==
+          plan.tasks[0]?.language_code)
+    )
       return [];
-    const difficulty = properties?.keyword_difficulty;
+    const difficulty =
+      plan.operation === "difficulty"
+        ? data.keyword_difficulty
+        : properties?.keyword_difficulty;
     return [
       {
         keyword: data.keyword.trim().toLowerCase(),
@@ -255,9 +289,9 @@ function readTask(task: ObjectFields, plan: Plan): KeywordResponse {
   if (!result?.items && result?.items_count > 0) return failed;
   const items = result?.items ?? [];
   if (!Array.isArray(items) || !items.every(object)) return failed;
-  return plan.operation === "rank"
+  return plan.operation === "rank" || plan.operation === "snapshot"
     ? { ...complete, ...features(items), results: organicResults(items) }
-    : { ...complete, metrics: metrics(items) };
+    : { ...complete, metrics: metrics(items, plan) };
 }
 
 export function keywordReceipts(plan: Plan, data: unknown): KeywordResponse[] {

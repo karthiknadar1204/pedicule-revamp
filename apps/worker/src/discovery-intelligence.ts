@@ -190,7 +190,7 @@ export function evaluationBatch(
   choices: TopicDecision[],
 ) {
   const { country, language, company } = context;
-  const topics = context.topics.slice(choices.length, choices.length + 12);
+  const topics = context.topics.slice(choices.length, choices.length + 10);
   const considered = choices.flatMap((choice, i) =>
     ["create", "improve", "refresh"].includes(choice.action)
       ? [context.topics[i]!.title.slice(0, 120)]
@@ -301,12 +301,17 @@ export async function discoverTopics(
   }
   const byId = new Map(choices.map((choice) => [choice.id, choice]));
   const decisions = context.topics.map((topic) => byId.get(topic.id)!);
+  const prior = discovery.safeParse(previous);
   const seeds = context.savedOnly
     ? []
-    : freshSeeds(
-        context,
-        await ai.ask(expansionRequest(context, profile, decisions)),
-      );
+    : context.proposeSeeds === false
+      ? prior.success
+        ? prior.data.seeds
+        : []
+      : freshSeeds(
+          context,
+          await ai.ask(expansionRequest(context, profile, decisions)),
+        );
   return discovery.parse({
     siteHash,
     country,

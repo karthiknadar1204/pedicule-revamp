@@ -158,5 +158,5 @@ export { intelligenceRunner } from "./intelligence-runner";
 export { publicationStore, nextPageBuild, type PageJob } from "./publication";
 export { projectModels } from "./automation";
 export { executeModel, requestFingerprints } from "./model-execution";
-export { validSeed, normalizeSeed, seedTerms } from "./keyword-seeds";
+export { validSeed, normalizeSeed, seedTerms, seedSubject } from "./keyword-seeds";
 export { dispatchKeywordCycles } from "./research-cycle";

@@ -222,6 +222,57 @@ test("expansion stays useful in small and competitive markets and considers late
     groundedChoices([t], pages, { decisions: [review] }),
   );
   const request = expansionRequest(context, {}, choices);
+  expect(request.instructions).not.toContain("Move one step earlier");
+  const wider = {
+    ...context,
+    purchaseStage: "suggestions" as const,
+    indexedCount: 5,
+    focus: "Reparaturen",
+    clusters: ["Reparaturen", "Kundenservice"],
+  };
+  const proposal = expansionRequest(wider, {}, choices);
+  expect(proposal.input.focus).toBe(wider.focus);
+  expect(proposal.input.clusters).toEqual(wider.clusters);
+  expect(proposal.instructions).toContain("one to three words");
+  expect(
+    freshSeeds(wider, {
+      groups: [
+        {
+          subject: "Reparaturen",
+          searches: [
+            "Motoröl",
+            "Warum läuft der Motor unrund",
+            "Motor Kosten?",
+          ],
+        },
+      ],
+    }),
+  ).toEqual(["motoröl", "motor kosten"]);
+  expect(proposal.instructions).toContain("Move one step earlier");
+  expect(
+    expansionRequest({ ...wider, indexedCount: 4 }, {}, choices).instructions,
+  ).not.toContain("Move one step earlier");
+  expect(
+    expansionRequest(
+      { ...wider, topics: topics.slice(0, 9) },
+      {},
+      choices.slice(0, 9),
+    ).instructions,
+  ).not.toContain("Move one step earlier");
+  expect(
+    expansionRequest({ ...wider, purchaseStage: "overview" }, {}, choices)
+      .instructions,
+  ).not.toContain("Move one step earlier");
+  expect(
+    freshSeeds(wider, {
+      groups: [
+        {
+          subject: "Teil",
+          searches: Array.from({ length: 15 }, (_, i) => "Buchung " + i),
+        },
+      ],
+    }),
+  ).toHaveLength(10);
   expect(request.input.demand).toMatchObject({
     measured: 270,
     withDemand: 270,

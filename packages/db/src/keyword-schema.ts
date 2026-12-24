@@ -23,6 +23,7 @@ import { projects } from "./workspace-schema";
 
 export type KeywordStep = {
   operation: KeywordOperation;
+  researchStage?: "overview" | "difficulty" | "suggestions" | "wider" | "rank";
   language?: string;
   depth?: RankDepth;
   verifyDrop?: string[];

@@ -45,6 +45,7 @@ export async function verifyResearchCycles(
   const day = 86400000;
   expect(refreshDelay(0, 0, 6)).toBe(28 * day);
   expect(refreshDelay(1, 1, 5)).toBe(6.5 * day);
+  expect(refreshDelay(0, null, 1)).toBe(4 * day);
   expect(refreshDelay(2, null, 0)).toBe(6.5 * day);
   expect(refreshDelay(2, 0, 1)).toBe(4 * day);
   expect((await other.get()).keywordConnection).toBeNull();
@@ -106,6 +107,11 @@ export async function verifyResearchCycles(
   const firstJob = required(await kw.claim(queued[0].id));
   expect(firstJob.credential).toBe(key.key);
   expect(
+    firstJob.steps.every(
+      (s) => s.operation === "overview" || s.operation === "domain",
+    ),
+  ).toBe(true);
+  expect(
     firstJob.steps.find((s) => s.operation === "overview")?.keywords,
   ).toContain(proposed[0]);
   expect(await kw.claim(firstJob.id)).toBeNull();
@@ -162,10 +168,23 @@ export async function verifyResearchCycles(
     await wake();
     const [queued] =
       await db`select id from keyword_runs where analysis_id=${requestId}`;
+    if (problem === "pending") {
+      const legacySteps = [
+        {
+          operation: "rank",
+          keywords: ["portfolio templates"],
+          language: "en",
+          estimate: 6000,
+          depth: 100,
+          receipts: [],
+        },
+      ];
+      await db`update keyword_runs set steps=${JSON.stringify(legacySteps)}::jsonb where id=${queued.id}`;
+    }
     const job = required(await kw.claim(queued.id));
     for (const step of job.steps) {
       const pending = problem === "pending" && step.operation === "rank";
-      const failed = problem === "failed" && step.operation === "rank";
+      const failed = problem === "failed" && step.operation === "overview";
       step.receipts = Array.from(
         { length: step.operation === "rank" ? step.keywords.length : 1 },
         () => ({
@@ -177,7 +196,9 @@ export async function verifyResearchCycles(
         }),
       );
     }
-    expect(job.steps.some((s) => s.operation === "rank")).toBe(true);
+    expect(job.steps.some((s) => s.operation === "rank")).toBe(
+      problem === "pending",
+    );
     if (problem === "pending") {
       expect(await kw.save(job)).toBe(true);
       expect((await project.get()).research?.pendingRankings).toBe(
@@ -249,7 +270,7 @@ export async function verifyResearchCycles(
   const schedule = randomUUID();
   await project.update({ ...repeat, requestId: schedule });
   const active = await finish(schedule, []);
-  await db`update content_intelligence set research=jsonb_set(research,'{round}','3'::jsonb) where id=${schedule}`;
+  await db`update content_intelligence set research=research||'{"reviewOnly":true}'::jsonb where id=${schedule}`;
   await wake();
   const waiting = required((await project.get()).research);
   expect(waiting.phase).toBe("waiting");
@@ -264,7 +285,7 @@ export async function verifyResearchCycles(
   const single = randomUUID();
   await project.update({ ...input, requestId: single });
   await finish(single, proposed);
-  await db`update content_intelligence set research=jsonb_set(research,'{round}','3'::jsonb) where id=${single}`;
+  await db`update content_intelligence set research=research||'{"reviewOnly":true}'::jsonb where id=${single}`;
   await wake();
   expect(await project.get()).toMatchObject({
     active: false,

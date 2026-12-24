@@ -3,15 +3,21 @@ import {
   discoveryEvidence,
   discovery,
   type KeywordCountry,
+  type KeywordResearch,
   type Discovery,
   type CrawlPage,
   type Opportunity,
   type OpportunityReport,
   type TopicDecision,
 } from "@repo/contracts";
-import { expansion } from "./search-opportunities";
+import {
+  demandSource,
+  passesJudge,
+  primaryTerm,
+  pageTypeOf,
+} from "./idea-rules";
 
-import { authority } from "./opportunity-planner";
+import { authority, competition } from "./opportunity-planner";
 
 import { sql } from "drizzle-orm";
 import type { ProviderScope } from "./provider-targets";
@@ -24,11 +30,18 @@ export async function readDiscovery(
     projectId,
     country,
   }: ProviderScope & { country: KeywordCountry },
-): Promise<Discovery | "pending" | null> {
+): Promise<
+  (Discovery & Pick<OpportunityReport, "thresholds">) | "pending" | null
+> {
   const {
     rows: [latest],
-  } = await tx.execute<{ discovery: unknown; active: boolean }>(sql`
-   select i.discovery, i.stopped_at is null and i.error is null and (i.expires_at is null or i.expires_at>now()) as active
+  } = await tx.execute<{
+    discovery: unknown;
+    active: boolean;
+    volume: unknown;
+    difficulty: unknown;
+  }>(sql`
+   select i.discovery, i.research->'minVolume' as volume, i.research->'maxDifficulty' as difficulty, i.stopped_at is null and i.error is null and (i.expires_at is null or i.expires_at>now()) as active
    from content_connections c join content_intelligence i
    on (i.workspace_id,i.project_id,i.grant_id)=(c.workspace_id,c.project_id,c.launch_id)
    where c.workspace_id=${workspaceId} and c.project_id=${projectId} and c.queue_revoked_at is null
@@ -39,6 +52,17 @@ export async function readDiscovery(
   if (parsed.data.country !== country) return null;
   if (Date.now() - Date.parse(parsed.data.assessedAt) > 7 * 86400000)
     return "pending";
+  if (
+    typeof latest.volume === "number" &&
+    typeof latest.difficulty === "number"
+  )
+    return {
+      ...parsed.data,
+      thresholds: {
+        minVolume: latest.volume,
+        maxDifficulty: latest.difficulty,
+      },
+    };
   return parsed.data;
 }
 
@@ -83,10 +107,6 @@ function current(
   );
 }
 
-function suitable({ fit, evergreen, pitch }: TopicDecision) {
-  return fit >= 0.7 && evergreen >= 0.5 && pitch < 0.5;
-}
-
 export function reviewedSearches(
   topics: readonly Opportunity[],
   choices: readonly TopicDecision[],
@@ -98,9 +118,9 @@ export function reviewedSearches(
     const choice = byId.get(topic.id);
     if (!current(topic, choice)) continue;
     const accepted =
-      suitable(choice) &&
+      passesJudge(choice) &&
       ["create", "improve", "refresh"].includes(choice.action) &&
-      ["informational", "commercial"].includes(choice.intent);
+      pageTypeOf(primaryTerm(topic)) !== "self-promo";
     const terms = accepted ? approved : excluded;
     terms.push(
       topic.title,
@@ -118,6 +138,7 @@ function assessed(
   rating: number | null,
   choice: TopicDecision,
   thresholds: OpportunityReport["thresholds"],
+  measurement: KeywordResearch["keywords"][number] | undefined,
 ): Opportunity {
   const {
     fit,
@@ -171,28 +192,19 @@ function assessed(
       result,
       "A current customer page must support the proposed work.",
     );
-  if (!suitable(choice))
+  if (!passesJudge(choice) || pageTypeOf(primaryTerm(topic)) === "self-promo")
     return defer(
       result,
-      "This topic is too promotional, short-lived or poorly aligned with the intended audience.",
+      "This topic is promotional, short-lived or poorly aligned with buyer intent.",
     );
   const key = topic.keywords[0];
-  const measured =
-    key &&
-    key.volume !== null &&
-    key.volume >= (thresholds?.minVolume ?? 50) &&
-    key.difficulty !== null &&
-    key.difficulty <= (thresholds?.maxDifficulty ?? authority(rating));
-  const queries = topic.search.filter(
-    (s) => s.complete && expansion(s.query, s),
+  const source = demandSource(
+    result,
+    thresholds ?? { minVolume: 50, maxDifficulty: authority(rating) },
   );
-  const organic =
-    queries.length > 0 &&
-    !topic.search.some((s) => s.position !== null && s.position <= 10);
-  const ai = topic.questions.some(
-    (q) => q.misses >= 2 || q.lostCitations > 0 || q.recommended.length > 0,
-  );
-  if (!organic && !measured && !(action !== "create" && ai))
+  const measured = key && source === "measured";
+  const organic = source === "search";
+  if (!source)
     return defer(
       result,
       "No qualifying search or buyer demand supports the proposed work.",
@@ -200,7 +212,6 @@ function assessed(
   if (action === "create") {
     if (
       truncated ||
-      !["informational", "commercial"].includes(intent) ||
       topic.action === "consolidate" ||
       topic.action === "refresh" ||
       topic.keywords.some((k) => k.position !== null && k.position <= 10) ||
@@ -236,6 +247,13 @@ function assessed(
               : "Buyer answers indicate a coverage gap.",
         },
       ];
+  if (measurement) {
+    const previous = factors.findIndex(
+      (f) => f.label === "Page-one competition",
+    );
+    if (previous >= 0) factors.splice(previous, 1);
+    factors.push(...competition({ ...measurement, intent }));
+  }
   factors.push({
     label: "Audience fit",
     points: Math.round(fit * 10),
@@ -254,6 +272,7 @@ export function applyDiscovery(
   pages: CrawlPage[],
   truncated: boolean,
   review: Discovery | "pending",
+  measurements?: Map<string, KeywordResearch["keywords"][number]>,
 ) {
   const decisions = new Map(
     (review === "pending" ? [] : review.choices).map((d) => [d.id, d]),
@@ -270,6 +289,7 @@ export function applyDiscovery(
         report.rating,
         choice,
         report.thresholds,
+        measurements?.get(primaryTerm(topic)),
       );
     })
     .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));

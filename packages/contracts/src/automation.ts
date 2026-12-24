@@ -11,7 +11,7 @@ export const roleLabels = {
   extraction: "Fact extraction",
   planning: "Article planning",
   writing: "Article writing",
-  judging: "Evidence and editorial review",
+  judging: "Topic, evidence and editorial review",
   repair: "Editorial repairs",
   design: "Page design and edits",
   visual: "Visual review",
@@ -76,7 +76,6 @@ export function fallbackAllowed(status: number) {
 export function stageRole(stage: string): ModelRole {
   switch (stage) {
     case "site_profile":
-    case "topic_evaluation":
     case "keyword_expansion":
       return "discovery";
     case "research_search":
@@ -85,6 +84,7 @@ export function stageRole(stage: string): ModelRole {
       return "extraction";
     case "plan":
       return "planning";
+    case "topic_evaluation":
     case "editorial_quality":
     case "editorial_claims":
     case "review_plan":

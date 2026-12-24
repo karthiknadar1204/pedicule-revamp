@@ -13,6 +13,7 @@ import {
 } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import type { Database } from "./index";
+import { currentResearchHealth, resumeResearch } from "./research-health";
 import { beginResearch, keywordConnection } from "./research-cycle";
 import { periodOf } from "./project-usage";
 import { modelPins, requirePins } from "./automation";
@@ -24,6 +25,12 @@ import { tenant, authorize, required, WorkspaceError, type Tx } from "./tenant";
 export type AnalysisContext = {
   modelRoutes?: ModelPins;
   cycle?: string;
+  indexedCount?: number;
+  rating?: number | null;
+  purchaseStage?: ResearchCycle["purchaseStage"];
+  focus?: string | null;
+  clusters?: string[];
+  proposeSeeds?: boolean;
   savedOnly?: boolean;
   exhaustedSeeds?: string[];
   measuredSeeds?: string[];
@@ -52,6 +59,15 @@ export function analysisService(
 ) {
   const project = tenant(database, actor);
   async function report(tx: Tx, owner: boolean) {
+    const health = await currentResearchHealth(tx, {
+      workspaceId: w,
+      projectId: p,
+    });
+    const inventory = (
+      await tx.execute<{ articlesPerWeek: number; backlogCount: number }>(sql`
+      select articles_per_week as "articlesPerWeek",jsonb_array_length(idea_backlog) as "backlogCount"
+      from content_connections where workspace_id=${w} and project_id=${p}`)
+    ).rows[0];
     const [run] = (
       await tx.execute<{
         id: string;
@@ -75,7 +91,7 @@ export function analysisService(
         case when (i.discovery->>'assessedAt')::timestamptz < now()-interval '7 days' then 'stale' else 'ready' end
        when i.stopped_at is not null or i.expires_at<=now() then 'stopped'
        when i.research->>'phase'='blocked' then 'blocked'
-       when i.error is null and i.research->>'phase' in ('discovery','evaluating','measuring') then case when i.profile is null then 'profiling' else 'discovery' end
+       when i.error is null and i.research->>'phase' in ('discovery','evaluating','measuring','evidence') then case when i.profile is null then 'profiling' else 'discovery' end
        when i.error is null and (i.discovery->>'assessedAt')::timestamptz < now()-interval '7 days' then 'stale'
       when i.error is not null then 'blocked' when i.discovery is not null then 'ready'
       when i.profile is not null then 'discovery' when i.attempts>0 then 'profiling' else 'queued' end status
@@ -116,6 +132,11 @@ export function analysisService(
       error: null,
       profile: null,
       ...run,
+      ...inventory,
+      pausedReason: health.pausedAt
+        ? health.reason ||
+          "Search visibility has declined. Review Search Console before resuming."
+        : undefined,
       keywordConnection:
         owner && available
           ? await keywordConnection(tx, { workspaceId: w, projectId: p })
@@ -198,7 +219,15 @@ export function analysisService(
       project.scoped(w, p, "write", async (tx, role) => {
         authorize(role, "spend");
         if (input.op === "start") await start(tx, input);
-        else
+        else if (input.op === "resume") {
+          const access = await contentAuthorization(tx, {
+            workspaceId: w,
+            projectId: p,
+          });
+          if (access.grantId !== input.grantId)
+            throw new WorkspaceError(409, "QUEUE_CHANGED");
+          await resumeResearch(tx, { workspaceId: w, projectId: p });
+        } else
           await tx.execute(
             sql`UPDATE content_intelligence SET stopped_at=now() WHERE id=${input.requestId} AND workspace_id=${w} AND project_id=${p} AND stopped_at IS NULL`,
           );

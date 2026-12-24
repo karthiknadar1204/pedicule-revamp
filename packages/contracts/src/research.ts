@@ -91,6 +91,7 @@ export type ArticleStrategy = z.infer<typeof articleStrategy>;
 export type ResearchDetails = z.infer<typeof details>;
 export const researchSheet = z.object({
   details: z.optional(details),
+  interrupted: z.optional(z.literal(true)),
   status: z.enum(["ready", "insufficient"]),
   createdAt: timestamp,
   expiresAt: timestamp,

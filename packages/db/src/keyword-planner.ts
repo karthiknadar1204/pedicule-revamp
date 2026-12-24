@@ -1,8 +1,13 @@
 import type { KeywordMetric, KeywordResearch } from "@repo/contracts";
 import type { KeywordRun } from "./keyword-schema";
-import { normalizeSeed, seedTerms, validSeed } from "./keyword-seeds";
+import {
+  normalizeSeed,
+  seedTerms,
+  seedSubject,
+  validSeed,
+} from "./keyword-seeds";
 import { authority } from "./keyword-authority";
-import { rankSchedule } from "./rank-tracking";
+import { pageTypeOf } from "./idea-rules";
 
 type Seed = KeywordResearch["seeds"][number];
 type Metric = Pick<KeywordMetric, "intent" | "volume" | "difficulty">;
@@ -19,8 +24,6 @@ type Planning = {
 };
 
 const day = 86_400_000;
-const rounds = { overview: 30, expand: 3, rank: 6 };
-
 function opportunity(metric: Metric) {
   return (metric.volume ?? 0) * (1 - (metric.difficulty ?? 100) / 100);
 }
@@ -45,45 +48,57 @@ function eligible(metric: Metric, { minVolume, maxDifficulty }: Thresholds) {
 export function keywordThresholds(
   metrics: readonly Metric[],
   rating: number | null,
+  room?: number,
 ): Thresholds {
   const ceiling = authority(rating);
   const ordinary = { minVolume: 50, maxDifficulty: ceiling };
-  if (metrics.some((m) => eligible(m, ordinary))) return ordinary;
+  const enough = (limits: Thresholds) =>
+    metrics.filter((m) => eligible(m, limits)).length >= Math.max(1, room ?? 1);
+  if (enough(ordinary)) return ordinary;
   const wider = { minVolume: 20, maxDifficulty: ceiling + 5 };
-  return metrics.some((m) => eligible(m, wider))
-    ? wider
-    : { ...wider, minVolume: 10 };
+  return enough(wider) ? wider : { ...wider, minVolume: 10 };
 }
 
-function excludedTerms(excluded: readonly string[], language: string) {
-  const lowFit = [...new Set(excluded.map(normalizeSeed))].map(
-    (keyword) => new Set(seedTerms(keyword, language)),
-  );
-  return lowFit;
-}
-
-export function matchingThresholds(
-  metrics: readonly (Metric & { keyword: string })[],
-  rating: number | null,
-  excluded: readonly string[],
+export function recoveryCache(
+  runs: readonly KeywordRun[],
   language: string,
+  now: number,
 ) {
-  const lowFit = excludedTerms(excluded, language);
-  return keywordThresholds(
-    metrics.filter(
-      (m) => !overlaps(new Set(seedTerms(m.keyword, language)), lowFit),
-    ),
-    rating,
-  );
+  const difficulties = new Map<string, number | null>();
+  for (const run of runs) {
+    const age = now - run.createdAt.getTime();
+    if (age < 0 || age >= 30 * day) continue;
+    for (const step of run.steps) {
+      const receipt = step.receipts[0];
+      if (
+        !["suggestions", "difficulty"].includes(step.operation) ||
+        (step.language ?? "en") !== language ||
+        receipt?.status !== "complete"
+      )
+        continue;
+      for (const metric of receipt.metrics ?? []) {
+        const key = normalizeSeed(metric.keyword);
+        if (metric.difficulty !== null && difficulties.get(key) == null)
+          difficulties.set(key, metric.difficulty);
+      }
+      if (step.operation === "difficulty")
+        for (const raw of step.keywords) {
+          const key = normalizeSeed(raw);
+          if (!difficulties.has(key)) difficulties.set(key, null);
+        }
+    }
+  }
+  return difficulties;
 }
 
 function history(
   runs: KeywordRun[],
   now: number,
   language: string,
-  lowFit: Set<string>[],
+  rejected: (key: string) => boolean,
 ) {
   const metrics = new Map<string, KeywordMetric>();
+  const difficulty = recoveryCache(runs, language, now);
   const expansions = new Map<string, Set<string>>();
   const previous = new Set<string>();
   const questions = new Set<string>();
@@ -97,8 +112,12 @@ function history(
     )
       continue;
     for (const step of run.steps) {
-      if ((step.language ?? "en") !== language) continue;
-      if (step.operation === "rank") {
+      if (
+        (step.language ?? "en") !== language ||
+        step.operation === "difficulty"
+      )
+        continue;
+      if (step.operation === "rank" || step.operation === "snapshot") {
         if (age < 7 * day)
           for (const receipt of step.receipts) {
             if (receipt.status !== "complete") continue;
@@ -117,7 +136,7 @@ function history(
       let group: Set<string> | undefined;
       if (
         source &&
-        (step.operation === "ideas" || step.operation === "related")
+        ["suggestions", "ideas", "related"].includes(step.operation)
       ) {
         const seed = normalizeSeed(source);
         group = expansions.get(seed) ?? new Set();
@@ -130,14 +149,13 @@ function history(
         if (!validSeed(keyword)) continue;
         group?.add(keyword);
         const known = metrics.get(keyword);
-        if (!known || (known.difficulty === null && metric.difficulty !== null))
-          metrics.set(keyword, { ...metric, keyword });
+        const kd = metric.difficulty ?? difficulty.get(keyword) ?? null;
+        if (!known || (known.difficulty === null && kd !== null))
+          metrics.set(keyword, { ...metric, keyword, difficulty: kd });
       }
     }
   }
-  const suitable = [...metrics.values()].filter(
-    (m) => !overlaps(new Set(seedTerms(m.keyword, language)), lowFit),
-  );
+  const suitable = [...metrics.values()].filter((m) => !rejected(m.keyword));
   const limits = keywordThresholds(suitable, rating);
   const recover = suitable
     .filter(
@@ -145,7 +163,7 @@ function history(
         relevant(m) &&
         m.difficulty === null &&
         (m.volume ?? 0) >= 10 &&
-        !previous.has(m.keyword),
+        !difficulty.has(m.keyword),
     )
     .sort((a, b) => b.volume! - a.volume!);
   const viable = new Set(recover.map((m) => m.keyword));
@@ -220,7 +238,18 @@ export function planKeywords({
   language,
   phase,
 }: Planning) {
-  const lowFit = excludedTerms(excluded, language);
+  const positive = new Set(approved.map(normalizeSeed));
+  const negative = new Set(excluded.map(normalizeSeed));
+  const lowFit = [...negative].map((k) => new Set(seedTerms(k, language)));
+  const concept = (keyword: string) =>
+    seedTerms(seedSubject(keyword, language), language).sort().join(" ");
+  const rejectedSubjects = new Set([...negative].map(concept));
+  function rejected(keyword: string) {
+    if (pageTypeOf(keyword) === "self-promo" || negative.has(keyword))
+      return true;
+    if (positive.has(keyword)) return rejectedSubjects.has(concept(keyword));
+    return overlaps(new Set(seedTerms(keyword, language)), lowFit);
+  }
   const recent = [...runs].sort(
     (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
   );
@@ -233,46 +262,37 @@ export function planKeywords({
     exhausted,
     qualified,
     limits,
-  } = history(recent, now, language, lowFit);
-  const blocked = [
-    ...lowFit,
-    ...(phase === "pivot" ? [...expansions.keys()] : exhausted).map(
-      (k) => new Set(seedTerms(k, language)),
-    ),
-  ];
-  const vetted = new Set([...proposed, ...approved].map(normalizeSeed));
-  const availableKeyword = (keyword: string) =>
-    vetted.has(keyword) &&
-    !overlaps(new Set(seedTerms(keyword, language)), blocked);
-  const pool = new Map<string, Seed>();
-  function add(text: string, source: string, track: boolean) {
-    const keyword = normalizeSeed(text);
-    if (!validSeed(keyword)) return;
-    const current = pool.get(keyword);
-    if (current) {
-      current.track ||= track;
-      return;
-    }
-    pool.set(keyword, { keyword, source, track });
-  }
-  for (const word of proposed) add(word, "Audience research", false);
-  for (const seed of seeds) add(seed.keyword, seed.source, seed.track);
-  for (const text of questions) add(text, "Search result", false);
-  for (const word of qualified) add(word, "Measured demand", true);
-  for (const word of previous)
-    if (!metrics.has(word)) add(word, "Prior research", false);
-
-  const candidates = [...pool.values()].filter((s) =>
-    availableKeyword(s.keyword),
+  } = history(recent, now, language, rejected);
+  const blocked = (phase === "pivot" ? [...expansions.keys()] : exhausted).map(
+    (k) => new Set(seedTerms(k, language)),
   );
-  const measured = qualified
-    .filter(availableKeyword)
-    .map((keyword) => pool.get(keyword)!);
+  const proposedKeys = new Set(proposed.map(normalizeSeed));
+  const pool = new Map<string, Seed>();
+  function add(text: string, source: string) {
+    const keyword = normalizeSeed(text);
+    if (
+      !validSeed(keyword) ||
+      pool.has(keyword) ||
+      rejected(keyword) ||
+      (!positive.has(keyword) && !proposedKeys.has(keyword)) ||
+      overlaps(new Set(seedTerms(keyword, language)), blocked)
+    )
+      return;
+    pool.set(keyword, { keyword, source, track: false });
+  }
+  for (const word of proposed) add(word, "Audience research");
+  for (const seed of seeds) add(seed.keyword, seed.source);
+  for (const text of questions) add(text, "Search result");
+  for (const word of qualified) add(word, "Measured demand");
+  for (const word of previous)
+    if (!metrics.has(word)) add(word, "Prior research");
+  const candidates = [...pool.values()];
   const fresh = balance(
     candidates.filter(
-      (s) => !previous.has(s.keyword) && !metrics.has(s.keyword),
+      (s) => !metrics.has(s.keyword) && !previous.has(s.keyword),
     ),
   );
+  const measured = qualified.flatMap((k) => pool.get(k) ?? []);
   const prior = candidates.filter(
     (s) => previous.has(s.keyword) && !metrics.has(s.keyword),
   );
@@ -280,42 +300,62 @@ export function planKeywords({
     phase === "expand"
       ? [...measured, ...fresh, ...prior]
       : [...fresh, ...measured, ...prior];
-  const expand = distinct(
-    available.filter((s) => !expansions.has(s.keyword)),
-    language,
-    rounds.expand,
-  );
-  const rankable = [
-    ...measured,
-    ...balance(candidates.filter((s) => s.track && !metrics.has(s.keyword))),
-    ...fresh.filter(
-      (s) => s.source === "Audience research" || s.source === "Search result",
+  const sources = new Set([
+    "Tracked query",
+    "Profile category",
+    "Approved guide",
+    "Home heading",
+    "Search Console",
+  ]);
+  const tracked = new Map<string, Seed>();
+  const volume = (s: Seed) => metrics.get(s.keyword)?.volume ?? -1;
+  const trackedQueries = seeds
+    .filter((s) => s.source === "Tracked query")
+    .sort((a, b) => volume(b) - volume(a));
+  for (const seed of trackedQueries) {
+    const subject = seedSubject(seed.keyword, language).split(" ")[0];
+    if (!subject || tracked.has(subject) || rejected(seed.keyword)) continue;
+    tracked.set(subject, seed);
+    if (tracked.size === 5) break;
+  }
+  const prioritized = [
+    ...seeds.filter((s) => s.source === "Search Console").slice(0, 3),
+    ...tracked.values(),
+    ...seeds.filter(
+      (s) => s.source !== "Search Console" && s.source !== "Tracked query",
     ),
   ];
-  const tracked = [...new Set(rankable)].map((s) => ({ ...s, track: true }));
-  const due = new Set(rankSchedule(recent, tracked, now, language).due);
-  const ranks = distinct(
-    tracked.filter((s) => due.has(s.keyword)),
-    language,
-    rounds.rank,
+  const primary = prioritized.filter(
+    (s) =>
+      sources.has(s.source) &&
+      validSeed(s.keyword) &&
+      !rejected(s.keyword) &&
+      s.keyword.split(" ").length <= 6,
   );
-  const selected = new Map<string, Seed>();
-  for (const keyword of [...expand, ...ranks])
-    selected.set(keyword, pool.get(keyword)!);
-  for (const { keyword } of recover
-    .filter((m) => availableKeyword(m.keyword))
-    .slice(0, rounds.rank))
-    selected.set(keyword, {
-      keyword,
-      source: "Difficulty check",
-      track: false,
+  const compact = (k: string) => k.replaceAll(" ", "");
+  const expanded = new Set([...expansions.keys()].map(compact));
+  function choices(rows: Seed[], limit: number) {
+    const variants = new Set(expanded);
+    const unused = rows.filter((s) => {
+      const key = compact(s.keyword);
+      if (variants.has(key) || s.keyword.split(" ").length > 6) return false;
+      variants.add(key);
+      return true;
     });
-  for (const seed of fresh) selected.set(seed.keyword, seed);
+    return distinct(unused, language, limit);
+  }
+  const trusted = choices(primary, 8);
+  const expand = trusted.length ? trusted : choices(available, 8);
   return {
-    seeds: [...selected.values()]
-      .slice(0, rounds.overview)
-      .map((seed) => ({ ...seed, track: ranks.includes(seed.keyword) })),
+    seeds: fresh
+      .filter((s) => phase !== "propose" || proposedKeys.has(s.keyword))
+      .slice(0, 30),
     expand,
+    wider: choices(
+      candidates.filter((s) => proposedKeys.has(s.keyword)),
+      10,
+    ),
+    recover,
     exhausted,
     measured: [...metrics.keys()],
     qualified,

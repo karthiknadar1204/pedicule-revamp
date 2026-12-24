@@ -1,3 +1,4 @@
+import { demandScore } from "./idea-rules";
 import { authority } from "./keyword-authority";
 export { authority } from "./keyword-authority";
 import {
@@ -17,7 +18,7 @@ import {
   pageKey,
   unsupported,
 } from "./opportunity-matching";
-import { expansion } from "./search-opportunities";
+import { searchDemand } from "./search-opportunities";
 import { clusterTopics } from "./topic-clustering";
 
 type Topic = ReturnType<typeof clusterTopics>[number];
@@ -39,7 +40,7 @@ type Decision = Pick<Opportunity, "action" | "reason" | "nextStep">;
 type Index = ReturnType<typeof pageIndex>;
 
 function demand(k: Keyword) {
-  return (k.volume ?? 0) / (1 + (k.difficulty ?? 50) / 20);
+  return demandScore(k.volume, k.difficulty);
 }
 
 function primary(topic: Topic) {
@@ -118,7 +119,7 @@ function examine(topic: Topic, ctx: Context, index: Index) {
     (key.volume ?? 0) >= (ctx.thresholds?.minVolume ?? 50) &&
     key.difficulty !== null &&
     key.difficulty <= ceiling;
-  const qualified = search.filter((s) => s.complete && expansion(s.query, s));
+  const qualified = searchDemand(search);
   const impressions = qualified.reduce((n, s) => n + s.impressions, 0);
   const proven =
     misses >= 2 || lost > 0 || rivals.size > 0 || qualified.length > 0;
@@ -324,8 +325,8 @@ function decide(
   );
 }
 
-function competition(key: Keyword | undefined): Opportunity["factors"] {
-  if (!key?.results.length) return [];
+export function competition(key: Keyword | undefined): Opportunity["factors"] {
+  if (!key) return [];
   const top = key.results.filter((row) => row.position <= 10);
   const forums =
     (key.forumBlocks ?? 0) +

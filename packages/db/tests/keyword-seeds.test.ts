@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
-import type { KeywordCountry } from "@repo/contracts";
+import type { KeywordCountry, KeywordMetric } from "@repo/contracts";
 import {
   authSchema,
   googleService,
@@ -13,7 +13,11 @@ import {
 import { connect } from "../src/connection";
 import { automationKeywordSeeds, keywordSeeds } from "../src/keyword-seeds";
 import { keywordThresholds, planKeywords } from "../src/keyword-planner";
-import { researchPlan } from "../src/keyword-research";
+import {
+  keywordEvidence,
+  nextKeywordWork,
+  researchPlan,
+} from "../src/keyword-research";
 import type { KeywordRun } from "../src/keyword-schema";
 import { tenant } from "../src/tenant";
 
@@ -244,13 +248,22 @@ test("research uses current owned pages, approved questions, confirmed rivals an
       phase: "propose",
     });
     expect(plan.seeds).toHaveLength(30);
-    expect(plan.seeds.filter((seed) => seed.track)).toHaveLength(6);
-    expect(plan.expand).toHaveLength(3);
-    expect(
-      new Set(
-        plan.expand.map((k) => plan.seeds.find((s) => s.keyword === k)?.source),
-      ).size,
-    ).toBe(3);
+    expect(plan.seeds.some((seed) => seed.track)).toBe(false);
+    expect(plan.expand.length).toBeLessThanOrEqual(8);
+    expect(plan.expand.length).toBeGreaterThan(0);
+    const first = nextKeywordWork({
+      runs: [],
+      cycleRunIds: [],
+      language: broad.language,
+      domain: broad.domain!,
+      now: Date.now(),
+      plan,
+      shortlist: [],
+      room: 6,
+      needed: 8,
+    });
+    expect(first.steps.map((s) => s.operation)).toEqual(["overview", "domain"]);
+    expect(first.steps[0]?.keywords).toHaveLength(30);
     expect(result.seeds.length).toBeLessThanOrEqual(10);
     expect((await automatic("IN", other)).seeds).toEqual([]);
     const hindi = siteService(api, user, w, other);
@@ -286,7 +299,7 @@ test("research uses current owned pages, approved questions, confirmed rivals an
   }
 }, 30000);
 
-test("domain strength and measured search demand widen only when the ordinary threshold excludes every candidate", () => {
+test("domain strength and measured search demand widen when too few candidates clear the current floor", () => {
   const terms = [
     { intent: "informational", volume: 90, difficulty: 13 },
     { intent: "commercial", volume: 10, difficulty: 10 },
@@ -298,6 +311,17 @@ test("domain strength and measured search demand widen only when the ordinary th
     minVolume: 50,
     maxDifficulty: 15,
   });
+  expect(keywordThresholds(terms, 10, 2)).toEqual({
+    minVolume: 10,
+    maxDifficulty: 20,
+  });
+  expect(
+    keywordThresholds(
+      [...terms, { intent: "commercial", volume: 20, difficulty: 11 }],
+      10,
+      2,
+    ),
+  ).toEqual({ minVolume: 20, maxDifficulty: 20 });
   expect(keywordThresholds(terms, null)).toEqual({
     minVolume: 20,
     maxDifficulty: 15,
@@ -471,7 +495,6 @@ test("rounds prioritize measured phrases, remember empty expansions and avoid re
   const keywords = plan.seeds.map((s) => s.keyword);
   expect(keywords).toEqual(
     expect.arrayContaining([
-      "bread grinder",
       "how to proof pizza dough",
       "sourdough starter",
       "coffee beans",
@@ -487,9 +510,8 @@ test("rounds prioritize measured phrases, remember empty expansions and avoid re
     "buy toast",
   ])
     expect(keywords).not.toContain(excluded);
-  expect(plan.seeds.find((s) => s.keyword === "barley bread")?.track).toBe(
-    false,
-  );
+  expect(plan.seeds.some((s) => s.track)).toBe(false);
+  expect(plan.recover.map((m) => m.keyword)).toEqual(["bread grinder"]);
   const rechecked = {
     ...prior,
     id: randomUUID(),
@@ -548,19 +570,6 @@ test("automatic measurement reuses alternate spellings while manual quotes prese
     track: keyword === "barley bread",
   }));
   const runs = [prior];
-  const cycle = researchPlan(runs, seeds, "en", domain, now, [
-    "wheat bread",
-    "rye_bread",
-    "rye bread",
-  ]);
-  expect(
-    cycle.steps.map(({ operation, keywords }) => [operation, keywords]),
-  ).toEqual([
-    ["overview", ["wheat bread", "rye bread", "bread grinder"]],
-    ["related", ["wheat bread"]],
-    ["ideas", ["rye bread"]],
-    ["domain", [domain]],
-  ]);
   const manual = researchPlan(runs, seeds, "en", domain, now);
   expect(
     manual.steps.map(({ operation, keywords }) => [operation, keywords]),
@@ -601,58 +610,28 @@ test("automatic measurement reuses alternate spellings while manual quotes prese
     phase: "expand",
   });
   expect(plan.expand).toContain("coffee grinder");
-  const round = researchPlan(runs, plan.seeds, "en", domain, now, plan.expand);
-  const overview = round.steps.find((s) => s.operation === "overview");
-  expect(overview?.keywords).toContain("bread grinder");
-  expect(overview?.keywords).not.toContain("coffee grinder");
-  const rank = round.steps.find((s) => s.operation === "rank");
-  expect(rank?.keywords).toContain("coffee grinder");
-  expect(rank?.keywords).not.toContain("barley bread");
-});
-
-test("automatic rank history remains scoped to the language and deduplicates drop confirmations", () => {
-  const { now, prior } = previousResearch();
-  const rank = prior.steps.find((step) => step.operation === "rank")!;
-  rank.receipts[0]!.results = [
-    {
-      domain: prior.domain,
-      position: 5,
-      title: "Bakery",
-      url: "https://site.invalid/",
-    },
-  ];
-  const seeds = ["Barley   Bread", "barley_bread", "barley-bread"].map(
-    (keyword) => ({
-      keyword,
-      source: "Website",
-      track: true,
-    }),
-  );
-  const schedule = (language: string, days: number) =>
-    researchPlan(
-      [prior],
-      seeds,
-      language,
-      prior.domain,
-      now + days * 86400000,
-      [],
-    );
-  expect(schedule("en", 0).steps.map((s) => s.operation)).toEqual(["domain"]);
-  const recheck = schedule("en", 2);
-  expect(recheck.steps.find((s) => s.operation === "rank")).toMatchObject({
-    depth: 30,
-    keywords: ["barley bread"],
-    verifyDrop: ["barley bread"],
-  });
-  expect(recheck.tasks).toBe(3);
-  for (const request of [schedule("fr", 0), schedule("en", 36)]) {
-    expect(request.steps.map((s) => [s.operation, s.keywords])).toEqual([
-      ["overview", ["barley bread"]],
-      ["domain", [prior.domain]],
-      ["rank", ["barley bread"]],
-    ]);
-    expect(request.rankDepth).toBe(100);
-  }
+  const order = {
+    runs,
+    cycleRunIds: [],
+    language: "en",
+    domain,
+    now,
+    plan,
+    shortlist: ["barley bread", "coffee grinder"],
+    room: 0,
+    needed: 0,
+  };
+  const round = nextKeywordWork(order);
+  expect(round.stage).toBe("rank");
+  expect(round.steps.map((s) => s.keywords)).toEqual([["coffee grinder"]]);
+  expect(round.rankDepth).toBe(10);
+  expect(nextKeywordWork({ ...order, language: "fr" }).steps).toHaveLength(2);
+  expect(
+    nextKeywordWork({ ...order, now: now + 7 * 86400000 }).steps,
+  ).toHaveLength(2);
+  expect(
+    nextKeywordWork({ ...order, shortlist: ["coffee grinder"] }).tasks,
+  ).toBe(0);
 });
 
 test("low-fit terms cannot re-enter paid rounds through measurements, questions, tracked seeds or difficulty checks", () => {
@@ -686,22 +665,23 @@ test("low-fit terms cannot re-enter paid rounds through measurements, questions,
       "bread proofing basket",
     ]);
     expect(plan.expand).toEqual(["bread proofing basket"]);
-    const work = researchPlan(
-      [prior],
-      plan.seeds,
-      "en",
-      prior.domain,
+    const order = {
+      runs: [prior],
+      cycleRunIds: [],
+      language: "en",
+      domain: prior.domain,
       now,
-      plan.expand,
-    );
+      plan,
+      shortlist: [],
+      room: 6,
+      needed: 8,
+    };
+    const work = nextKeywordWork(order);
     for (const step of work.steps)
       if (step.operation !== "domain")
         expect(step.keywords).toEqual(["bread proofing basket"]);
     const empty = planKeywords({ ...input, phase, excluded, proposed: [] });
-    expect(
-      researchPlan([prior], empty.seeds, "en", prior.domain, now, empty.expand)
-        .tasks,
-    ).toBe(0);
+    expect(nextKeywordWork({ ...order, plan: empty }).tasks).toBe(0);
   }
 });
 
@@ -748,8 +728,17 @@ test("a pivot cannot buy raw heading fragments or unrelated follow-up questions 
   } as const;
   const empty = planKeywords(input);
   expect(
-    researchPlan([prior], empty.seeds, "en", prior.domain, now, empty.expand)
-      .tasks,
+    nextKeywordWork({
+      runs: [prior],
+      cycleRunIds: [],
+      language: "en",
+      domain: prior.domain,
+      now,
+      plan: empty,
+      shortlist: [],
+      room: 6,
+      needed: 8,
+    }).tasks,
   ).toBe(0);
   const withReview = planKeywords({
     ...input,
@@ -757,5 +746,398 @@ test("a pivot cannot buy raw heading fragments or unrelated follow-up questions 
   });
   expect(withReview.seeds.map((s) => s.keyword)).toEqual([
     "bread proofing basket",
+  ]);
+});
+
+test("a positive phrase can survive a rejected broader subject and an unmeasured phrase cannot enter first-page checks", () => {
+  const { now, prior, receipt } = previousResearch();
+  prior.steps = [
+    {
+      operation: "overview",
+      language: "en",
+      keywords: ["professional headshot", "professional headshot samples"],
+      estimate: 12240,
+      receipts: [
+        {
+          ...receipt,
+          metrics: [
+            {
+              keyword: "professional headshot",
+              volume: 9400,
+              intent: "navigational",
+              difficulty: 25,
+            },
+            {
+              keyword: "professional headshot samples",
+              volume: 1900,
+              intent: "informational",
+              difficulty: 0,
+            },
+          ],
+        },
+      ],
+    },
+  ];
+  const plan = planKeywords({
+    runs: [prior],
+    seeds: [],
+    approved: ["professional headshot samples"],
+    excluded: ["professional headshot"],
+    proposed: [],
+    now,
+    language: "en",
+    phase: "expand",
+  });
+  expect(plan.qualified).toEqual(["professional headshot samples"]);
+  expect(
+    nextKeywordWork({
+      runs: [prior],
+      cycleRunIds: [prior.id],
+      language: "en",
+      domain: prior.domain,
+      now,
+      plan,
+      shortlist: plan.qualified,
+      room: 0,
+      needed: 0,
+    }).tasks,
+  ).toBe(0);
+});
+
+test("difficulty recovery preserves volume, includes previously measured keywords, caches null answers and stops in barren markets", () => {
+  const { now, prior, receipt } = previousResearch();
+  const metrics = Array.from({ length: 229 }, (_, i) => ({
+    keyword: "carpenter " + i,
+    volume: 200 + i,
+    intent: "informational",
+    difficulty: null,
+  }));
+  prior.steps = [
+    {
+      operation: "overview",
+      researchStage: "overview",
+      keywords: metrics.map((m) => m.keyword),
+      language: "en",
+      estimate: 12000,
+      receipts: [{ ...receipt, metrics }],
+    },
+  ];
+  const request = (runs: KeywordRun[], when: number) => {
+    const plan = planKeywords({
+      runs,
+      seeds: [],
+      approved: [],
+      excluded: [],
+      proposed: [],
+      now: when,
+      language: "en",
+      phase: "expand",
+    });
+    return nextKeywordWork({
+      runs,
+      cycleRunIds: runs.map((r) => r.id),
+      language: "en",
+      domain: prior.domain,
+      now: when,
+      plan,
+      shortlist: [],
+      room: 6,
+      needed: 8,
+    });
+  };
+  const work = request([prior], now);
+  expect(work.stage).toBe("difficulty");
+  expect(work.tasks).toBe(1);
+  expect(work.steps[0]!.keywords).toHaveLength(200);
+  expect(work.steps[0]!.keywords[0]).toBe("carpenter 228");
+  expect(work.estimateMicros).toBe(36000);
+  const step = work.steps[0]!;
+  const kd = {
+    ...prior,
+    id: randomUUID(),
+    createdAt: new Date(now + 10),
+    steps: [
+      {
+        ...step,
+        keywords: step.keywords.slice(0, 20),
+        receipts: [{ ...receipt, metrics: [] as KeywordMetric[] }],
+      },
+    ],
+  };
+  expect(request([kd, prior], now + 10).stage).toBe("done");
+  kd.steps[0]!.receipts[0]!.metrics = [
+    { keyword: "carpenter 228", volume: null, intent: null, difficulty: 0 },
+  ];
+  const next = request([kd, prior], now + 10);
+  expect(next.stage).toBe("difficulty");
+  expect(next.steps[0]!.keywords[0]).toBe("carpenter 208");
+  expect(next.steps[0]!.keywords).toHaveLength(180);
+  const { keywords } = keywordEvidence([kd, prior], [], now + 10, "en");
+  expect(keywords[0]).toMatchObject({
+    keyword: "carpenter 228",
+    volume: 428,
+    difficulty: 0,
+    intent: "informational",
+  });
+  expect(keywords[1]).toMatchObject({
+    keyword: "carpenter 227",
+    volume: 427,
+    difficulty: null,
+  });
+  expect(keywordEvidence([kd, prior], [], now + 10, "de").keywords).toEqual([]);
+});
+
+test("a cycle buys primary suggestions once, widens in threes and only snapshots the approved shortlist", () => {
+  const { now, prior, receipt } = previousResearch();
+  const searches = [
+    "repair glasses",
+    "contact lens fitting",
+    "prescription lenses",
+    "reading glasses",
+    "optical frames",
+    "vision exam",
+    "contact lenses",
+    "blue blockers",
+    "sunglasses repair",
+    "frame design",
+  ];
+  const next = (runs: KeywordRun[], room: number, shortlist: string[]) => {
+    const plan = planKeywords({
+      runs,
+      seeds: [],
+      approved: [],
+      excluded: [],
+      proposed: searches,
+      now,
+      language: "en",
+      phase: "propose",
+    });
+    return nextKeywordWork({
+      runs,
+      cycleRunIds: runs.map((r) => r.id),
+      language: "en",
+      domain: prior.domain,
+      now,
+      plan,
+      shortlist,
+      room,
+      needed: 8,
+    });
+  };
+  const overview = next([], 6, []);
+  expect(overview.steps.map((s) => s.operation)).toEqual([
+    "overview",
+    "domain",
+  ]);
+  const first = {
+    ...prior,
+    spentMicros: 34000,
+    steps: overview.steps.map((s) => ({ ...s, receipts: [receipt] })),
+  };
+  const main = next([first], 6, []);
+  expect(main.stage).toBe("suggestions");
+  expect(main.steps).toHaveLength(8);
+  expect(main.steps.every((s) => s.operation === "suggestions")).toBe(true);
+  const second = {
+    ...prior,
+    id: randomUUID(),
+    spentMicros: 170000,
+    steps: main.steps.map((s) => ({ ...s, receipts: [receipt] })),
+  };
+  const wider = next([first, second], 2, []);
+  expect(wider.stage).toBe("wider");
+  expect(wider.steps.length).toBeLessThanOrEqual(3);
+  expect(wider.steps.flatMap((s) => s.keywords)).toEqual(searches.slice(8, 9));
+  const shortlist = ["repair glasses", "contact lens fitting"];
+  const rank = next([first, second], 0, shortlist);
+  expect(rank.stage).toBe("rank");
+  expect(rank.steps.map((s) => s.keywords[0])).toEqual(shortlist);
+  expect(
+    rank.steps.every((s) => s.operation === "snapshot" && s.depth === 10),
+  ).toBe(true);
+  expect(rank.estimateMicros).toBe(12000);
+  expect(
+    next([first, { ...second, spentMicros: 216000 }], 2, shortlist).stage,
+  ).toBe("done");
+  const final = { ...prior, id: randomUUID(), steps: rank.steps };
+  expect(next([first, second, final], 2, shortlist).stage).toBe("done");
+});
+
+test("a first-page snapshot contributes evidence without rewriting the site's rank history", () => {
+  const { now, prior, receipt } = previousResearch();
+  const preview = {
+    ...prior,
+    id: randomUUID(),
+    createdAt: new Date(now + 1000),
+    steps: [
+      {
+        operation: "snapshot" as const,
+        language: "en",
+        depth: 10 as const,
+        keywords: ["barley bread"],
+        estimate: 6000,
+        receipts: [
+          {
+            ...receipt,
+            results: [
+              {
+                position: 1,
+                url: "https://www.example.org/",
+                domain: "example.org",
+                title: "Wheat",
+              },
+            ],
+            aiOverview: true,
+            forumBlocks: 1,
+          },
+        ],
+      },
+    ],
+  };
+  const row = keywordEvidence(
+    [preview, prior],
+    [],
+    now + 1000,
+    "en",
+  ).keywords.find((r) => r.keyword === "barley bread");
+  expect(row).toMatchObject({
+    volume: 10,
+    difficulty: 13,
+    depth: 10,
+    position: null,
+    checkedAt: preview.createdAt.toISOString(),
+    history: [],
+    aiOverview: true,
+    forumBlocks: 1,
+  });
+  expect(row?.results[0]?.title).toBe("Wheat");
+});
+
+test("when overview proposals are empty a site can still expand trusted subjects, with its open cluster first", () => {
+  const { now, prior, receipt } = previousResearch();
+  const seeds = [
+    { keyword: "cloud accounting", source: "Search Console", track: true },
+    { keyword: "payroll taxes", source: "Profile category", track: false },
+    {
+      keyword: "freelancer bookkeeping",
+      source: "Approved guide",
+      track: false,
+    },
+    { keyword: "read our latest articles", source: "Website", track: true },
+  ];
+  const base = {
+    now,
+    language: "en",
+    seeds,
+    approved: ["payroll taxes"],
+    excluded: [],
+  };
+  const proposal = planKeywords({
+    ...base,
+    runs: [],
+    phase: "propose",
+    proposed: [],
+  });
+  const input = {
+    now,
+    language: "en",
+    domain: prior.domain,
+    shortlist: [],
+    room: 6,
+    needed: 12,
+    focus: "payroll taxes",
+  };
+  const primary = nextKeywordWork({
+    ...input,
+    plan: proposal,
+    runs: [],
+    cycleRunIds: [],
+  });
+  expect(primary.stage).toBe("suggestions");
+  expect(primary.steps.flatMap((s) => s.keywords)).toEqual([
+    "payroll taxes",
+    "cloud accounting",
+    "freelancer bookkeeping",
+  ]);
+  const first = {
+    ...prior,
+    spentMicros: primary.estimateMicros,
+    steps: primary.steps.map((s) => ({ ...s, receipts: [receipt] })),
+  };
+  const proposed = [
+    "customer invoicing",
+    "income reporting",
+    "business deductions",
+    "vendor payments",
+    "expense receipts",
+    "bank reconciliation",
+  ];
+  const plan = planKeywords({
+    ...base,
+    runs: [first],
+    proposed,
+    phase: "pivot",
+  });
+  const more = nextKeywordWork({
+    ...input,
+    plan,
+    runs: [first],
+    cycleRunIds: [first.id],
+    widerBackoff: true,
+  });
+  expect(more.steps.flatMap((s) => s.keywords)).toEqual(proposed.slice(0, 3));
+  const second = {
+    ...prior,
+    id: randomUUID(),
+    spentMicros: more.estimateMicros,
+    steps: more.steps.map((s) => ({ ...s, receipts: [receipt] })),
+  };
+  const request = {
+    ...input,
+    plan,
+    runs: [first, second],
+    cycleRunIds: [first.id, second.id],
+  };
+  expect(nextKeywordWork({ ...request, widerBackoff: true }).stage).toBe(
+    "done",
+  );
+  expect(
+    nextKeywordWork({ ...request, widerBackoff: false }).steps.flatMap(
+      (s) => s.keywords,
+    ),
+  ).toEqual(proposed.slice(3));
+  expect(
+    nextKeywordWork({ ...request, cycleRunIds: [first.id, randomUUID()] })
+      .tasks,
+  ).toBe(0);
+});
+
+test("an existing difficulty remains available when another seed returns the same phrase without a score", () => {
+  const { now, prior, receipt } = previousResearch();
+  const sample = {
+    keyword: "ceramic tile repair",
+    volume: 250,
+    intent: "informational",
+  };
+  prior.steps = [null, 0].map((difficulty, i) => ({
+    operation: "suggestions",
+    estimate: 24000,
+    keywords: [["ceramic tile", "tile repair"][i]!],
+    receipts: [{ ...receipt, metrics: [{ ...sample, difficulty }] }],
+  }));
+  const plan = planKeywords({
+    runs: [prior],
+    seeds: [],
+    proposed: [],
+    approved: [],
+    excluded: [],
+    now,
+    language: "en",
+    phase: "expand",
+  });
+  expect(plan.recover).toEqual([]);
+  expect(plan.qualified).toEqual([sample.keyword]);
+  expect(keywordEvidence([prior], [], now, "en").keywords).toMatchObject([
+    { ...sample, difficulty: 0 },
   ]);
 });

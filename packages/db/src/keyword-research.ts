@@ -4,6 +4,7 @@ import {
   type CurrentUser,
   type KeywordCountry,
   type KeywordRequest,
+  type KeywordResponse,
   type KeywordResearch,
 } from "@repo/contracts";
 import { and, desc, eq, sql, inArray } from "drizzle-orm";
@@ -18,6 +19,8 @@ import { readDiscovery } from "./discovery";
 import { rankPosition, rankSchedule, rankMicros } from "./rank-tracking";
 import { market } from "./research-market";
 import { keywordSeeds, normalizeSeed } from "./keyword-seeds";
+import { recoveryCache } from "./keyword-planner";
+export { nextKeywordWork } from "./keyword-purchases";
 import { usableConnection } from "./provider-credentials";
 import { connections } from "./provider-schema";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -35,11 +38,9 @@ export function researchPlan(
   language: string,
   domain: string | null,
   now: number,
-  expand?: readonly string[],
 ) {
   const steps: KeywordStep[] = [];
-  const automatic = expand !== undefined;
-  const ranks = rankSchedule(runs, seeds, now, automatic ? language : null);
+  const ranks = rankSchedule(runs, seeds, now, language);
   let cached = 0;
   const fresh = new Map<KeywordStep["operation"], Set<string>>();
   const overview = new Set<string>();
@@ -53,20 +54,21 @@ export function researchPlan(
       language: locale,
     } of run.steps) {
       const receipt = receipts[0];
-      if (operation === "rank" || receipt?.status !== "complete") continue;
-      if (automatic && (locale ?? "en") !== language) continue;
+      if (
+        operation === "rank" ||
+        operation === "snapshot" ||
+        operation === "difficulty" ||
+        receipt?.status !== "complete"
+      )
+        continue;
+      if ((locale ?? "en") !== language) continue;
       for (const item of receipt.metrics ?? []) {
-        if (automatic && item.difficulty === null) continue;
-        overview.add(automatic ? normalizeSeed(item.keyword) : item.keyword);
+        overview.add(item.keyword);
       }
-      const hits = fresh.get(operation) ?? new Set<string>();
-      for (const keyword of keywords)
-        hits.add(
-          automatic && operation !== "domain"
-            ? normalizeSeed(keyword)
-            : keyword,
-        );
-      fresh.set(operation, hits);
+      const kind = operation === "suggestions" ? "ideas" : operation;
+      const hits = fresh.get(kind) ?? new Set<string>();
+      for (const keyword of keywords) hits.add(keyword);
+      fresh.set(kind, hits);
     }
   }
   function add(
@@ -93,16 +95,10 @@ export function researchPlan(
     );
     add(
       "overview",
-      automatic
-        ? [...new Set(seeds.map((s) => normalizeSeed(s.keyword)))]
-        : seeds.map((s) => s.keyword),
+      seeds.map((s) => s.keyword),
       (n) => 12000 + 120 * n,
     );
-    const phrases = expand
-      ? new Set(expand.map(normalizeSeed))
-      : wider
-        ? [main, wider.keyword]
-        : [main];
+    const phrases = wider ? [main, wider.keyword] : [main];
     for (const phrase of phrases) {
       add("ideas", [phrase], () => 14400);
       add("related", [phrase], () => 13200);
@@ -147,7 +143,10 @@ function summary(run: KeywordRun) {
       code,
       status,
       costMicros,
-      keyword: operation === "rank" ? (keywords[i] ?? null) : null,
+      keyword:
+        operation === "rank" || operation === "snapshot"
+          ? (keywords[i] ?? null)
+          : null,
     })),
   );
   return {
@@ -160,7 +159,17 @@ function summary(run: KeywordRun) {
   };
 }
 
-function evidence(runs: KeywordRun[], seeds: Seeds, now: number) {
+export function keywordEvidence(
+  runs: KeywordRun[],
+  seeds: Seeds,
+  now: number,
+  language: string,
+) {
+  const difficulty = recoveryCache(runs, language, now);
+  const snapshots = new Map<
+    string,
+    { date: string; domain: string; receipt: KeywordResponse }
+  >();
   const rows = new Map<string, Row>();
   let strength: KeywordResearch["strength"] = null;
   const measured = new Set<string>();
@@ -190,7 +199,27 @@ function evidence(runs: KeywordRun[], seeds: Seeds, now: number) {
     );
     for (const step of steps) {
       const { operation, keywords } = step;
-      const expansion = operation === "ideas" || operation === "related";
+      if ((step.language ?? "en") !== language || operation === "difficulty")
+        continue;
+      if (operation === "snapshot") {
+        const receipt = step.receipts[0];
+        const keyword = keywords[0];
+        if (
+          keyword &&
+          age < 7 * day &&
+          receipt?.status === "complete" &&
+          receipt.results
+        ) {
+          const key = normalizeSeed(keyword);
+          if (!snapshots.has(key))
+            snapshots.set(key, { date, domain: run.domain, receipt });
+        }
+        continue;
+      }
+      const expansion =
+        operation === "ideas" ||
+        operation === "related" ||
+        operation === "suggestions";
       const source = operation + ":" + keywords[0];
       const includeIdeas = expansion && !expanded.has(source);
       if (operation !== "rank" && age >= 30 * day) continue;
@@ -216,7 +245,13 @@ function evidence(runs: KeywordRun[], seeds: Seeds, now: number) {
                   ? "Audience research"
                   : "Keyword idea",
             ),
-            metric,
+            {
+              ...metric,
+              difficulty:
+                metric.difficulty ??
+                difficulty.get(normalizeSeed(metric.keyword)) ??
+                null,
+            },
           );
         }
         if (operation === "overview")
@@ -244,6 +279,23 @@ function evidence(runs: KeywordRun[], seeds: Seeds, now: number) {
       }
     }
   }
+  for (const row of rows.values()) {
+    const sample = snapshots.get(normalizeSeed(row.keyword));
+    if (
+      !sample?.receipt.results ||
+      (row.checkedAt && row.checkedAt >= sample.date)
+    )
+      continue;
+    const snapshot = sample.receipt;
+    row.depth = 10;
+    row.checkedAt = sample.date;
+    row.position = rankPosition(sample.domain, snapshot);
+    row.aiOverview = snapshot.aiOverview;
+    row.forumBlocks = snapshot.forumBlocks;
+    row.peopleAlsoAsk = snapshot.peopleAlsoAsk;
+    row.relatedSearches = snapshot.relatedSearches;
+    row.results = sample.receipt.results;
+  }
   const keywords = [...rows.values()].sort(
     (a, b) =>
       (b.volume ?? -1) - (a.volume ?? -1) ||
@@ -264,7 +316,11 @@ export async function loadResearch(
   });
   const { domain } = profile;
 
-  const settings = `dataforseo:google:${profile.language}:suggestions20:related10:tracked:v2`;
+  const manual = `dataforseo:google:${profile.language}:suggestions20:related10:tracked:v2`;
+  const progressive = `dataforseo:google:${profile.language}:suggestions100:bulkKD:live10:v3`;
+  const settings = candidateSource ? progressive : manual;
+  const history = [progressive, manual];
+  if (profile.language === "en") history.push(legacy);
   const runs = domain
     ? await tx
         .select()
@@ -274,10 +330,7 @@ export async function loadResearch(
             matches(scope, keywordRuns),
             eq(keywordRuns.domain, domain),
             eq(keywordRuns.country, country),
-            inArray(
-              keywordRuns.settings,
-              profile.language === "en" ? [settings, legacy] : [settings],
-            ),
+            inArray(keywordRuns.settings, history),
           ),
         )
         .orderBy(desc(keywordRuns.createdAt))
@@ -297,13 +350,14 @@ export async function savedResearch(
   const completed = runs.filter((r) =>
     r.steps.some(
       (s) =>
-        now - r.createdAt.getTime() < (s.operation === "rank" ? 7 : 30) * day &&
-        s.receipts.some((receipt) => receipt.status === "complete"),
+        now - r.createdAt.getTime() <
+          (s.operation === "rank" || s.operation === "snapshot" ? 7 : 30) *
+            day && s.receipts.some((receipt) => receipt.status === "complete"),
     ),
   );
   return {
     ...profile,
-    ...evidence(completed, profile.seeds, now),
+    ...keywordEvidence(completed, profile.seeds, now, profile.language),
     automated: completed.some((run) => run.analysisId),
     researchedAt: completed[0]?.createdAt.toISOString() ?? null,
   };
@@ -422,7 +476,7 @@ export function keywordResearchService(
           quote,
           blocked,
           run: latest ? summary(latest) : null,
-          ...evidence(runs, seeds, now.getTime()),
+          ...keywordEvidence(runs, seeds, now.getTime(), language),
         };
         if (!request || active || !plan.tasks) return data;
         if (!permitted) throw new WorkspaceError(403, "FORBIDDEN");
