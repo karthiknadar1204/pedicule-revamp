@@ -31,7 +31,7 @@ const image = unstable_cache(
       rendering.delete(key);
     }
   },
-  ["page-preview-v1"],
+  ["page-preview-v2"],
   { revalidate: 30 * 86400 },
 );
 

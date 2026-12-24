@@ -3,7 +3,7 @@ import http from "node:http";
 import https from "node:https";
 import ipaddr from "ipaddr.js";
 import robotsParser from "robots-parser";
-import { chromium } from "playwright-core";
+import { chromium, type Page } from "playwright-core";
 import { insideWebsite, normalizeWebsite } from "@repo/contracts";
 
 const agent = "PediculeBot";
@@ -78,7 +78,7 @@ function network(ip: string, signal: AbortSignal) {
       )
         throw new Error("Unexpected preview resource");
       if (
-        kind === "document" &&
+        (kind === "document" || kind === "image") &&
         /noarchive|noindex|noimageindex|none/i.test(
           String(stream.headers["x-robots-tag"]),
         )
@@ -136,6 +136,68 @@ export function allowedResource(
       .replace(/\/+$/, "");
     return path === excluded || path.startsWith(excluded + "/");
   });
+}
+
+export function publicCover(page: URL, declared: string, images: string[]) {
+  const cover = normalizeWebsite(declared);
+  if (
+    !cover ||
+    cover.protocol !== "https:" ||
+    cover.href !== declared ||
+    cover.hostname.replace(/^www\./, "") ===
+      page.hostname.replace(/^www\./, "") ||
+    !insideWebsite(cover.origin, declared) ||
+    !images.includes(declared)
+  )
+    return null;
+  return cover;
+}
+
+async function loadCover(tab: Page, page: URL, signal: AbortSignal) {
+  const { declared, images } = await tab.evaluate(() => ({
+    declared:
+      document
+        .querySelector('head meta[property="og:image" i]')
+        ?.getAttribute("content") ?? "",
+    images: Array.from(document.images)
+      .filter(
+        (image) =>
+          !image.naturalWidth && image.getBoundingClientRect().width >= 128,
+      )
+      .map((image) => image.src),
+  }));
+  const cover = publicCover(page, declared, images);
+  if (!cover) return;
+  const read = network(
+    await address(cover.hostname),
+    AbortSignal.any([signal, AbortSignal.timeout(5500)]),
+  );
+  const robots = new URL("/robots.txt", cover);
+  const rules = robotsParser(
+    robots.href,
+    (await read(robots, "robots")).body.toString(),
+  );
+  if (!rules.isAllowed(cover.href, agent) || rules.getCrawlDelay(agent)) return;
+  const { contentType, body } = await read(cover, "image");
+  if (contentType === "image/svg+xml") return;
+  await tab.evaluate(
+    async ({ source, data }) => {
+      const image = Array.from(document.images).find(
+        (i) =>
+          i.src === source &&
+          !i.naturalWidth &&
+          i.getBoundingClientRect().width >= 128,
+      );
+      if (!image) return;
+      image.removeAttribute("srcset");
+      image.src = data;
+      await image.decode();
+    },
+    {
+      source: cover.href,
+      data: "data:" + contentType + ";base64," + body.toString("base64"),
+    },
+  );
 }
 
 export async function renderPage(
@@ -219,6 +281,7 @@ export async function renderPage(
       tab.url() !== page.href
     )
       throw new Error("Page excludes previews");
+    await loadCover(tab, page, signal).catch(() => undefined);
     const image = await tab.screenshot({
       type: "jpeg",
       quality: 80,
