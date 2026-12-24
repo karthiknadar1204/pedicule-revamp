@@ -407,6 +407,13 @@
       "when": 1798100729262,
       "tag": "0057_research_corpus",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1798100863486,
+      "tag": "0058_writing_cadence",
+      "breakpoints": true
     }
   ]
 }
