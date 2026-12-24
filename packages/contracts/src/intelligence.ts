@@ -27,6 +27,7 @@ const profile = z.object({
 export const analysisReport = z.object({
   active: z.boolean(),
   available: z.boolean(),
+  models: z.array(z.string()),
   id: z.nullable(resourceId),
   expiresAt: z.nullable(z.string()),
   status: z.enum([
@@ -44,6 +45,8 @@ export const analysisReport = z.object({
     z.object({
       id: resourceId,
       stage: z.string(),
+      model: z.nullable(z.string()),
+      supplier: z.nullable(z.string()),
       status: z.string(),
       reservedMicros: z.number(),
       spentMicros: z.number(),

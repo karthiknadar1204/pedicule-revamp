@@ -7,12 +7,7 @@ import {
   nativePageRequest,
   resourceId,
 } from "@repo/contracts";
-import {
-  publicationStore,
-  projectOpenAIKey,
-  WorkspaceError,
-  type Database,
-} from "@repo/db";
+import { publicationStore, WorkspaceError, type Database } from "@repo/db";
 import type { Identity } from "../google-routes";
 import { json, id } from "../validation";
 
@@ -40,7 +35,7 @@ export function publicationRoutes(
       id(params.revisionId ?? "", resourceId),
       vault,
     );
-    return { store, key: () => projectOpenAIKey(database, actor, w, p, vault) };
+    return { store };
   }
   routes.get(path, async (c) => {
     const { store } = scope(c.var.actor, c.req.param());
@@ -60,7 +55,7 @@ export function publicationRoutes(
     bodyLimit({ maxSize: 2048 }),
     json(nativePageRequest),
     async (c) => {
-      const { store, key } = scope(c.var.actor, c.req.param());
+      const { store } = scope(c.var.actor, c.req.param());
       const { sha, mode, automatic } = c.req.valid("json");
       if (mode !== "off") {
         const state = await store.get();
@@ -68,7 +63,6 @@ export function publicationRoutes(
         if (sha !== state.sha) throw new WorkspaceError(409, "QUEUE_CHANGED");
         if (!automatic && mode === "pull_request" && !state.publish)
           throw new WorkspaceError(409, "REVIEW_REQUIRED");
-        await key();
       }
       await store.enqueue(mode, automatic, sha);
       if (mode !== "off" && workflows)

@@ -4,7 +4,8 @@ import { sourceEvidence } from "./sources";
 import { resourceId } from "./workspaces";
 
 export const assessmentMicros = 2919;
-export const assessmentModel = "gpt-5.4-nano-2026-03-17";
+import { defaultUtilityModel } from "./model-routing";
+export const assessmentModel = defaultUtilityModel.model;
 const revision = z.int().check(z.positive());
 export const judgment = z.object({
   name: z.string(),
@@ -24,7 +25,13 @@ export const analysisVersion = z.object({
   costMicros: z.nullable(z.int().check(z.nonnegative())),
   error: z.nullable(z.string()),
 });
+export const assessmentQuote = z.object({
+  model: z.string(),
+  unitMicros: z.int(),
+  proof: z.string(),
+});
 export const analysisHistory = z.object({
+  quote: z.optional(assessmentQuote),
   versions: z.array(analysisVersion),
   pending: z.boolean(),
   canAssess: z.boolean(),
@@ -37,6 +44,7 @@ export const reanalysisInput = z
   })
   .check(z.refine(({ scope, review }) => !review || scope === "answer"));
 export const assessmentInput = z.strictObject({
+  proof: z.optional(z.string()),
   requestKey: resourceId,
   revision,
 });

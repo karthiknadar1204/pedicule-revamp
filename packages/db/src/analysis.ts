@@ -11,6 +11,7 @@ import {
   type MentionEntity,
   type Judgment,
   type CurrentUser,
+  type ModelPin,
   type ReanalysisInput,
   type AssessmentInput,
 } from "@repo/contracts";
@@ -26,7 +27,7 @@ import {
   entityMentions,
 } from "./analysis-schema";
 import { quotes } from "./provider-schema";
-import { openAIConnection } from "./provider-credentials";
+import { assessmentRoute } from "./automation";
 import { tenant, authorize, required, WorkspaceError, type Tx } from "./tenant";
 import type { PlannedQuestion } from "./schedule-schema";
 
@@ -68,7 +69,12 @@ function confirmed(mentions: Mention[]) {
   return [...names.values()];
 }
 
-function assessmentQuestion(text: string, mentions: Mention[], market: string) {
+function assessmentQuestion(
+  text: string,
+  mentions: Mention[],
+  market: string,
+  route: ModelPin,
+) {
   const items = confirmed(mentions)
     .slice(0, 8)
     .map(({ name, quote, start, end, recommended }) => ({
@@ -85,10 +91,10 @@ function assessmentQuestion(text: string, mentions: Mention[], market: string) {
   if (
     Buffer.byteLength(question) > 5400 ||
     !fitsDirectInput(
-      "openai",
+      route.supplier,
       {
         purpose: "assessment",
-        model: assessmentModel,
+        model: route.model,
         outputTokens: 1024,
         instructions,
         question,
@@ -112,6 +118,7 @@ type Entry = Version & {
   sources: unknown[];
   judgments: Judgment[];
   jobStatus: string | null;
+  model: string | null;
   error: string | null;
   costMicros: number | null;
 };
@@ -141,7 +148,7 @@ function present(row: Entry) {
               tone: "unknown",
               recommended: null,
               excerpt: null,
-              model: assessmentModel,
+              model: row.model ?? assessmentModel,
             },
         );
   return {
@@ -186,7 +193,7 @@ export function analysisService(
   async function entries(tx: Tx, id: string) {
     const fields =
       await tx.execute<Entry>(sql`select v.revision,v.rule,v.status,case when j.id is null then v.denial end as denial,v.created_at as "createdAt",v.query_state as "queryState",
-      c.error,case when j.id is null then c.status else 'queued' end as "jobStatus",c.cost_micros::int as "costMicros",
+      c.error,c.input->>'model' as model,case when j.id is null then c.status else 'queued' end as "jobStatus",c.cost_micros::int as "costMicros",
       coalesce((select jsonb_agg(m.data order by m.position) from entity_mentions m where m.answer_id=v.answer_id and m.revision=v.revision),'[]') mentions,
       coalesce((select jsonb_agg(q.data order by q.position) from answer_queries q where q.answer_id=v.answer_id and q.revision=v.revision),'[]') queries,
       coalesce((select jsonb_agg(s.data order by s.position) from answer_sources s where s.answer_id=v.answer_id and s.revision=v.revision),'[]') sources,
@@ -200,13 +207,15 @@ export function analysisService(
     return scoped(workspaceId, projectId, "read", async (tx, role) => {
       await original(tx, id);
       const rows = await entries(tx, id);
+      const available =
+        can(role, "spend") && vault
+          ? await assessmentRoute(tx, scope)
+          : undefined;
       return analysisHistory.parse({
+        quote: available?.quote,
         versions: rows.filter((r) => r.status !== "queued").map(present),
         pending: rows.some((r) => r.status === "queued"),
-        canAssess:
-          can(role, "spend") &&
-          vault &&
-          !!(await openAIConnection(tx, scope, assessmentModel)),
+        canAssess: !!available,
       });
     });
   }
@@ -302,6 +311,7 @@ export function analysisService(
     id: string,
     input: AssessmentInput,
     auto: boolean,
+    pin?: ModelPin,
   ) {
     const requestKey = input.requestKey.toLowerCase();
     const { data, measurement } = await original(tx, id);
@@ -330,11 +340,7 @@ export function analysisService(
       if (queued.rowCount) throw new WorkspaceError(409, "ANALYSIS_PENDING");
     }
     if (v.assessmentId) throw new WorkspaceError(409, "ALREADY_ASSESSED");
-    const question = assessmentQuestion(
-      data.text,
-      await mentions(tx, v),
-      measurement.input.market,
-    );
+    const evidence = await mentions(tx, v);
     const [source] = await tx
       .select({ data: quotes.data })
       .from(quotes)
@@ -343,17 +349,25 @@ export function analysisService(
     const filter = and(versionScope, eq(versions.id, v.id));
     try {
       await tx.transaction(async (nested) => {
-        const connection =
-          vault && (await openAIConnection(nested, scope, assessmentModel));
+        const connection = vault && (await assessmentRoute(nested, scope, pin));
         if (!connection)
           throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
+        if (input.proof && connection.quote.proof !== input.proof)
+          throw new WorkspaceError(409, "QUOTE_CHANGED");
+        const question = assessmentQuestion(
+          data.text,
+          evidence,
+          measurement.input.market,
+          connection.pin,
+        );
         const quote = await spending.assessmentQuote(
           nested,
           {
             ...plan,
-            connectionId: connection.id,
+            connectionId: connection.connectionId,
+            targetConnections: undefined,
             funding: "customer",
-            targetIds: ["nano"],
+            targetIds: [connection.targetId],
             markets: [measurement.input.market],
             inputTokens: 8192,
             outputTokens: 1024,
@@ -366,8 +380,9 @@ export function analysisService(
         );
         const target = required(quote.data.targets[0]);
         if (
-          target.model !== assessmentModel ||
-          quote.data.connectionVersion !== connection.version
+          target.model !== connection.pin.model ||
+          quote.data.cost.total !== connection.quote.unitMicros ||
+          quote.data.connectionVersion !== connection.pin.version
         )
           throw new WorkspaceError(409, "QUOTE_CHANGED");
         const hold = await spending.reserveCheck(

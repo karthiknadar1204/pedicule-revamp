@@ -427,7 +427,7 @@ export async function processResearch(
         message === "Research authorization or lease expired."
       )
         return;
-      if (message === "Project OpenAI connection unavailable.")
+      if (message === "Project model connection unavailable.")
         return blockResearch(
           runner,
           job,

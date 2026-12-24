@@ -165,7 +165,7 @@ function buildRequest(
         max_tokens: outputTokens,
         ...(supplier === "openrouter" && {
           provider: {
-            only: [model.startsWith("google/") ? "google-ai-studio" : "openai"],
+            only: [model.startsWith("google/") ? "google-vertex" : "openai"],
             allow_fallbacks: false,
             require_parameters: true,
           },

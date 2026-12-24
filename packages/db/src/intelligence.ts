@@ -1,6 +1,7 @@
 import {
   analysisReport,
-  articleModel,
+  analysisRoles,
+  type ModelPins,
   type CurrentUser,
   type AnalysisUpdate,
   type ConnectedRepository,
@@ -11,13 +12,14 @@ import {
 import { sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { periodOf } from "./project-usage";
-import { openAIConnection } from "./provider-credentials";
+import { modelPins, requirePins } from "./automation";
 import { contentAuthorization } from "./content-authorization";
 import { getDiscovery } from "./replenish-content";
 
 import { tenant, authorize, required, WorkspaceError, type Tx } from "./tenant";
 
 export type AnalysisContext = {
+  modelRoutes?: ModelPins;
   grantId: string;
   workspaceId: string;
   projectId: string;
@@ -60,11 +62,32 @@ export function analysisService(
     ).rows;
     const calls = run
       ? (
-          await tx.execute(sql`SELECT id,stage,status,reserved_micros as "reservedMicros",spent_micros as "spentMicros",created_at::text as "createdAt"
+          await tx.execute(sql`SELECT id,stage,status,receipt->>'model' as model,receipt->>'supplier' as supplier,reserved_micros as "reservedMicros",spent_micros as "spentMicros",created_at::text as "createdAt"
    FROM intelligence_calls WHERE analysis_id=${run.id} ORDER BY created_at DESC`)
         ).rows
       : [];
+    const models = await modelPins(
+      tx,
+      { workspaceId: w, projectId: p },
+      analysisRoles,
+    );
+
+    const labels = analysisRoles.flatMap((role) => {
+      const route = models[role]?.[0];
+      return route ? [route.supplier + " · " + route.model] : [];
+    });
     return analysisReport.parse({
+      models: Array.from(
+        new Set(
+          run?.active
+            ? calls.flatMap((c) =>
+                typeof c.model === "string"
+                  ? [[c.supplier, c.model].filter(Boolean).join(" · ")]
+                  : [],
+              )
+            : labels,
+        ),
+      ),
       id: null,
       active: false,
       status: "off",
@@ -73,12 +96,7 @@ export function analysisService(
       ...run,
       expiresAt: run?.expiresAt ? new Date(run.expiresAt).toISOString() : null,
       available:
-        available &&
-        !!(await openAIConnection(
-          tx,
-          { workspaceId: w, projectId: p },
-          articleModel,
-        )),
+        available && analysisRoles.every((role) => models[role]?.length),
       calls,
     });
   }
@@ -102,8 +120,11 @@ export function analysisService(
       sql`UPDATE content_intelligence SET stopped_at=now() WHERE grant_id=${u.grantId} AND stopped_at IS NULL`,
     );
     const period = periodOf(new Date());
-    const connection = await openAIConnection(tx, scope, articleModel);
-    if (!connection) throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
+    const modelRoutes = requirePins(
+      await modelPins(tx, scope, analysisRoles),
+      analysisRoles,
+    );
+    const connection = required(modelRoutes.discovery?.[0]);
     const site = required(
       (
         await tx.execute<{
@@ -119,6 +140,7 @@ export function analysisService(
     );
     const data = await getDiscovery(tx, scope);
     const context: AnalysisContext = {
+      modelRoutes,
       ...scope,
       ...site,
       ...data,
@@ -126,7 +148,7 @@ export function analysisService(
       repository: access.repository,
     };
     await tx.execute(sql`INSERT INTO content_intelligence(id,grant_id,workspace_id,project_id,actor_id,period,context,connection_id,connection_version)
-  VALUES(${u.requestId},${u.grantId},${w},${p},${actor.id},${period},${JSON.stringify(context)}::jsonb,${connection.id},${connection.version})`);
+  VALUES(${u.requestId},${u.grantId},${w},${p},${actor.id},${period},${JSON.stringify(context)}::jsonb,${connection.connectionId},${connection.version})`);
   }
   return {
     get: () =>

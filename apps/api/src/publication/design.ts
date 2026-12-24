@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { articleModel } from "@repo/contracts";
+import { modelCost, fallbackAllowed, type ModelPin } from "@repo/contracts";
+import { executeModel } from "@repo/db";
 import type { PageJob } from "@repo/db";
 import {
   validateSourceChanges,
@@ -46,6 +47,15 @@ export type Proposal = {
 type Source = Awaited<ReturnType<typeof repositorySource>>;
 export type Reader = Pick<PageJob, "draft" | "brief" | "site" | "repository">;
 export type Usage = {
+  calls: Array<
+    ModelPin & {
+      costMicros: number;
+      at: string;
+      inputTokens: number;
+      outputTokens: number;
+      cachedTokens: number;
+    }
+  >;
   spentMicros: number;
   spentUnits: number;
   generatedAt: string;
@@ -62,34 +72,42 @@ const result = z.object({
     }),
   ),
   usage: z.object({
+    billed_micros: z.unknown().optional(),
     input_tokens: z.int(),
     output_tokens: z.int(),
     input_tokens_details: z.object({ cached_tokens: z.int() }),
   }),
 });
 export async function requestDesign(
-  key: string,
+  routes: ModelPin[],
+  credential: (pin: ModelPin) => Promise<string>,
   requestId: string,
   body: string,
   usage: Usage,
 ) {
-  const response = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST",
-    redirect: "error",
-    signal: AbortSignal.timeout(150000),
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + key,
-      "X-Client-Request-Id": requestId,
-    },
-    body,
-  });
+  const primary = routes[0];
+  if (!primary) throw new PreviewError("CONNECTION_UNAVAILABLE");
+  const send = async (route: ModelPin) =>
+    executeModel(
+      route,
+      await credential(route),
+      requestId,
+      body,
+      AbortSignal.timeout(150000),
+    );
+  let route = primary;
+  let response = await send(route);
+  if (routes[1] && fallbackAllowed(response.status)) {
+    await response.body?.cancel();
+    route = routes[1];
+    response = await send(route);
+  }
   if (response.status === 429) throw new PreviewError("RATE_LIMITED");
   if (response.status >= 500) throw new PreviewError("REQUEST_UNCERTAIN");
   if (!response.ok)
     throw new PreviewError(
       response.status === 401 ? "CONNECTION_UNAVAILABLE" : "DESIGN_FAILED",
-      "OpenAI status " + response.status,
+      "Provider status " + response.status,
     );
   const data = result.parse(await response.json());
   const {
@@ -100,7 +118,19 @@ export async function requestDesign(
   usage.usage.input += i;
   usage.usage.output += o;
   usage.spentUnits++;
-  usage.spentMicros += Math.ceil(((i - c) * 750 + c * 75 + o * 4500) / 1000);
+  const tokens = { inputTokens: i, outputTokens: o, cachedTokens: c };
+  const costMicros = modelCost(
+    route,
+    { ...tokens, billedMicros: data.usage.billed_micros, searches: 0 },
+    false,
+  );
+  usage.spentMicros += costMicros;
+  usage.calls.push({
+    ...route,
+    ...tokens,
+    costMicros,
+    at: new Date().toISOString(),
+  });
   usage.generatedAt = new Date().toISOString();
 
   const text = data.output
@@ -120,7 +150,6 @@ export function designer(request: (body: string) => Promise<string | null>) {
     delete format.$schema;
     const text = await request(
       JSON.stringify({
-        model: articleModel,
         store: false,
         reasoning: { effort: "none" },
         max_output_tokens: limit,

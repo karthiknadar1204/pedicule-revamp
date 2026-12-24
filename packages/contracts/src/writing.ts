@@ -2,9 +2,26 @@ import { z } from "zod/mini";
 import { articleStrategy } from "./research";
 import { contentBrief } from "./content-queue";
 import { resourceId } from "./workspaces";
+import { routeSupplier } from "./providers";
+import {
+  defaultAutomationModel,
+  modelCost,
+  type ModelRoute,
+} from "./model-routing";
 
-export const articleModel = "gpt-5.4-mini-2026-03-17";
-export const writingCost = { managed: 50_000, batch: 25_000 } as const;
+export const articleModel = defaultAutomationModel.model;
+export const writingLimits = { inputTokens: 40_000, outputTokens: 4_000 };
+
+export function writingCost(route: ModelRoute, batch: boolean) {
+  const cost = modelCost(
+    route,
+    { ...writingLimits, cachedTokens: 0, searches: 0 },
+    batch,
+  );
+  const increment = batch ? 2_500 : 5_000;
+  return Math.ceil(cost / increment) * increment;
+}
+
 const when = z.iso.datetime({ offset: true });
 const amount = z.int().check(z.nonnegative());
 const method = z.enum(["managed", "batch"]);
@@ -93,6 +110,9 @@ export const writingTask = z.object({
   language: z.string(),
 });
 export const articleReceipt = z.object({
+  supplier: z.optional(z.string()),
+  connectionId: z.optional(resourceId),
+  version: z.optional(z.int()),
   model: z.string(),
   responseId: z.string(),
   inputTokens: amount,
@@ -162,7 +182,17 @@ export const writingRun = z.object({
   receipt: z.nullable(articleReceipt),
   createdAt: when,
 });
+const writingEstimate = z.object({
+  model: z.string(),
+  supplier: routeSupplier,
+  managed: amount,
+  batch: z.optional(amount),
+});
 export const writingReport = z.object({
+  estimate: z.optional(writingEstimate),
+  activeEstimate: z.optional(writingEstimate),
+  model: z.optional(z.string()),
+  batchAvailable: z.optional(z.boolean()),
   manage: z.boolean(),
   requireApproval: z.boolean(),
   available: z.boolean(),

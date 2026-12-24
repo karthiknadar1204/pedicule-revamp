@@ -214,6 +214,12 @@ export async function verifyEditorial({
   const pageClaims = await Promise.all([pages.claim(), pages.claim()]);
   expect(pageClaims.filter(Boolean)).toHaveLength(1);
   const original = required(pageClaims.find(Boolean));
+  const pin = required(original.modelRoutes?.design?.[0]);
+  expect(original.modelRoutes?.visual?.[0]).toMatchObject(pin);
+  expect((await pages.key(original, pin)).length).toBeGreaterThan(0);
+  await expect(
+    pages.key(original, { ...pin, version: pin.version + 1 }),
+  ).rejects.toMatchObject({ status: 409 });
   const report = {
     spentMicros: 2250,
     spentUnits: 2,

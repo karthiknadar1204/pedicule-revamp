@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
-  assessmentMicros,
-  assessmentModel,
+  type ModelPin,
   assessmentOverview,
   extractMentions,
   MENTION_RULE,
@@ -18,7 +17,7 @@ import {
   assessmentApprovals as approvals,
   assessmentJobs as jobs,
 } from "./assessment-schema";
-import { openAIConnection } from "./provider-credentials";
+import { assessmentRoute } from "./automation";
 import { matches, type ProviderScope } from "./provider-targets";
 import { required, WorkspaceError, type Tx } from "./tenant";
 import { spendingAccess } from "./spending";
@@ -65,8 +64,9 @@ async function history(tx: Tx, scope: ProviderScope) {
       g.unit_micros*g.quantity as "maximumMicros",
       count(*) filter(where c.status='completed' and scored)::int completed,
       count(*) filter(where j.id is not null and (j.finished_at is null or c.status in ('queued','submitting','waiting','analyzing')))::int pending,
-      count(*) filter(where j.error is not null or c.status='canceled')::int skipped,
-      count(*) filter(where c.status in ('failed','unresolved') or (c.status='completed' and not scored))::int as unknown,
+      count(*) filter(where j.error is not null or c.status='canceled' or c.outcome='skipped')::int skipped,
+      count(*) filter(where (c.status in ('failed','unresolved') and c.outcome is distinct from 'skipped')
+        or (c.status='completed' and not scored))::int as unknown,
       coalesce(sum(c.cost_micros),0)::int as "spentMicros",
       array_remove(array_agg(distinct coalesce(j.error,c.error)),null) errors
     from assessment_approvals g
@@ -96,14 +96,15 @@ export function automaticAssessments(
     id: string,
     input: AssessmentInput,
     auto: boolean,
+    pin?: ModelPin,
   ) => Promise<string | null>,
 ) {
   const { workspaceId, projectId } = scope;
   const access = spendingAccess(database, actor, workspaceId, projectId);
 
   async function options(tx: Tx) {
-    if (!vault || !(await openAIConnection(tx, scope, assessmentModel)))
-      return [];
+    const connection = vault && (await assessmentRoute(tx, scope));
+    if (!connection) return [];
     const selected: Candidate[] = [];
     let cursor: Candidate | undefined;
     let entities: MentionEntity[] = [];
@@ -125,11 +126,14 @@ export function automaticAssessments(
     }
     return [
       {
+        quote: connection.quote,
+        pin: connection.pin,
         funding: "customer",
         entities,
         selected,
         eligible: selected.length,
         selection: digest([
+          connection.quote.proof,
           entities,
           selected.map((r) => [r.answerId, r.revision]),
         ]),
@@ -159,7 +163,13 @@ export function automaticAssessments(
   function approve(input: AssessmentApprovalInput) {
     return access("spend.write", async (tx) => {
       const { mode, funding, quantity, requestKey: id, selection } = input;
-      const signature = digest([mode, funding, quantity, selection]);
+      const signature = digest([
+        mode,
+        funding,
+        quantity,
+        selection,
+        input.proof,
+      ]);
       const [previous] = await tx
         .select()
         .from(approvals)
@@ -178,6 +188,11 @@ export function automaticAssessments(
       )
         throw new WorkspaceError(409, "QUOTE_CHANGED");
 
+      if (
+        (mode === "future" || input.proof !== undefined) &&
+        input.proof !== option.quote.proof
+      )
+        throw new WorkspaceError(409, "QUOTE_CHANGED");
       const inserted = await tx
         .insert(approvals)
         .values({
@@ -189,7 +204,8 @@ export function automaticAssessments(
           funding,
           actorId: actor.id,
           actorName: actor.name,
-          unitMicros: assessmentMicros,
+          modelPin: option.pin,
+          unitMicros: option.quote.unitMicros,
         })
         .onConflictDoNothing()
         .returning({ id: approvals.id });
@@ -223,40 +239,42 @@ export function automaticAssessments(
     });
   }
 
-  function stop(id: string) {
-    return access("spend.write", async (tx) => {
-      const now = new Date();
-      const [row] = await tx
-        .update(approvals)
-        .set({ stoppedAt: now })
-        .where(
-          and(
-            matches(scope, approvals),
-            eq(approvals.id, id),
-            isNull(approvals.stoppedAt),
-          ),
-        )
-        .returning({ id: approvals.id });
-      required(row);
-      await tx
-        .update(jobs)
-        .set({ finishedAt: now, error: "STOPPED" })
-        .where(
-          and(
-            matches(scope, jobs),
-            eq(jobs.approvalId, id),
-            isNull(jobs.finishedAt),
-          ),
-        );
-      await tx.execute(sql`
+  async function stopApproval(tx: Tx, id: string, error: string) {
+    const now = new Date();
+    const [row] = await tx
+      .update(approvals)
+      .set({ stoppedAt: now })
+      .where(
+        and(
+          matches(scope, approvals),
+          eq(approvals.id, id),
+          isNull(approvals.stoppedAt),
+        ),
+      )
+      .returning({ id: approvals.id });
+    required(row);
+    await tx
+      .update(jobs)
+      .set({ finishedAt: now, error })
+      .where(
+        and(
+          matches(scope, jobs),
+          eq(jobs.approvalId, id),
+          isNull(jobs.finishedAt),
+        ),
+      );
+    await tx.execute(sql`
         select pedicule.cancel_check(j.workspace_id,j.project_id,c.id,true)
         from assessment_jobs j join analysis_versions v
          on v.answer_id=j.answer_id and v.revision=j.revision and v.assessment_key=j.id
         join checks c on c.id=v.assessment_id
         where j.workspace_id=${workspaceId} and j.project_id=${projectId} and j.approval_id=${id}
          and c.input->>'purpose'='assessment' and c.status='queued'`);
-      return { id };
-    });
+    return { id };
+  }
+
+  function stop(id: string) {
+    return access("spend.write", (tx) => stopApproval(tx, id, "STOPPED"));
   }
 
   function dispatch(id: string) {
@@ -283,18 +301,36 @@ export function automaticAssessments(
         );
       if (!row) return;
       const { job, approval } = row;
+      const pin = approval.modelPin;
+      if (
+        !pin ||
+        approval.funding !== "customer" ||
+        row.total > approval.quantity
+      ) {
+        await stopApproval(tx, approval.id, "QUOTE_CHANGED");
+        return;
+      }
+      const route = await assessmentRoute(tx, scope, pin);
+      if (!route || route.quote.unitMicros !== approval.unitMicros) {
+        await stopApproval(
+          tx,
+          approval.id,
+          route ? "QUOTE_CHANGED" : "CONNECTION_UNAVAILABLE",
+        );
+        return;
+      }
       let error: string | null;
       try {
-        if (approval.funding !== "customer" || row.total > approval.quantity)
-          throw new WorkspaceError(409, "QUOTE_CHANGED");
         error = await reserve(
           tx,
           job.answerId,
           {
             requestKey: id,
             revision: job.revision,
+            proof: route.quote.proof,
           },
           true,
+          pin,
         );
       } catch (e) {
         if (!(e instanceof WorkspaceError)) throw e;

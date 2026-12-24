@@ -1,10 +1,15 @@
 import {
+  defaultAutomationModel,
+  modelCost,
+  fallbackAllowed,
+  type ModelPin,
   articleBody,
   type ArticleBody,
   type ArticleReceipt,
 } from "@repo/contracts";
 import { count, nonblank, object } from "./answer-evidence";
-import { articleModel, type prepareArticle } from "./article-request";
+import { executeModel } from "@repo/db";
+import { type prepareArticle } from "./article-request";
 import { responseOutput } from "./openai-receipt";
 
 export { prepareArticle } from "./article-request";
@@ -24,7 +29,7 @@ const fileIdentifier = /^file-[a-zA-Z0-9_-]{1,200}$/;
 const notAccepted: ProviderResult = {
   article: null,
   receipt: null,
-  error: "OpenAI did not accept this draft request.",
+  error: "The provider did not accept this draft request.",
 };
 
 function parse(raw: string): unknown {
@@ -38,17 +43,20 @@ function parse(raw: string): unknown {
 export function articleResult(
   data: unknown,
   method: "managed" | "batch",
+  pin?: ModelPin,
 ): ProviderResult {
+  const route = pin ?? defaultAutomationModel;
   if (
     !object(data) ||
     data.object !== "response" ||
-    data.model !== articleModel ||
+    data.model !== route.model ||
     !nonblank(data.id) ||
-    !/^resp_[a-zA-Z0-9_-]{1,200}$/.test(data.id) ||
+    (route.supplier === "openai" &&
+      !/^resp_[a-zA-Z0-9_-]{1,200}$/.test(data.id)) ||
     !object(data.usage) ||
     !object(data.usage.input_tokens_details)
   )
-    throw new Error("Missing OpenAI receipt.");
+    throw new Error("Missing model receipt.");
   const {
     input_tokens: inputTokens,
     output_tokens: outputTokens,
@@ -61,13 +69,20 @@ export function articleResult(
     cachedTokens > inputTokens ||
     data.usage.total_tokens !== inputTokens + outputTokens
   )
-    throw new Error("Inconsistent OpenAI token count.");
-  const nanoUsd =
-    (inputTokens - cachedTokens) * 750 +
-    cachedTokens * 75 +
-    outputTokens * 4500;
-  const costMicros = Math.ceil(nanoUsd / (method === "batch" ? 2000 : 1000));
+    throw new Error("Inconsistent model token count.");
+  const costMicros = modelCost(
+    route,
+    {
+      inputTokens,
+      cachedTokens,
+      outputTokens,
+      searches: 0,
+      billedMicros: data.usage.billed_micros,
+    },
+    method === "batch",
+  );
   const receipt = {
+    ...pin,
     model: data.model,
     responseId: data.id,
     inputTokens,
@@ -94,7 +109,7 @@ export function articleResult(
   return {
     article: null,
     receipt,
-    error: "OpenAI did not return a complete draft.",
+    error: "The provider did not return a complete draft.",
   };
 }
 
@@ -130,21 +145,32 @@ async function request(
 export async function generateArticle(
   key: string,
   prepared: Prepared,
+  primary: ModelPin,
+  fallback: ModelPin | undefined,
+  fallbackKey: () => Promise<string | null>,
 ): Promise<ProviderResult> {
   const { id, body } = prepared;
-  try {
-    const data = await request(
-      key,
+  async function send(route: ModelPin, credential: string) {
+    const response = await executeModel(
+      route,
+      credential,
       id,
-      "responses",
-      JSON.stringify({ ...body, service_tier: "default" }),
+      JSON.stringify({ ...body, model: route.model, service_tier: "default" }),
       AbortSignal.timeout(90_000),
     );
-    return articleResult(data, "managed");
-  } catch (error) {
-    if (error instanceof ArticleRejected) return notAccepted;
-    throw error;
+    if (response.ok)
+      return articleResult(await response.json(), "managed", route);
+    await response.body?.cancel();
+    if (!rejected.has(response.status))
+      throw new Error("Unconfirmed writing request.");
+    return response.status;
   }
+  let result = await send(primary, key);
+  if (typeof result === "number" && fallback && fallbackAllowed(result)) {
+    const backup = await fallbackKey();
+    if (backup) result = await send(fallback, backup);
+  }
+  return typeof result === "number" ? notAccepted : result;
 }
 
 export async function batchArticle(
@@ -183,7 +209,11 @@ export async function batchArticle(
   return batch.id;
 }
 
-export function batchResult(row: unknown, id: string): ProviderResult {
+export function batchResult(
+  row: unknown,
+  id: string,
+  pin?: ModelPin,
+): ProviderResult {
   if (!object(row) || row.custom_id !== id)
     throw new Error("Unexpected OpenAI batch request ID.");
   if (object(row.error) && row.error.code === "batch_expired" && !row.response)
@@ -204,13 +234,14 @@ export function batchResult(row: unknown, id: string): ProviderResult {
     return notAccepted;
   if (result.status_code !== 200 || row.error)
     throw new Error("Unconfirmed batch response.");
-  return articleResult(result.body, "batch");
+  return articleResult(result.body, "batch", pin);
 }
 
 export async function pollArticle(
   key: string,
   batchId: string,
   id: string,
+  pin: ModelPin,
 ): Promise<ProviderResult | null> {
   if (!batchIdentifier.test(batchId))
     throw new Error("Invalid OpenAI batch ID.");
@@ -249,5 +280,5 @@ export async function pollArticle(
     null,
     signal,
   );
-  return batchResult(row, id);
+  return batchResult(row, id, pin);
 }

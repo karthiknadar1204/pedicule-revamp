@@ -1,4 +1,6 @@
 import {
+  defaultAutomationModel,
+  type ModelPin,
   articleReceipt,
   articleRevision,
   writingTask,
@@ -13,7 +15,8 @@ import { openCredential, type EncryptedKey } from "./provider-credentials";
 import type { Database } from "./index";
 
 type WritingJob = {
-  credential: EncryptedKey;
+  credential: EncryptedKey & { models: string[] };
+  routes: ModelPin[] | null;
   method: WritingRun["method"];
   task: WritingTask | null;
   batchId: string | null;
@@ -35,22 +38,47 @@ export function writingRunner({ db }: Database, vaultKey: string) {
     const task = job.task && writingTask.parse(job.task);
     if (task && !task.language) task.language = "en";
     try {
+      const primary = job.routes?.[0] ?? {
+        ...defaultAutomationModel,
+        connectionId: job.credential.id,
+        version: job.credential.version,
+      };
+      const key = unlock(primary, job.credential);
       return {
+        primary,
+        fallback: job.routes?.[1],
         task,
         method: job.method,
         batchId: job.batchId,
-        key: openCredential(job.credential, vaultKey),
+        key,
       };
     } catch {
       await finish(
         id,
         null,
         null,
-        "Check the project OpenAI connection.",
+        "Check the project model connection.",
         !!job.batchId,
       );
       return null;
     }
+  }
+  function unlock(route: ModelPin, credential: WritingJob["credential"]) {
+    if (
+      credential.supplier !== route.supplier ||
+      credential.id !== route.connectionId ||
+      credential.version !== route.version ||
+      !credential.models.includes(route.model)
+    )
+      throw new Error("Unavailable project model");
+    return openCredential(credential, vaultKey);
+  }
+  async function fallbackKey(id: string, pin: ModelPin) {
+    const { rows } = await db.execute<{
+      credential: WritingJob["credential"] | null;
+    }>(sql`select pedicule.writing_fallback(${id}) as credential`);
+    const key = rows[0]?.credential;
+    return key ? unlock(pin, key) : null;
   }
   async function register(id: string, batchId: string) {
     const { rows } = await saveReceipt(() =>
@@ -76,5 +104,5 @@ export function writingRunner({ db }: Database, vaultKey: string) {
     );
     return rows[0]?.ok === true;
   }
-  return { due, claim, register, finish };
+  return { due, claim, register, finish, fallbackKey };
 }

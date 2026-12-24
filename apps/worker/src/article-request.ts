@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   articleModel,
   fitsInputLimit,
+  writingLimits,
   planArticle,
   researchMinimum,
   type ResearchSheet,
@@ -99,7 +100,11 @@ function evidence(sheet: ResearchSheet) {
   return { facts, sources };
 }
 
-export function prepareArticle(task: WritingTask, id: string) {
+export function prepareArticle(
+  task: WritingTask,
+  id: string,
+  model: string = articleModel,
+) {
   const { brief, company, description, language, plan } = task;
   const { research, topic, internalLinks } = brief;
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id))
@@ -163,9 +168,9 @@ export function prepareArticle(task: WritingTask, id: string) {
   for (const compact of [false, true]) {
     const quotes = compact ? facts.filter((f) => selected.has(f.id)) : facts;
     const body = {
-      model: articleModel,
+      model,
       store: false,
-      max_output_tokens: 4000,
+      max_output_tokens: writingLimits.outputTokens,
       reasoning: { effort: "none" },
       instructions,
       input: JSON.stringify({
@@ -187,7 +192,8 @@ export function prepareArticle(task: WritingTask, id: string) {
         url: "/v1/responses",
         body,
       }) + "\n";
-    if (fitsInputLimit(line, 40_000)) return { id, line, body };
+    if (fitsInputLimit(line, writingLimits.inputTokens))
+      return { id, line, body };
   }
   throw new Error("The writing request exceeds the reserved input limit.");
 }

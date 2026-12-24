@@ -118,9 +118,15 @@ export async function verifyAnalysis(
     requestId: crypto.randomUUID(),
   });
   const current = required(await runner.claim(required(started.id)));
-  await credential.service.credentials.rotate(credential.id, {
+  await expect(
+    credential.service.credentials.rotate(credential.id, {
+      version: credential.version,
+      key: crypto.randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+  expect((await project.get()).active).toBe(true);
+  await credential.service.credentials.revoke(credential.id, {
     version: credential.version,
-    key: crypto.randomUUID(),
   });
   expect((await project.get()).active).toBe(false);
   expect(await runner.claim(started.id!)).toBeNull();

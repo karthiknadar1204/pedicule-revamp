@@ -1,3 +1,9 @@
+import {
+  modelCost,
+  defaultAutomationModel,
+  type ModelPin,
+  type ModelRole,
+} from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { saveReceipt } from "./checkpoint";
@@ -77,32 +83,69 @@ export function intelligenceRunner({ db }: Database, vaultKey: string) {
     id: string,
     stage: string,
     fingerprint: string,
-    amount: number,
-  ): Promise<Reservation & { key: string | null }> {
+    amount:
+      number | { inputTokens: number; outputTokens: number; searches: number },
+    selection?: { role: ModelRole; index: number },
+  ): Promise<
+    Reservation & { key: string | null; route?: ModelPin; fallback?: boolean }
+  > {
     return db.transaction(async (tx) => {
+      const role = selection?.role ?? "discovery";
+      const index = selection?.index ?? 0;
       const run = (
-        await tx.execute<{ credential: EncryptedKey | null }>(sql`
-     SELECT pedicule.analysis_credential(id) as credential FROM content_intelligence WHERE id=${id} FOR UPDATE`)
+        await tx.execute<{
+          credential: (EncryptedKey & { models: string[] }) | null;
+          routes: ModelPin[] | null;
+        }>(sql`
+     SELECT CASE WHEN context ? 'modelRoutes' THEN pedicule.analysis_route(id,${role},${index})
+     ELSE pedicule.analysis_credential(id) END as credential,context->'modelRoutes'->${role}::text as routes
+     FROM content_intelligence WHERE id=${id} FOR UPDATE`)
       ).rows[0];
       if (!run) throw new Error("Analysis is no longer authorized.");
-      if (!run.credential)
-        throw new Error("Project OpenAI connection unavailable.");
+      const credential = run.credential;
+      if (!credential) throw new Error("Project model connection unavailable.");
+      const route = run.routes?.[index] ?? {
+        ...defaultAutomationModel,
+        connectionId: credential.id,
+        version: credential.version,
+      };
+      if (
+        credential.supplier !== route.supplier ||
+        credential.version !== route.version ||
+        credential.id !== route.connectionId ||
+        !credential.models.includes(route.model)
+      )
+        throw new Error("Project model connection unavailable.");
       const previous = (
-        await tx.execute<Reservation & { status: string }>(sql`
-     SELECT id,result as cached,status FROM intelligence_calls WHERE analysis_id=${id} AND fingerprint=${fingerprint} AND status<>'rejected'`)
+        await tx.execute<Reservation & { status: string; model: string }>(sql`
+     SELECT id,result as cached,status,receipt->>'model' as model FROM intelligence_calls WHERE analysis_id=${id} AND fingerprint=${fingerprint} AND status<>'rejected'`)
       ).rows[0];
       if (previous?.cached && previous.status === "complete")
-        return { ...previous, key: null };
+        return {
+          ...previous,
+          key: null,
+          route: run.routes?.find((r) => r.model === previous.model) ?? route,
+        };
       if (previous)
         throw new Error(
           "A request for this step is incomplete. Check the receipt before retrying.",
         );
-      const key = openCredential(run.credential, vaultKey);
+      const key = openCredential(credential, vaultKey);
+      const reserveMicros =
+        typeof amount === "number"
+          ? amount
+          : modelCost(route, { ...amount, cachedTokens: 0 }, false);
       const { rows } = await tx.execute<{
         id: string;
       }>(sql`INSERT INTO intelligence_calls(analysis_id,stage,fingerprint,reserved_micros)
-      VALUES(${id},${stage},${fingerprint},${amount}) RETURNING id`);
-      return { id: rows[0]!.id, cached: null, key };
+      VALUES(${id},${stage},${fingerprint},${reserveMicros}) RETURNING id`);
+      return {
+        id: rows[0]!.id,
+        cached: null,
+        key,
+        route,
+        fallback: !!run.routes?.[1],
+      };
     });
   }
   async function settle(

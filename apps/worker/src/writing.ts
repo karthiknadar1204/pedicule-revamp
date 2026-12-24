@@ -14,16 +14,16 @@ export type Writer = ReturnType<typeof writingRunner>;
 export async function processWriting(runner: Writer, id: string) {
   const job = await runner.claim(id);
   if (!job) return;
-  const { task, method, batchId, key } = job;
+  const { task, method, batchId, key, primary, fallback } = job;
   let result: ProviderResult | null;
   if (batchId) {
-    result = await pollArticle(key, batchId, id);
+    result = await pollArticle(key, batchId, id, primary);
     if (!result) return "pending";
   } else {
     if (!task) throw new Error("Missing authorized writing plan");
     let prepared;
     try {
-      prepared = prepareArticle(task, id);
+      prepared = prepareArticle(task, id, primary.model);
     } catch {
       await runner.finish(
         id,
@@ -39,7 +39,11 @@ export async function processWriting(runner: Writer, id: string) {
       response =
         method === "batch"
           ? await batchArticle(key, prepared)
-          : await generateArticle(key, prepared);
+          : await generateArticle(key, prepared, primary, fallback, () =>
+              fallback
+                ? runner.fallbackKey(id, fallback)
+                : Promise.resolve(null),
+            );
     } catch (error) {
       const rejected = error instanceof ArticleRejected;
       await runner.finish(

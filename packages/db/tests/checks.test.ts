@@ -1428,7 +1428,13 @@ test("automatic assessments bind the reviewed batch, project credential and futu
     mode: "future",
     requestKey: crypto.randomUUID(),
     selection: null,
+    proof: option.quote.proof,
   } as const;
+  await expect(
+    auto.approve({ ...future, proof: undefined }),
+  ).rejects.toMatchObject({
+    code: "QUOTE_CHANGED",
+  });
   await auto.approve(future);
   await expect(
     auto.approve({ ...future, requestKey: crypto.randomUUID() }),
@@ -1497,21 +1503,95 @@ test("automatic assessments bind the reviewed batch, project credential and futu
     quantity: 2,
   });
   await analyzeRetained(2);
+  const queued = await db<{ id: string }[]>`
+    select id from checks where project_id=${p} and input->>'purpose'='assessment' and status='queued'`;
+  expect(queued).toHaveLength(1);
   await spending.credentials.revoke(plan.connectionId, { version: 1 });
-  expect(await dispatchAssessments(api, vault)).toBe(2);
   expect((await auto.overview()).approvals[0]).toMatchObject({
+    stopped: true,
     skipped: 2,
+    pending: 0,
     spentMicros: 0,
     errors: ["CONNECTION_UNAVAILABLE"],
   });
-  await auto.stop(approval.id);
+  expect(await dispatchAssessments(api, vault)).toBe(0);
+  expect(await runner.claim(queued[0]!.id)).toBeNull();
   expect(
     (await auto.overview()).approvals.find((row) => row.id === approval.id),
   ).toMatchObject({
     stopped: true,
     skipped: 1,
+    unknown: 0,
     pending: 0,
     spentMicros: 0,
+    errors: ["ACCESS_REVOKED"],
+  });
+}, 30000);
+
+test("assessment dispatch refuses missing model pins and changed prices without charging a replacement key", async () => {
+  const { checks, spending, plan, w, p } = await setup();
+  const auto = checks.analysis.automation;
+  const quote = await spending.preview(plan);
+  const measurement = await checks.start({
+    quoteId: quote.id,
+    setVersion: quote.setVersion,
+    requestKey: crypto.randomUUID(),
+  });
+  await retain(w, p, measurement.id, "I recommend Accounts.");
+  async function approve() {
+    const option = (await auto.overview()).options[0]!;
+    return auto.approve({
+      mode: "saved",
+      funding: "customer",
+      requestKey: crypto.randomUUID(),
+      quantity: 1,
+      selection: option.selection,
+      proof: option.quote.proof,
+    });
+  }
+  for (const stale of ["legacy", "price"]) {
+    const approval = await approve();
+    if (stale === "legacy") {
+      await db`update assessment_approvals set model_pin=null where project_id=${p} and id=${approval.id}`;
+      await projectCredential(api, owner, w, p, "openai", vault);
+    } else {
+      await db`update assessment_approvals set unit_micros=unit_micros-1 where project_id=${p} and id=${approval.id}`;
+    }
+    expect(await dispatchAssessments(api, vault)).toBe(1);
+    expect((await auto.overview()).approvals[0]).toMatchObject({
+      id: approval.id,
+      stopped: true,
+      skipped: 1,
+      pending: 0,
+      spentMicros: 0,
+      errors: ["QUOTE_CHANGED"],
+    });
+    expect(
+      await db`select id from checks where project_id=${p} and input->>'purpose'='assessment'`,
+    ).toHaveLength(0);
+  }
+  const selected = (await spending.get()).automation!.assessment!;
+  await approve();
+  const replacement = await projectCredential(
+    api,
+    owner,
+    w,
+    p,
+    "openai",
+    vault,
+  );
+  expect((await spending.get()).automation?.assessment?.connectionId).toBe(
+    replacement.id,
+  );
+  expect(await dispatchAssessments(api, vault)).toBe(1);
+  const [scheduled] = await db<
+    { id: string }[]
+  >`select id from checks where project_id=${p} and input->>'purpose'='assessment'`;
+  const job = (await runner.claim(scheduled!.id))!;
+  expect(job.credential?.id).toBe(selected.connectionId);
+  await runner.record(scheduled!.id, job.lease, {
+    state: "rejected",
+    error: "OPENAI_401",
   });
 }, 30000);
 
@@ -1817,4 +1897,73 @@ test("a grouped quote refuses changed keys and scheduled approvals stop on revoc
     checks.updateSchedule(schedule.id, { action: "resume" }),
   ).rejects.toMatchObject({ code: "CONNECTION_UNAVAILABLE" });
   expect((await spending.get()).holds).toHaveLength(1);
+}, 30000);
+
+test("a hard payment or access failure stops only the failed key in a grouped schedule", async () => {
+  const { checks, spending, plan, w, p } = await setup();
+  await verifyMonitoring(w, p);
+  const second = await projectCredential(api, owner, w, p, "openai", vault);
+  const quote = await spending.preview({
+    ...plan,
+    targetIds: ["nano", "nano-search", "mini"],
+    targetConnections: { mini: second.id },
+    repeats: 2,
+  });
+  const schedule = await checks.createSchedule({
+    quoteId: quote.id,
+    setVersion: quote.setVersion!,
+    requestKey: crypto.randomUUID(),
+    missed: "fresh",
+    timing: {
+      time: "09:30",
+      timeZone: "Asia/Kolkata",
+      weekday: null,
+      cadence: "daily",
+    },
+  });
+  await due(schedule.id, 0);
+  await runner.scanSchedules();
+  const occurrence = (await checks.schedules())[0]!.occurrences[0]!;
+  const rows = await checks.comparison(occurrence.checkId!);
+  expect(rows.map((r) => r.route.id)).toEqual([
+    "nano",
+    "nano",
+    "nano-search",
+    "nano-search",
+    "mini",
+    "mini",
+  ]);
+  const first = (await runner.claim(rows[0]!.id))!;
+  expect(first.credential?.id).toBe(plan.connectionId);
+  await runner.record(rows[0]!.id, first.lease, {
+    state: "rejected",
+    error: "OPENAI_402",
+  });
+  expect((await checks.schedules())[0]).toMatchObject({
+    status: "paused",
+    reason: "OPENAI_402",
+    nextDueAt: null,
+  });
+  for (const row of rows.slice(1, 4)) {
+    expect(await runner.claim(row.id)).toBeNull();
+    expect(await checks.detail(row.id)).toMatchObject({
+      status: "failed",
+      error: "ACCOUNT_PAUSED",
+    });
+  }
+  const peer = (await runner.claim(rows[4]!.id))!;
+  expect(peer.credential?.id).toBe(second.id);
+  await runner.record(rows[4]!.id, peer.lease, {
+    state: "rejected",
+    error: "OPENAI_401",
+  });
+  expect(await runner.claim(rows[5]!.id)).toBeNull();
+  expect(await checks.detail(rows[5]!.id)).toMatchObject({
+    error: "ACCOUNT_PAUSED",
+  });
+  expect(
+    await db`select a.check_id from check_attempts a join checks c on c.id=a.check_id
+    where c.project_id=${p} and a.submitted_at is not null`,
+  ).toHaveLength(2);
+  expect((await spending.get()).usage.spentUnits).toBe(0);
 }, 30000);

@@ -26,6 +26,7 @@ import {
   insightService,
   invalidateGithub,
   openDatabase,
+  projectModels,
   replenishContent,
   researchRunner,
   siteService,
@@ -99,7 +100,16 @@ async function verifyWriting(
   expect((await writing.report()).available).toBe(false);
   const credential = await projectCredential(api, owner, w, p, "openai", vault);
   const jobs = writingRunner(worker, vault);
-  expect((await writing.report()).available).toBe(true);
+  expect(await writing.report()).toMatchObject({
+    available: true,
+    batchAvailable: true,
+    estimate: {
+      supplier: "openai",
+      model: "GPT-5.4 mini",
+      managed: 50_000,
+      batch: 25_000,
+    },
+  });
   const once = {
     op: "once",
     method: "managed",
@@ -296,6 +306,42 @@ async function verifyWriting(
     { id: batch.id, status: "failed" },
   ]);
   expect((await writing.report()).reservedMicros).toBe(0);
+
+  const models = projectModels(api, owner, { workspaceId: w, projectId: p });
+  const sonnet = await projectCredential(api, owner, w, p, "anthropic", vault);
+  const primary = { connectionId: sonnet.id, model: "claude-sonnet-4-6" };
+  await models.save({ version: 0, roles: { writing: { primary } } });
+  const updated = await writing.report();
+  expect(updated.batchAvailable).toBe(false);
+  expect(updated.estimate).toEqual({
+    supplier: "anthropic",
+    model: "Claude Sonnet 4.6",
+    managed: 180_000,
+    batch: undefined,
+  });
+  expect(updated.activeEstimate).toEqual(scheduled.estimate);
+  await expect(
+    writing.update({ ...monthly, requestId: randomUUID() }),
+  ).rejects.toMatchObject({ code: "BATCH_UNAVAILABLE" });
+  const active = await writing.update({ ...once, requestId: randomUUID() });
+  expect(active.reservedMicros).toBe(updated.estimate!.managed);
+  const selected = required(active.runs.find((r) => r.status === "planned"));
+  await models.save({ version: 1, roles: {} });
+  const current = await writing.report();
+  expect(current.activeEstimate).toEqual(updated.estimate);
+  expect(current.estimate).toEqual(scheduled.estimate);
+  const startedDraft = await jobs.claim(selected.id);
+  expect(startedDraft?.primary).toMatchObject(primary);
+  expect(startedDraft?.key).toBe(sonnet.key);
+  expect(
+    await jobs.finish(
+      selected.id,
+      null,
+      null,
+      "No provider request sent.",
+      false,
+    ),
+  ).toBe(true);
 
   const approvals = await Promise.all([
     writing.update(once),

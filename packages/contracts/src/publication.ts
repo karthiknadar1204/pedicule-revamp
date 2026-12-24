@@ -23,6 +23,9 @@ export const nativePageReport = z.object({
   files: messages,
   path: z.optional(z.string()),
   checks: messages,
+  calls: z.optional(
+    z.array(z.object({ supplier: z.string(), model: z.string() })),
+  ),
   usage: z.optional(z.object({ input: z.number(), output: z.number() })),
   error: z.optional(z.string()),
   pr: z.optional(pullRequest),

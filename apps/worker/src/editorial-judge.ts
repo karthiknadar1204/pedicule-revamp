@@ -7,7 +7,6 @@ import {
   type WritingTask,
 } from "@repo/contracts";
 import type { Intelligence } from "./intelligence";
-import { articleModel } from "./article-request";
 
 const result = z.object({
   judgments: z.array(
@@ -239,7 +238,7 @@ export async function judgeArticle(
     }
   }
   return {
-    model: articleModel,
+    model: ai.currentModel(),
     claims: rows.map((row) => ordered.get(row.id)!),
     summary: quality.summary,
     findings,

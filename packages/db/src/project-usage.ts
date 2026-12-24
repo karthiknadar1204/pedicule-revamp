@@ -33,12 +33,16 @@ export async function projectUsage(
       WHERE i.workspace_id=${workspaceId} AND i.project_id=${projectId}
         AND to_char(a.created_at AT TIME ZONE 'UTC','YYYY-MM')=${period}
       UNION ALL
-      SELECT (build.report->>'spentMicros')::bigint, (build.report->>'spentUnits')::int
+      SELECT (item->>'costMicros')::bigint,coalesce((item->>'units')::int,1)
       FROM page_builds build
       JOIN article_revisions d ON d.id=build.revision_id
       JOIN content_briefs b ON b.id=d.brief_id AND b.grant_id=build.launch_id
-      WHERE b.workspace_id=${workspaceId} AND b.project_id=${projectId}
-        AND left(build.report->>'generatedAt',7)=${period}
+      CROSS JOIN LATERAL jsonb_array_elements(
+        CASE WHEN jsonb_array_length(build.report->'calls') > 0 THEN build.report->'calls'
+        ELSE jsonb_build_array(jsonb_build_object('at',build.report->>'generatedAt',
+          'costMicros',build.report->>'spentMicros','units',coalesce(build.report->>'spentUnits','0'))) END
+      ) item WHERE b.workspace_id=${workspaceId} AND b.project_id=${projectId}
+        AND left(item->>'at',7)=${period}
     )
     SELECT coalesce(sum(amount_micros),0) micros, coalesce(sum(units),0) units FROM usage`);
   const result = required(rows[0]);

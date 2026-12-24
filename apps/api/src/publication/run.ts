@@ -4,7 +4,6 @@ import { type Inngest, NonRetriableError } from "inngest";
 import { type NativePageReport } from "@repo/contracts";
 import {
   nextPageBuild,
-  projectOpenAIKey,
   publicationStore,
   WorkspaceError,
   type Database,
@@ -34,6 +33,7 @@ type App = NonNullable<ReturnType<typeof appCredentials>>;
 type Store = ReturnType<typeof publicationStore>;
 function usage(report: Record<string, unknown>): Usage {
   return {
+    calls: (report.calls as Usage["calls"]) ?? [],
     spentMicros: Number(report.spentMicros ?? 0),
     spentUnits: Number(report.spentUnits ?? 0),
     usage: (report.usage as Usage["usage"]) ?? { input: 0, output: 0 },
@@ -133,7 +133,7 @@ function billableDesign(
   store: Store,
   job: PageJob,
   state: Progress,
-  key: () => Promise<string>,
+  role: "design" | "visual",
 ) {
   const meter = usage(job.report);
   return designer(async (body) => {
@@ -141,19 +141,27 @@ function billableDesign(
     if (Object.hasOwn(state.calls, fingerprint))
       return state.calls[fingerprint]!;
     if (state.pending) throw new PreviewError("REQUEST_UNCERTAIN");
-    const credential = await key();
+    const routes = job.modelRoutes?.[role];
+    if (!routes?.length) throw new PreviewError("CONNECTION_UNAVAILABLE");
     const requestId = randomUUID();
     state.pending = { requestId, attempt: job.attempts };
     await store.saveProgress(job, JSON.stringify(state));
     let result: string | null;
     try {
-      result = await requestDesign(credential, requestId, body, meter);
+      result = await requestDesign(
+        routes,
+        (pin) => store.key(job, pin),
+        requestId,
+        body,
+        meter,
+      );
     } catch (error) {
       if (error instanceof PreviewError && error.code === "RATE_LIMITED") {
         delete state.pending;
         await store.saveProgress(job, JSON.stringify(state));
       }
-      if (error instanceof PreviewError) throw error;
+      if (error instanceof WorkspaceError || error instanceof PreviewError)
+        throw error;
       throw new PreviewError("REQUEST_UNCERTAIN");
     }
     state.calls[fingerprint] = result;
@@ -199,7 +207,6 @@ function scoped(
   const owner = { id: actor };
   return {
     store: publicationStore(database, owner, w, p, revision, vault),
-    key: () => projectOpenAIKey(database, owner, w, p, vault),
   };
 }
 
@@ -228,7 +235,7 @@ async function advance(
   attempt: number,
 ): Promise<Stage | null> {
   const { app } = services;
-  const { store, key } = scoped(services, ticket);
+  const { store } = scoped(services, ticket);
   const job = await store.resume(ticket);
   if (!job) return null;
   const state = saved(job);
@@ -253,12 +260,19 @@ async function advance(
           report: { stage: "Page verified" },
         });
       else {
-        await key();
+        const pin = job.modelRoutes?.design?.[0];
+        if (!pin) throw new PreviewError("CONNECTION_UNAVAILABLE");
+        await store.key(job, pin);
         await publish(app, store, job, JSON.parse(job.artifact));
       }
       return null;
     }
-    const ask = billableDesign(store, job, state, key);
+    const ask = billableDesign(
+      store,
+      job,
+      state,
+      stage === "review" ? "visual" : "design",
+    );
     if (!state.proposal) {
       await save({
         stage: round

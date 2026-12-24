@@ -315,6 +315,14 @@ test("search, structured outputs and model verification follow the chosen provid
   expect(
     directRequestBody("openrouter", { ...input, model: "openrouter/auto" }),
   ).toBeNull();
+  expect(
+    directRequestBody("openrouter", {
+      ...input,
+      model: "google/gemini-3.1-flash-lite",
+    }),
+  ).toMatchObject({
+    provider: { only: ["google-vertex"], allow_fallbacks: false },
+  });
   const request = directRequestBody("openrouter", input);
   expect(request).not.toHaveProperty("provider.max_price");
   expect(request).toMatchObject({

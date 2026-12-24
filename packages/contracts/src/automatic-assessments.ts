@@ -1,5 +1,5 @@
 import { z } from "zod/mini";
-import { judgment } from "./analysis";
+import { assessmentQuote, judgment } from "./analysis";
 import { funding } from "./providers";
 import { resourceId } from "./workspaces";
 
@@ -10,6 +10,7 @@ const selection = z.string().check(z.regex(/^[a-f0-9]{64}$/));
 
 export const assessmentApprovalInput = z
   .strictObject({
+    proof: z.optional(z.string()),
     requestKey: resourceId,
     mode,
     funding: z._default(z.literal("customer"), "customer"),
@@ -26,6 +27,7 @@ export const assessmentOverview = z.object({
   options: z.array(
     z.object({
       funding,
+      quote: assessmentQuote,
       selection,
       eligible: count,
     }),

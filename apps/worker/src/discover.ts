@@ -38,8 +38,8 @@ export async function processDiscovery(
           ? "GitHub is temporarily unavailable."
           : "Recheck access to the connected repository."
         : error instanceof Error &&
-            error.message === "Project OpenAI connection unavailable."
-          ? "Reconnect this project’s OpenAI account."
+            error.message === "Project model connection unavailable."
+          ? "Reconnect this project’s model connection."
           : "Review the sources and the request history.";
     const step = lease ? "Topic analysis" : "Business profile";
     await runner.finish(job, null, step + " stopped. " + reason);

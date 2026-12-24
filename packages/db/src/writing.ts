@@ -2,9 +2,10 @@ import { isDeepStrictEqual } from "node:util";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import {
   articleRevision,
-  articleModel,
+  automationModel,
   can,
   contentBrief,
+  defaultAutomationModel,
   planArticle,
   prepareRevision,
   writingCost,
@@ -12,6 +13,7 @@ import {
   writingTask,
   writingUpdate,
   type CurrentUser,
+  type ModelRoute,
   type WritingTask,
   type ArticleSubmission,
   type ArticleRevision,
@@ -20,7 +22,7 @@ import {
 } from "@repo/contracts";
 import type { Database } from "./index";
 import { periodOf } from "./project-usage";
-import { openAIConnection } from "./provider-credentials";
+import { modelPins } from "./automation";
 import { contentAuthorization } from "./content-authorization";
 import { contentConnections } from "./content-schema";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -96,6 +98,20 @@ async function selectTask(
   return null;
 }
 
+function estimate(route: ModelRoute) {
+  const model = automationModel(route);
+  return {
+    supplier: model.supplier,
+    model: model.label,
+    managed: writingCost(route, false),
+    batch: model.batch ? writingCost(route, true) : undefined,
+  };
+}
+
+function grantModel(grant: Grant) {
+  return grant.modelRoutes?.writing?.[0] ?? defaultAutomationModel;
+}
+
 async function report(
   tx: Tx,
   scope: ProviderScope,
@@ -129,10 +145,16 @@ async function report(
  where b.workspace_id=${scope.workspaceId} and b.project_id=${scope.projectId} and b.grant_id=${access.grantId}
  order by d.created_at desc,d.revision desc limit 40`);
   const totals = grant ? await usage(tx, grant) : null;
+  const selected = (await modelPins(tx, scope, ["writing"])).writing?.[0];
+  const quote = selected && estimate(selected);
   return writingReport.parse({
+    estimate: quote,
+    activeEstimate: grant?.method ? estimate(grantModel(grant)) : undefined,
+    model: quote?.model,
+    batchAvailable: quote?.batch !== undefined,
     manage: can(role, "spend"),
     requireApproval: access.requireApproval,
-    available: available && !!(await openAIConnection(tx, scope, articleModel)),
+    available: available && !!selected,
     mode: grant?.mode ?? "off",
     method: grant?.method ?? null,
     spentMicros: totals?.spent ?? 0,
@@ -166,7 +188,7 @@ async function busy(tx: Tx, scope: ProviderScope) {
 
 async function reserve(tx: Tx, scope: ProviderScope, grant: Grant) {
   if (!grant.method) return;
-  const cost = writingCost[grant.method];
+  const cost = writingCost(grantModel(grant), grant.method === "batch");
   const task = await selectTask(
     tx,
     scope,
@@ -288,9 +310,17 @@ export function writingService(
         .where(and(matches(scope, grants), isNull(grants.stoppedAt)));
       if (input.op === "stop") return read();
       const automated = "method" in input;
-      const connection = automated
-        ? await openAIConnection(tx, scope, articleModel)
-        : null;
+      const modelRoutes = automated
+        ? await modelPins(tx, scope, ["writing"])
+        : undefined;
+      const connection = modelRoutes?.writing?.[0];
+      if (
+        automated &&
+        input.method === "batch" &&
+        connection &&
+        !automationModel(connection).batch
+      )
+        throw new WorkspaceError(409, "BATCH_UNAVAILABLE");
       if (automated && !connection)
         throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
       const [grant] = await tx
@@ -302,7 +332,8 @@ export function writingService(
           actorId: actor.id,
           mode: input.op,
           method: automated ? input.method : null,
-          connectionId: connection?.id,
+          modelRoutes,
+          connectionId: connection?.connectionId,
           connectionVersion: connection?.version,
           nextAt: new Date(Date.now() + 60_000),
         })

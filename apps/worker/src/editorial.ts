@@ -257,7 +257,7 @@ export async function processEditorial(
       return;
     const unavailable =
       error instanceof Error &&
-      error.message === "Project OpenAI connection unavailable.";
+      error.message === "Project model connection unavailable.";
     result = {
       canonical: "",
       article: job.draft.article,

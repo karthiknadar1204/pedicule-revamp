@@ -1,11 +1,15 @@
 import { sql } from "drizzle-orm";
 import {
+  pageRoles,
+  type ModelPins,
+  type ModelPin,
   articleRevision,
   connectedRepository,
   contentBrief,
   type CurrentUser,
 } from "@repo/contracts";
 import type { Database } from "./index";
+import { modelPins, pinnedKey, requirePins } from "./automation";
 import { contentAuthorization } from "./content-authorization";
 import { setScope, required, WorkspaceError, type Tx } from "./tenant";
 import { openSecret, sealSecret } from "./vault";
@@ -19,6 +23,7 @@ type Build = {
   lease: string;
   attempts: number;
   progress: string | null;
+  modelRoutes: ModelPins | null;
   progressVersion: number;
   artifact: string | null;
   report: Record<string, unknown>;
@@ -50,6 +55,7 @@ export function publicationStore(
   revision: string,
   vault: string | undefined,
 ) {
+  const scope = { workspaceId: w, projectId: p };
   const scoped = async <T>(
     mode: "read" | "write",
     action: (tx: Tx, grant: string, sha: string, owner: boolean) => Promise<T>,
@@ -140,7 +146,13 @@ export function publicationStore(
   function enqueue(mode: Settings, automatic: boolean, expected: string) {
     return scoped("write", async (tx, grant, sha) => {
       if (sha !== expected) throw new WorkspaceError(409, "QUEUE_CHANGED");
+      const routes =
+        mode === "off"
+          ? null
+          : requirePins(await modelPins(tx, scope, pageRoles), pageRoles);
       if (mode !== "off") {
+        for (const role of pageRoles)
+          await pinnedKey(tx, scope, required(routes?.[role]?.[0]), vault);
         const active = await source(tx, grant);
         if (!active.currentResearch)
           throw new WorkspaceError(409, "STALE_DRAFT");
@@ -155,8 +167,8 @@ export function publicationStore(
         return;
       }
       if (mode === "off") throw new WorkspaceError(400, "INVALID_INPUT");
-      await tx.execute(sql`insert into page_builds(launch_id,revision_id,sha,kind) values(${grant},${revision},${sha},${mode})
-     on conflict(launch_id,revision_id,sha) do update set kind=excluded.kind,status='queued',due=now(),attempts=0,lease=null,progress=null,
+      await tx.execute(sql`insert into page_builds(launch_id,revision_id,sha,kind,model_routes) values(${grant},${revision},${sha},${mode},${JSON.stringify(routes)}::jsonb)
+     on conflict(launch_id,revision_id,sha) do update set kind=excluded.kind,status='queued',due=now(),attempts=0,lease=null,progress=null,model_routes=excluded.model_routes,
        report=page_builds.report-'error' where page_builds.status='failed' or (page_builds.status='preview' and excluded.kind='pull_request')`);
     });
   }
@@ -169,7 +181,7 @@ export function publicationStore(
       if (!ticket && data.publish)
         await tx.execute(sql`insert into page_builds(launch_id,revision_id,sha,kind)
      select launch_id,${revision},sha,mode from publication_settings where launch_id=${grant} and mode<>'off'
-     on conflict(launch_id,revision_id,sha) do update set kind=excluded.kind,status='queued',due=now(),attempts=0,progress=null,report=page_builds.report-'error'
+     on conflict(launch_id,revision_id,sha) do update set kind=excluded.kind,status='queued',due=now(),attempts=0,progress=null,model_routes=null,report=page_builds.report-'error'
       where (page_builds.status='preview' and excluded.kind='pull_request')
          or (page_builds.status='failed' and page_builds.attempts=0 and page_builds.report->>'error'='STALE_DRAFT')`);
       const eligible = ticket
@@ -183,9 +195,28 @@ export function publicationStore(
         await tx.execute<Build>(sql`update page_builds set ${assign} due=${expiry}
           where revision_id=${revision} and launch_id=${grant} and sha=${sha} and ${eligible}
             and (kind='preview' or ${data.publish})
-          returning id,lease,attempts,kind,artifact,report,progress,progress_version as "progressVersion"`);
+          returning id,lease,attempts,kind,artifact,report,progress,model_routes as "modelRoutes",progress_version as "progressVersion"`);
       const build = rows[0];
       if (!build) return null;
+      if (!build.modelRoutes) {
+        if (ticket || build.attempts !== 1 || build.progress) {
+          await tx.execute(
+            sql`update page_builds set lease=null,status='failed',report=report||'{"error":"INTERRUPTED","stage":"Build stopped"}'::jsonb where id=${build.id} and lease=${build.lease}`,
+          );
+          return null;
+        }
+        const routes = await modelPins(tx, scope, pageRoles);
+        if (!routes.design?.length || !routes.visual?.length) {
+          await tx.execute(
+            sql`update page_builds set lease=null,status='failed',report=report||'{"error":"CONNECTION_UNAVAILABLE","stage":"Build stopped"}'::jsonb where id=${build.id} and lease=${build.lease}`,
+          );
+          return null;
+        }
+        await tx.execute(
+          sql`update page_builds set model_routes=${JSON.stringify(routes)}::jsonb where id=${build.id} and lease=${build.lease}`,
+        );
+        build.modelRoutes = routes;
+      }
       try {
         const open = (field: "page" | "page-progress", value: string | null) =>
           value === null
@@ -256,7 +287,17 @@ export function publicationStore(
   function saveProgress(job: Build, data: string) {
     return checkpoint(job, { status: "building", report: {}, progress: data });
   }
-  return { get, image, enqueue, claim, resume, checkpoint, saveProgress };
+  function key(job: Build, pin: ModelPin) {
+    return scoped("write", async (tx, grant, sha) => {
+      const active =
+        await tx.execute(sql`select id from page_builds where id=${job.id} and launch_id=${grant} and revision_id=${revision} and sha=${sha}
+        and lease=${job.lease} and progress_version=${job.progressVersion} and due>clock_timestamp()
+        and exists(select from jsonb_each(model_routes) r where r.value @> ${JSON.stringify([pin])}::jsonb)`);
+      if (!active.rowCount) throw new WorkspaceError(409, "STALE_DRAFT");
+      return pinnedKey(tx, scope, pin, vault);
+    });
+  }
+  return { get, image, enqueue, claim, resume, checkpoint, saveProgress, key };
 }
 export type PageJob = NonNullable<
   Awaited<ReturnType<ReturnType<typeof publicationStore>["claim"]>>
