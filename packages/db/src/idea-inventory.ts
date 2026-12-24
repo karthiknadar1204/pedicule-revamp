@@ -48,7 +48,7 @@ export function targets(weekly: number) {
   };
 }
 
-function holdsSlot(row: Entry) {
+export function holdsSlot(row: Entry) {
   return row.active && (row.phase !== "blocked" || row.draftTitles.length > 0);
 }
 
@@ -79,12 +79,9 @@ export function capacity(
     focus: clusterFocus(clusters),
     clusters: [
       ...new Set(
-        [
-          ...clusters,
-          ...backlog.flatMap(({ topic }) =>
-            topic.assessment?.pillar ? [topic.assessment.pillar] : [],
-          ),
-        ].map(normalizeTopic),
+        [...clusters, ...backlog.map(({ topic }) => cluster(topic))]
+          .map(normalizeTopic)
+          .filter(Boolean),
       ),
     ],
     rows,
@@ -109,6 +106,11 @@ function cluster(topic: Opportunity) {
   return normalizeTopic(
     topic.keywords[0]?.cluster ?? topic.assessment?.pillar ?? "",
   );
+}
+
+export function editDestination(topic: Opportunity) {
+  if (topic.action !== "improve" && topic.action !== "refresh") return null;
+  return topic.pages[0]?.url ?? null;
 }
 
 function opportunityValue(topic: Opportunity) {
@@ -176,10 +178,10 @@ export function chooseIdeas(
     (topic.action === "create" &&
       (subjects.covers(primaryTerm(topic)) ||
         alreadyRanks(primaryTerm(topic), topic.search)));
-  const destination = (topic: Opportunity) =>
-    topic.action !== "create" && topic.pages[0]
-      ? pageKey(topic.pages[0].url)
-      : null;
+  const destination = (topic: Opportunity) => {
+    const url = editDestination(topic);
+    return url ? pageKey(url) : null;
+  };
   function remember(topic: Opportunity) {
     ids.add(topic.id);
     taken.add(primaryTerm(topic));
@@ -245,7 +247,11 @@ export function chooseIdeas(
         !covered(r.topic) &&
         pageTypeOf(primaryTerm(r.topic)) !== "self-promo",
     )
-    .sort((a, b) => opportunityValue(b.topic) - opportunityValue(a.topic));
+    .sort(
+      (a, b) =>
+        opportunityValue(b.topic) - opportunityValue(a.topic) ||
+        (b.topic.keywords[0]?.volume ?? 0) - (a.topic.keywords[0]?.volume ?? 0),
+    );
   const distinct = coverageIndex([]);
   const pool = candidates.filter(({ topic }) => {
     const term = primaryTerm(topic);
@@ -271,8 +277,9 @@ export function chooseIdeas(
     ),
     ...demand.filter((r) => r.source === "questions"),
   ];
+  let topicLocked = 0;
   for (const { topic, source } of ordered) {
-    if (pendingOnly || newIdeas.length >= room) break;
+    if (pendingOnly || newIdeas.length + topicLocked >= room) break;
     const term = primaryTerm(topic);
     const page = destination(topic);
     if (covered(topic) || (page && destinations.has(page))) continue;
@@ -298,8 +305,10 @@ export function chooseIdeas(
       pillar &&
       !clusters.has(pillar) &&
       clusters.size >= 2
-    )
+    ) {
+      topicLocked++;
       continue;
+    }
     if (type === "versus") {
       if (!formats.versus) continue;
       formats.versus--;
@@ -339,7 +348,10 @@ export function chooseIdeas(
   const researchRoom =
     pendingOnly || !backlogRoom
       ? 0
-      : Math.max(remaining, Number(!qualified.length));
+      : Math.max(
+          remaining - topicLocked,
+          Number(!qualified.length && !topicLocked),
+        );
   return {
     qualified,
     shortlist,

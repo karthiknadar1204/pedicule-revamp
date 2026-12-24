@@ -5,6 +5,8 @@ import type {
   ResearchCycle,
   TopicDecision,
 } from "@repo/contracts";
+import { editDestination, holdsSlot } from "./idea-inventory";
+import { pageKey } from "./opportunity-matching";
 import { authority } from "./keyword-authority";
 import {
   coverageIndex,
@@ -67,7 +69,7 @@ type Measurement = {
 };
 
 function admitSubject(queue: Inventory, texts: string[]) {
-  const active = queue.rows.filter((r) => r.active);
+  const active = queue.rows.filter(holdsSlot);
   const formats = formatCapacity(
     queue.ageDays,
     [
@@ -184,7 +186,7 @@ export function researchTopics(
       Number(prior.has(b.topic.id)) - Number(prior.has(a.topic.id)) ||
       (stage === "wider" ? 0 : a.rung - b.rung) ||
       b.value - a.value ||
-      a.topic.id.localeCompare(b.topic.id),
+      (b.topic.keywords[0]?.volume ?? 0) - (a.topic.keywords[0]?.volume ?? 0),
   );
   const selected: Opportunity[] = [];
   for (const { topic } of candidates) {
@@ -242,9 +244,10 @@ export function screenResearch({
     needed: queue.backlogRoom,
     visible: Math.max(1, queue.room),
     existing,
-    destinations: queue.rows.flatMap((r) =>
-      r.active && r.destination ? [r.destination] : [],
-    ),
+    destinations: [
+      ...queue.rows.filter(holdsSlot).map((r) => r.destination),
+      ...queue.backlog.map(({ topic }) => editDestination(topic)),
+    ].filter((url): url is string => !!url),
     direct: selected
       .filter((t) => active.has(t.id) || directDemand(t))
       .map((t) => t.id),
@@ -260,7 +263,7 @@ export function admittedCount(
   screen: ResearchScreen,
   choices: TopicDecision[],
 ) {
-  const pages = new Set(screen.destinations);
+  const pages = new Set(screen.destinations.map(pageKey));
   const existing = new Set(screen.existing);
   let count = 0;
   for (const choice of choices) {
@@ -272,14 +275,15 @@ export function admittedCount(
       !choice.outline.length
     )
       continue;
-    if (choice.action === "create") count++;
-    else if (
-      (choice.action === "improve" || choice.action === "refresh") &&
-      !pages.has(choice.url)
-    ) {
+    if (choice.action === "create") {
       count++;
-      pages.add(choice.url);
+      continue;
     }
+    if (choice.action !== "improve" && choice.action !== "refresh") continue;
+    const destination = pageKey(choice.url);
+    if (pages.has(destination)) continue;
+    pages.add(destination);
+    count++;
   }
   return count;
 }
@@ -293,7 +297,11 @@ export function nextReview(
 ) {
   const direct = new Set(screen.direct);
   const stage = screen.stage;
-  if (!screen.needed || stage === "rank") return [];
+  if (stage === "rank") return [];
+  if (!screen.needed) {
+    const retained = new Set(screen.existing);
+    return pending.filter((t) => retained.has(t.id));
+  }
   const external = pending.filter((t) => direct.has(t.id));
   if (external.length) return external;
   const passed = admittedCount(screen, choices);

@@ -165,7 +165,8 @@ export async function verifyResearchCycles(
   expect(await reader.finish(job, evidence.sheet)).toBe(true);
   expect(await reader.finish(job, evidence.sheet)).toBe(false);
   await wake();
-  expect(await project.get()).toMatchObject({
+  const completed = await project.get();
+  expect(completed).toMatchObject({
     active: false,
     status: "ready",
     calls: [],
@@ -195,6 +196,23 @@ export async function verifyResearchCycles(
   expect(await ai.active(grantId, item.id)).toBeUndefined();
   expect(await ai.claim(requestId)).toBeNull();
   expect(await reader.claim(item.id)).toBeNull();
+  await db`update brief_research set due_at=now() where brief_id=${item.id}`;
+  const refresh = required(await reader.claim(item.id));
+  expect(refresh.previous?.facts).toHaveLength(11);
+  expect(
+    await reader.finish(refresh, {
+      ...evidence.sheet,
+      createdAt: new Date().toISOString(),
+      status: "insufficient",
+      details: undefined,
+      sources: evidence.sheet.sources.slice(0, 1),
+      facts: evidence.sheet.facts.slice(0, 1),
+      reasons: ["Only the project page is available."],
+    }),
+  ).toBe(true);
+  await wake();
+  expect((await queue.brief(item.id)).research?.status).toBe("insufficient");
+  expect((await project.get()).research).toEqual(completed.research);
   expect(
     await db`select id from keyword_runs where analysis_id=${requestId}`,
   ).toHaveLength(0);

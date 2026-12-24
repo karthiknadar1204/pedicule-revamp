@@ -27,7 +27,12 @@ import type {
   KeywordResearch,
   OpportunityQuestion,
 } from "@repo/contracts";
-import { researchTopics } from "../src/research-topics";
+import {
+  admittedCount,
+  nextReview,
+  researchTopics,
+  screenResearch,
+} from "../src/research-topics";
 import { planTopics } from "../src/opportunity-planner";
 import { searchQueries, searchDemand } from "../src/search-opportunities";
 
@@ -1065,6 +1070,125 @@ test("a blocked attempt releases a destination and old group but never permits t
   expect(
     chooseIdeas(writing, [next], [home], thresholds, false).selected,
   ).toEqual([]);
+});
+
+test("screening and admission reserve the same pages for drafts, queued edits and backlog edits", () => {
+  const topic = {
+    ...byTerm("business account setup", 90, 2, "Account setup"),
+    action: "improve" as const,
+  };
+  const decision: TopicDecision = {
+    ...topic.assessment,
+    id: topic.id,
+    action: topic.action,
+    reason: topic.reason,
+    nextStep: topic.nextStep,
+    url: "https://www.ledger.example/?campaign=business",
+    quote: home.text,
+    evidence: createHash("sha256")
+      .update(discoveryEvidence(topic))
+      .digest("hex"),
+  };
+  const prior: Entry = {
+    topic: "previous",
+    position: 1,
+    destination: home.url,
+    phase: "blocked",
+    googleOnly: false,
+    title: "company policy",
+    keyword: "company policy",
+    active: true,
+    createdAt: new Date(),
+    draftTitles: [],
+    cluster: "departments",
+  };
+  const pending = {
+    topic: {
+      ...topic,
+      id: prior.topic,
+      title: prior.title,
+      keywords: [
+        { ...topic.keywords[0]!, keyword: prior.keyword, cluster: "Policy" },
+      ],
+    },
+    country: "US" as const,
+    addedAt: new Date().toISOString(),
+    grantId: "launch",
+  };
+  const screens = [
+    { rows: [prior], backlog: [], count: 1 },
+    { rows: [{ ...prior, phase: "queued" }], backlog: [], count: 0 },
+    {
+      rows: [{ ...prior, draftTitles: ["Policy guide"] }],
+      backlog: [],
+      count: 0,
+    },
+    { rows: [], backlog: [pending], count: 0 },
+  ];
+  for (const { rows, backlog, count } of screens) {
+    const queue = { ...inventory(rows, backlog), indexed: 0 };
+    if (backlog.length) expect(queue.clusters).toEqual(["policy"]);
+    const { screen } = screenResearch({
+      queue,
+      topics: [topic],
+      stage: "suggestions",
+      rating: null,
+      raw: [],
+      pages: [home],
+      previous: null,
+      refused: [],
+      savedOnly: true,
+    });
+    expect(
+      admittedCount(screen, [
+        decision,
+        { ...decision, id: "another", url: home.url },
+      ]),
+    ).toBe(count);
+    const picks = chooseIdeas(
+      queue,
+      [...backlog.map((r) => r.topic), topic],
+      [home],
+      thresholds,
+      false,
+    );
+    expect(picks.selected.filter((t) => t.id === topic.id)).toHaveLength(count);
+    const retained = { ...topic, id: prior.topic };
+    expect(
+      nextReview({ ...screen, needed: 0 }, [retained, topic], [], 0, 0),
+    ).toEqual([retained]);
+  }
+});
+
+test("young-site topic locks apply to the top ranked slots after page-one comparison", () => {
+  const topics = [
+    byTerm("working capital", 1500, 3, "Finance"),
+    byTerm("office chairs", 1400, 3, "Equipment"),
+    byTerm("rental deposits", 1300, 3, "Leases"),
+    byTerm("payment terms", 600, 3, "Finance"),
+  ];
+  const queue = { ...inventory([], []), room: 3, backlogRoom: 3 };
+  const result = chooseIdeas(queue, topics, [home], thresholds, false);
+  expect(result.shortlist).toEqual(topics.map((t) => t.title));
+  expect(result.selected).toEqual(topics.slice(0, 2));
+  expect(result.researchRoom).toBe(0);
+  expect(
+    chooseIdeas({ ...queue, ageDays: 90 }, topics, [home], thresholds, false)
+      .selected,
+  ).toEqual(topics.slice(0, 3));
+});
+
+test("equally valuable candidates prefer the larger measured demand before taking the shortlist", () => {
+  const low = byTerm("accounts receivable", 90, 0, "Invoicing");
+  const high = byTerm("unpaid bills", 100, 10, "Invoicing");
+  const queue = inventory([], []);
+  expect(researchTopics([low, high], queue, null, [], "initial")).toEqual([
+    high,
+    low,
+  ]);
+  expect(
+    chooseIdeas(queue, [low, high], [home], thresholds, false).shortlist,
+  ).toEqual([high.title, low.title]);
 });
 
 test("new guides respect near-identical Search Console rankings through position twenty", () => {
