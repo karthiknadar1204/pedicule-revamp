@@ -17,7 +17,7 @@ import {
 import { readDiscovery } from "./discovery";
 import { rankPosition, rankSchedule, rankMicros } from "./rank-tracking";
 import { market } from "./research-market";
-import { keywordSeeds } from "./keyword-seeds";
+import { keywordSeeds, normalizeSeed } from "./keyword-seeds";
 import { usableConnection } from "./provider-credentials";
 import { connections } from "./provider-schema";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -38,23 +38,34 @@ export function researchPlan(
   expand?: readonly string[],
 ) {
   const steps: KeywordStep[] = [];
-  const ranks = rankSchedule(runs, seeds, now);
+  const automatic = expand !== undefined;
+  const ranks = rankSchedule(runs, seeds, now, automatic ? language : null);
   let cached = 0;
   const fresh = new Map<KeywordStep["operation"], Set<string>>();
   const overview = new Set<string>();
   fresh.set("overview", overview);
   for (const run of runs) {
-    for (const { operation, keywords, receipts } of run.steps) {
-      if (operation === "rank" || now - run.createdAt.getTime() >= 30 * day)
-        continue;
-      if (receipts[0]?.status === "complete") {
-        for (const item of receipts[0].metrics ?? [])
-          if (!expand || item.difficulty !== null) overview.add(item.keyword);
+    if (now - run.createdAt.getTime() >= 30 * day) continue;
+    for (const {
+      operation,
+      keywords,
+      receipts,
+      language: locale,
+    } of run.steps) {
+      const receipt = receipts[0];
+      if (operation === "rank" || receipt?.status !== "complete") continue;
+      if (automatic && (locale ?? "en") !== language) continue;
+      for (const item of receipt.metrics ?? []) {
+        if (automatic && item.difficulty === null) continue;
+        overview.add(automatic ? normalizeSeed(item.keyword) : item.keyword);
       }
       const hits = fresh.get(operation) ?? new Set<string>();
-      for (const keyword of keywords) {
-        if (receipts[0]?.status === "complete") hits.add(keyword);
-      }
+      for (const keyword of keywords)
+        hits.add(
+          automatic && operation !== "domain"
+            ? normalizeSeed(keyword)
+            : keyword,
+        );
       fresh.set(operation, hits);
     }
   }
@@ -82,10 +93,17 @@ export function researchPlan(
     );
     add(
       "overview",
-      seeds.map((s) => s.keyword),
+      automatic
+        ? [...new Set(seeds.map((s) => normalizeSeed(s.keyword)))]
+        : seeds.map((s) => s.keyword),
       (n) => 12000 + 120 * n,
     );
-    for (const phrase of expand ?? (wider ? [main, wider.keyword] : [main])) {
+    const phrases = expand
+      ? new Set(expand.map(normalizeSeed))
+      : wider
+        ? [main, wider.keyword]
+        : [main];
+    for (const phrase of phrases) {
       add("ideas", [phrase], () => 14400);
       add("related", [phrase], () => 13200);
     }

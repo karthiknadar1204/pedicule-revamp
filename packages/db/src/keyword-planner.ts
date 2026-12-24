@@ -256,7 +256,7 @@ export function planKeywords({
     ),
   ];
   const tracked = [...new Set(rankable)].map((s) => ({ ...s, track: true }));
-  const due = new Set(rankSchedule(recent, tracked, now).due);
+  const due = new Set(rankSchedule(recent, tracked, now, language).due);
   const ranks = distinct(
     tracked.filter((s) => due.has(s.keyword)),
     language,

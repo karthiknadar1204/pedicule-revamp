@@ -13,6 +13,7 @@ import {
 import { connect } from "../src/connection";
 import { automationKeywordSeeds, keywordSeeds } from "../src/keyword-seeds";
 import { keywordThresholds, planKeywords } from "../src/keyword-planner";
+import { researchPlan } from "../src/keyword-research";
 import type { KeywordRun } from "../src/keyword-schema";
 import { tenant } from "../src/tenant";
 
@@ -309,7 +310,7 @@ test("domain strength and measured search demand widen only when the ordinary th
   });
 });
 
-test("rounds prioritize measured phrases, remember empty expansions and avoid repeating fresh rank tasks", () => {
+function previousResearch() {
   const now = Date.UTC(2026, 11, 24);
   const receipt = {
     id: randomUUID(),
@@ -384,7 +385,7 @@ test("rounds prioritize measured phrases, remember empty expansions and avoid re
       },
       {
         operation: "related",
-        keywords: ["rye bread"],
+        keywords: ["rye-bread"],
         estimate: 14000,
         language: "en",
         receipts: [
@@ -417,7 +418,7 @@ test("rounds prioritize measured phrases, remember empty expansions and avoid re
       },
       {
         operation: "rank",
-        keywords: ["barley bread"],
+        keywords: ["Ｂarley_bread"],
         estimate: 14000,
         depth: 100,
         language: "en",
@@ -432,6 +433,11 @@ test("rounds prioritize measured phrases, remember empty expansions and avoid re
       },
     ],
   };
+  return { prior, receipt, now };
+}
+
+test("rounds prioritize measured phrases, remember empty expansions and avoid repeating fresh rank tasks", () => {
+  const { prior, receipt, now } = previousResearch();
   const input = {
     runs: [prior],
     seeds: [],
@@ -517,4 +523,123 @@ test("rounds prioritize measured phrases, remember empty expansions and avoid re
   expect(expired.exhausted).toEqual([]);
   expect(expired.expand).toContain("wheat bread");
   expect(expired.measured).toEqual([]);
+});
+
+test("automatic measurement reuses alternate spellings while manual quotes preserve exact terms", () => {
+  const { now, prior, receipt } = previousResearch();
+  const { domain } = prior;
+  const seeds = [
+    "barley bread",
+    "wheat bread",
+    "rye bread",
+    "bread grinder",
+  ].map((keyword) => ({
+    keyword,
+    source: "Website",
+    track: keyword === "barley bread",
+  }));
+  const runs = [prior];
+  const cycle = researchPlan(runs, seeds, "en", domain, now, [
+    "wheat bread",
+    "rye_bread",
+    "rye bread",
+  ]);
+  expect(
+    cycle.steps.map(({ operation, keywords }) => [operation, keywords]),
+  ).toEqual([
+    ["overview", ["wheat bread", "rye bread", "bread grinder"]],
+    ["related", ["wheat bread"]],
+    ["ideas", ["rye bread"]],
+    ["domain", [domain]],
+  ]);
+  const manual = researchPlan(runs, seeds, "en", domain, now);
+  expect(
+    manual.steps.map(({ operation, keywords }) => [operation, keywords]),
+  ).toEqual([
+    ["overview", ["wheat bread", "rye bread"]],
+    ["ideas", ["barley bread"]],
+    ["related", ["barley bread"]],
+    ["domain", [domain]],
+    ["rank", ["barley bread"]],
+  ]);
+  prior.steps.push({
+    operation: "ideas",
+    keywords: ["coffee beans"],
+    estimate: 14400,
+    language: "en",
+    receipts: [
+      {
+        ...receipt,
+        metrics: [
+          {
+            keyword: "Ｃoffee-grinder",
+            volume: 200,
+            difficulty: 5,
+            intent: "commercial",
+          },
+        ],
+      },
+    ],
+  });
+  const plan = planKeywords({
+    runs,
+    seeds: [],
+    proposed: ["Coffee Grinder"],
+    language: "en",
+    now,
+    phase: "expand",
+  });
+  expect(plan.expand).toContain("coffee grinder");
+  const round = researchPlan(runs, plan.seeds, "en", domain, now, plan.expand);
+  const overview = round.steps.find((s) => s.operation === "overview");
+  expect(overview?.keywords).toContain("bread grinder");
+  expect(overview?.keywords).not.toContain("coffee grinder");
+  const rank = round.steps.find((s) => s.operation === "rank");
+  expect(rank?.keywords).toContain("coffee grinder");
+  expect(rank?.keywords).not.toContain("barley bread");
+});
+
+test("automatic rank history remains scoped to the language and deduplicates drop confirmations", () => {
+  const { now, prior } = previousResearch();
+  const rank = prior.steps.find((step) => step.operation === "rank")!;
+  rank.receipts[0]!.results = [
+    {
+      domain: prior.domain,
+      position: 5,
+      title: "Bakery",
+      url: "https://site.invalid/",
+    },
+  ];
+  const seeds = ["Barley   Bread", "barley_bread", "barley-bread"].map(
+    (keyword) => ({
+      keyword,
+      source: "Website",
+      track: true,
+    }),
+  );
+  const schedule = (language: string, days: number) =>
+    researchPlan(
+      [prior],
+      seeds,
+      language,
+      prior.domain,
+      now + days * 86400000,
+      [],
+    );
+  expect(schedule("en", 0).steps.map((s) => s.operation)).toEqual(["domain"]);
+  const recheck = schedule("en", 2);
+  expect(recheck.steps.find((s) => s.operation === "rank")).toMatchObject({
+    depth: 30,
+    keywords: ["barley bread"],
+    verifyDrop: ["barley bread"],
+  });
+  expect(recheck.tasks).toBe(3);
+  for (const request of [schedule("fr", 0), schedule("en", 36)]) {
+    expect(request.steps.map((s) => [s.operation, s.keywords])).toEqual([
+      ["overview", ["barley bread"]],
+      ["domain", [prior.domain]],
+      ["rank", ["barley bread"]],
+    ]);
+    expect(request.rankDepth).toBe(100);
+  }
 });
