@@ -10,6 +10,7 @@ import {
   competitiveDepth,
   pagePassages,
   planIssues,
+  planProposal,
 } from "../src/research-plan";
 import { assembleResearch } from "../src/research-evidence";
 
@@ -467,6 +468,16 @@ test("only distinct target passages and traceable section evidence can pass plan
     plan,
   };
   const inputs = { brief, sources: [own, guide], facts: sheet.facts, details };
+  const proposal = { skip: null, plan: { ...plan, passageId: 1 } };
+  expect(planProposal(2, 1).safeParse(proposal).success).toBe(true);
+  expect(planProposal(1, 1).safeParse(proposal).success).toBe(false);
+  expect(planProposal(2, 0).safeParse(proposal).success).toBe(false);
+  expect(
+    planProposal(2, 0).safeParse({
+      skip: null,
+      plan: { ...plan, passageId: null },
+    }).success,
+  ).toBe(true);
   expect(planIssues(plan, inputs)).toEqual([]);
   const evidence = sheet.facts.slice(0, 10).map((_, i) => i + 1);
   expect(evidence).toHaveLength(10);

@@ -1,8 +1,16 @@
 import { expect } from "bun:test";
-import { randomUUID, randomBytes } from "node:crypto";
-import type { CurrentUser } from "@repo/contracts";
+import { createHash, randomUUID, randomBytes } from "node:crypto";
+import {
+  discoveryEvidence,
+  type CurrentUser,
+  type ResearchPage,
+  type ResearchSheet,
+  type TopicDecision,
+} from "@repo/contracts";
 import {
   analysisService,
+  contentQueueService,
+  researchRunner,
   dispatchKeywordCycles,
   intelligenceRunner,
   keywordRunner,
@@ -58,6 +66,124 @@ export async function verifyResearchCycles(
   ).rejects.toMatchObject({ code: "CONNECTION_UNAVAILABLE" });
   const wake = async () =>
     Promise.all([dispatchKeywordCycles(api), dispatchKeywordCycles(api)]);
+  const queue = contentQueueService(api, owner, w, p);
+  const item = required((await queue.report()).items[0]);
+  const brief = await queue.brief(item.id);
+  const requestId = randomUUID();
+  await project.update({ ...input, requestId });
+  const reader = researchRunner(worker);
+  expect(await reader.claim(item.id)).toBeNull();
+  const discovery = required(await ai.claim(requestId));
+  const candidate = required(
+    discovery.context.topics.find((t) => t.id === brief.topic.id),
+  );
+  const source = required(
+    discovery.context.pages.find((page) => page.url === brief.destination),
+  );
+  const demand = required(candidate.search[0]);
+  expect(demand.query).toBe("portfolio builder");
+  const choice: TopicDecision = {
+    id: candidate.id,
+    evidence: createHash("sha256")
+      .update(discoveryEvidence(candidate))
+      .digest("hex"),
+    intent: "informational",
+    fit: 0.95,
+    pitch: 0.1,
+    evergreen: 0.9,
+    audience: "Photographers",
+    pillar: "Portfolio design",
+    competitor: null,
+    action: "improve",
+    reason: "The page appears outside the top ten.",
+    coverageGap: "The landing page omits photo selection and sequencing.",
+    nextStep: "Explain how to present a set of images.",
+    outline: ["Choose the opening image", "Sequence the photographs"],
+    url: source.url,
+    quote: source.text,
+  };
+  expect(
+    await ai.profile(discovery, {
+      positioning: source.text,
+      audiences: [choice.audience],
+      products: [demand.query],
+      topics: [choice.pillar],
+      language: discovery.context.language,
+      voice: "Direct",
+      facts: [],
+    }),
+  ).toBe(true);
+  expect(
+    await ai.finish(
+      discovery,
+      {
+        country: discovery.context.country,
+        language: discovery.context.language,
+        assessedAt: new Date().toISOString(),
+        choices: [choice],
+        seeds: [],
+      },
+      null,
+    ),
+  ).toBe(true);
+  await db`update content_intelligence set research=research||'{"reviewOnly":true}'::jsonb where id=${requestId}`;
+  await wake();
+  expect((await project.get()).research).toMatchObject({
+    phase: "evidence",
+    mode: "once",
+    planStatus: "researching",
+    planTitle: brief.topic.title,
+    added: 0,
+    reviewedTopics: 1,
+  });
+  expect(await ai.active(grantId, item.id)).toMatchObject({
+    id: requestId,
+    ready: true,
+  });
+  expect(await ai.active(grantId, randomUUID())).toBeUndefined();
+  expect(await ai.active(grantId)).toBeUndefined();
+  expect(await reader.due()).toContain(item.id);
+  const job = required(await reader.claim(item.id));
+  expect(await reader.claim(item.id)).toBeNull();
+  const evidence = portfolioResearch(source.url, source.text, choice);
+  for (const page of evidence.pages)
+    expect(await reader.step(job, null, page)).not.toBeNull();
+  expect(await reader.finish(job, evidence.sheet)).toBe(true);
+  expect(await reader.finish(job, evidence.sheet)).toBe(false);
+  await wake();
+  expect(await project.get()).toMatchObject({
+    active: false,
+    status: "ready",
+    calls: [],
+    research: {
+      phase: "complete",
+      planStatus: "ready",
+      plannedFacts: 10,
+      plannedSources: 2,
+      attempts: [
+        {
+          briefId: item.id,
+          title: brief.topic.title,
+          facts: 10,
+          sources: 2,
+          pending: false,
+          reason: null,
+        },
+      ],
+      nextAt: null,
+      spentMicros: 0,
+    },
+  });
+  expect((await queue.brief(item.id)).research?.details?.plan).toEqual(
+    evidence.sheet.details?.plan,
+  );
+  await wake();
+  expect(await ai.active(grantId, item.id)).toBeUndefined();
+  expect(await ai.claim(requestId)).toBeNull();
+  expect(await reader.claim(item.id)).toBeNull();
+  expect(
+    await db`select id from keyword_runs where analysis_id=${requestId}`,
+  ).toHaveLength(0);
   const first = await project.update(input);
   expect(first.research).toMatchObject({
     phase: "discovery",
@@ -295,4 +421,94 @@ export async function verifyResearchCycles(
   expect(await ai.active(grantId)).toBeUndefined();
   await wake();
   expect(await ai.claim(single)).toBeNull();
+}
+
+function portfolioResearch(url: string, text: string, choice: TopicDecision) {
+  const createdAt = new Date().toISOString();
+  const guide = "https://guide.example.org/portfolio";
+  const guidance = [
+    "Choose a consistent theme before selecting images.",
+    "Pick an opening image that establishes the subject.",
+    "Compare near duplicates and keep the strongest version.",
+    "Limit the selection to photographs that fit the theme.",
+    "Vary the distance between the camera and its subject.",
+    "Check how adjacent photographs balance each other.",
+    "Use captions when a photograph needs additional context.",
+    "Preview the complete sequence on a phone.",
+    "Close with an image that recalls the opening theme.",
+  ];
+  const pages: ResearchPage[] = [
+    {
+      url,
+      finalUrl: url,
+      title: "Studio",
+      text,
+      kind: "owned",
+      position: null,
+      retrievedAt: createdAt,
+      error: null,
+    },
+    {
+      url: guide,
+      finalUrl: guide,
+      title: "Photographic sequencing",
+      text: guidance.join("\n"),
+      kind: "search",
+      position: 2,
+      retrievedAt: createdAt,
+      error: null,
+    },
+  ];
+  const sheet: ResearchSheet = {
+    status: "ready",
+    createdAt,
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    sources: pages,
+    reasons: [],
+    issues: [],
+    contribution: choice.nextStep,
+    facts: [
+      { url, kind: "capability", quote: text },
+      ...guidance.map((quote) => ({
+        url: guide,
+        kind: "guidance" as const,
+        quote,
+      })),
+    ],
+    details: {
+      search: "rankings",
+      peopleAlsoAsk: [],
+      relatedSearches: [],
+      coverage: [],
+      medianWords: null,
+      gaps: [choice.coverageGap],
+      pageText: text,
+      reviews: [
+        {
+          problems: [],
+          reason: "Both sections address the missing instructions.",
+        },
+      ],
+      plan: {
+        title: "Present a photography portfolio",
+        description: choice.nextStep,
+        slug: "portfolio-sequence",
+        format: "Page improvement",
+        intent: choice.intent,
+        reader: choice.audience,
+        voice: "Direct",
+        contribution: choice.nextStep,
+        evidence: [1, 2, 6],
+        targetWords: 180,
+        passage: text,
+        faq: [],
+        sections: choice.outline.map((heading, i) => ({
+          heading,
+          purpose: choice.nextStep,
+          factIds: i ? [6, 7, 8, 9, 10] : [1, 2, 3, 4, 5],
+        })),
+      },
+    },
+  };
+  return { pages, sheet };
 }

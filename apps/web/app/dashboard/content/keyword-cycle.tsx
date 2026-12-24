@@ -205,7 +205,7 @@ export function ResearchResults({
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           ["Measured", research.measured],
-          ["Qualified terms", research.qualified],
+          ["Newly qualified", research.qualified],
           ["In reserve", research.backlogCount ?? "—"],
           ["Briefs added", research.added],
         ].map(([label, count]) => (
@@ -239,17 +239,44 @@ export function ResearchResults({
               }[research.planStatus]
             }
           </p>
-          {research.planTitle && <p>{research.planTitle}</p>}
-          {research.plannedFacts !== undefined && (
-            <p className="text-xs text-muted-foreground">
-              {research.plannedFacts} supported facts ·{" "}
-              {research.plannedSources} supporting pages
-            </p>
-          )}
-          {research.planReason && (
-            <p className="text-xs text-muted-foreground">
-              {research.planReason}
-            </p>
+          {research.attempts?.length ? (
+            <ul className="divide-y">
+              {research.attempts.map((item) => (
+                <li key={item.briefId} className="grid gap-1 py-2 last:pb-0">
+                  <Link
+                    className="inline-flex w-fit items-center gap-1 hover:underline"
+                    href={href + "&view=queue&brief=" + item.briefId}
+                  >
+                    {item.title} <ArrowUpRight className="size-3 shrink-0" />
+                  </Link>
+                  <p className="text-xs text-muted-foreground">
+                    {item.pending
+                      ? "Checking sources…"
+                      : `${item.facts} supported ${item.facts === 1 ? "fact" : "facts"} · ${item.sources} supporting ${item.sources === 1 ? "page" : "pages"}`}
+                  </p>
+                  {!item.pending && item.reason && (
+                    <p className="text-xs text-muted-foreground">
+                      {item.reason}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <>
+              {research.planTitle && <p>{research.planTitle}</p>}
+              {research.plannedFacts !== undefined && (
+                <p className="text-xs text-muted-foreground">
+                  {research.plannedFacts} supported facts ·{" "}
+                  {research.plannedSources} supporting pages
+                </p>
+              )}
+              {research.planReason && (
+                <p className="text-xs text-muted-foreground">
+                  {research.planReason}
+                </p>
+              )}
+            </>
           )}
         </div>
       )}

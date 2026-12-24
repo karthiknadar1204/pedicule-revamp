@@ -38,6 +38,18 @@ export const researchCycle = z.object({
     z.enum(["researching", "ready", "insufficient", "empty"]),
   ),
   planTitle: z.optional(z.string()),
+  attempts: z.optional(
+    z.array(
+      z.object({
+        briefId: resourceId,
+        title: z.string(),
+        pending: z.boolean(),
+        facts: count,
+        sources: count,
+        reason: z.nullable(z.string()),
+      }),
+    ),
+  ),
   planReason: z.optional(z.string()),
   plannedFacts: z.optional(count),
   plannedSources: z.optional(count),
