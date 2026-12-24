@@ -1,4 +1,5 @@
 import type {
+  CrawlPage,
   Discovery,
   Opportunity,
   ResearchCycle,
@@ -11,6 +12,7 @@ import {
   researchValue,
   pageTypeOf,
   passesJudge,
+  pageSubjects,
   primaryTerm,
 } from "./idea-rules";
 import type { QueueCapacity } from "./idea-queue";
@@ -36,6 +38,7 @@ export type ResearchScreen = {
     withDemand: number;
     tooDifficult: number;
     strictKept: number;
+    strictDifficult: number;
   };
 };
 
@@ -57,6 +60,86 @@ function directDemand(topic: Opportunity) {
   return topic.questions.length > 0 || searchDemand(topic.search).length > 0;
 }
 
+type Measurement = {
+  keyword: string;
+  volume: number | null;
+  difficulty: number | null;
+};
+
+function admitSubject(queue: Inventory, texts: string[]) {
+  const active = queue.rows.filter((r) => r.active);
+  const formats = formatCapacity(
+    queue.ageDays,
+    [
+      ...active,
+      ...queue.backlog.map(({ topic, addedAt }) => ({
+        keyword: primaryTerm(topic),
+        createdAt: new Date(addedAt),
+      })),
+    ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()),
+    queue.now,
+  );
+  const known = coverageIndex([
+    ...texts,
+    ...queue.rows.flatMap((r) => [r.title, r.keyword, ...r.draftTitles]),
+    ...queue.backlog.flatMap(({ topic }) => [topic.title, primaryTerm(topic)]),
+  ]);
+  return (keyword: string) => {
+    const type = pageTypeOf(keyword);
+    if (type === "self-promo" || known.covers(keyword)) return false;
+    if (type === "versus") {
+      if (!formats.versus) return false;
+      formats.versus--;
+    }
+    if (type === "listicle" || type === "glossary") {
+      if (!formats.listLike) return false;
+      formats.listLike--;
+    }
+    known.add(keyword);
+    return true;
+  };
+}
+
+export function adaptiveDemand(
+  raw: Measurement[],
+  queue: Inventory,
+  pages: CrawlPage[],
+  refused: string[],
+  ceiling: number,
+) {
+  const admit = admitSubject(queue, [...refused, ...pageSubjects(pages)]);
+  const unique = new Map<string, Measurement>();
+  for (const row of raw) {
+    const key = normalizeSeed(row.keyword);
+    const prior = unique.get(key);
+    if (
+      key &&
+      (!prior || (prior.difficulty === null && row.difficulty !== null))
+    )
+      unique.set(key, row);
+  }
+  let withDemand = 0;
+  let tooDifficult = 0;
+  let strictKept = 0;
+  let strictDifficult = 0;
+  for (const { keyword, volume, difficulty } of unique.values()) {
+    if (volume === null || volume < 10 || pageTypeOf(keyword) === "self-promo")
+      continue;
+    withDemand++;
+    if (difficulty === null || difficulty > ceiling + 5) tooDifficult++;
+    if (volume < 50) continue;
+    if (difficulty === null || difficulty > ceiling) strictDifficult++;
+    else if (admit(keyword)) strictKept++;
+  }
+  return {
+    measured: unique.size,
+    withDemand,
+    tooDifficult,
+    strictKept,
+    strictDifficult,
+  };
+}
+
 export function researchTopics(
   topics: Opportunity[],
   queue: Inventory,
@@ -67,9 +150,7 @@ export function researchTopics(
   const ceiling = authority(rating);
   const prior = new Set(assessed);
   const retained = new Set(retainedIds(queue));
-  const known = coverageIndex(
-    queue.rows.flatMap((r) => [r.title, r.keyword, ...r.draftTitles]),
-  );
+  const admit = admitSubject(queue, []);
   const direct: Opportunity[] = [];
   const candidates: { topic: Opportunity; rung: number; value: number }[] = [];
   for (const topic of topics) {
@@ -85,8 +166,7 @@ export function researchTopics(
       first.volume === null ||
       first.difficulty === null ||
       first.volume < 10 ||
-      first.difficulty > ceiling + 5 ||
-      known.covers(term)
+      first.difficulty > ceiling + 5
     )
       continue;
     const rung = level(topic, ceiling);
@@ -107,27 +187,10 @@ export function researchTopics(
       a.topic.id.localeCompare(b.topic.id),
   );
   const selected: Opportunity[] = [];
-  const formats = formatCapacity(
-    queue.ageDays,
-    queue.rows.filter((r) => r.active),
-    queue.now,
-  );
   for (const { topic } of candidates) {
     if (selected.length >= limit && !prior.has(topic.id)) break;
     if (stage === "rank" && !prior.has(topic.id)) continue;
-    const term = primaryTerm(topic);
-    if (known.covers(term)) continue;
-    const type = pageTypeOf(term);
-    if (type === "versus") {
-      if (!formats.versus) continue;
-      formats.versus--;
-    }
-    if (type === "listicle" || type === "glossary") {
-      if (!formats.listLike) continue;
-      formats.listLike--;
-    }
-    selected.push(topic);
-    known.add(term);
+    if (admit(primaryTerm(topic))) selected.push(topic);
   }
   return [...direct, ...selected];
 }
@@ -140,6 +203,7 @@ export function screenResearch({
   previous,
   refused,
   raw,
+  pages,
   savedOnly,
 }: {
   topics: Opportunity[];
@@ -148,7 +212,8 @@ export function screenResearch({
   stage: Stage;
   previous: Discovery | null;
   refused: string[];
-  raw: { keyword: string; volume: number | null; difficulty: number | null }[];
+  raw: Measurement[];
+  pages: CrawlPage[];
   savedOnly: boolean;
 }) {
   const existing = retainedIds(queue);
@@ -171,9 +236,6 @@ export function screenResearch({
   });
   const selected = researchTopics(available, queue, rating, assessed, stage);
   const ceiling = authority(rating);
-  const demand = raw.filter(
-    (m) => pageTypeOf(m.keyword) !== "self-promo" && (m.volume ?? 0) >= 10,
-  );
   const screen: ResearchScreen = {
     stage,
     ceiling,
@@ -189,17 +251,7 @@ export function screenResearch({
     refused,
     batches: previous?.batches ?? 0,
     widerBatches: previous?.widerBatches ?? 0,
-    demand: {
-      measured: raw.length,
-      withDemand: demand.length,
-      tooDifficult: demand.filter(
-        (m) => m.difficulty === null || m.difficulty > ceiling + 5,
-      ).length,
-      strictKept: demand.filter(
-        (m) =>
-          m.volume! >= 50 && m.difficulty !== null && m.difficulty <= ceiling,
-      ).length,
-    },
+    demand: adaptiveDemand(raw, queue, pages, refused, ceiling),
   };
   return { topics: selected, screen, rating };
 }

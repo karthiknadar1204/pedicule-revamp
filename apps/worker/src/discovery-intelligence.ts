@@ -258,6 +258,7 @@ function qualificationHash(topic: Opportunity) {
     peopleAlsoAsk: [],
     relatedSearches: [],
     sources: [],
+    pages: [],
   });
 }
 
@@ -392,9 +393,33 @@ export async function discoverTopics(
   if (context.savedOnly || judgeError || !short) proposals = { seeds: [] };
   else if (context.proposeSeeds !== false) {
     try {
+      const strictOnly =
+        screen?.stage === "suggestions" &&
+        batches >= 6 &&
+        !decisions.some((choice) => {
+          if (screen.direct.includes(choice.id)) return false;
+          const key = byId.get(choice.id)?.keywords[0];
+          return (
+            key &&
+            ((key.volume ?? 0) < 50 ||
+              (key.difficulty !== null && key.difficulty > screen.ceiling))
+          );
+        });
+      const summary = strictOnly
+        ? {
+            ...context,
+            screen: {
+              ...screen,
+              demand: {
+                ...screen.demand,
+                tooDifficult: screen.demand.strictDifficult,
+              },
+            },
+          }
+        : context;
       proposals = freshSeeds(
         context,
-        await ai.ask(expansionRequest(context, profile, decisions)),
+        await ai.ask(expansionRequest(summary, profile, decisions)),
       );
     } catch (error) {
       if (!screen || temporaryDatabaseError(error)) throw error;

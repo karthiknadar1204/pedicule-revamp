@@ -1398,3 +1398,61 @@ test("exhausted and already expanded seed variants stay excluded across trusted 
     expect(plan.expand).not.toContain("portfolio builders");
   }
 });
+
+test("adaptive exploration counts difficult raw rows and only distinct eligible subjects", async () => {
+  const { adaptiveDemand } = await import("../src/research-topics");
+  const rows = [
+    { keyword: "high quality paper", volume: 800, difficulty: 0 },
+    { keyword: "high quality papers", volume: 700, difficulty: 0 },
+    { keyword: "paper high quality", volume: 850, difficulty: 0 },
+    { keyword: "books versus courses", volume: 700, difficulty: 1 },
+    { keyword: "used books", volume: 130, difficulty: 1 },
+    { keyword: "writing manual", volume: 200, difficulty: 14 },
+    { keyword: "publishing books", volume: 13, difficulty: null },
+    ...Array.from({ length: 12 }, (_, i) => ({
+      keyword: "new study " + i,
+      volume: 80,
+      difficulty: 70,
+    })),
+  ];
+  const inventory = { rows: [], backlog: [], ageDays: 5, now: Date.now() };
+  const refused = ["used books"];
+  const result = adaptiveDemand(rows, inventory, [], refused, 10);
+  expect(result).toMatchObject({
+    strictKept: 1,
+    strictDifficult: 13,
+    tooDifficult: 13,
+    withDemand: 19,
+  });
+  if (process.env.DISPATCHSEO_ROOT) {
+    const ref = await import(
+      process.env.DISPATCHSEO_ROOT + "/src/lib/autopilot/math.ts"
+    );
+    const classify = (minVolume: number, kdCeiling: number) =>
+      ref.filterCandidates(
+        rows.map((r) => ({
+          ...r,
+          kd: r.difficulty,
+          isAnotherLanguage: false,
+          detectedLanguage: null,
+        })),
+        {
+          minVolume,
+          kdCeiling,
+          languageCode: "en",
+          takenKeywords: new Set(refused),
+          existingTexts: refused,
+          blockedTopics: [],
+          pageTypeRoom: ref.pageTypeRoom(
+            inventory.ageDays,
+            [],
+            new Date(inventory.now),
+          ),
+        },
+      );
+    const strict = classify(50, 10);
+    expect(result.strictKept).toEqual(strict.kept.length);
+    expect(result.strictDifficult).toEqual(strict.dropped.kd);
+    expect(result.tooDifficult).toEqual(classify(10, 15).dropped.kd);
+  }
+});

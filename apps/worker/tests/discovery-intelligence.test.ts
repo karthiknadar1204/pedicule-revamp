@@ -495,7 +495,13 @@ test("progression limits evaluations by the current rung, available room and cum
     widerBatches: 0,
     refused: [],
     ceiling: 10,
-    demand: { measured: 12, withDemand: 12, tooDifficult: 12, strictKept: 0 },
+    demand: {
+      measured: 12,
+      withDemand: 12,
+      tooDifficult: 12,
+      strictKept: 0,
+      strictDifficult: 12,
+    },
   };
   const eligible = (volume: number, difficulty: number) => ({
     ...topic,
@@ -559,4 +565,104 @@ test("progression limits evaluations by the current rung, available room and cum
     measured: 12,
   });
   expect(request.instructions).toContain("Move one step earlier");
+});
+
+test("a page-one snapshot retains the exact assessed keyword, scope and customer evidence", () => {
+  const metric = {
+    keyword: "release notes",
+    volume: 120,
+    difficulty: 8,
+    position: null,
+    checkedAt: null,
+    intent: "informational",
+  };
+  const candidate = {
+    ...topic,
+    keywords: [metric],
+    pages: [{ title: source.title!, url: source.url, evidence: offer }],
+  };
+  const original = {
+    topics: [candidate],
+    language: "en",
+    country: "US" as const,
+    company: "Product",
+    pages: [source],
+  };
+  const { siteHash } = evaluationPlan(original, {}, null);
+  const choices = groundedChoices([candidate], pages, { decisions: [review] });
+  const previous = {
+    siteHash,
+    choices,
+    language: "en",
+    country: "US",
+    seeds: [],
+    assessedAt: new Date().toISOString(),
+  };
+  const ranked = {
+    ...candidate,
+    pages: [],
+    keywords: [
+      { ...metric, position: 21, checkedAt: new Date().toISOString() },
+    ],
+    sources: [
+      { url: "https://example.org/article", title: "Workflow", position: 5 },
+    ],
+    peopleAlsoAsk: ["How does this work?"],
+  };
+  const screen: ResearchScreen = {
+    stage: "rank",
+    needed: 2,
+    visible: 1,
+    existing: [],
+    destinations: [],
+    direct: [],
+    batches: 2,
+    widerBatches: 0,
+    refused: [],
+    ceiling: 10,
+    demand: {
+      measured: 1,
+      withDemand: 1,
+      tooDifficult: 0,
+      strictKept: 1,
+      strictDifficult: 0,
+    },
+  };
+  const context = { ...original, topics: [ranked], screen };
+  const refreshed = evaluationPlan(context, {}, previous);
+  expect(refreshed.choices).toHaveLength(1);
+  expect(refreshed.choices[0]?.quote).toEqual(offer);
+  expect(refreshed.choices[0]?.evidence).not.toEqual(choices[0]?.evidence);
+  expect(refreshed.choices[0]?.evidence).toBe(
+    groundedChoices([ranked], pages, { decisions: [review] })[0]?.evidence,
+  );
+  expect(
+    evaluationPlan(
+      { ...context, pages: [{ ...source, fingerprint: "1".repeat(64) }] },
+      {},
+      previous,
+    ).choices,
+  ).toEqual([]);
+  expect(
+    evaluationPlan(
+      {
+        ...context,
+        topics: [{ ...ranked, keywords: [{ ...metric, volume: 200 }] }],
+      },
+      {},
+      previous,
+    ).choices,
+  ).toEqual([]);
+  expect(
+    evaluationPlan(
+      {
+        ...context,
+        topics: [
+          { ...ranked, keywords: [{ ...metric, keyword: "other topic" }] },
+        ],
+      },
+      {},
+      previous,
+    ).choices,
+  ).toEqual([]);
 });

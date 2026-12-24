@@ -258,6 +258,7 @@ export async function beginResearch(
       ...memory,
       ...screenResearch({
         topics: ctx.topics,
+        pages: ctx.pages,
         queue: capacity,
         rating: ctx.rating ?? null,
         previous: null,
@@ -533,6 +534,7 @@ async function advance(tx: Tx, row: Row, job: Locked) {
       cycle: randomUUID(),
       ...screenResearch({
         topics: inputs.topics,
+        pages: inputs.pages,
         queue: capacity,
         rating: inputs.rating,
         previous: state.round === 0 ? null : previous.data,
@@ -582,6 +584,7 @@ async function advance(tx: Tx, row: Row, job: Locked) {
             ...memory,
             ...screenResearch({
               topics: (await getDiscovery(tx, scope)).topics,
+              pages: context.pages,
               queue: capacity,
               rating: context.rating ?? null,
               previous: previous.data,
