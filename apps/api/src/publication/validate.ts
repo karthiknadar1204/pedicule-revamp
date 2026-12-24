@@ -55,6 +55,12 @@ async function inspect(page: Page) {
       ).map((a) => a.href),
       clipped,
       title: document.title,
+      canonicals: Array.from(
+        document.querySelectorAll<HTMLLinkElement>(
+          'link[rel="canonical"][href]',
+        ),
+        (link) => link.href,
+      ),
       heading: document.querySelector("h1")?.textContent,
       width: root.scrollWidth,
       height: root.scrollHeight,
@@ -190,6 +196,28 @@ export async function renderPage(
     }
     const issues: string[] = [];
     const newTemplate = Object.keys(proposal.setup).length > 0;
+    function checkCanonical(path: string, links: string[]) {
+      if (!newTemplate) return;
+      const live = new URL(job.site);
+      const link = links.length === 1 && links[0] ? new URL(links[0]) : null;
+      if (
+        !link ||
+        link.pathname !== path ||
+        link.search ||
+        link.hash ||
+        link.protocol !== live.protocol ||
+        link.port !== live.port ||
+        link.username ||
+        link.password ||
+        link.hostname.replace(/^www\./i, "") !==
+          live.hostname.replace(/^www\./i, "")
+      )
+        issues.push(
+          "Set a single public canonical URL for " +
+            path +
+            " on the website domain.",
+        );
+    }
     async function checkAlternates(urls: string[]) {
       if (!newTemplate) return;
       for (const link of urls) {
@@ -207,6 +235,7 @@ export async function renderPage(
     const checks = ["Production build"];
     if (proposal.index) {
       const listing = await visit(proposal.index);
+      checkCanonical(proposal.index, listing.canonicals);
       await checkAlternates(listing.alternates);
       if (
         !listing.links.some(
@@ -240,6 +269,7 @@ export async function renderPage(
       await waitForServer();
     }
     const desktop = await visit(proposal.path);
+    checkCanonical(proposal.path, desktop.canonicals);
     if (
       desktop.fonts !== ref.fonts ||
       desktop.colors.join() !== ref.colors.join()

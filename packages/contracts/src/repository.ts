@@ -20,6 +20,7 @@ export const repositoryReport = z.strictObject({
   protectedBranch: z.boolean(),
   identity: names,
   conflicts: names,
+  reservedSections: z.optional(z.array(item(300))),
   sections: z.optional(
     z
       .array(

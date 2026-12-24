@@ -229,6 +229,21 @@ function proposal(job: Reader): Plan {
 test("an empty public site gets distinct native setup and article changes while preserving natural language", () => {
   repository(fixture, (job, files) => {
     const plan = proposal(job);
+    job.draft.review = {
+      status: "ready",
+      checkedAt: job.draft.createdAt,
+      passes: [[]],
+      canonical: new URL(plan.path, job.site).href,
+    };
+    expect(() =>
+      applyPlan(job, Object.keys(files), files, {
+        ...plan,
+        path: "/other/" + slug,
+      }),
+    ).toThrow("INVALID_PATH");
+    expect(() =>
+      applyPlan(job, Object.keys(files), files, { ...plan, index: "/other" }),
+    ).toThrow("INVALID_PATH");
     const proposalResult = applyPlan(job, Object.keys(files), files, plan);
     validateSourceChanges(job, files, proposalResult);
     expect(proposalResult.setup[listing]).toContain("@/components/header");

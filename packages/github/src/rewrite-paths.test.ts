@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { publicSections, rewriteFiles } from "./rewrite-paths";
+import {
+  publicSections,
+  reservedSections,
+  rewriteFiles,
+} from "./rewrite-paths";
 
 test("only paired public index and descendant rules become crawl paths", () => {
   const sources = [
@@ -53,4 +57,28 @@ test("repository config discovery uses fixed files in the approved app and root 
   ]);
   expect(rewriteFiles("../sensitive")).toEqual(rewriteFiles("."));
   expect(publicSections({ "vercel.json": "invalid" })).toEqual([]);
+});
+
+test("section proposals exclude the site's existing pages and externally served paths", () => {
+  expect(
+    reservedSections(
+      "web",
+      [
+        "web/app/(marketing)/learn/page.tsx",
+        "web/src/pages/about.tsx",
+        "other/app/blog/page.tsx",
+      ],
+      {
+        "vercel.json": JSON.stringify({
+          rewrites: [
+            {
+              source: "/blog/:path*",
+              destination: "https://elsewhere.example/:path*",
+            },
+          ],
+        }),
+        "web/public/_redirects": "/articles/* https://external.test/:splat 200",
+      },
+    ),
+  ).toEqual(["/about", "/articles", "/blog", "/learn"]);
 });

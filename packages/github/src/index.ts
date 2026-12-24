@@ -1,7 +1,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod/mini";
 import { articleFiles, discoverStore, livePosts } from "./article-storage";
-import { publicSections, rewriteFiles } from "./rewrite-paths";
+import {
+  publicSections,
+  reservedSections,
+  rewriteFiles,
+} from "./rewrite-paths";
 import { GithubError, readJson } from "./http";
 import {
   analyzeRepository,
@@ -284,6 +288,12 @@ export async function inspectRepository(
     report.status = "attention";
     report.reason =
       "The article folder could not be matched to live URLs and titles. Check the collection before publishing.";
+  }
+  if (report.status === "blog_required") {
+    await loadFiles(
+      rewriteFiles(report.root).filter((path) => !Object.hasOwn(files, path)),
+    );
+    report.reservedSections = reservedSections(report.root, paths, files);
   }
   return connectedRepository.parse({
     installationId: option.installationId,

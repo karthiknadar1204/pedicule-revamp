@@ -1,5 +1,9 @@
 import { test, expect } from "bun:test";
-import { groundedProfile, siteSamples } from "../src/site-intelligence";
+import {
+  groundedProfile,
+  siteSamples,
+  nativePattern,
+} from "../src/site-intelligence";
 import { crawlPage } from "@repo/contracts";
 
 test("business facts retain original non-English quotations, reject wrong sources and stay in the project", () => {
@@ -59,4 +63,21 @@ test("business facts retain original non-English quotations, reject wrong source
   expect(() =>
     groundedProfile(pages, { language: "es", topics: [], facts: [] }),
   ).toThrow();
+});
+
+test("new editorial routes preserve the website folder and avoid existing routes", () => {
+  const site = "https://example.org/es/";
+  const reserved = ["/es/blog", "/es/ayuda/envio"];
+  expect(
+    nativePattern(site, reserved, [
+      "../escape",
+      "api",
+      "blog",
+      "ayuda",
+      "guias",
+    ]),
+  ).toBe("/es/guias/{slug}");
+  expect(
+    nativePattern(site, reserved, ["blog", "//bad", "admin", "%2e", ""]),
+  ).toBeNull();
 });

@@ -77,3 +77,30 @@ export function publicSections(files: Record<string, string>) {
   }
   return [...sections].slice(0, 8);
 }
+
+export function reservedSections(
+  root: string,
+  paths: string[],
+  files: Record<string, string>,
+) {
+  const prefix = root === "." ? "" : root + "/";
+  const sections = new Set<string>();
+  for (const path of paths) {
+    if (!path.startsWith(prefix)) continue;
+    const route = path
+      .slice(prefix.length)
+      .match(
+        /^(?:(?:src\/)?(?:app|pages|routes)|public)\/(?:\([^)]+\)\/)*([\w-]+)(?:\/|\.)/,
+      );
+    if (route?.[1]) sections.add("/" + route[1]);
+  }
+  for (const path of rewriteFiles(root)) {
+    const text = files[path];
+    if (!text) continue;
+    for (const { source } of rewrites(path, text)) {
+      const section = /^\/[\w-]+/.exec(source);
+      if (section) sections.add(section[0]);
+    }
+  }
+  return [...sections].sort();
+}
