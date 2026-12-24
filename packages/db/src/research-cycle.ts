@@ -8,6 +8,7 @@ import {
 } from "@repo/contracts";
 import type { Database } from "./index";
 import type { AnalysisContext } from "./intelligence";
+import type { QueueCapacity } from "./idea-queue";
 import { screenResearch } from "./research-topics";
 import { widerStop } from "./keyword-purchases";
 import { reviewedSearches } from "./discovery";
@@ -66,6 +67,25 @@ export function refreshDelay(
   if (room > 0 && (previous === null || added >= 2 || previous >= 2))
     return 4 * day;
   return 6.5 * day;
+}
+
+function researchSchedule(
+  state: State,
+  capacity: Pick<QueueCapacity, "backlogRoom" | "short">,
+  assessedAt: string,
+) {
+  const reviewAt = Date.parse(assessedAt) + 6.5 * day;
+  const refillAt =
+    Date.parse(state.lastCycleAt ?? assessedAt) +
+    refreshDelay(
+      state.lastYield ?? state.added,
+      state.previousAdded,
+      Number(capacity.short),
+    );
+  return {
+    refillAt,
+    nextAt: capacity.backlogRoom ? Math.min(reviewAt, refillAt) : reviewAt,
+  };
 }
 
 export async function keywordConnection(
@@ -338,38 +358,28 @@ async function advance(tx: Tx, row: Row, job: Locked) {
       : state.purchaseStage === "suggestions" || state.purchaseStage === "wider"
         ? "pivot"
         : "expand";
+  const capacity = await queueCapacity(tx, scope, grantId);
   if (state.phase === "waiting") {
-    const capacity = await queueCapacity(tx, scope, grantId);
-    if (!capacity.backlogRoom && !capacity.room) {
-      state.nextAt = new Date(Date.now() + day).toISOString();
-      return persist(tx, id, state, null);
-    }
-    const last = Date.parse(state.lastCycleAt ?? previous.data.assessedAt);
-    const deadline =
-      last +
-      refreshDelay(
-        state.lastYield ?? state.added,
-        state.previousAdded,
-        Number(capacity.short),
-      );
-    const due = Date.now() >= deadline;
-    const stale =
-      Date.now() - Date.parse(previous.data.assessedAt) >= 6.5 * day;
-    if (!due && !stale)
+    const { refillAt, nextAt } = researchSchedule(
+      state,
+      capacity,
+      previous.data.assessedAt,
+    );
+    const now = Date.now();
+    if (now < nextAt)
       return persist(
         tx,
         id,
-        { ...state, nextAt: new Date(deadline).toISOString() },
+        { ...state, nextAt: new Date(nextAt).toISOString() },
         null,
       );
-    if (due)
+    state.reviewOnly = now < refillAt || capacity.backlogRoom === 0;
+    if (!state.reviewOnly)
       state.widerBackoff =
         (state.lastYield ?? state.added) === 0 && state.previousAdded === 0;
-    state.reviewOnly = !due || capacity.backlogRoom === 0;
     state.cycleRunIds = [];
     state.purchaseStage = undefined;
   }
-  const capacity = await queueCapacity(tx, scope, grantId);
   const refused = previous.data.refused ?? context.screen?.refused ?? [];
   const inputsForResearch = await researchInputs(
     tx,
@@ -640,14 +650,8 @@ async function advance(tx: Tx, row: Row, job: Locked) {
       state.lastCycleAt = new Date(now).toISOString();
       state.lastYield = inventory.approved;
     }
-    state.nextAt = new Date(
-      Date.parse(state.lastCycleAt ?? new Date(now).toISOString()) +
-        refreshDelay(
-          state.lastYield ?? state.added,
-          state.previousAdded,
-          Number(after.short),
-        ),
-    ).toISOString();
+    const { nextAt } = researchSchedule(state, after, previous.data.assessedAt);
+    state.nextAt = new Date(nextAt > now ? nextAt : now + day).toISOString();
   }
   return persist(tx, id, state, null);
 }

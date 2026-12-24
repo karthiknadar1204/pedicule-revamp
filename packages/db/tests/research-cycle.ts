@@ -462,6 +462,75 @@ export async function verifyResearchCycles(
   expect(await ai.active(grantId)).toBeUndefined();
   await wake();
   expect(await ai.claim(single)).toBeNull();
+  const full = randomUUID();
+  const backlog = [
+    "framing",
+    "composition",
+    "lighting",
+    "aperture",
+    "lenses",
+    "portraits",
+    "contrast",
+    "color",
+  ].map((title) => ({
+    grantId,
+    country: brief.country,
+    addedAt: new Date().toISOString(),
+    topic: {
+      ...brief.topic,
+      id: randomUUID(),
+      title,
+      action: "create",
+      keywords: [],
+      search: [],
+      questions: [],
+    },
+  }));
+  await db`update content_connections set idea_backlog=${JSON.stringify(backlog)}::jsonb where launch_id=${grantId}`;
+  await project.update({
+    ...repeat,
+    requestId: full,
+    research: { ...repeat.research, articlesPerWeek: 1 },
+  });
+  const initialFull = await finish(full, []);
+  expect(initialFull.context.screen?.needed).toBe(0);
+  await wake();
+  expect((await project.get()).research).toMatchObject({
+    phase: "waiting",
+    backlogCount: 2,
+    added: 6,
+  });
+  await db`update content_intelligence set research_due_at=now(),
+    research=jsonb_set(research,'{lastCycleAt}',to_jsonb(now()-interval '8 days'))
+    where id=${full}`;
+  await wake();
+  expect(await ai.claim(full)).toBeNull();
+  const scheduled = async () => {
+    const state = required((await project.get()).research);
+    expect(state.phase).toBe("waiting");
+    expect(Date.parse(required(state.nextAt))).toBeGreaterThan(
+      Date.now() + 6 * day,
+    );
+  };
+  await scheduled();
+  await db`update content_intelligence set research_due_at=now(),
+    discovery=jsonb_set(discovery,'{assessedAt}',to_jsonb(now()-interval '157 hours'))
+    where id=${full}`;
+  await wake();
+  const refreshed = await finish(full, proposed);
+  expect(refreshed.context.proposeSeeds).toBe(false);
+  expect(refreshed.context.screen?.needed).toBe(0);
+  expect(refreshed.context.topics.map((topic) => topic.id)).toContain(
+    brief.topic.id,
+  );
+  await wake();
+  await scheduled();
+  await wake();
+  expect(await ai.claim(full)).toBeNull();
+  expect(
+    await db`select id from keyword_runs where analysis_id=${full}`,
+  ).toHaveLength(0);
+  await project.update({ op: "stop", requestId: full });
 }
 
 function portfolioResearch(url: string, text: string, choice: TopicDecision) {
