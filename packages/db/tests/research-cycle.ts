@@ -155,6 +155,37 @@ export async function verifyResearchCycles(
   const stopped =
     await db`select status,spent_micros from keyword_runs where id=${second[0].id}`;
   expect(stopped[0]).toMatchObject({ status: "partial", spent_micros: 0 });
+  for (const problem of ["pending", "price", "failed"]) {
+    const requestId = randomUUID();
+    await project.update({ ...input, requestId });
+    await finish(requestId, [problem + " portfolio templates"]);
+    await wake();
+    const [queued] =
+      await db`select id from keyword_runs where analysis_id=${requestId}`;
+    const job = required(await kw.claim(queued.id));
+    for (const step of job.steps) {
+      const pending = problem === "pending" && step.operation === "rank";
+      const failed = problem === "failed" && step.operation === "rank";
+      step.receipts = Array.from(
+        { length: step.operation === "rank" ? step.keywords.length : 1 },
+        () => ({
+          id: randomUUID(),
+          costMicros: problem === "price" ? step.estimate + 1 : 1,
+          code: pending ? 20100 : failed ? 50000 : 20000,
+          status: pending ? "pending" : failed ? "failed" : "complete",
+          metrics: [],
+        }),
+      );
+    }
+    expect(job.steps.some((s) => s.operation === "rank")).toBe(true);
+    expect(await kw.save(job, "partial")).toBe(true);
+    await wake();
+    expect((await project.get()).research?.phase).toBe("blocked");
+    expect(
+      await db`select id from keyword_runs where analysis_id=${requestId}`,
+    ).toHaveLength(1);
+    await project.update({ op: "stop", requestId });
+  }
   const repeat = {
     ...input,
     requestId: randomUUID(),

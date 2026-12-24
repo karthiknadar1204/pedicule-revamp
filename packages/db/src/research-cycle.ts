@@ -263,20 +263,24 @@ async function advance(tx: Tx, row: Row, job: Locked) {
         "The saved keyword request is unavailable. Check the website and market.",
       );
     state.spentMicros += run.spentMicros;
-    if (run.status !== "complete") {
-      const unsafe = run.steps.some(
-        (s) =>
-          !s.receipts.length ||
-          s.receipts.some((r) => r.code >= 40100 && r.code < 40300),
+    const unsafe = run.steps.some(
+      (s) =>
+        !s.receipts.length ||
+        s.receipts.reduce((sum, r) => sum + r.costMicros, 0) > s.estimate ||
+        s.receipts.some(
+          (r) =>
+            r.status === "pending" ||
+            (r.status === "failed" && r.costMicros > 0) ||
+            (r.code >= 40100 && r.code < 40300),
+        ),
+    );
+    if (
+      unsafe ||
+      !run.steps.some((s) => s.receipts.some((r) => r.status === "complete"))
+    )
+      return block(
+        "Check the DataForSEO charges and task results before restarting research.",
       );
-      if (
-        unsafe ||
-        !run.steps.some((s) => s.receipts.some((r) => r.status === "complete"))
-      )
-        return block(
-          "DataForSEO did not complete the request. Review its receipts before continuing.",
-        );
-    }
   }
   if (state.phase === "waiting" || state.phase === "measuring") {
     const inputs = await getDiscovery(tx, scope);
@@ -318,7 +322,7 @@ async function advance(tx: Tx, row: Row, job: Locked) {
   }
   const { room, existing } = await capacity(tx, grantId);
   let enough = room === 0;
-  if (!enough && state.round > 0) {
+  if (!enough) {
     const { report } = await opportunityData(tx, { ...scope, country });
     const viable = report.topics.filter(
       (t) =>
