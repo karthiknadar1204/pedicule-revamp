@@ -1,3 +1,4 @@
+import { holdWriter } from "./writing-cadence";
 import { expect } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
@@ -80,10 +81,22 @@ export async function verifyEditorial({
     inputTokens: 0,
     cachedTokens: 0,
     outputTokens: 0,
-    costMicros: 0,
+    costMicros: 1000,
   };
   const draft = required(prepareRevision(task, article, "managed", receipt));
+  const resume = await holdWriter(api, owner, w, p);
   expect(await writer.finish(runId, receipt, draft, null, false)).toBe(true);
+  expect(await writer.finish(runId, receipt, draft, null, false)).toBe(false);
+  expect(await reviews.due()).not.toContain(draft.id);
+  expect((await writing.report()).revisions.map((r) => r.id)).toEqual([
+    draft.id,
+  ]);
+  await resume();
+  expect((await writing.report()).pace).toMatchObject({
+    count: 1,
+    quota: 1,
+    available: false,
+  });
   await expect(
     api.db.$client.query("select pedicule.claim_editorial($1)", [draft.id]),
   ).rejects.toMatchObject({ code: "42501" });
@@ -426,7 +439,7 @@ export async function verifyEditorial({
   expect(saved.revisions[1]?.review?.evidence).toBeUndefined();
   expect(saved.revisions[1]?.article).toEqual(edited);
   expect(saved.revisions[2]?.article).toEqual(article);
-  expect(saved.spentMicros).toBe(0);
+  expect(saved.spentMicros).toBe(receipt.costMicros);
   expect(await reviews.due()).not.toContain(manual.id);
 
   const revisedPages = publicationStore(api, owner, w, p, repaired.id, vault);

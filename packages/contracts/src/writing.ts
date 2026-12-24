@@ -189,6 +189,15 @@ const writingEstimate = z.object({
   batch: z.optional(amount),
 });
 export const writingReport = z.object({
+  pace: z.optional(
+    z.object({
+      quota: z.int().check(z.gte(0), z.lte(7)),
+      count: z.int().check(z.gte(0)),
+      reason: z.nullable(z.string()),
+      available: z.boolean(),
+      nextAt: z.nullable(when),
+    }),
+  ),
   estimate: z.optional(writingEstimate),
   activeEstimate: z.optional(writingEstimate),
   model: z.optional(z.string()),

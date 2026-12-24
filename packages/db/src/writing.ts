@@ -1,3 +1,6 @@
+import { currentBriefFilter } from "./replenish-content";
+import { writingPace } from "./writing-cadence";
+import { checkResearchHealth } from "./research-health";
 import { prioritize } from "./idea-queue";
 import { isDeepStrictEqual } from "node:util";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
@@ -89,8 +92,17 @@ async function selectTask(
     const brief = contentBrief.parse(data);
     return { ...row, brief, topic: brief.topic };
   });
-  const ordered =
-    mode === "agent" ? tasks : await prioritize(tx, launchId, tasks);
+  const eligible =
+    mode === "managed" && tasks.length
+      ? await currentBriefFilter(tx, scope, launchId)
+      : null;
+  const ordered = eligible
+    ? await prioritize(
+        tx,
+        launchId,
+        tasks.filter(({ brief }) => eligible(brief)),
+      )
+    : tasks;
   for (const { brief, company, language, description, revision } of ordered) {
     const plan = planArticle(brief);
     if (plan && (mode === "agent" || plan.strategy))
@@ -156,6 +168,10 @@ async function report(
   const selected = (await modelPins(tx, scope, ["writing"])).writing?.[0];
   const quote = selected && estimate(selected);
   return writingReport.parse({
+    pace:
+      access.active && can(role, "spend")
+        ? await writingPace(tx, scope, new Date())
+        : undefined,
     estimate: quote,
     activeEstimate: grant?.method ? estimate(grantModel(grant)) : undefined,
     model: quote?.model,
@@ -196,6 +212,18 @@ async function busy(tx: Tx, scope: ProviderScope) {
 
 async function reserve(tx: Tx, scope: ProviderScope, grant: Grant) {
   if (!grant.method) return;
+  const pace = await writingPace(tx, scope, new Date());
+  if (!pace.available) {
+    if (grant.mode === "once")
+      throw new WorkspaceError(409, "WRITING_INTERVAL");
+    if (pace.nextAt) {
+      await tx
+        .update(grants)
+        .set({ nextAt: new Date(pace.nextAt) })
+        .where(eq(grants.id, grant.id));
+    }
+    return;
+  }
   const cost = writingCost(grantModel(grant), grant.method === "batch");
   const task = await selectTask(
     tx,
@@ -448,8 +476,9 @@ export async function dispatchWriting(database: Database) {
         .returning();
       if (!grant || (await busy(tx, scope))) return;
       const launch = await contentAuthorization(tx, scope);
-      if (launch.active && launch.grantId === grant.launchId)
-        await reserve(tx, scope, grant);
+      if (!launch.active || launch.grantId !== grant.launchId) return;
+      const health = await checkResearchHealth(tx, scope);
+      if (!health.pausedAt) await reserve(tx, scope, grant);
     });
   }
 }

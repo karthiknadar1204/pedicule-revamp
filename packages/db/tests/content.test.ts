@@ -1,3 +1,4 @@
+import { holdWriter } from "./writing-cadence";
 import { verifySearchHealth } from "./verify-search-health";
 import { verifyResearchCycles } from "./research-cycle";
 import { projectCredential } from "./project-credential";
@@ -80,7 +81,7 @@ function user(name: string) {
   };
 }
 
-type Scenario = "writing" | "editorial";
+type Scenario = "writing" | "editorial" | "cadence";
 
 async function verifyWriting(
   db: ReturnType<typeof connect>,
@@ -162,6 +163,18 @@ async function verifyWriting(
         "Finish with a memorable image that fits the theme.",
       ].join("\n"),
     },
+    {
+      url: "https://photography.example.net/sequence",
+      kind: "search" as const,
+      title: "Review a portfolio before sharing",
+      text: [
+        "Check that each image has a specific role in your story.",
+        "Use transitions to guide the eye through a change in subject.",
+        "Save a second arrangement before changing the first one.",
+        "Evaluate the sequence at thumbnail size before publishing.",
+        "Ask another viewer to tell you where the sequence feels confusing.",
+      ].join("\n"),
+    },
   ].map((source) => ({
     ...source,
     finalUrl: source.url,
@@ -239,6 +252,67 @@ async function verifyWriting(
   };
   expect(await reader.finish(refreshed, evidence)).toBe(true);
   expect((await writing.report()).nextId).toBe(id);
+  if (scenario === "cadence") {
+    const postSelectionFailure = async (runId: string) => {
+      expect((await jobs.claim(runId))?.task?.brief.id).toBe(id);
+      const receipt = {
+        model: "gpt-5.4-mini",
+        responseId: runId,
+        inputTokens: 400,
+        cachedTokens: 0,
+        outputTokens: 100,
+        costMicros: 800,
+      };
+      expect(
+        await jobs.finish(
+          runId,
+          receipt,
+          null,
+          "The draft failed its evidence checks.",
+          false,
+        ),
+      ).toBe(true);
+    };
+    const first = required((await writing.update(once)).runs[0]);
+    await postSelectionFailure(first.id);
+    const retry = required((await writing.report()).pace);
+    expect(retry).toMatchObject({ quota: 1, count: 0, available: false });
+    const tomorrow = new Date();
+    tomorrow.setUTCHours(24, 0, 0, 0);
+    expect(retry.nextAt).toBe(tomorrow.toISOString());
+    const next = { ...once, requestId: randomUUID() };
+    await expect(writing.update(next)).rejects.toMatchObject({
+      code: "WRITING_INTERVAL",
+    });
+    const monthly = {
+      ...once,
+      op: "monthly",
+      requestId: randomUUID(),
+    } as const;
+    expect((await writing.update(monthly)).runs).toHaveLength(1);
+    const tick = async () => {
+      await db`update writing_grants set next_at=now() where id=${monthly.requestId}`;
+      await Promise.all([dispatchWriting(api), dispatchWriting(api)]);
+      return writing.report();
+    };
+    expect((await tick()).runs).toHaveLength(1);
+    await db`update writing_runs set created_at=now()-interval '1 day' where id=${first.id}`;
+    const retryRun = required(
+      (await tick()).runs.find((r) => r.status === "planned"),
+    );
+    await postSelectionFailure(retryRun.id);
+    const blocked = await tick();
+    expect(blocked.pace).toMatchObject({
+      quota: 1,
+      count: 1,
+      available: false,
+    });
+    expect(blocked.runs).toHaveLength(2);
+    await expect(writing.update(next)).rejects.toMatchObject({
+      code: "WRITING_INTERVAL",
+    });
+    return;
+  }
   if (scenario === "editorial") {
     const planned = required((await writing.update(once)).runs[0]);
     return verifyEditorial({
@@ -273,6 +347,17 @@ async function verifyWriting(
     status: "planned",
   });
   expect(scheduled.reservedMicros).toBe(25000);
+  expect(scheduled.pace).toMatchObject({
+    count: 1,
+    quota: 1,
+    available: false,
+  });
+  const resume = await holdWriter(api, owner, w, p);
+  expect(await jobs.due()).not.toContain(batch.id);
+  expect(await jobs.claim(batch.id)).toBeNull();
+  expect((await writing.report()).runs[0]?.status).toBe("planned");
+  await resume();
+  expect(await jobs.due()).toContain(batch.id);
   const first = await jobs.claim(batch.id);
   expect(first?.task?.brief.id).toBe(id);
   expect(first?.key).toBe(credential.key);
@@ -281,6 +366,8 @@ async function verifyWriting(
   expect(await jobs.register(batch.id, batchId)).toBe(false);
   expect(await jobs.register(batch.id, "batch_other")).toBe(false);
   await db`update writing_runs set next_at=now() where id=${batch.id}`;
+  const resumeBatch = await holdWriter(api, owner, w, p);
+  expect(await jobs.due()).toContain(batch.id);
   const restarted = openDatabase(readWorkerDatabaseConfig(process.env));
   try {
     const resumed = writingRunner(restarted, vault);
@@ -303,11 +390,16 @@ async function verifyWriting(
   } finally {
     await restarted.close();
   }
+  await resumeBatch();
   await tick();
   expect((await writing.report()).runs).toMatchObject([
     { id: batch.id, status: "failed" },
   ]);
   expect((await writing.report()).reservedMicros).toBe(0);
+  expect((await writing.report()).pace).toMatchObject({
+    count: 0,
+    available: true,
+  });
 
   const models = projectModels(api, owner, { workspaceId: w, projectId: p });
   const sonnet = await projectCredential(api, owner, w, p, "anthropic", vault);
@@ -948,7 +1040,7 @@ async function contentScenario(
     expect(await research.claim(item.id)).toBeNull();
     expect(await research.finish(first, sheet)).toBe(false);
     await verifyWriting(db, api, worker, owner, admin, brief, scenario);
-    if (scenario === "editorial") return;
+    if (scenario !== "writing") return;
     await db`update brief_research set due_at=now()-interval '1 second', sheet=jsonb_set(sheet,'{expiresAt}',to_jsonb(now()-interval '1 second')) where brief_id=${item.id}`;
     await db`update research_pages set expires_at=now()-interval '1 second' where grant_id=${job}`;
     expect((await queue.report()).items[0]?.research).toBe("expired");
@@ -1111,5 +1203,11 @@ test(
 test(
   "temporary outages keep approved crawl data while access restrictions suspend work until a successful rescan",
   () => contentScenario("crawl"),
+  30000,
+);
+
+test(
+  "paid failures allow one next-day retry and both immediate and ongoing writing respect the weekly limit",
+  () => contentScenario("cadence"),
   30000,
 );

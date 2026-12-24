@@ -53,6 +53,8 @@ const errors = {
     "The writing model changed. Reopen writing settings and choose standard delivery.",
   NO_READY_BRIEF:
     "No eligible brief is ready. Refresh the queue to check the latest research.",
+  WRITING_INTERVAL:
+    "The next writing slot is not available yet. Refresh to check the schedule.",
   WRITING_ACTIVE:
     "A draft is already in progress. Wait for it to finish before starting another.",
   QUEUE_CHANGED: "The active queue changed. Refresh before trying again.",
@@ -269,7 +271,7 @@ function WritingForm({
                 <p className="text-[13px] text-muted-foreground">
                   {method === "batch"
                     ? "Batch requests can take up to 24 hours."
-                    : "Standard requests start as soon as possible."}{" "}
+                    : "Standard requests start in the next available slot."}{" "}
                   {!canBatch &&
                     "Batch delivery is unavailable for this model. "}
                   Estimated provider cost per draft ·{" "}
@@ -278,9 +280,42 @@ function WritingForm({
                   {monthly &&
                     " Eligible briefs are drafted in queue order until you stop writing."}
                 </p>
+                {data.pace && (
+                  <Card size="sm" className="grid gap-1 px-4 text-[13px]">
+                    <strong>
+                      {data.pace.quota
+                        ? `${data.pace.count} of ${data.pace.quota} drafts this week`
+                        : "Writing paused"}
+                    </strong>
+                    {data.pace.nextAt && (
+                      <span>
+                        Next slot ·{" "}
+                        {new Date(data.pace.nextAt).toLocaleDateString(
+                          "en-US",
+                          {
+                            weekday: "short",
+                            month: "short",
+                            day: "numeric",
+                            timeZone: "UTC",
+                          },
+                        )}{" "}
+                        at midnight UTC
+                      </span>
+                    )}
+                    {data.pace.reason && (
+                      <span className="text-muted-foreground">
+                        {data.pace.reason}
+                      </span>
+                    )}
+                  </Card>
+                )}
                 <Button
                   className="w-fit"
-                  disabled={pending || busy || (!monthly && !topic)}
+                  disabled={
+                    pending ||
+                    busy ||
+                    (!monthly && (!topic || data.pace?.available === false))
+                  }
                   onClick={() =>
                     save({
                       op: frequency,

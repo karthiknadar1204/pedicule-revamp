@@ -1,3 +1,4 @@
+import { writingLimit, writingWindow } from "../src/writing-cadence";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
@@ -133,7 +134,7 @@ test("unavailable page reports, saturated days and one matching impression break
     ),
   ).toEqual([]);
 });
-test("indexing pause requires six mature articles, reliable inspections and settled Search Console data", () => {
+test("indexing pause requires six mature articles and recent Search Console data", () => {
   const { days } = sample();
   const articles = Array.from({ length: 6 }, (_, i) => ({
     url: "https://example.org/" + i,
@@ -151,7 +152,14 @@ test("indexing pause requires six mature articles, reliable inspections and sett
     searchPause({ ...snapshot, articles: articles.slice(1) }, [], now),
   ).toBeNull();
   articles[2]!.inspected = false;
-  expect(searchPause(snapshot, [], now)).toBeNull();
+  expect(searchPause(snapshot, [], now)?.rule).toBe("low-index");
+  expect(
+    searchPause(
+      { ...snapshot, days: days.filter((d) => d.date < ago(14).slice(0, 10)) },
+      [],
+      now,
+    ),
+  ).toBeNull();
   articles[2]!.inspected = true;
   articles[2]!.indexedAt = ago(34);
   expect(searchPause(snapshot, [], now)).toBeNull();
@@ -262,6 +270,25 @@ if (dispatchRoot) {
         now,
       );
       expect(result?.rule === "low-index").toBe(expected.stage === "pause");
+      for (const age of [0, 27, 28, 55, 56, 120]) {
+        const firstStartAt = ago(age);
+        for (const gscConnected of [false, true]) {
+          const actual = writingLimit(
+            { gscConnected, articles },
+            3,
+            firstStartAt,
+            now,
+          );
+          const { stage, quota } = reference.rampQuota({
+            planQuota: 3,
+            now,
+            firstStartAt,
+            gscConnected,
+            articles,
+          });
+          expect([actual.stage, actual.quota]).toEqual([stage, quota]);
+        }
+      }
     }
     const decline = timeline(35, (i) => (i < 7 ? 0 : 100));
     for (const resumedAt of [
@@ -282,3 +309,66 @@ if (dispatchRoot) {
     }
   });
 }
+
+test("writing cadence respects UTC week boundaries and separately enforces start spacing", () => {
+  const monday = new Date("2026-12-21T00:00:00.000Z");
+  const sunday = new Date("2026-12-20T23:59:59.999Z");
+  expect(writingWindow(monday, 3, 0, sunday)).toEqual({
+    allowed: false,
+    next: new Date("2026-12-22T00:00:00.000Z"),
+  });
+  expect(writingWindow(monday, 4, 0, sunday)).toEqual({
+    allowed: true,
+    next: new Date("2026-12-22T00:00:00.000Z"),
+  });
+  expect(writingWindow(monday, 2, 2, null)).toEqual({
+    allowed: false,
+    next: new Date("2026-12-28T00:00:00.000Z"),
+  });
+  expect(writingWindow(monday, 0, 0, null)).toEqual({
+    allowed: false,
+    next: null,
+  });
+  const articles = Array.from({ length: 6 }, () => ({
+    publishedAt: ago(28),
+    indexedAt: null,
+  }));
+  expect(
+    writingLimit({ articles, gscConnected: true }, 7, ago(70), now),
+  ).toMatchObject({ stage: "brake", quota: 1 });
+  expect(
+    writingLimit({ articles: [], gscConnected: true }, 7, ago(56), now),
+  ).toMatchObject({ stage: "awaiting-index", quota: 2 });
+});
+
+if (dispatchRoot)
+  test("DispatchSEO weekly and spacing verdicts including the next available date", async () => {
+    const reference = await import(
+      join(dispatchRoot, "src/lib/autopilot/math.ts")
+    );
+    for (const [offset, quota, count, prior] of combinations(
+      [0, 1, 2, 3, 4, 5, 6],
+      [0, 1, 2, 3, 4, 5, 6, 7],
+      [0, 1, 2, 3, 4, 5, 6, 7],
+      [null, 0, 1, 2, 3, 7],
+    )) {
+      const at = new Date(ago(offset));
+      const lastStartedAt = prior === null ? null : ago(offset + prior);
+      const expected = reference.cadence({
+        now: at,
+        quota,
+        countThisWeek: count,
+        lastStartedAt,
+      });
+      const slot = writingWindow(
+        at,
+        quota,
+        count,
+        lastStartedAt ? new Date(lastStartedAt) : null,
+      );
+      expect(slot).toEqual({
+        allowed: expected.write,
+        next: expected.write ? expected.nextAfter : expected.nextAt,
+      });
+    }
+  });

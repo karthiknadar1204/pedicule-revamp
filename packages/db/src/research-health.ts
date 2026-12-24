@@ -1,3 +1,4 @@
+import { lowIndexReason } from "./writing-cadence";
 import { sql } from "drizzle-orm";
 import type { ProviderScope } from "./provider-targets";
 import { type Tx, WorkspaceError } from "./tenant";
@@ -166,17 +167,10 @@ export function searchPause(
       };
     }
   }
-  if (!settled(days, now)) return null;
-  const old = articles.filter(
-    (a) => now.getTime() - Date.parse(a.publishedAt) >= 56 * day,
-  );
-  if (old.length < 6 || old.some((a) => !a.inspected)) return null;
-  const indexed = old.filter((a) => a.indexedAt).length;
-  if (indexed / old.length >= 0.4) return null;
-  return {
-    rule: "low-index",
-    reason: `Google has indexed ${indexed} of ${old.length} articles published at least eight weeks ago. Check indexing before resuming.`,
-  };
+  const since = date(now.getTime() - 14 * day);
+  const recent = days.some((d) => d.date >= since);
+  const reason = recent && lowIndexReason(articles, now);
+  return reason ? { rule: "low-index", reason } : null;
 }
 
 export async function currentResearchHealth(
@@ -219,7 +213,16 @@ async function readSnapshot(
   const { rows } = await tx.execute<{ snapshot: Snapshot | null }>(
     sql`select pedicule.research_health(${scope?.workspaceId ?? null},${scope?.projectId ?? null},${link},${lease}) as snapshot`,
   );
-  return rows[0]?.snapshot ?? null;
+  const snapshot = rows[0]?.snapshot;
+  if (!snapshot) return null;
+  snapshot.articles = snapshot.articles
+    .sort(
+      (a, b) =>
+        Date.parse(b.publishedAt) - Date.parse(a.publishedAt) ||
+        a.url.localeCompare(b.url),
+    )
+    .slice(0, 40);
+  return snapshot;
 }
 
 async function enforce(tx: Tx, snapshot: Snapshot, confirmed: Confirmation[]) {
