@@ -192,7 +192,9 @@ export const writingReport = z.object({
   pace: z.optional(
     z.object({
       quota: z.int().check(z.gte(0), z.lte(7)),
-      count: z.int().check(z.gte(0)),
+      count: amount,
+      reviews: amount,
+      awaitingReview: z.boolean(),
       reason: z.nullable(z.string()),
       available: z.boolean(),
       nextAt: z.nullable(when),

@@ -102,7 +102,7 @@ export function zeroCandidates(
   { state, articles, days }: Pick<Snapshot, "state" | "articles" | "days">,
   now: Date,
 ): Confirmation[] {
-  if (state.pausedAt || !settled(days, now)) return [];
+  if (state.pausedAt) return [];
   const after = state.resumedAt ? Date.parse(state.resumedAt) : 0;
   const recent = articles
     .filter((a) => Date.parse(a.publishedAt) > after)
@@ -116,8 +116,7 @@ export function zeroCandidates(
   const candidates: Confirmation[] = [];
   for (const a of recent) {
     const url = URL.parse(a.url);
-    if (!a.inspected || !a.indexedAt || !url?.pathname.replace(/\/+$/, ""))
-      return [];
+    if (!a.indexedAt || !url?.pathname.replace(/\/+$/, "")) return [];
     const from = date(Date.parse(a.indexedAt));
     const seen = days.filter((d) => d.date >= from);
     if (new Set(seen.map((d) => d.date)).size < 14) return [];

@@ -87,6 +87,8 @@ export function inFlight(run: WritingReport["runs"][number]) {
 }
 
 export function writingStatus(data: WritingReport) {
+  if (data.mode === "monthly" && data.pace?.awaitingReview)
+    return "Waiting for draft approvals";
   if (data.mode === "monthly") return "Automatic writing on";
   if (data.runs.some(inFlight)) return "Draft in progress";
   if (data.mode === "agent" || data.mode === "once")
@@ -287,20 +289,27 @@ function WritingForm({
                         ? `${data.pace.count} of ${data.pace.quota} drafts this week`
                         : "Writing paused"}
                     </strong>
-                    {data.pace.nextAt && (
+                    {monthly && data.pace.awaitingReview ? (
                       <span>
-                        Next slot ·{" "}
-                        {new Date(data.pace.nextAt).toLocaleDateString(
-                          "en-US",
-                          {
-                            weekday: "short",
-                            month: "short",
-                            day: "numeric",
-                            timeZone: "UTC",
-                          },
-                        )}{" "}
-                        at midnight UTC
+                        Review the {data.pace.reviews} pending drafts before
+                        automatic writing continues.
                       </span>
+                    ) : (
+                      data.pace.nextAt && (
+                        <span>
+                          Next slot ·{" "}
+                          {new Date(data.pace.nextAt).toLocaleDateString(
+                            "en-US",
+                            {
+                              weekday: "short",
+                              month: "short",
+                              day: "numeric",
+                              timeZone: "UTC",
+                            },
+                          )}{" "}
+                          at midnight UTC
+                        </span>
+                      )
                     )}
                     {data.pace.reason && (
                       <span className="text-muted-foreground">

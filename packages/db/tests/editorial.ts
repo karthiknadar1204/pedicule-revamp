@@ -321,15 +321,15 @@ export async function verifyEditorial({
       status: 403,
     });
   }
-  expect((await writing.update(policy)).revisions[0]?.review?.status).toBe(
-    "approval",
-  );
+  const awaiting = await writing.update(policy);
+  expect(awaiting.revisions[0]?.review?.status).toBe("approval");
+  expect(awaiting.pace?.reviews).toBe(1);
   await expect(pages.enqueue("pull_request", false, sha)).rejects.toMatchObject(
     { code: "REVIEW_REQUIRED" },
   );
-  expect((await writing.update(approval)).revisions[0]?.review?.status).toBe(
-    "approved",
-  );
+  const approved = await writing.update(approval);
+  expect(approved.revisions[0]?.review?.status).toBe("approved");
+  expect(approved.pace?.reviews).toBe(0);
   await pages.enqueue("pull_request", false, sha);
   await writing.update({ op: "recheck", revisionId: draft.id });
   expect(await nextPageBuild(api)).toBeUndefined();

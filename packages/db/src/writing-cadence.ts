@@ -93,6 +93,10 @@ export function writingWindow(
   return { allowed, next: new Date(allowed ? following : eligible) };
 }
 
+export function awaitingReview(count: number) {
+  return count >= 3;
+}
+
 export async function writingPace(
   tx: Tx,
   { workspaceId: w, projectId: p }: ProviderScope,
@@ -109,6 +113,7 @@ export async function writingPace(
     count: number;
     lastStart: string | null;
     retry: string | null;
+    reviews: number;
   }>(sql`
     with starts as (
       select r.id, r.status, r.created_at, coalesce(d.created_at,r.created_at) as charged,
@@ -127,6 +132,15 @@ export async function writingPace(
     )
     select c.articles_per_week as weekly,least(p.created_at,u.first) as "startedAt",
       u.count, u.last as "lastStart", u.retry,
+      case when c.require_approval then (
+        select count(*)::int from content_briefs b join actions a on a.id=b.action_id
+        join brief_research e on e.brief_id=b.id
+        cross join lateral (select review, approved_by from article_revisions
+          where brief_id=b.id order by revision desc limit 1) d
+        where b.grant_id=c.launch_id and a.status='accepted'
+          and e.sheet->>'status'='ready' and (e.sheet->>'expiresAt')::timestamptz>now()
+          and d.approved_by is null and d.review->>'status'='ready'
+      ) else 0 end as reviews,
       exists(select from property_links l join search_daily s on s.link_id=l.id
         where (l.workspace_id,l.project_id)=(${w},${p}) and l.unlinked_at is null
           and l.service='search' and s.published and s.report='totals'
@@ -157,6 +171,8 @@ export async function writingPace(
     quota: limit.quota,
     reason: limit.reason,
     count: usage.count,
+    reviews: usage.reviews,
+    awaitingReview: awaitingReview(usage.reviews),
     available,
     nextAt: available ? null : (wake?.toISOString() ?? null),
   };

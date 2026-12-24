@@ -1,4 +1,8 @@
-import { writingLimit, writingWindow } from "../src/writing-cadence";
+import {
+  awaitingReview,
+  writingLimit,
+  writingWindow,
+} from "../src/writing-cadence";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
@@ -211,25 +215,34 @@ if (dispatchRoot) {
         expect(result.expected).toBe(expected.expected7);
       }
     }
-    for (const [age, observed, pageCount, impressions, since] of combinations(
+    for (const [
+      age,
+      observed,
+      pageCount,
+      impressions,
+      since,
+      latestAge,
+    ] of combinations(
       [20, 21, 22, 90],
       [7, 13, 14, 17, 19, 28, 35],
       [1, 99, 100, 250],
       [0, 1],
       [null, ago(25), ago(91)],
+      [3, 13],
     )) {
       const articles = Array.from({ length: 5 }, (_, i) => ({
         url: "https://example.org/a/" + i,
         publishedAt: ago(age + i + 3),
         indexedAt: ago(age + i),
-        inspected: true,
+        inspected: latestAge === 3,
       }));
       const pages = Array.from({ length: pageCount }, (_, j) => ({
         page: "http://www.example.org/a/" + j + "/?u=t",
         impressions,
       }));
-      const days = timeline(observed, () => 1).map((day) => ({
+      const days = timeline(observed, () => 1).map((day, offset) => ({
         ...day,
+        date: ago(latestAge + offset).slice(0, 10),
         pages,
         top_pages: pages,
       }));
@@ -372,3 +385,13 @@ if (dispatchRoot)
       });
     }
   });
+
+test("automatic writing waits once three drafts require owner review", () => {
+  expect([0, 1, 2, 3, 4].map(awaitingReview)).toEqual([
+    false,
+    false,
+    false,
+    true,
+    true,
+  ]);
+});

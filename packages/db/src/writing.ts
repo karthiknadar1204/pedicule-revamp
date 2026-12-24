@@ -213,6 +213,7 @@ async function busy(tx: Tx, scope: ProviderScope) {
 async function reserve(tx: Tx, scope: ProviderScope, grant: Grant) {
   if (!grant.method) return;
   const pace = await writingPace(tx, scope, new Date());
+  if (grant.mode === "monthly" && pace.awaitingReview) return;
   if (!pace.available) {
     if (grant.mode === "once")
       throw new WorkspaceError(409, "WRITING_INTERVAL");
