@@ -725,6 +725,12 @@ test("34 · Review preferences preserve waiting articles and require two enabled
     await drawer
       .getByLabel("Editorial guidelines")
       .fill("Write in short paragraphs.");
+    const name = drawer.getByLabel("Author name");
+    const url = drawer.getByLabel("Author page (optional)");
+    await url.fill("https://example.org/about");
+    await save.click();
+    await expect(drawer.getByRole("alert")).toContainText("author name");
+    await name.fill("  Jordan Lee  ");
     await save.click();
     await expect(drawer).toHaveCount(0);
     await page.reload();
@@ -734,9 +740,19 @@ test("34 · Review preferences preserve waiting articles and require two enabled
     const snapshot = await (await page.request.get(api + "/setup")).json();
     expect(snapshot.preferences).toMatchObject({
       review: false,
+      author: { name: "Jordan Lee", url: "https://example.org/about" },
       houseRules: "Write in short paragraphs.",
     });
     expect(snapshot.preferences.disabledBlocks).toContain("comparison_table");
     expect(snapshot.preferences.disabledTypes).toHaveLength(3);
+    await button(page, "Editorial preferences").click();
+    await expect(name).toHaveValue("Jordan Lee");
+    await name.clear();
+    await url.clear();
+    await save.click();
+    await expect(drawer).toHaveCount(0);
+    const updated = await (await page.request.get(api + "/setup")).json();
+    expect(updated.preferences.author ?? null).toBeNull();
+    expect(updated.preferences.houseRules).toBe("Write in short paragraphs.");
   });
 });

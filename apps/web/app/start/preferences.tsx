@@ -140,8 +140,18 @@ function Market({ initial }: { initial: SetupPreferences }) {
   );
 }
 
-export function editorialValues(data: FormData) {
+export const authorError =
+  "Enter an author name. If you include an author page, use a public URL.";
+
+export function editorialValues(data: FormData, initial: SetupPreferences) {
+  const name = String(data.get("authorName") ?? "").trim();
+  const url = String(data.get("authorUrl") ?? "").trim();
+  const author = name || url ? { name, ...(url && { url }) } : null;
+  const changed =
+    name !== (initial.author?.name ?? "") ||
+    url !== (initial.author?.url ?? "");
   return {
+    ...(changed && { author }),
     review: data.has("review"),
     houseRules: String(data.get("houseRules") ?? "").trim(),
     disabledTypes: articleTypes.filter(
@@ -156,6 +166,30 @@ export function editorialValues(data: FormData) {
 export function EditorialFields({ initial }: { initial: SetupPreferences }) {
   return (
     <>
+      <fieldset className="grid min-w-0 gap-3">
+        <legend className="mb-1">Public byline</legend>
+        <p className="text-sm text-muted-foreground">
+          Leave both fields blank to credit your organization.
+        </p>
+        <div className="grid gap-2">
+          <Label htmlFor="author-name">Author name</Label>
+          <Input
+            id="author-name"
+            name="authorName"
+            defaultValue={initial.author?.name}
+          />
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="author-url">Author page (optional)</Label>
+          <Input
+            id="author-url"
+            type="url"
+            name="authorUrl"
+            maxLength={2048}
+            defaultValue={initial.author?.url}
+          />
+        </div>
+      </fieldset>
       <div className="grid gap-2">
         <Label htmlFor="rules">Editorial guidelines</Label>
         <Textarea
@@ -202,7 +236,7 @@ function edits(data: FormData, saved: SetupPreferences) {
       .split("\n")
       .map((s) => s.trim())
       .filter(Boolean),
-    ...editorialValues(data),
+    ...editorialValues(data, saved),
   };
   const payload = Object.fromEntries(
     Object.entries(next).filter(
@@ -252,6 +286,7 @@ export function Preferences({ site }: { site: SetupState }) {
                 const checked = setupEdit.safeParse(changes);
                 if (!checked.success) {
                   const field = checked.error.issues[0]?.path[0];
+                  if (field === "author") throw new Error(authorError);
                   if (field === "ownerFacts")
                     throw new Error(
                       "Enter up to eight facts, one per line, 8–240 characters each.",

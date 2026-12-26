@@ -6,7 +6,11 @@ import {
 import { SlidersHorizontal } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { EditorialFields, editorialValues } from "../../start/preferences";
+import {
+  authorError,
+  EditorialFields,
+  editorialValues,
+} from "../../start/preferences";
 import { Modal } from "../modal";
 import { useMutation } from "../mutation";
 
@@ -46,7 +50,10 @@ export function EditorialPreferences({ path }: { path: string }) {
             className="grid gap-5"
             onSubmit={(event) => {
               event.preventDefault();
-              const values = editorialValues(new FormData(event.currentTarget));
+              const values = editorialValues(
+                new FormData(event.currentTarget),
+                initial,
+              );
               const changes = Object.fromEntries(
                 Object.entries(values).filter(
                   ([key, value]) =>
@@ -57,7 +64,11 @@ export function EditorialPreferences({ path }: { path: string }) {
               run(async (send) => {
                 const parsed = setupEdit.safeParse(changes);
                 if (!parsed.success)
-                  throw new Error("Keep at least two article types enabled.");
+                  throw new Error(
+                    parsed.error.issues[0]?.path[0] === "author"
+                      ? authorError
+                      : "Keep at least two article types enabled.",
+                  );
                 if (Object.keys(changes).length)
                   await send(url, "PATCH", parsed.data);
                 set(undefined);
