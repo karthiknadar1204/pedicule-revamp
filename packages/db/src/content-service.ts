@@ -159,17 +159,21 @@ function ownerChecks(state: ContentState, keyword: string) {
   };
 }
 async function reorder(tx: Tx, state: ContentState, ids: string[]) {
-  const available = state.queue;
-  if (
-    ids.length !== available.length ||
-    available.some((i) => !ids.includes(i.id))
-  )
-    changed();
+  const valid = new Set(state.queue.map((row) => row.id));
+  for (const id of ids) if (!valid.delete(id)) changed();
+  const tail = state.queue
+    .filter((row) => valid.has(row.id))
+    .sort(
+      (a, b) =>
+        (a.position ?? Infinity) - (b.position ?? Infinity) ||
+        +a.createdAt - +b.createdAt,
+    );
+  const order = [...ids, ...tail.map((row) => row.id)];
   await tx
     .update(ideas)
     .set({
       position: sql`array_position(array[${sql.join(
-        ids.map((id) => sql`${id}::uuid`),
+        order.map((id) => sql`${id}::uuid`),
         sql`,`,
       )}],${ideas.id})`,
       changedAt: state.now,
@@ -276,6 +280,7 @@ export function contentService(
           );
         }
         case "pause":
+          if (config.pause) return;
           pause();
           return save("Paused content automation");
         case "resume":

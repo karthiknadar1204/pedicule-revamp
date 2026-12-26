@@ -254,7 +254,16 @@ test("31 · A scheduled topic uses one calendar slot and returns to the paused q
     await expect(button(page, first.title)).toBeVisible();
     const state = await (await page.request.get(path)).json();
     expect(state.nextId).toBe(first.id);
-    expect(state.counts).toMatchObject({ available: 1, approved: 2, total: 3 });
+    expect(state.counts).toMatchObject({
+      available: 1,
+      approved: 2,
+      total: 3,
+      measured: 1,
+      monthlySearches: 280,
+    });
+    await expect(
+      page.getByText(/280 monthly searches across 1 measured topic/),
+    ).toBeVisible();
     expect(state.schedule.usedThisWeek).toBe(1);
     await page.getByRole("tab", { name: "Calendar" }).click();
     const cell = page
@@ -370,6 +379,24 @@ test("31 · A duplicate suggestion keeps the drawer editable and the existing qu
       });
       await expect(replay).toBeOK();
       expect((await replay.json()).items).toEqual(initial.items);
+      const order = (ids: string[]) =>
+        page.request.post(path, { headers, data: { action: "order", ids } });
+      const partial = await order([second.id]);
+      await expect(partial).toBeOK();
+      const sorted = await partial.json();
+      expect(sorted.nextId).toBe(second.id);
+      expect(sorted.items.slice(0, 2)).toMatchObject([
+        { id: second.id, position: 1 },
+        { id: first.id, position: 2 },
+      ]);
+      expect((await order([first.id, first.id])).status()).toBe(400);
+      const parked = initial.items.find(
+        (i: { status: string }) => i.status === "parked",
+      );
+      expect((await order([parked.id])).status()).toBe(409);
+      expect((await (await page.request.get(path)).json()).items).toEqual(
+        sorted.items,
+      );
     });
   } finally {
     engine.stdin.end();

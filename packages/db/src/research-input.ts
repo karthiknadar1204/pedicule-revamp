@@ -148,21 +148,26 @@ export function countIndexedPublications(
   return count;
 }
 
-async function keywordVolumes(
+async function keywordMetrics(
   tx: Tx,
   scope: ProviderScope,
   market: Market,
   domain: string,
   now: Date,
 ) {
-  const rows = await tx.execute<{ keyword: string; volume: number | null }>(sql`
+  const rows = await tx.execute<{
+    keyword: string;
+    volume: number | null;
+    difficulty: number | null;
+  }>(sql`
     select metric->>'keyword' as keyword,
-      (array_agg((metric->>'volume')::int order by ${keywordTasks.settledAt} desc, ${keywordTasks.id}) filter (where metric->>'volume' is not null))[1] as volume
+      (array_agg((metric->>'volume')::int order by ${keywordTasks.settledAt} desc, ${keywordTasks.id}) filter (where metric->>'volume' is not null))[1] as volume,
+      (array_agg((metric->>'difficulty')::float order by ${keywordTasks.settledAt} desc, ${keywordTasks.id}) filter (where metric->>'difficulty' is not null))[1] as difficulty
     from ${keywordTasks} cross join lateral jsonb_array_elements(${keywordTasks.response}->'metrics') as metric
     where ${inMarket(scope, market, domain)} and ${keywordTasks.status}='complete'
     and ${keywordTasks.settledAt}>=${new Date(+now - 30 * day)}
     group by metric->>'keyword'`);
-  return new Map(rows.rows.map((row) => [row.keyword, row.volume]));
+  return new Map(rows.rows.map((row) => [row.keyword, row]));
 }
 
 export async function researchAuthorization(
@@ -280,12 +285,13 @@ export async function researchInput(
     )
     .orderBy(desc(keywordTasks.settledAt))
     .limit(1);
-  const known = await keywordVolumes(tx, scope, market, domain, now);
-  const tracked = (stored?.tracked ?? [])
-    .map((t) => ({
-      keyword: t.keyword,
-      volume: known.get(t.keyword) ?? t.reported?.volume ?? null,
-    }))
+  const known = await keywordMetrics(tx, scope, market, domain, now);
+  const measurements = (stored?.tracked ?? []).map((t) => ({
+    keyword: t.keyword,
+    volume: known.get(t.keyword)?.volume ?? t.reported?.volume ?? null,
+    difficulty: known.get(t.keyword)?.difficulty ?? t.reported?.kd ?? null,
+  }));
+  const tracked = measurements
     .sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1))
     .map((t) => t.keyword);
   const pages =
@@ -417,6 +423,7 @@ export async function researchInput(
     input,
     site,
     authorization: keys,
+    measurements,
     ideas,
     readiness,
     settings,

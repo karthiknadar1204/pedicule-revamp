@@ -27,7 +27,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMutation } from "../mutation";
 import { time } from "../providers/format";
 import { Choice } from "../search/keywords/market";
-import { dateLabel } from "../search/performance";
+import { amount, dateLabel } from "../search/performance";
 import { Calendar } from "./calendar";
 import { Automation, Confirm, Suggest } from "./controls";
 import { Idea, IdeaRow, statuses } from "./idea";
@@ -201,6 +201,14 @@ function Board({
             <span>
               {counts.approved} of {counts.target} approved · {counts.total} of{" "}
               {counts.backlog} total
+              {counts.measured > 0 && (
+                <>
+                  {" "}
+                  · {amount(counts.monthlySearches)} monthly searches across{" "}
+                  {counts.measured} measured{" "}
+                  {counts.measured === 1 ? "topic" : "topics"}
+                </>
+              )}
             </span>
           </div>
         </div>

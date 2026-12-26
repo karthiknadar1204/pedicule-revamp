@@ -91,6 +91,8 @@ export type ContentDashboard = {
   nextId: string | null;
   counts: {
     approved: number;
+    monthlySearches: number;
+    measured: number;
     available: number;
     pending: number;
     target: number;

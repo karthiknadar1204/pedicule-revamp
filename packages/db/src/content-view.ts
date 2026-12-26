@@ -177,6 +177,7 @@ export async function present(
   } = state;
   const { readiness, settings, site, stored } = research;
   const signals = await evidence(tx, scope, displayed);
+  const tracked = new Map(research.measurements.map((m) => [m.keyword, m]));
   const items = displayed.map((row): ContentItem => {
     const {
       site: _site,
@@ -186,9 +187,16 @@ export async function present(
       changedAt: _changed,
       ...item
     } = row;
+    const measured = ["scheduled", "review", "published"].includes(item.status)
+      ? tracked.get(item.keyword)
+      : undefined;
+    const volume = measured?.volume ?? item.volume;
+    const difficulty = measured?.difficulty ?? item.difficulty;
     return {
       ...item,
-      score: demandScore(row),
+      volume,
+      difficulty,
+      score: demandScore({ volume, difficulty }),
       createdAt: row.createdAt.toISOString(),
       startedAt: row.startedAt?.toISOString() ?? null,
       expectedAt: dates.get(row.id) ?? row.startedAt?.toISOString() ?? null,
@@ -222,6 +230,11 @@ export async function present(
         ideaId: item.id,
       });
   activity.sort((a, b) => b.at.localeCompare(a.at));
+  const measured = items.filter(
+    (row) =>
+      ["approved", "scheduled", "review", "published"].includes(row.status) &&
+      (row.volume ?? 0) > 0,
+  );
   const pauseReason = config.pause?.reason ?? alarm?.reason ?? null;
   return {
     canManage,
@@ -230,6 +243,11 @@ export async function present(
     activity: activity.slice(0, 60),
     counts: {
       approved: readiness.approved,
+      measured: measured.length,
+      monthlySearches: measured.reduce(
+        (total, row) => total + (row.volume ?? 0),
+        0,
+      ),
       available: queue.length - checks.size,
       pending: readiness.inventory - readiness.approved,
       target: readiness.target,
