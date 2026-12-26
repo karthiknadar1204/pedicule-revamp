@@ -13,7 +13,8 @@ import {
   Lightbulb,
   RefreshCw,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -32,6 +33,8 @@ import { useMutation } from "../mutation";
 import { Refresh } from "../../insights/sources/controls";
 import { Records } from "./records";
 import { Performance, dateLabel } from "./performance";
+
+const Keywords = dynamic(() => import("./keywords"));
 
 type Props = {
   data: SearchDashboard;
@@ -233,6 +236,8 @@ function Signals({ r }: { r: SearchIntelligence }) {
 }
 export function SearchView({ data, filters, path, base }: Props) {
   const router = useRouter();
+  const params = useSearchParams();
+  const keywords = params.get("section") === "keywords";
   const { run, pending, error } = useMutation();
   const settings = base + "&view=google";
   const { report: r, manage } = data;
@@ -243,9 +248,9 @@ export function SearchView({ data, filters, path, base }: Props) {
         <div className="grid gap-1">
           <div className="flex flex-wrap items-center gap-3">
             <h1>Google Search</h1>
-            {link && <SyncStatus link={link} />}
+            {!keywords && link && <SyncStatus link={link} />}
           </div>
-          {link && (
+          {!keywords && link && (
             <p className="text-[13px] text-muted-foreground">
               {link.property.id.replace(/^sc-domain:/, "")} · Web · Pacific time
               {link.lastSyncedAt &&
@@ -253,7 +258,7 @@ export function SearchView({ data, filters, path, base }: Props) {
             </p>
           )}
         </div>
-        {manage && (
+        {!keywords && manage && (
           <div className="flex flex-wrap gap-2">
             <Link
               className={buttonVariants({ variant: "outline" })}
@@ -285,63 +290,101 @@ export function SearchView({ data, filters, path, base }: Props) {
           </div>
         )}
       </header>
-      {error && <p role="alert">{error}</p>}
-      {!link ? (
-        <>
-          <Signals r={r} />
-          <Card className="p-6 text-sm">
-            Connect a matching Search Console property to see clicks,
-            impressions, rankings and Google indexing. Research can begin before
-            traffic arrives.
-          </Card>
-        </>
+      <nav
+        aria-label="Search views"
+        className="flex w-fit items-center gap-1 rounded-xl bg-muted p-1"
+      >
+        {(["Search Console", "Keywords"] as const).map((label) => {
+          const selected = (label === "Keywords") === keywords;
+          const query = new URLSearchParams(params);
+          if (label === "Keywords") query.set("section", "keywords");
+          else query.delete("section");
+          return (
+            <Link
+              key={label}
+              aria-current={selected ? "page" : undefined}
+              scroll={false}
+              href={"/dashboard?" + query}
+              className={buttonVariants({
+                variant: "ghost",
+                size: "sm",
+                className: selected
+                  ? "bg-background shadow-sm hover:bg-background"
+                  : "text-muted-foreground",
+              })}
+            >
+              {label}
+            </Link>
+          );
+        })}
+      </nav>
+      {keywords ? (
+        <Keywords
+          path={path.replace(/\/google\/search$/, "/keywords")}
+          base={base}
+          queries={r.queries.map((q) => q.query)}
+        />
       ) : (
         <>
-          <Refresh active={importing(link)} />
-          {link.error && (
-            <p role="alert">
-              {failureText[link.error]}{" "}
-              {link.lastSyncedAt && "Showing the last saved report."}
-            </p>
+          {error && <p role="alert">{error}</p>}
+          {!link ? (
+            <>
+              <Signals r={r} />
+              <Card className="p-6 text-sm">
+                Connect a matching Search Console property to see clicks,
+                impressions, rankings and Google indexing. Research can begin
+                before traffic arrives.
+              </Card>
+            </>
+          ) : (
+            <>
+              <Refresh active={importing(link)} />
+              {link.error && (
+                <p role="alert">
+                  {failureText[link.error]}{" "}
+                  {link.lastSyncedAt && "Showing the last saved report."}
+                </p>
+              )}
+              <Filters base={base} filters={filters} data={data} />
+              {(r.segmented ||
+                r.truncated ||
+                r.provisionalFrom ||
+                link.limited ||
+                !r.reportedDays) && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  {r.provisionalFrom && (
+                    <Badge variant="secondary">
+                      Preliminary from {dateLabel(r.provisionalFrom)}
+                    </Badge>
+                  )}
+                  {r.segmented && (
+                    <span>
+                      Filtered totals include visible query and page pairs only.
+                    </span>
+                  )}
+                  {r.truncated && (
+                    <span>Showing the top results per breakdown.</span>
+                  )}
+                  {link.limited && <span>Google limited the import.</span>}
+                  {!r.reportedDays && (
+                    <span>
+                      {importing(link)
+                        ? "Import in progress."
+                        : "No reported days in this range. Research can still continue."}
+                    </span>
+                  )}
+                </div>
+              )}
+              <Performance data={data} path={path} filters={filters} />
+              <Signals r={r} />
+              <Records
+                data={data}
+                settings={settings}
+                filters={filters}
+                path={path}
+              />
+            </>
           )}
-          <Filters base={base} filters={filters} data={data} />
-          {(r.segmented ||
-            r.truncated ||
-            r.provisionalFrom ||
-            link.limited ||
-            !r.reportedDays) && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              {r.provisionalFrom && (
-                <Badge variant="secondary">
-                  Preliminary from {dateLabel(r.provisionalFrom)}
-                </Badge>
-              )}
-              {r.segmented && (
-                <span>
-                  Filtered totals include visible query and page pairs only.
-                </span>
-              )}
-              {r.truncated && (
-                <span>Showing the top results per breakdown.</span>
-              )}
-              {link.limited && <span>Google limited the import.</span>}
-              {!r.reportedDays && (
-                <span>
-                  {importing(link)
-                    ? "Import in progress."
-                    : "No reported days in this range. Research can still continue."}
-                </span>
-              )}
-            </div>
-          )}
-          <Performance data={data} path={path} filters={filters} />
-          <Signals r={r} />
-          <Records
-            data={data}
-            settings={settings}
-            filters={filters}
-            path={path}
-          />
         </>
       )}
     </div>
