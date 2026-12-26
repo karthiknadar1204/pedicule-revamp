@@ -47,7 +47,7 @@ export function Confirm<C extends ContentCommand | ArticleCommand>({
         <Button
           disabled={pending}
           variant={
-            ["cancel", "dismiss"].includes(command.action)
+            ["cancel", "dismiss", "discard"].includes(command.action)
               ? "destructive"
               : "default"
           }

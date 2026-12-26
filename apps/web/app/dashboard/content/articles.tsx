@@ -12,11 +12,27 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { time } from "../providers/format";
 import { dateLabel } from "../search/performance";
+import { EditorialPreferences } from "./editorial-preferences";
 import { modes } from "./article-controls";
 
-const stages = { research: "Research", plan: "Planning", write: "Writing" };
+const stages = {
+  research: "Research",
+  plan: "Planning",
+  write: "Writing",
+  verify: "Verifying",
+};
 function label(a: ArticleSummary) {
-  if (a.status === "completed") return "Draft ready";
+  if (a.status === "completed") {
+    if (!a.review) return "Draft ready";
+    const labels = {
+      checking: "Checking draft",
+      blocked: a.score == null ? "Needs verification" : "Needs changes",
+      ready: "Awaiting approval",
+      approved: "Approved",
+      discarded: "Discarded",
+    };
+    return labels[a.review];
+  }
   if (a.status === "uncertain") return "Check provider";
   if (a.taskId) return "Awaiting agent";
   if (a.status === "running") return stages[a.stage];
@@ -25,13 +41,17 @@ function label(a: ArticleSummary) {
 
 export function ArticleStatus({ article }: { article: ArticleSummary }) {
   const color =
-    article.status === "completed"
-      ? "text-chart-3 bg-chart-3/10"
-      : article.status === "failed" || article.status === "uncertain"
-        ? "text-destructive bg-destructive/10"
-        : article.status === "parked"
-          ? "text-chart-4 bg-chart-4/10"
-          : "";
+    article.review === "discarded"
+      ? "text-muted-foreground"
+      : article.review === "blocked" || article.review === "ready"
+        ? "text-chart-4 bg-chart-4/10"
+        : article.status === "completed"
+          ? "text-chart-3 bg-chart-3/10"
+          : article.status === "failed" || article.status === "uncertain"
+            ? "text-destructive bg-destructive/10"
+            : article.status === "parked"
+              ? "text-chart-4 bg-chart-4/10"
+              : "";
   return (
     <Badge variant="secondary" className={color}>
       <span className="size-1.5 rounded-full bg-current" />
@@ -44,10 +64,12 @@ export function Articles({
   data,
   href,
   settings,
+  path,
 }: {
   data: ArticleDashboard;
   href: string;
   settings: () => void;
+  path: string;
 }) {
   return (
     <div className="grid min-w-0 gap-4">
@@ -58,10 +80,13 @@ export function Articles({
           {modes.find((m) => m.value === data.settings.mode)?.label}
         </p>
         {data.editable && (
-          <Button size="sm" variant="outline" onClick={settings}>
-            <Settings2 />
-            Writing settings
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <EditorialPreferences path={path} />
+            <Button size="sm" variant="outline" onClick={settings}>
+              <Settings2 />
+              Writing settings
+            </Button>
+          </div>
         )}
       </div>
       {data.articles.length ? (
@@ -98,6 +123,7 @@ export function Articles({
                           {dateLabel(a.updatedAt)}
                         </time>{" "}
                         · {a.facts} facts · {a.sources} sources
+                        {a.score != null && <> · Score {a.score}/100</>}
                       </span>
                       {a.reason && (
                         <span className="line-clamp-2 text-[13px] text-muted-foreground">

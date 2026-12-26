@@ -159,6 +159,10 @@ function Board({
     followed && followed.status !== "approved" ? followed.status : choice;
   const [notice, notify] = useState("");
   const current = writing?.articles.find(active);
+  const awaiting =
+    writing?.articles
+      .filter((article) => article.review === "ready" && !active(article))
+      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)) ?? [];
   const next = items.find((item) => item.id === data.nextId);
   const approved = items.filter((item) => item.status === "approved");
   const selected =
@@ -397,6 +401,36 @@ function Board({
           </div>
         </section>
       )}
+      {awaiting[0] && writing?.editable && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-chart-3/20 bg-chart-3/5 px-4 py-3 text-sm"
+        >
+          <p className="min-w-0 flex-1 basis-48">
+            <span className="font-medium">
+              {awaiting.length}{" "}
+              {awaiting.length === 1 ? "article needs" : "articles need"}{" "}
+              approval
+            </span>
+            <span className="mt-0.5 block truncate text-muted-foreground">
+              {awaiting[0].title || awaiting[0].keyword}
+            </span>
+          </p>
+          <Link
+            prefetch={false}
+            className={buttonVariants({ size: "sm", variant: "outline" })}
+            href={
+              articlesUrl +
+              "&article=" +
+              encodeURIComponent(awaiting[0].id) +
+              "&tab=review"
+            }
+          >
+            {awaiting.length === 1 ? "Review draft" : "Review oldest"}{" "}
+            <ChevronRight />
+          </Link>
+        </div>
+      )}
       <Tabs
         value={tab}
         onValueChange={(value) => {
@@ -511,6 +545,7 @@ function Board({
         <TabsContent value="articles" className="min-w-0">
           {writing ? (
             <Articles
+              path={path}
               data={writing}
               href={articlesUrl}
               settings={() => display("writing")}

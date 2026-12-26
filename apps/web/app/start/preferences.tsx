@@ -140,31 +140,69 @@ function Market({ initial }: { initial: SetupPreferences }) {
   );
 }
 
-function edits(data: FormData, saved: SetupPreferences) {
-  const values = Object.fromEntries(
-    [
-      "company",
-      "description",
-      "country",
-      "language",
-      "launchDate",
-      "houseRules",
-    ].map((key) => [key, String(data.get(key) ?? "").trim()]),
-  );
-  const next = {
-    ...values,
-    launchDate: values.launchDate || null,
+export function editorialValues(data: FormData) {
+  return {
     review: data.has("review"),
-    ownerFacts: String(data.get("ownerFacts") ?? "")
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean),
+    houseRules: String(data.get("houseRules") ?? "").trim(),
     disabledTypes: articleTypes.filter(
       (item) => !data.getAll("types").includes(item),
     ),
     disabledBlocks: articleBlocks.filter(
       (item) => !data.getAll("blocks").includes(item),
     ),
+  };
+}
+
+export function EditorialFields({ initial }: { initial: SetupPreferences }) {
+  return (
+    <>
+      <div className="grid gap-2">
+        <Label htmlFor="rules">Editorial guidelines</Label>
+        <Textarea
+          id="rules"
+          name="houseRules"
+          maxLength={2000}
+          defaultValue={initial.houseRules}
+        />
+      </div>
+      <fieldset>
+        <legend className="mb-3">Article types · choose at least two</legend>
+        <Choices
+          name="types"
+          items={articleTypes}
+          off={initial.disabledTypes}
+        />
+      </fieldset>
+      <fieldset>
+        <legend className="mb-3">Optional article sections</legend>
+        <Choices
+          name="blocks"
+          items={articleBlocks}
+          off={initial.disabledBlocks}
+        />
+      </fieldset>
+      <Label className="border-t pt-4">
+        <Checkbox name="review" defaultChecked={initial.review} />
+        Review articles before publication
+      </Label>
+    </>
+  );
+}
+
+function edits(data: FormData, saved: SetupPreferences) {
+  const values = Object.fromEntries(
+    ["company", "description", "country", "language", "launchDate"].map(
+      (key) => [key, String(data.get(key) ?? "").trim()],
+    ),
+  );
+  const next = {
+    ...values,
+    launchDate: values.launchDate || null,
+    ownerFacts: String(data.get("ownerFacts") ?? "")
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean),
+    ...editorialValues(data),
   };
   const payload = Object.fromEntries(
     Object.entries(next).filter(
@@ -277,37 +315,7 @@ export function Preferences({ site }: { site: SetupState }) {
                 Up to eight facts, one per line, 8–240 characters each.
               </p>
             </div>
-            <div className="grid gap-2">
-              <Label htmlFor="rules">Editorial guidelines</Label>
-              <Textarea
-                id="rules"
-                name="houseRules"
-                maxLength={2000}
-                defaultValue={initial.houseRules}
-              />
-            </div>
-            <fieldset>
-              <legend className="mb-3">
-                Article types · choose at least two
-              </legend>
-              <Choices
-                name="types"
-                items={articleTypes}
-                off={initial.disabledTypes}
-              />
-            </fieldset>
-            <fieldset>
-              <legend className="mb-3">Optional article sections</legend>
-              <Choices
-                name="blocks"
-                items={articleBlocks}
-                off={initial.disabledBlocks}
-              />
-            </fieldset>
-            <Label className="border-t pt-4">
-              <Checkbox name="review" defaultChecked={initial.review} />
-              Review articles before publication
-            </Label>
+            <EditorialFields initial={initial} />
             {error && (
               <p role="alert" className="text-destructive">
                 {error}

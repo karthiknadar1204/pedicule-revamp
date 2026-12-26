@@ -69,7 +69,7 @@ function Details({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Support({
+export function Support({
   ids,
   sheet,
 }: {

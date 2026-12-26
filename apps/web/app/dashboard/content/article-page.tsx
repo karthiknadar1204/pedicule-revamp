@@ -9,6 +9,8 @@ import {
   FileText,
   History,
   Link2,
+  ClipboardCheck,
+  Pencil,
   ListTree,
   Search,
 } from "lucide-react";
@@ -26,15 +28,44 @@ import { active, modes } from "./article-controls";
 import { Draft, Evidence, Plan, Receipts, stepTitle } from "./article-reader";
 import { ArticleStatus } from "./articles";
 import { Confirm } from "./controls";
+import { Checks, Revisions } from "./editorial-report";
+import { ArticleEditor, type Edit } from "./article-editor";
 
 const sections = [
   { key: "draft", name: "Draft", icon: FileText },
+  { key: "review", name: "Review", icon: ClipboardCheck },
   { key: "plan", name: "Plan", icon: ListTree },
   { key: "evidence", name: "Evidence", icon: BookOpen },
   { key: "activity", name: "Activity", icon: History },
 ] as const;
 
-type Action = Extract<ArticleCommand, { id: string }>;
+type Action = Exclude<Extract<ArticleCommand, { id: string }>, Edit>;
+const prompts = {
+  verify: [
+    "Verify draft",
+    "Run editorial checks and repair supported issues. Additional AI requests can use your provider credits.",
+  ],
+  approve: [
+    "Approve draft",
+    "Approve this revision for website implementation. The live page stays unchanged.",
+  ],
+  discard: [
+    "Discard draft",
+    "Remove this article from review and dismiss its topic. Its history stays available.",
+  ],
+  restore: [
+    "Restore revision",
+    "Save this version as a new revision. Verification and approval must be repeated.",
+  ],
+  resume: [
+    "Resume article",
+    "Continue from the last saved step. Further provider calls may use credits.",
+  ],
+  cancel: [
+    "Cancel article",
+    "Stop this article and pause automation. Provider requests already sent may still incur charges.",
+  ],
+} as const;
 type Props = {
   id: string;
   path: string;
@@ -76,15 +107,23 @@ function Review({
   data,
   editable,
   confirm,
+  edit,
 }: {
+  edit: () => void;
   data: ArticleDetail;
   editable: boolean;
   confirm: (action: Action) => void;
 }) {
   const params = useSearchParams();
   const { id, status, taskId, reason, nextAt, draft, plan, evidence } = data;
-  const available = sections.filter(
-    ({ key }) => key === "activity" || data[key],
+  const canChange =
+    editable &&
+    status === "completed" &&
+    !!draft &&
+    !!plan &&
+    data.review !== "discarded";
+  const available = sections.filter(({ key }) =>
+    key === "review" ? !!draft : key === "activity" || data[key],
   );
   const tab =
     available.find((s) => s.key === params.get("tab"))?.key ??
@@ -127,13 +166,29 @@ function Review({
           className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-muted-foreground"
         >
           <ArticleStatus article={data} />
+          {data.revision && <span>Revision {data.revision}</span>}
+          {data.score != null && (
+            <Button
+              size="xs"
+              variant="link"
+              className="h-auto px-0"
+              onClick={() => change("review")}
+            >
+              Score {data.score}/100
+            </Button>
+          )}
           {title !== data.keyword && (
             <span className="inline-flex min-w-0 items-center gap-1.5">
               <Search size={14} className="shrink-0" />
               {data.keyword}
             </span>
           )}
-          {words != null && <span>{words.toLocaleString("en")} words</span>}
+          {words != null && (
+            <span>
+              {words.toLocaleString("en")} words ·{" "}
+              {Math.max(1, Math.round(words / 200))} min read
+            </span>
+          )}
           <time title={time(data.updatedAt)} dateTime={data.updatedAt}>
             Updated {dateLabel(data.updatedAt)}
           </time>
@@ -179,30 +234,71 @@ function Review({
         </div>
       )}
       <Tabs value={tab} onValueChange={change} className="min-w-0 gap-6">
-        <div className="z-9 flex min-w-0 items-center justify-between border-b bg-background sticky top-0 min-[801px]:top-[52px]">
+        <div className="z-9 flex min-w-0 flex-wrap items-center justify-between gap-x-2 border-b bg-background sticky top-0 min-[801px]:top-[52px]">
           <TabsList
             aria-label="Article details"
             variant="line"
-            className="-ml-1 w-full gap-0 px-0 group-data-horizontal/tabs:h-11 sm:w-auto sm:gap-4"
+            className="-ml-1 w-full min-w-0 gap-0 px-0 group-data-horizontal/tabs:h-11 sm:w-auto lg:gap-1"
           >
             {sections.map(({ key, name, icon: Icon }) => (
               <TabsTrigger
                 key={key}
                 value={key}
                 disabled={!available.some((s) => s.key === key)}
-                className="px-1 text-[13px] group-data-horizontal/tabs:after:bottom-[-4px] group-data-[variant=line]/tabs-list:after:bg-chart-1 sm:px-2 sm:text-sm"
+                className="min-w-0 px-0.5 text-xs group-data-horizontal/tabs:after:bottom-[-4px] group-data-[variant=line]/tabs-list:after:bg-chart-1 sm:px-2 sm:text-[13px]"
               >
                 <Icon className="hidden sm:block" />
                 {name}
               </TabsTrigger>
             ))}
           </TabsList>
+          {canChange && (
+            <div className="ml-auto flex gap-2 py-2">
+              <Button size="sm" variant="outline" onClick={edit}>
+                <Pencil /> Edit draft
+              </Button>
+              {data.review === "ready" ? (
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    confirm({
+                      action: "approve",
+                      id,
+                      updatedAt: data.updatedAt,
+                    })
+                  }
+                >
+                  <Check /> Approve draft
+                </Button>
+              ) : (
+                data.review !== "approved" && (
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      confirm({
+                        action: "verify",
+                        id,
+                        updatedAt: data.updatedAt,
+                      })
+                    }
+                  >
+                    <ClipboardCheck /> Verify draft
+                  </Button>
+                )
+              )}
+            </div>
+          )}
         </div>
         <div className="grid min-w-0 items-start gap-8 min-[1100px]:grid-cols-[minmax(0,1fr)_15rem] min-[1300px]:gap-14">
           <div className="min-w-0" ref={panel}>
             <TabsContent value="draft">
               {tab === "draft" && draft && (
                 <Draft draft={draft} sheet={evidence} />
+              )}
+            </TabsContent>
+            <TabsContent value="review">
+              {tab === "review" && (
+                <Checks data={data} confirm={canChange ? confirm : null} />
               )}
             </TabsContent>
             <TabsContent value="plan">
@@ -212,7 +308,12 @@ function Review({
               {tab === "evidence" && evidence && <Evidence sheet={evidence} />}
             </TabsContent>
             <TabsContent value="activity">
-              {tab === "activity" && <Receipts article={data} />}
+              {tab === "activity" && (
+                <>
+                  <Revisions data={data} restore={canChange ? confirm : null} />
+                  <Receipts article={data} />
+                </>
+              )}
             </TabsContent>
           </div>
           <aside className="grid min-w-0 gap-6 text-[13px] min-[1100px]:sticky min-[1100px]:top-32 min-[1100px]:max-h-[calc(100dvh-9rem)] min-[1100px]:overflow-y-auto">
@@ -244,6 +345,22 @@ function Review({
                 ))}
               </dl>
             </section>
+            {plan && draft && (
+              <section
+                className="grid min-w-0 gap-2 border-t pt-4"
+                aria-label="Search preview"
+              >
+                <h2 className="text-sm font-medium">Search preview</h2>
+                <p className="break-all text-xs text-muted-foreground">
+                  {data.target ||
+                    (evidence?.site.url.replace(/\/$/, "") ?? "") +
+                      "/" +
+                      plan.slug}
+                </p>
+                <p className="text-sm font-medium text-chart-1">{plan.title}</p>
+                <p className="text-muted-foreground">{plan.description}</p>
+              </section>
+            )}
           </aside>
         </div>
       </Tabs>
@@ -307,6 +424,7 @@ export default function ArticlePage({
   const [article, setArticle] = useState<ArticleDetail>();
   const [failed, fail] = useState(false);
   const [version, refresh] = useState(0);
+  const [editing, edit] = useState<ArticleDetail>();
   const [command, confirm] = useState<Action | null>(null);
   const { run, pending, error, clearError } = useMutation();
   useEffect(() => {
@@ -348,6 +466,36 @@ export default function ArticlePage({
       clearTimeout(timer);
     };
   }, [id, path, version, pending]);
+  function submit(value: Action | Edit) {
+    run(async (send) => {
+      await send(path, "POST", value, {
+        ...errors,
+        CONTENT_CHANGED:
+          "This draft changed. Reload the latest revision before trying again.",
+        INVALID_INPUT:
+          "Check your links and article structure. Use a single title, safe links and Markdown without raw HTML or JSX.",
+      });
+      confirm(null);
+      edit(undefined);
+      setArticle(undefined);
+      refresh((v) => v + 1);
+      window.scrollTo({ top: 0 });
+    });
+  }
+  if (editing)
+    return (
+      <ArticleEditor
+        data={editing}
+        error={error}
+        pending={pending}
+        submit={submit}
+        close={() => {
+          clearError();
+          edit(undefined);
+          window.scrollTo({ top: 0 });
+        }}
+      />
+    );
   return (
     <div
       data-article-review
@@ -388,30 +536,27 @@ export default function ArticlePage({
         </p>
       )}
       {article ? (
-        <Review data={article} editable={editable} confirm={confirm} />
+        <Review
+          data={article}
+          editable={editable}
+          confirm={confirm}
+          edit={() => {
+            clearError();
+            edit(article);
+            window.scrollTo({ top: 0 });
+          }}
+        />
       ) : (
         !failed && <Skeleton className="h-64" aria-label="Loading article" />
       )}
       {command && (
         <Confirm
-          title={
-            command.action === "resume" ? "Resume article" : "Cancel article"
-          }
-          detail={
-            command.action === "resume"
-              ? "Continue from the last saved step. Further provider calls may use credits."
-              : "Stop this article and pause automation. Provider requests already sent may still incur charges."
-          }
+          title={prompts[command.action][0]}
+          detail={prompts[command.action][1]}
           command={command}
           pending={pending}
           error={error}
-          submit={(value) =>
-            run(async (send) => {
-              await send(path, "POST", value, errors);
-              confirm(null);
-              refresh((v) => v + 1);
-            })
-          }
+          submit={submit}
           close={() => {
             clearError();
             confirm(null);

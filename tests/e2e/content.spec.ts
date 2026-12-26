@@ -526,3 +526,213 @@ test("32–33 · Article review supports deep links, history and incomplete runs
     await fitsPhone(page);
   });
 });
+
+test("34 · Approvals are revision-specific, stale edits are refused and restoring a previous draft requires verification", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60_000);
+  await withSession(context, async ({ user }) => {
+    const { settings, workspaceId, projectId, api } = project(user.id);
+    const [ready] = fixture(
+      "content-data",
+      workspaceId,
+      projectId,
+      "editorial",
+      user.id,
+    );
+    const list = settings.replace(
+      "&view=google",
+      "&view=content&section=articles",
+    );
+    const path = api + "/content/articles/" + ready.id;
+    const detail = async () => (await page.request.get(path)).json();
+    await page.goto(list);
+    await page.getByRole("link", { name: "Review draft", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Editorial score" }),
+    ).toBeVisible();
+    await expect(button(page, "Score 100/100")).toBeVisible();
+    await expect(page.getByRole("list", { name: "Claims" })).toContainText(
+      "Supported",
+    );
+    const older = await context.newPage();
+    try {
+      await older.goto(page.url());
+      await button(older, "Edit draft").click();
+      await older.getByLabel("Article title").fill("Earlier title");
+      await button(page, "Approve draft").click();
+      await button(page.getByRole("dialog"), "Approve draft").click();
+      await expect(page.getByText("Approved", { exact: true })).toBeVisible();
+      await button(older, "Save revision").click();
+      await expect(older.getByRole("alert")).toContainText(
+        "This draft changed",
+      );
+      await expect(older.getByLabel("Article title")).toHaveValue(
+        "Earlier title",
+      );
+      expect((await detail()).review).toBe("approved");
+      await button(older, "Cancel").click();
+      await button(older, "Discard changes").click();
+    } finally {
+      await older.close();
+    }
+    await button(page, "Edit draft").click();
+    await page
+      .getByLabel("Article title")
+      .fill("Invoice reconciliation for suppliers");
+    await page
+      .getByLabel("Search description")
+      .fill("Find the matching payment before you approve an invoice.");
+    await page.getByLabel("Table row 2, column 2").fill("Confirmed");
+    await page
+      .getByLabel("Article block 2")
+      .fill(
+        "Review the [payment reference](https://accounts.example.org/guide) before recording each invoice.",
+      );
+    await page.getByRole("tab", { name: "Preview" }).click();
+    await expect(page.getByRole("cell", { name: "Confirmed" })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /payment reference/i }),
+    ).toHaveAttribute("href", "https://accounts.example.org/guide");
+    await button(page, "Save revision").click();
+    await expect(
+      page.getByRole("heading", {
+        name: "Invoice reconciliation for suppliers",
+        level: 1,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Needs verification", { exact: true }),
+    ).toBeVisible();
+    await expect(button(page, "Approve draft")).toHaveCount(0);
+    const changed = await detail();
+    expect(changed.revision).toBe(3);
+    expect(changed.draft.markdown).toContain("Confirmed");
+    expect(changed.draft.citations[0].factIds).toEqual(["f1"]);
+    expect(changed.editorial.decisions).toMatchObject([
+      { revision: 2, action: "approve" },
+    ]);
+    await page.getByRole("tab", { name: "Activity" }).click();
+    await page.getByText("Revision 2 · Edited", { exact: true }).click();
+    await expect(page.getByText("Changes from revision 2 to 3")).toBeVisible();
+    await button(page, "Restore revision 2").click();
+    await button(page.getByRole("dialog"), "Restore revision").click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: ready.title }),
+    ).toBeVisible();
+    await expect(button(page, "Verify draft")).toBeVisible();
+    const restored = await detail();
+    expect(restored.revision).toBe(4);
+    expect(restored.draft.markdown).toBe(
+      changed.editorial.revisions[1].markdown,
+    );
+    expect(restored.review).toBe("blocked");
+    await page.reload();
+    await expect(page.getByText("Revision 4 · Restored")).toBeVisible();
+  });
+});
+
+test("34 · Phone review shows the blocking passage, matching evidence, filtered claims and discard confirmation", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const { settings, workspaceId, projectId } = project(user.id);
+    const [, blocked] = fixture(
+      "content-data",
+      workspaceId,
+      projectId,
+      "editorial",
+      user.id,
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(
+      settings.replace(
+        "&view=google",
+        "&view=content&section=articles&article=" + blocked.id + "&tab=review",
+      ),
+    );
+    const findings = page.getByRole("list", { name: "Editorial findings" });
+    await expect(findings).toContainText("Blocking");
+    await expect(findings).toContainText(
+      "The source does not support this claim.",
+    );
+    await expect(button(page, "Approve draft")).toHaveCount(0);
+    await findings.getByText(/Supporting facts/).click();
+    await expect(findings).toContainText(
+      "Use the payment reference to find the invoice.",
+    );
+    await expect(findings.getByRole("link")).toHaveAttribute(
+      "href",
+      "https://accounts.example.org/guide",
+    );
+    await page
+      .getByRole("searchbox", { name: "Search claims" })
+      .fill("not in this draft");
+    await expect(page.getByText("No matching claims.")).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search claims" }).clear();
+    await page.getByRole("combobox", { name: "Filter verdicts" }).click();
+    await page.getByRole("option", { name: /Contradicted/ }).click();
+    await expect(page.getByRole("list", { name: "Claims" })).toContainText(
+      "The reference is unrelated.",
+    );
+    await fitsPhone(page);
+    await button(page, "Edit draft").click();
+    await fitsPhone(page);
+    await page.getByRole("tab", { name: "Markdown" }).click();
+    await fitsPhone(page);
+    await button(page, "Cancel").click();
+    await button(page, "Discard draft").click();
+    await button(page.getByRole("dialog"), "Cancel").click();
+    await button(page, "Discard draft").click();
+    await button(page.getByRole("dialog"), "Discard draft").click();
+    await expect(page.getByText("Discarded", { exact: true })).toBeVisible();
+    await expect(button(page, "Edit draft")).toHaveCount(0);
+    await fitsPhone(page);
+  });
+});
+
+test("34 · Review preferences preserve waiting articles and require two enabled formats", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const { settings, workspaceId, projectId, api } = project(user.id);
+    fixture("content-data", workspaceId, projectId, "editorial", user.id);
+    await page.goto(
+      settings.replace("&view=google", "&view=content&section=articles"),
+    );
+    await button(page, "Editorial preferences").click();
+    const drawer = page.getByRole("dialog");
+    const types = drawer
+      .getByRole("group", { name: /Article types/i })
+      .getByRole("checkbox");
+    await expect(types).toHaveCount(5);
+    for (const item of (await types.all()).slice(1)) await item.uncheck();
+    const save = button(drawer, "Save editorial preferences");
+    await save.click();
+    await expect(drawer.getByRole("alert")).toContainText("at least two");
+    await types.nth(1).check();
+    await drawer.getByRole("checkbox", { name: "Comparison table" }).uncheck();
+    await drawer
+      .getByRole("checkbox", { name: "Review articles before publication" })
+      .uncheck();
+    await drawer
+      .getByLabel("Editorial guidelines")
+      .fill("Write in short paragraphs.");
+    await save.click();
+    await expect(drawer).toHaveCount(0);
+    await page.reload();
+    await expect(
+      page.getByRole("link", { name: "Review draft", exact: true }),
+    ).toBeVisible();
+    const snapshot = await (await page.request.get(api + "/setup")).json();
+    expect(snapshot.preferences).toMatchObject({
+      review: false,
+      houseRules: "Write in short paragraphs.",
+    });
+    expect(snapshot.preferences.disabledBlocks).toContain("comparison_table");
+    expect(snapshot.preferences.disabledTypes).toHaveLength(3);
+  });
+});
