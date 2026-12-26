@@ -9,7 +9,7 @@ import {
   workspace,
   workspaces,
 } from "@repo/contracts";
-import { openDatabase } from "@repo/db";
+import { openDatabase, workspaceService } from "@repo/db";
 import { betterAuth } from "better-auth";
 import { testUtils } from "better-auth/plugins";
 import { createApp } from "../src/app";
@@ -220,4 +220,107 @@ test("only the email recipient can redeem a current project grant, exactly once"
     subject: "Renamed",
   });
   expect(Number.isFinite(Date.parse(edit!.createdAt))).toBe(true);
+});
+
+test("parallel Google intents preserve the initiating project and session and recheck access after demotion", async () => {
+  const owner = await signIn("Site owner", true);
+  const admin = await signIn("Project admin", true);
+  const service = workspaceService(database, owner.user);
+  const { id: workspaceId } = await service.createWorkspace("Search");
+  const first = await service.createProject(workspaceId, "First");
+  const second = await service.createProject(workspaceId, "Second");
+  const invite = await service.invite(workspaceId, {
+    email: admin.user.email,
+    role: "admin",
+    projectIds: [first.id],
+  });
+  await workspaceService(database, admin.user).accept(invite.token);
+  const reporting = authRoutes(
+    auth,
+    database,
+    Buffer.from(crypto.randomUUID().slice(0, 32)).toString("base64"),
+    {
+      clientId: "local.apps.googleusercontent.com",
+      clientSecret: crypto.randomUUID(),
+    },
+  );
+  const path = origin + "/api/integrations/google/";
+  async function start(cookie: string, projectId: string, setup: boolean) {
+    const response = await reporting.request(path + "authorize", {
+      method: "POST",
+      headers: { cookie, Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        workspaceId,
+        projectId,
+        setup,
+        services: ["search"],
+      }),
+    });
+    expect(response.status).toBe(200);
+    const { url } = (await response.json()) as { url: string };
+    const state = new URL(url).searchParams.get("state")!;
+    return {
+      cookie: response.headers.get("set-cookie")!.split(";")[0],
+      back: path + "callback?state=" + state,
+    };
+  }
+  const a = await start(owner.cookie, first.id, true);
+  const b = await start(owner.cookie, second.id, false);
+  const cookies = (session: string) => [session, a.cookie, b.cookie].join("; ");
+  const otherSession = await accounts.getAuthHeaders({ userId: owner.user.id });
+  const wrong = await reporting.request(a.back + "&error=access_denied", {
+    headers: { cookie: cookies(otherSession.get("cookie")!) },
+  });
+  expect(wrong.status).toBe(400);
+  expect(await wrong.json()).toEqual({ code: "GOOGLE_INVALID" });
+  for (const [attempt, destination] of [
+    [
+      a,
+      "/start?workspace=" +
+        workspaceId +
+        "&project=" +
+        first.id +
+        "&step=google",
+    ],
+    [
+      b,
+      "/dashboard?workspace=" +
+        workspaceId +
+        "&project=" +
+        second.id +
+        "&view=google",
+    ],
+  ] as const) {
+    const back = await reporting.request(
+      attempt.back + "&error=access_denied",
+      { headers: { cookie: cookies(owner.cookie) } },
+    );
+    expect(back.status).toBe(303);
+    expect(back.headers.get("location")).toBe(
+      origin + destination + "&google=denied",
+    );
+  }
+  const revoked = await start(admin.cookie, first.id, false);
+  const demote = await owner.request(
+    "PATCH",
+    root + "/" + workspaceId + "/members/" + admin.user.id,
+    { role: "viewer", projectIds: [first.id] },
+  );
+  expect(demote.status).toBe(200);
+  const back = await reporting.request(revoked.back + "&code=unused", {
+    headers: { cookie: [admin.cookie, revoked.cookie].join("; ") },
+  });
+  expect(back.headers.get("location")).toBe(
+    origin +
+      "/dashboard?workspace=" +
+      workspaceId +
+      "&project=" +
+      first.id +
+      "&view=google&google=failed",
+  );
+  const state = await owner.request(
+    "GET",
+    root + "/" + workspaceId + "/projects/" + first.id + "/google",
+  );
+  expect(await state.json()).toMatchObject({ grants: [], links: [] });
 });

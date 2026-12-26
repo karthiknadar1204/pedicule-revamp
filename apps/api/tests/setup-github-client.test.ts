@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
 import {
+  confirmDestination,
+  servedAssets,
+  verificationPath,
+} from "../src/setup-verification";
+import {
   githubFailure,
   githubRequest,
   installationCapability,
@@ -132,4 +137,54 @@ test("rate limits and outages preserve connection state until GitHub can verify 
   expect(githubFailure(404, headers, "")).toBe("GITHUB_ACCESS");
   expect(githubFailure(301, headers, "")).toBe("GITHUB_CHANGED");
   expect(githubFailure(409, headers, "")).toBe("GITHUB_EMPTY");
+});
+
+test("verification destinations respect the inspected app root, deployed assets and owner confirmation", () => {
+  const file = "google123.html";
+  const assets = servedAssets({
+    url: "https://studio.test/docs/",
+    html: '<img src="brand/icon.png"><img src="/other/brand.png"><link href="https://other.test/docs/f.ico"><link href="favicon.ico">',
+  });
+  expect(assets).toEqual(["brand/icon.png", "favicon.ico"]);
+  expect(
+    verificationPath(
+      "website",
+      ["website/resources/brand/icon.png", "website/resources/favicon.ico"],
+      assets,
+      file,
+    ),
+  ).toBe("website/resources/" + file);
+  expect(
+    verificationPath(
+      "apps/web",
+      ["apps/api/public/a.png", "apps/web/next.config.ts"],
+      [],
+      file,
+    ),
+  ).toBe("apps/web/public/" + file);
+  expect(
+    verificationPath(
+      "website",
+      ["website/static/f.png", "website/public/a.png"],
+      ["f.png"],
+      file,
+    ),
+  ).toBe("website/static/" + file);
+  expect(verificationPath("", ["index.html"], [], file)).toBe(file);
+  expect(
+    verificationPath("", ["public/f.png", "static/f.png"], ["f.png"], file),
+  ).toBeNull();
+  expect(verificationPath("../web", ["index.html"], [], file)).toBeNull();
+  expect(verificationPath(".github", [], [], file)).toBeNull();
+  const expected = {
+    repository: "studio/photos",
+    file,
+    branch: "release",
+    sha: "a".repeat(40),
+  };
+  expect(() => confirmDestination(expected, { ...expected })).not.toThrow();
+  for (const key of Object.keys(expected))
+    expect(() =>
+      confirmDestination(expected, { ...expected, [key]: "changed" }),
+    ).toThrow();
 });

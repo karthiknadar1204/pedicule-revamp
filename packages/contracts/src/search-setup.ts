@@ -71,6 +71,7 @@ export const googlePropertySetup = z.strictObject({
   grantId: resourceId,
   siteUrl: z.string(),
   confirmation: z.optional(destination),
+  waitingFor: z.optional(z.string()),
 });
 export type GooglePropertySetup = z.infer<typeof googlePropertySetup>;
 export const googleVerification = z.object({

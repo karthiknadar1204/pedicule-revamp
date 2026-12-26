@@ -1,5 +1,6 @@
 import { downloadArchive } from "./repository-archive";
 import { sign } from "node:crypto";
+import { verificationBody } from "@repo/google";
 import {
   setupRepository,
   setupRepositoryOption,
@@ -132,6 +133,7 @@ async function appToken(
   app: App,
   installationId: number,
   repositoryId: number | null,
+  permission: "read" | "write",
 ) {
   const { token } = z.object({ token: z.string().check(z.minLength(1)) }).parse(
     await request(
@@ -140,7 +142,7 @@ async function appToken(
       repositoryId
         ? {
             repository_ids: [repositoryId],
-            permissions: { contents: "read" },
+            permissions: { contents: permission },
           }
         : { permissions: { metadata: "read" } },
     ),
@@ -290,7 +292,7 @@ export async function reuseInstallation(
   previous: Installer & Pick<SetupRepository, "installationId">,
 ) {
   await capability(app, previous.installationId);
-  const token = await appToken(app, previous.installationId, null);
+  const token = await appToken(app, previous.installationId, null, "read");
   return repositories(token, previous.installationId, previous, true);
 }
 
@@ -356,7 +358,12 @@ async function openRepository(
   installer: Installer,
 ) {
   const { status, permissions } = await capability(app, option.installationId);
-  const token = await appToken(app, option.installationId, option.repositoryId);
+  const token = await appToken(
+    app,
+    option.installationId,
+    option.repositoryId,
+    "read",
+  );
   const data = details.parse(
     await request(token, "/repositories/" + option.repositoryId),
   );
@@ -438,6 +445,57 @@ export async function repositoryPaths(
 ) {
   const { head, token } = await openRepository(app, option, installer);
   return { ...head, ...(await files(token, head.fullName, head.sha)) };
+}
+
+export async function commitVerification(
+  app: App,
+  repository: SetupRepository,
+  file: string,
+) {
+  const content = verificationBody(file.split("/").at(-1)!);
+  if (!/^(?:[a-zA-Z0-9_-][a-zA-Z0-9._-]*\/)*google[\w-]+\.html$/.test(file))
+    throw new WorkspaceError(409, "GITHUB_CHANGED");
+  const { head, token } = await pinnedRepository(app, repository);
+  if (!head.canPublish) throw new WorkspaceError(403, "GITHUB_ACCESS");
+  const current = await files(token, head.fullName, head.sha);
+  if (current.truncated || current.paths.includes(file))
+    throw new WorkspaceError(409, "GITHUB_CHANGED");
+  const writable = await appToken(
+    app,
+    repository.installationId,
+    repository.repositoryId,
+    "write",
+  );
+  const result = await request(writable, "/graphql", {
+    query:
+      "mutation AddVerification($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+    variables: {
+      input: {
+        branch: {
+          repositoryNameWithOwner: head.fullName,
+          branchName: head.branch,
+        },
+        expectedHeadOid: head.sha,
+        message: { headline: "Add Google Search Console verification file" },
+        fileChanges: {
+          additions: [
+            { path: file, contents: Buffer.from(content).toString("base64") },
+          ],
+        },
+      },
+    },
+  });
+  const response = z
+    .object({
+      data: z.object({
+        createCommitOnBranch: z.object({
+          commit: z.object({ oid: setupRepository.shape.sha }),
+        }),
+      }),
+    })
+    .safeParse(result);
+  if (!response.success) throw new WorkspaceError(409, "GITHUB_CHANGED");
+  return response.data.data.createCommitOnBranch.commit.oid;
 }
 
 export async function repositoryArchive(app: App, repository: SetupRepository) {

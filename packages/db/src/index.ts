@@ -166,3 +166,12 @@ export {
   githubInstallationEvent,
   type PendingSetup,
 } from "./setup";
+export {
+  inspectionPlan,
+  inspectionResults,
+  zeroCandidates,
+  inspectionContext,
+  recordInspections,
+} from "./search-inspections";
+export { searchService } from "./search-dashboard";
+export { articleSince, articleSeries } from "./search-history";

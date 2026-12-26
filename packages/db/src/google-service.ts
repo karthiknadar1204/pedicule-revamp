@@ -374,6 +374,13 @@ export function googleService(
   }
 
   return {
+    isOwner: () =>
+      scoped(
+        workspaceId,
+        projectId,
+        "read",
+        async (_tx, role) => role === "owner",
+      ),
     requireManager: () =>
       scoped(workspaceId, projectId, "read", async (tx, role) => {
         authorize(role, "connections.manage");

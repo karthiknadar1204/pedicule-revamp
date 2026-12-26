@@ -1,6 +1,13 @@
 import { randomBytes } from "node:crypto";
 import {
   googleDiscovery,
+  searchFilters,
+  noteIndexRequest,
+  googlePropertySetup,
+  googleSitemapSubmission,
+  setupProperty,
+  hasSearchSetupAccess,
+  searchSetupScopes,
   googleIntent,
   googleLinkAction,
   googleRevocation,
@@ -9,20 +16,24 @@ import {
   googleWindow,
   resourceId,
   type CurrentUser,
-  type GoogleService,
 } from "@repo/contracts";
 import {
   googleService,
   googleReport,
+  searchService,
+  articleSince,
+  articleSeries,
   siteService,
+  setupService,
   WorkspaceError,
   type Database,
 } from "@repo/db";
 import {
   beginGoogle,
+  rolling24,
+  freshSearch,
+  articleStats,
   exchangeGoogle,
-  googleProperties,
-  withGoogleAccess,
   revokeGoogle,
   GoogleError,
   type GoogleConfig,
@@ -31,11 +42,15 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import { id, json } from "./validation";
+import { discover, verifySearch, googleAccess } from "./setup-google";
+import { setupSearchProperty } from "./setup-verification";
+import { sitemapForProject } from "./google-sitemap";
 
 type Store = ReturnType<typeof googleService>;
 export type Identity = { actor: CurrentUser; sessionId: string };
 export type Reporting = Pick<GoogleConfig, "clientId" | "clientSecret"> | null;
-const cookieName = "pedicule_google_intent";
+const cookiePrefix = "pedicule_google_intent_";
+const setupEnabled = () => process.env.GOOGLE_SETUP_SCOPES === "1";
 const path = "/api/integrations/google/callback";
 
 export function googleConsent(
@@ -75,11 +90,25 @@ export function googleConsent(
         vaultKey,
       ).requireManager();
       if (!config) return c.json({ code: "GOOGLE_UNAVAILABLE" }, 503);
+      if (
+        input.setupAccess &&
+        (!setupEnabled() || !input.services.includes("search"))
+      )
+        return c.json({ code: "GOOGLE_FORBIDDEN" }, 403);
+      if (input.setupAccess) {
+        const { verified } = await setupService(
+          database,
+          actor,
+          input,
+        ).current();
+        if (!verified) return c.json({ code: "GOOGLE_FORBIDDEN" }, 403);
+      }
       const state = randomBytes(32).toString("base64url");
       const { url, verifier } = await beginGoogle(
         config,
         input.services,
         state,
+        input.setupAccess,
       );
       const intent = {
         ...input,
@@ -91,7 +120,7 @@ export function googleConsent(
       };
       await setSignedCookie(
         c,
-        cookieName,
+        cookiePrefix + state,
         Buffer.from(JSON.stringify(intent)).toString("base64url"),
         config.clientSecret,
         { ...cookie, maxAge: 600 },
@@ -101,6 +130,10 @@ export function googleConsent(
   );
   app.get("/callback", async (c) => {
     c.header("Referrer-Policy", "no-referrer");
+    const state = c.req.query("state");
+    if (!state || !/^[\w-]{43}$/.test(state))
+      return c.json({ code: "GOOGLE_INVALID" }, 400);
+    const cookieName = cookiePrefix + state;
     const signed =
       config && (await getSignedCookie(c, config.clientSecret, cookieName));
     if (!config || !signed) return c.json({ code: "GOOGLE_EXPIRED" }, 400);
@@ -122,7 +155,11 @@ export function googleConsent(
           new URLSearchParams({
             workspace: intent.workspaceId,
             project: intent.projectId,
-            ...(intent.setup ? { step: "google" } : { view: "google" }),
+            ...(intent.setup
+              ? google === "connected"
+                ? {}
+                : { step: "google" }
+              : { view: "google" }),
             google,
           }),
         303,
@@ -140,12 +177,42 @@ export function googleConsent(
         vaultKey,
       );
       await service.requireManager();
+      if (intent.setupAccess) {
+        const { verified } = await setupService(database, actor, {
+          workspaceId: intent.workspaceId,
+          projectId: intent.projectId,
+        }).current();
+        if (!verified || !setupEnabled()) return back("denied");
+      }
       const tokens = await exchangeGoogle(config, code, intent.verifier);
       if (!intent.services.some((s) => tokens.services.includes(s)))
         return back("denied");
-      await service.connect(tokens, intent.services);
+      const setupApproved =
+        intent.setupAccess &&
+        setupEnabled() &&
+        hasSearchSetupAccess(tokens.scopes);
+      if (!setupApproved)
+        tokens.scopes = tokens.scopes.filter((s) => s !== searchSetupScopes[1]);
+      const grantId = await service.connect(tokens, intent.services);
+      if (
+        intent.setup &&
+        intent.services.includes("search") &&
+        tokens.services.includes("search")
+      ) {
+        const setup = setupService(database, actor, {
+          workspaceId: intent.workspaceId,
+          projectId: intent.projectId,
+        });
+        try {
+          const { site } = await setup.current();
+          await verifySearch(service, setup, config, site, true, grantId);
+        } catch {
+          return back("partial");
+        }
+      }
       return back(
-        intent.services.every((s) => tokens.services.includes(s))
+        (!intent.setupAccess || setupApproved) &&
+          intent.services.every((s) => tokens.services.includes(s))
           ? "connected"
           : "partial",
       );
@@ -165,31 +232,6 @@ export function googleConsent(
     }
   });
   return app;
-}
-
-export async function discover(
-  store: Store,
-  config: Reporting,
-  grantId: string,
-  service: GoogleService,
-  renew: boolean,
-) {
-  const grant = await store.credential(grantId);
-  if (!config || !grant.services.includes(service) || !grant.refreshToken)
-    throw new WorkspaceError(409, "GOOGLE_RECONNECT");
-  try {
-    return await withGoogleAccess(
-      config,
-      grant,
-      renew,
-      (updated) => store.refresh(grantId, updated),
-      (token) => googleProperties(token, service),
-    );
-  } catch (error) {
-    if (error instanceof GoogleError && error.kind === "reconnect")
-      await store.invalidate(grantId);
-    throw error;
-  }
 }
 
 export function googleRoutes(
@@ -240,6 +282,8 @@ export function googleRoutes(
       ...data,
       siteUrl: site?.url ?? null,
       configured: Boolean(config && vaultKey),
+      setupEnabled:
+        setupEnabled() && !!site?.monitoringAllowed && (await google.isOwner()),
     });
   });
   api.get("/google/properties", async (c) => {
@@ -271,8 +315,123 @@ export function googleRoutes(
         p.siteUrl === property.siteUrl,
     );
     if (!selected) return c.json({ code: "GOOGLE_FORBIDDEN" }, 403);
+    if (selected.service === "search") {
+      const { actor, workspaceId, projectId } = c.var;
+      const site = await siteService(
+        database,
+        actor,
+        workspaceId,
+        projectId,
+      ).get();
+      if (
+        site &&
+        new URL(site.url).pathname !== "/" &&
+        !setupProperty(site.url, selected)
+      )
+        return c.json({ code: "GOOGLE_FORBIDDEN" }, 403);
+    }
     await c.var.google.link(grantId, selected);
     return c.json({ ok: true });
+  });
+  api.post("/google/property", json(googlePropertySetup), async (c) => {
+    const { actor, workspaceId, projectId, google } = c.var;
+    const setup = setupService(database, actor, { workspaceId, projectId });
+    return c.json(
+      await setupSearchProperty(
+        google,
+        setup,
+        config,
+        actor.id,
+        c.req.valid("json"),
+        setupEnabled(),
+      ),
+    );
+  });
+  api.get("/google/search", async (c) => {
+    const query = searchFilters.safeParse(c.req.query());
+    if (!query.success) return c.json({ code: "INVALID_INPUT" }, 400);
+    const { actor, workspaceId, projectId } = c.var;
+    return c.json(
+      await searchService(database, actor, {
+        workspaceId,
+        projectId,
+      }).dashboard(query.data, rolling24),
+    );
+  });
+  api.get("/google/search/live", async (c) => {
+    const { page, ...params } = c.req.query();
+    const query = searchFilters.safeParse(params);
+    if (!query.success || (page !== undefined && (!page || page.length > 2048)))
+      return c.json({ code: "INVALID_INPUT" }, 400);
+    const { actor, workspaceId, projectId, google } = c.var;
+    const service = searchService(database, actor, { workspaceId, projectId });
+    const { link, published } = await service.active(page ?? null);
+    const scope = [workspaceId, projectId, link.grantId, link.id].join(":");
+    const result = await googleAccess(
+      google,
+      config,
+      link.grantId,
+      "search",
+      false,
+      async (token) => {
+        if (!page) return freshSearch(token, link.property, scope, query.data);
+        const from = articleSince(published, new Date().toISOString());
+        const stats = await articleStats(
+          token,
+          link.property,
+          scope,
+          page,
+          from,
+          query.data,
+        );
+        return {
+          ...stats,
+          days: articleSeries([], stats.days, published, stats.checkedAt),
+        };
+      },
+    );
+    if ((await service.active(page ?? null)).link.id !== link.id)
+      throw new WorkspaceError(409, "GOOGLE_RECONNECT");
+    c.header("Cache-Control", "private, no-store");
+    return c.json(result);
+  });
+  api.post("/google/search/requested", json(noteIndexRequest), async (c) => {
+    const { actor, workspaceId, projectId } = c.var;
+    const { linkId, page } = c.req.valid("json");
+    await searchService(database, actor, { workspaceId, projectId }).mark(
+      linkId,
+      page,
+    );
+    return c.json({ ok: true });
+  });
+  api.get("/google/sitemap", async (c) => {
+    const { actor, workspaceId, projectId, google } = c.var;
+    const site = await siteService(
+      database,
+      actor,
+      workspaceId,
+      projectId,
+    ).get();
+    return c.json(
+      await sitemapForProject(google, config, site, setupEnabled(), null),
+    );
+  });
+  api.post("/google/sitemap", json(googleSitemapSubmission), async (c) => {
+    if (!setupEnabled()) return c.json({ code: "GOOGLE_FORBIDDEN" }, 403);
+    const { actor, workspaceId, projectId, google } = c.var;
+    const { site, verified } = await setupService(database, actor, {
+      workspaceId,
+      projectId,
+    }).current();
+    return c.json(
+      await sitemapForProject(
+        google,
+        config,
+        { url: site, monitoringAllowed: verified },
+        true,
+        c.req.valid("json"),
+      ),
+    );
   });
   api.post("/google/unlink", json(googleLinkAction), async (c) => {
     await c.var.google.unlink(c.req.valid("json").linkId);
@@ -284,8 +443,12 @@ export function googleRoutes(
   });
   api.post("/google/revoke", json(googleRevocation), async (c) => {
     const { grantId, confirmedLinkIds } = c.req.valid("json");
-    await c.var.google.revoke(grantId, confirmedLinkIds, revokeGoogle);
-    return c.json({ ok: true });
+    const revoked = await c.var.google.revoke(
+      grantId,
+      confirmedLinkIds,
+      revokeGoogle,
+    );
+    return c.json({ ok: true, revoked });
   });
   api.get("/traffic", async (c) => {
     const query = googleWindow.safeParse(c.req.query());
