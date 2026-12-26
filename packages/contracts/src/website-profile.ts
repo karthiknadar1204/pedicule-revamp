@@ -19,6 +19,18 @@ export const websiteProfileLimits = {
   claims: { count: 18, length: 600 },
 } as const;
 
+export const websiteClaimKind = z.enum([
+  "offering",
+  "problem",
+  "differentiator",
+  "audience",
+  "writingStyle",
+  "feature",
+  "pricing",
+  "limitation",
+  "workflow",
+  "action",
+]);
 const limits = websiteProfileLimits;
 const list = ({ count, length }: { count: number; length: number }) =>
   z.array(item(length)).check(z.maxLength(count));
@@ -41,6 +53,8 @@ export const websiteProfile = z.strictObject({
       z.strictObject({
         url: item(2048).check(z.refine(safeUrl)),
         quote: item(limits.claims.length).check(z.minLength(6)),
+        kind: z.optional(websiteClaimKind),
+        value: z.optional(item(limits.writingStyle)),
       }),
     )
     .check(z.maxLength(limits.claims.count)),

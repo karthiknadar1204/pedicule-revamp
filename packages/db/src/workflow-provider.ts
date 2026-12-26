@@ -145,7 +145,8 @@ export async function requestWorkflow<T>(
 ): Promise<Exclude<ProviderOutcome, Accepted> | T> {
   const recover = expectedId !== null;
   const invalid = recover ? uncertain : rejected;
-  if (!supported(call)) return invalid;
+  if (!supported(call) || !nonblank(call.operationId) || !nonblank(call.proof))
+    return invalid;
   if (
     recover &&
     (call.supplier !== "openai" ||

@@ -1,0 +1,286 @@
+import { expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import {
+  automationModels,
+  crawlPage,
+  siteDigest,
+  websiteProfile,
+  type CrawlPage,
+  type Supplier,
+} from "@repo/contracts";
+import {
+  profileSources,
+  readWebsiteProfile,
+  requestWebsiteProfile,
+  websiteProfilePayload,
+  type WebsiteProfileInput,
+} from "../src/website-profile";
+import type { ProviderCall } from "../src/workflow-provider";
+
+const url = "https://taller.example/es/";
+const home = crawlPage.parse({
+  url,
+  exact: true,
+  purpose: "home",
+  title: "Taller",
+  description: "Mecánica en el barrio",
+  h1: "Taller",
+  headings: [],
+  headingLevels: [],
+  language: "es",
+  canonical: url,
+  brand: "Taller",
+  published: null,
+  modified: null,
+  links: [],
+  categories: [],
+  navigation: [],
+  structuredTypes: [],
+  structuredData: [],
+  text: "Reparamos bicicletas urbanas.\n Trae tu bicicleta al taller. Otros ofrecen entrega gratuita.",
+  wordCount: 12,
+  fingerprint: randomUUID(),
+});
+const service: CrawlPage = {
+  ...home,
+  url: url + "frenos",
+  title: "Frenos",
+  purpose: "service",
+  text: "Instalamos frenos nuevos y ajustamos la tensión.",
+};
+const article: CrawlPage = {
+  ...home,
+  url: url + "noticias",
+  title: "En el extranjero",
+  purpose: "article",
+  text: "Otro taller ofrece reparaciones a domicilio.",
+};
+const input: WebsiteProfileInput = {
+  name: "Taller",
+  language: "es",
+  home,
+  pages: [article, home, service],
+  digest: siteDigest.parse({
+    totalPages: 3,
+    averageWordCount: 12,
+    oldestDate: null,
+    newestDate: null,
+    topSections: [{ path: "es", count: 3 }],
+    mostLinkedPages: [
+      { url: service.url, title: service.title, inboundLinks: 1 },
+    ],
+    sampleTitles: ["Taller", "Frenos"],
+    categories: [],
+    truncated: false,
+    charBudget: 6000,
+    charLength: 90,
+  }),
+};
+const offering = {
+  kind: "offering",
+  subject: "site",
+  page: 1,
+  value: "Reparación de bicicletas",
+  quote: "Reparamos bicicletas urbanas.",
+};
+const answer = {
+  name: "",
+  short: "Reparamos bicicletas urbanas.",
+  categories: ["Ciclismo", "Ciclismo"],
+  tags: ["bici", "bici", "frenos"],
+  language: "ES",
+  facts: [offering],
+};
+
+function provider(supplier: Supplier): ProviderCall {
+  const model = automationModels.find((m) => m.supplier === supplier)!;
+  return {
+    supplier,
+    model: model.model,
+    key: randomUUID(),
+    proof: randomUUID(),
+    operationId: randomUUID(),
+    price: {
+      id: randomUUID(),
+      currency: "USD",
+      input: model.input * 1000,
+      output: model.output * 1000,
+      observation: 0,
+      search: 0,
+      judgment: 0,
+      rendering: 0,
+    },
+  };
+}
+
+test("verified page samples stay within the original origin and folder and omit inferred repository locations", () => {
+  const sources = profileSources({
+    ...input,
+    pages: [
+      ...input.pages,
+      { ...service, url: "https://cdn.taller.example/es/frenos" },
+      { ...service, url: "https://taller.example/especial/frenos" },
+      { ...service, url: url + "guessed", exact: false },
+    ],
+  });
+  expect(sources.map((page) => page.url)).toEqual([
+    url,
+    service.url,
+    article.url,
+  ]);
+  const full = profileSources({
+    ...input,
+    home: { ...home, text: "x".repeat(12000) },
+    pages: Array.from({ length: 100 }, (_, i) => ({
+      ...service,
+      url: url + i,
+      text: "y".repeat(4000),
+    })),
+  });
+  expect(full[0]?.excerpts.join("").length).toBe(6000);
+  expect(full.flatMap((p) => p.excerpts).join("").length).toBe(24000);
+});
+
+test("each fact preserves its own evidence and excludes competitors, invented quantities and article-only offers", () => {
+  const text = JSON.stringify({
+    ...answer,
+    facts: [
+      offering,
+      offering,
+      { ...offering, page: 2, value: "Inventado" },
+      {
+        ...offering,
+        subject: "other",
+        value: "Entrega gratuita",
+        quote: "Otros ofrecen entrega gratuita.",
+      },
+      {
+        ...offering,
+        value: "Reparaciones a domicilio",
+        page: 3,
+        quote: article.text,
+      },
+      { ...offering, value: "Servimos a 500 clientes" },
+      { ...offering, value: "Entregas", quote: "Hacemos entregas." },
+      {
+        ...offering,
+        kind: "feature",
+        page: 2,
+        value: "Ajuste de frenos",
+        quote: service.text,
+      },
+      {
+        ...offering,
+        kind: "writingStyle",
+        value: "Voz directa",
+        quote: "Trae tu bicicleta al taller.",
+      },
+    ],
+  });
+  const result = readWebsiteProfile(text, input.name, profileSources(input));
+  expect(result).toMatchObject({
+    name: input.name,
+    language: "es",
+    categories: ["Ciclismo"],
+    tags: ["bici", "frenos"],
+    offerings: [offering.value],
+    writingStyle: "Voz directa",
+    claims: [
+      { kind: "offering", value: offering.value, url, quote: offering.quote },
+      {
+        kind: "feature",
+        value: "Ajuste de frenos",
+        url: service.url,
+        quote: service.text,
+      },
+      {
+        kind: "writingStyle",
+        value: "Voz directa",
+        url,
+        quote: "Trae tu bicicleta al taller.",
+      },
+    ],
+  });
+  expect(websiteProfile.safeParse(result).success).toBe(true);
+});
+
+test("thin, unparseable or unsupported profiles cannot replace usable descriptions", () => {
+  const sources = profileSources(input);
+  for (const raw of [
+    "",
+    "[]",
+    "not JSON",
+    JSON.stringify([answer]),
+    ...[
+      { categories: [] },
+      { short: "" },
+      { facts: [] },
+      { short: "Entregamos en 5 minutos." },
+      { facts: [{ ...offering, page: 100 }] },
+    ].map((change) => JSON.stringify({ ...answer, ...change })),
+  ]) {
+    expect(readWebsiteProfile(raw, input.name, sources)).toBeNull();
+  }
+  const padded = JSON.stringify({
+    ...answer,
+    tagline: "Muchas palabras ".repeat(16),
+    long: "texto ".repeat(130),
+    categories: Array.from({ length: 20 }, (_, i) => "tema " + i),
+  });
+  const profile = readWebsiteProfile(
+    "Resultado\n" + padded + "\nfin",
+    input.name,
+    sources,
+  )!;
+  expect(profile.categories).toHaveLength(6);
+  expect(profile.tagline.length).toBeLessThanOrEqual(60);
+  expect(profile.long.length).toBeLessThanOrEqual(600);
+});
+
+test("the same crawl evidence reaches each direct provider's structured format without API credentials", () => {
+  const sources = profileSources(input);
+  const openai = provider("openai"),
+    anthropic = provider("anthropic"),
+    gemini = provider("google");
+  const open = websiteProfilePayload(openai, input, sources);
+  expect(open).toMatchObject({
+    model: openai.model,
+    store: true,
+    background: true,
+    metadata: { operationId: openai.operationId, proof: openai.proof },
+    text: { format: { name: "website_profile", strict: true } },
+  });
+  expect(websiteProfilePayload(anthropic, input, sources)).toMatchObject({
+    output_config: { format: { type: "json_schema" } },
+  });
+  expect(websiteProfilePayload(gemini, input, sources)).toMatchObject({
+    generationConfig: { responseMimeType: "application/json" },
+  });
+  for (const call of [openai, anthropic, gemini]) {
+    const payload = JSON.stringify(websiteProfilePayload(call, input, sources));
+    expect(payload).toContain(offering.quote);
+    expect(payload).toContain(service.text);
+    expect(payload).not.toContain(call.key);
+    expect(payload).not.toContain("web_search");
+  }
+});
+
+test("empty sources, unsupported routes and invalid response IDs stop before network access", async () => {
+  const call = provider("openai");
+  expect(
+    await requestWebsiteProfile(
+      call,
+      { ...input, pages: [], home: null },
+      null,
+    ),
+  ).toEqual({ status: "rejected" });
+  expect(
+    await requestWebsiteProfile(provider("openrouter"), input, null),
+  ).toEqual({ status: "rejected" });
+  expect(await requestWebsiteProfile(call, input, "resp_invalid/path")).toEqual(
+    { status: "uncertain" },
+  );
+  expect(
+    await requestWebsiteProfile(provider("google"), input, "resp_example"),
+  ).toEqual({ status: "uncertain" });
+});

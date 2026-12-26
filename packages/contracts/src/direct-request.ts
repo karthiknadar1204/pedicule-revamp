@@ -3,9 +3,13 @@ import type { RouteSupplier, TopicVariation } from "./providers";
 import { isRouter, monitoringProtocol } from "./monitoring-endpoints";
 import { portableSchema } from "./model-routing";
 import { judgment } from "./analysis";
+import {
+  websiteClaimKind,
+  websiteProfileLimits as limits,
+} from "./website-profile";
 
 type RequestInput = {
-  purpose: "measurement" | "onboarding" | "assessment";
+  purpose: "measurement" | "onboarding" | "assessment" | "website-profile";
   variation?: TopicVariation;
   question: string;
   instructions: string;
@@ -99,7 +103,44 @@ const assessmentFormat = {
   }),
 };
 
+const websiteFormat = {
+  type: "json_schema",
+  name: "website_profile",
+  strict: true,
+  schema: object({
+    name: field(0, limits.name),
+    tagline: field(0, limits.tagline),
+    short: field(1, limits.short),
+    long: field(0, limits.long),
+    language: field(0, limits.language),
+    categories: {
+      type: "array",
+      minItems: 1,
+      maxItems: limits.categories.count,
+      items: field(1, limits.categories.length),
+    },
+    tags: {
+      type: "array",
+      maxItems: limits.tags.count,
+      items: field(1, limits.tags.length),
+    },
+    facts: {
+      type: "array",
+      minItems: 1,
+      maxItems: limits.claims.count,
+      items: object({
+        kind: { type: "string", enum: websiteClaimKind.options },
+        subject: { type: "string", enum: ["site", "other", "unknown"] },
+        value: field(1, limits.offerings.length),
+        page: { type: "integer", minimum: 1 },
+        quote: field(6, limits.claims.length),
+      }),
+    },
+  }),
+};
+
 function format(input: RequestInput) {
+  if (input.purpose === "website-profile") return websiteFormat;
   if (input.purpose === "assessment") return assessmentFormat;
   if (input.purpose !== "onboarding") return null;
   return input.variation
