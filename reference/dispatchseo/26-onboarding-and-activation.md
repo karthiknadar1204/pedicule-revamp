@@ -4,6 +4,8 @@
 
 Which actions are automatic, which require a decision and how an interrupted connection is restored.
 
+The [Stage 26 rebuild results](README.md#stage-26-validation) cover the current implementation. The status table below preserves the original baseline.
+
 The comparison uses DispatchSEO `3926fea` and Pedicule `eb02110`. [Status definitions](README.md#status-definitions) describe the evidence required for each result. The checks below are acceptance scenarios.
 
 | ID | Decision | Status |
