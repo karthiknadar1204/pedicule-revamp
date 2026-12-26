@@ -14,7 +14,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Modal } from "../modal";
 import { time, usd } from "../providers/format";
 import { active, modes, type ArticleActions } from "./article-controls";
-import { Draft, Evidence, Plan, Receipts, Reference } from "./article-reader";
+import {
+  Draft,
+  Evidence,
+  Plan,
+  Receipts,
+  Reference,
+  stepTitle,
+} from "./article-reader";
 import { Confirm } from "./controls";
 
 const stages = { research: "Research", plan: "Planning", write: "Writing" };
@@ -205,10 +212,15 @@ export function Article({
         )}
         {running && (
           <p className="text-sm">
-            {stages[stage]} · {step}
+            {stages[stage]} · {stepTitle(step)}
           </p>
         )}
         {reason && <p>{reason}</p>}
+        {status === "waiting" && summary.nextAt && (
+          <p className="text-sm text-muted-foreground">
+            {taskId ? "Task expires" : "Next check"} · {time(summary.nextAt)}
+          </p>
+        )}
         {taskId && (
           <p className="text-sm text-muted-foreground">
             Continue with CLI or MCP task <code>{taskId}</code>.

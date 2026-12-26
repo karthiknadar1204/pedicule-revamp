@@ -58,6 +58,10 @@ export function WritingSettings({
   const { mode, delegate } = settings;
   return (
     <Modal title="Writing settings" close={close} pending={pending}>
+      <p className="text-sm text-muted-foreground">
+        Changes apply to future drafts. Articles in progress keep their original
+        settings.
+      </p>
       <fieldset className="grid gap-4" disabled={pending}>
         <div className="flex items-center justify-between gap-2">
           <h3>Generation mode</h3>
@@ -102,8 +106,7 @@ export function WritingSettings({
         </div>
       </fieldset>
       <p className="text-sm text-muted-foreground">
-        Changes apply to future drafts, including automated starts. Research and
-        generation can use your DataForSEO and AI credits.
+        Automatic and manual drafts can use your DataForSEO and AI credits.
       </p>
       {error && <p role="alert">{error}</p>}
       <Button
@@ -213,7 +216,7 @@ export function ArticleStart({
       {last && (
         <Button variant="outline" onClick={() => show(last.id)}>
           <BookOpen />
-          Open article · {last.status}
+          {active(last) ? "Open current article" : "Open latest article"}
         </Button>
       )}
       {allowed && (

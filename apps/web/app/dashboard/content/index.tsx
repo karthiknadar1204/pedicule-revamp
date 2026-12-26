@@ -44,6 +44,10 @@ const Article = dynamic(() => import("./articles").then((m) => m.Article));
 const errors = {
   WORKFLOW_UNAVAILABLE:
     "The automation worker is unavailable. Refresh before trying again.",
+  ARTICLE_ACTIVE:
+    "An article is in progress. Open it to view or cancel the current run.",
+  BATCH_CANCELLATION_PENDING:
+    "The provider has not confirmed cancellation yet. Check the batch status before trying again.",
   CONTENT_CHANGED: "This idea changed. Refresh the queue and try again.",
   TOPIC_DUPLICATE:
     "A similar topic is already in the inventory or on your website.",
@@ -149,6 +153,7 @@ function Board({
   const filter =
     followed && followed.status !== "approved" ? followed.status : choice;
   const [notice, notify] = useState("");
+  const current = writing?.articles.find(active);
   const next = items.find((item) => item.id === data.nextId);
   const approved = items.filter((item) => item.status === "approved");
   const selected =
@@ -204,6 +209,7 @@ function Board({
           }
         }
         display(null);
+        follow(null);
         notify(
           command.action === "settings"
             ? "Writing settings saved."
@@ -300,20 +306,24 @@ function Board({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="grid min-w-0 gap-1 wrap-anywhere">
             <h2 className="flex flex-wrap items-center gap-1.5">
-              {schedule.paused
-                ? "Scheduling paused"
-                : next?.status === "scheduled"
-                  ? "Scheduled"
-                  : next
-                    ? "Next idea"
-                    : "Waiting for a topic"}
-              {next && !schedule.paused && (
+              {current
+                ? "Current article"
+                : schedule.paused
+                  ? "Scheduling paused"
+                  : next?.status === "scheduled"
+                    ? "Scheduled"
+                    : next
+                      ? "Next idea"
+                      : "Waiting for a topic"}
+              {(current || (next && !schedule.paused)) && (
                 <Button
                   variant="link"
                   className="h-auto max-w-full gap-0 p-0 text-left text-base whitespace-normal text-chart-1"
-                  onClick={() => inspect(next)}
+                  onClick={() =>
+                    current ? show(current.id) : next && inspect(next)
+                  }
                 >
-                  {next.title}
+                  {current?.title ?? current?.keyword ?? next?.title}
                   <ChevronRight />
                 </Button>
               )}
@@ -328,11 +338,14 @@ function Board({
                     .filter(Boolean)
                     .join(" ")
                 : [
-                    nextDate &&
+                    !current &&
+                      nextDate &&
                       (schedule.enabled
                         ? "Projected start "
                         : "Earliest start ") + dateLabel(nextDate),
-                    schedule.reason ?? schedule.blockers[0],
+                    current
+                      ? current.reason
+                      : (schedule.reason ?? schedule.blockers[0]),
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -363,6 +376,7 @@ function Board({
                     variant="outline"
                     disabled={
                       pending ||
+                      !!current ||
                       !next ||
                       schedule.busy ||
                       next.status !== "approved"
@@ -389,7 +403,7 @@ function Board({
               <TabsTrigger value="articles">
                 <FileText />
                 Articles
-                {writing?.articles.some(active) && (
+                {current && (
                   <span
                     aria-label="In progress"
                     className="size-1.5 rounded-full bg-chart-1"
@@ -539,6 +553,7 @@ function Board({
         <Idea
           {...controls}
           key={selected.id}
+          canRelease={!!writing && !current}
           article={
             writing && (
               <ArticleStart
@@ -651,6 +666,7 @@ export function Content({ path, base }: Props) {
               const updated: ArticleDashboard = await response.json();
               setWriting(updated);
               done(updated);
+              refresh();
             })
           }
           path={path}
@@ -666,6 +682,7 @@ export function Content({ path, base }: Props) {
               const fresh: ContentDashboard = await response.json();
               setData(fresh);
               done(fresh);
+              refresh();
             })
           }
         />

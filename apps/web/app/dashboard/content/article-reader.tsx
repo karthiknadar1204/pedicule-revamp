@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { time, usd } from "../providers/format";
+import { dateLabel } from "../search/performance";
 import { Facts } from "../search/research/history";
 
 function external(url: string) {
@@ -70,8 +71,19 @@ function Support({
   ids: string[];
   sheet: EvidenceSheet | null;
 }) {
-  const rows = sheet?.facts.filter((f) => ids.includes(f.id));
-  if (!rows?.length) return null;
+  if (!sheet || !ids.length) return null;
+  const rows = [
+    ...sheet.facts.filter((f) => ids.includes(f.id)),
+    ...sheet.site.pages
+      .filter((p) => ids.includes("S" + p.n))
+      .map((p) => ({
+        id: "S" + p.n,
+        claim: p.title,
+        url: p.url,
+        quote: p.says.join(" · ") || p.snippet,
+      })),
+  ];
+  if (!rows.length) return null;
   return (
     <Details title={"Supporting facts · " + rows.length}>
       {rows.map((f) => (
@@ -79,9 +91,11 @@ function Support({
           <p>
             <Badge variant="secondary">{f.id}</Badge> {f.claim}
           </p>
-          <blockquote className="border-l-2 pl-3 text-muted-foreground">
-            {f.quote}
-          </blockquote>
+          {f.quote && (
+            <blockquote className="border-l-2 pl-3 text-muted-foreground">
+              {f.quote}
+            </blockquote>
+          )}
           <Reference url={f.url} />
         </div>
       ))}
@@ -325,6 +339,7 @@ export function Evidence({ sheet }: { sheet: EvidenceSheet }) {
         ))}
         {site.pages.map((p, i) => (
           <div key={i}>
+            <Badge variant="secondary">S{p.n}</Badge>{" "}
             <Reference url={p.url}>{p.title || p.url}</Reference>
             <p className="text-muted-foreground">{p.why}</p>
             {p.says.map((s, j) => (
@@ -343,7 +358,7 @@ export function Evidence({ sheet }: { sheet: EvidenceSheet }) {
           <div key={i}>
             <Reference url={r.url}>{r.title || r.host}</Reference>
             <p className="text-muted-foreground">
-              {[r.type, r.date, r.wordCount + " words"]
+              {[r.type, r.date && dateLabel(r.date), r.wordCount + " words"]
                 .filter(Boolean)
                 .join(" · ")}
             </p>
@@ -356,17 +371,43 @@ export function Evidence({ sheet }: { sheet: EvidenceSheet }) {
         <div key={f.id} className="grid gap-2 border-t pt-4">
           <p className="text-xs text-muted-foreground">
             <Badge variant="secondary">{f.id}</Badge>{" "}
-            {[f.kind, f.date].filter(Boolean).join(" · ")}
+            {[f.kind, f.date && dateLabel(f.date)].filter(Boolean).join(" · ")}
           </p>
           <p>{f.claim}</p>
-          <blockquote className="border-l-2 pl-3 text-muted-foreground">
-            {f.quote}
-          </blockquote>
+          {f.quote && (
+            <blockquote className="border-l-2 pl-3 text-muted-foreground">
+              {f.quote}
+            </blockquote>
+          )}
           <Reference url={f.url} />
         </div>
       ))}
     </section>
   );
+}
+
+export function stepTitle(key: string) {
+  const [stage, source, index, action, offset] = key.split("-");
+  if (stage === "plan")
+    return source === "judge"
+      ? "Review outline · " + index
+      : "Plan outline · " + source;
+  if (stage === "draft") return "Write draft";
+  if (stage === "cover") return "Create cover";
+  if (stage === "figures") return "Draw figures";
+  if (stage !== "evidence") return key;
+  if (source === "serp") return "Search results";
+  if (source === "rivals") return "Identify competitors";
+  if (source === "redirect") return "Wait for source links";
+  if (source === "page") return "Read search result " + (Number(index) + 1);
+  const page =
+    source === "site"
+      ? "Site page " + index
+      : "Round " + (Number(source) + 1) + ", page " + (Number(index) + 1);
+  if (action === "extract") return page + " · Extract facts";
+  if (action === "review")
+    return page + " · Review facts from " + (Number(offset) + 1);
+  return page;
 }
 
 export function Receipts({ article }: { article: ArticleDetail }) {
@@ -396,7 +437,7 @@ export function Receipts({ article }: { article: ArticleDetail }) {
             {article.receipts.map((r, i) => (
               <TableRow key={i}>
                 <TableCell className="whitespace-normal">
-                  {r.step}
+                  {stepTitle(r.step)}
                   <span className="block text-xs text-muted-foreground">
                     {r.id}
                   </span>

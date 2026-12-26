@@ -126,6 +126,7 @@ const confirmations = {
 type Props = Controls & {
   item: ContentItem;
   article: ReactNode;
+  canRelease: boolean;
   approved: ContentItem[];
   canManage: boolean;
   path: string;
@@ -135,6 +136,7 @@ type Props = Controls & {
 export function Idea({
   item,
   article,
+  canRelease,
   approved,
   canManage,
   path,
@@ -217,7 +219,7 @@ export function Idea({
             {status === "failed" && (
               <Button onClick={() => ask("retry")}>Retry check</Button>
             )}
-            {status === "scheduled" && (
+            {status === "scheduled" && canRelease && (
               <Button variant="outline" onClick={() => ask("release")}>
                 Return to queue
               </Button>
@@ -254,7 +256,7 @@ export function Idea({
         path={path.replace(/\/content$/, "/research")}
         base={base}
       />
-      {confirm && (
+      {confirm && (confirm !== "release" || canRelease) && (
         <Confirm
           title={confirmations[confirm][0]}
           detail={confirmations[confirm][1]}
