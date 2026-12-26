@@ -49,3 +49,27 @@ export type NativeImplementation = {
   images: string[];
   internalLinks: string[];
 };
+
+export type NativePreview = {
+  id: string;
+  status: "queued" | "running" | "ready" | "failed" | "stale";
+  revision: number;
+  step: string;
+  route: string;
+  listing: string;
+  sha: string;
+  repository: string;
+  files: { path: string; created: boolean }[];
+  checks: string[];
+  warnings: string[];
+  reason: string | null;
+  costMicros: number;
+  repairs: number;
+  captures: {
+    path: string;
+    width: number;
+    height: number;
+    baseline?: boolean;
+  }[];
+  expiresAt: string | null;
+};

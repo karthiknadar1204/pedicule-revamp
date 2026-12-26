@@ -1,3 +1,4 @@
+import type { NativePreview } from "./native";
 import {
   editorialCommand,
   type EditorialState,
@@ -21,6 +22,11 @@ export const writerSettings = z.strictObject({
 });
 export type WriterSettings = z.infer<typeof writerSettings>;
 export const articleCommand = z.union([
+  z.strictObject({
+    action: z.literal("implement"),
+    id: resourceId,
+    updatedAt: z.iso.datetime(),
+  }),
   editorialCommand,
   z.strictObject({ action: z.literal("settings"), settings: writerSettings }),
   z.strictObject({
@@ -78,6 +84,7 @@ export type ArticleSummary = {
   taskId: string | null;
 };
 export type ArticleDetail = ArticleSummary & {
+  implementation?: NativePreview | null;
   preview?: {
     url: string;
     excerpt: string;
