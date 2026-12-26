@@ -11,6 +11,7 @@ import {
   Link2,
   ClipboardCheck,
   Pencil,
+  PanelsTopLeft,
   ListTree,
   Search,
 } from "lucide-react";
@@ -36,11 +37,13 @@ import {
 import { ArticleStatus } from "./articles";
 import { Confirm } from "./controls";
 import { Checks, Revisions } from "./editorial-report";
+import { building, WebsitePreview } from "./native-preview";
 import { ArticleEditor, type Edit } from "./article-editor";
 
 const sections = [
   { key: "draft", name: "Draft", icon: FileText },
   { key: "review", name: "Review", icon: ClipboardCheck },
+  { key: "preview", name: "Preview", icon: PanelsTopLeft },
   { key: "plan", name: "Plan", icon: ListTree },
   { key: "evidence", name: "Evidence", icon: BookOpen },
   { key: "activity", name: "Activity", icon: History },
@@ -52,9 +55,13 @@ const prompts = {
     "Verify draft",
     "Run editorial checks and repair supported issues. Additional AI requests can use your provider credits.",
   ],
+  implement: [
+    "Build preview",
+    "Build and check the article in isolation. Your AI provider may receive selected website code and screenshots and use provider credits. The repository and live website stay unchanged.",
+  ],
   approve: [
     "Approve draft",
-    "Approve this revision for website implementation. The live page stays unchanged.",
+    "Approve this revision. With a connected repository, Pedicule can build an isolated preview and send selected website code and screenshots to your AI provider. This may use credits. The live website stays unchanged.",
   ],
   discard: [
     "Discard draft",
@@ -112,31 +119,47 @@ function CopyLink() {
 
 function Review({
   data,
+  path,
   editable,
   confirm,
   edit,
 }: {
   edit: () => void;
+  path: string;
   data: ArticleDetail;
   editable: boolean;
   confirm: (action: Action) => void;
 }) {
   const params = useSearchParams();
   const { id, status, taskId, reason, nextAt, draft, plan, evidence } = data;
+  const { implementation } = data;
+  const inProgress = building(implementation);
+  const approved = data.review === "approved" && !data.superseded;
+  const showPreview = approved || !!implementation;
   const verifying = data.stage === "verify";
   const canChange =
     editable &&
+    !inProgress &&
     status === "completed" &&
     !!draft &&
     !!plan &&
     !data.superseded &&
     data.review !== "discarded";
-  const available = sections.filter(({ key }) =>
-    key === "review" ? !!draft : key === "activity" || data[key],
+  const build =
+    approved && canChange
+      ? () => confirm({ action: "implement", id, updatedAt: data.updatedAt })
+      : null;
+  const visible = sections.filter(
+    ({ key }) => key !== "preview" || showPreview,
+  );
+  const available = visible.filter(({ key }) =>
+    key === "review"
+      ? !!draft
+      : key === "activity" || key === "preview" || data[key],
   );
   const tab =
     available.find((s) => s.key === params.get("tab"))?.key ??
-    available[0]!.key;
+    (approved && implementation ? "preview" : available[0]!.key);
   const panel = useRef<HTMLDivElement>(null);
   const offsets = useRef(new Map<string, number>());
   const title = data.title || data.keyword;
@@ -165,6 +188,17 @@ function Review({
           className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-muted-foreground"
         >
           <ArticleStatus article={data} />
+          {implementation && tab !== "preview" && (
+            <Button
+              variant="link"
+              size="xs"
+              className="h-auto px-0"
+              onClick={() => change("preview")}
+            >
+              <PanelsTopLeft />{" "}
+              {inProgress ? "Building preview" : "Website preview"}
+            </Button>
+          )}
           {data.revision && <span>Revision {data.revision}</span>}
           {data.score != null && (
             <Button
@@ -239,14 +273,14 @@ function Review({
           <TabsList
             aria-label="Article details"
             variant="line"
-            className="-ml-1 w-full min-w-0 gap-0 px-0 group-data-horizontal/tabs:h-11 sm:w-auto lg:gap-1"
+            className="-ml-1 w-full min-w-0 justify-between gap-0 overflow-x-auto px-0 group-data-horizontal/tabs:h-11 sm:w-auto lg:gap-1"
           >
-            {sections.map(({ key, name, icon: Icon }) => (
+            {visible.map(({ key, name, icon: Icon }) => (
               <TabsTrigger
                 key={key}
                 value={key}
                 disabled={!available.some((s) => s.key === key)}
-                className="min-w-0 px-0.5 text-xs group-data-horizontal/tabs:after:bottom-[-4px] group-data-[variant=line]/tabs-list:after:bg-chart-1 sm:px-2 sm:text-[13px]"
+                className="min-w-fit flex-none px-0.5 text-xs group-data-horizontal/tabs:after:bottom-[-3px] group-data-[variant=line]/tabs-list:after:bg-chart-1 sm:px-2 sm:text-[13px]"
               >
                 <Icon className="hidden sm:block" />
                 {name}
@@ -258,6 +292,11 @@ function Review({
               <Button size="sm" variant="outline" onClick={edit}>
                 <Pencil /> Edit draft
               </Button>
+              {build && !implementation && tab !== "preview" && (
+                <Button size="sm" onClick={build}>
+                  <PanelsTopLeft /> Build preview
+                </Button>
+              )}
               {data.review === "ready" ? (
                 <Button
                   size="sm"
@@ -290,99 +329,122 @@ function Review({
             </div>
           )}
         </div>
-        <div className="grid min-w-0 items-start gap-8 min-[1100px]:grid-cols-[minmax(0,1fr)_15rem] min-[1300px]:gap-14">
-          <div className="min-w-0" ref={panel}>
-            <TabsContent value="draft">
-              {tab === "draft" && draft && (
-                <Draft draft={draft} sheet={evidence} />
-              )}
-            </TabsContent>
-            <TabsContent value="review">
-              {tab === "review" && (
-                <Checks data={data} confirm={canChange ? confirm : null} />
-              )}
-            </TabsContent>
-            <TabsContent value="plan">
-              {tab === "plan" && plan && <Plan plan={plan} sheet={evidence} />}
-            </TabsContent>
-            <TabsContent value="evidence">
-              {tab === "evidence" && evidence && <Evidence sheet={evidence} />}
-            </TabsContent>
-            <TabsContent value="activity">
-              {tab === "activity" && (
-                <>
-                  <Revisions data={data} restore={canChange ? confirm : null} />
-                  <Receipts article={data} />
-                </>
-              )}
-            </TabsContent>
-          </div>
-          <aside className="grid min-w-0 gap-6 text-[13px] min-[1100px]:sticky min-[1100px]:top-32 min-[1100px]:max-h-[calc(100dvh-9rem)] min-[1100px]:overflow-y-auto">
-            {(tab === "draft" || tab === "plan") && (
-              <Outline key={tab} panel={panel} />
+        {showPreview && (
+          <TabsContent value="preview" className="min-w-0">
+            {tab === "preview" && (
+              <WebsitePreview
+                key={implementation?.id}
+                preview={implementation}
+                base={path + "/" + id + "/implementation"}
+                build={build}
+              />
             )}
-            <section className="grid gap-3" aria-label="Article details">
-              <h2 className="text-sm font-medium tracking-tight">
-                Article details
-              </h2>
-              <dl className="grid gap-2.5">
-                {[
-                  ["Type", data.target ? "Page update" : "New article"],
-                  [
-                    "Writing mode",
-                    modes.find((m) => m.value === data.mode)?.label,
-                  ],
-                  ["Verified facts", data.facts],
-                  ["Sources", data.sources],
-                  [
-                    "Recorded cost",
-                    data.receipts.length ? usd(data.costMicros) : "—",
-                  ],
-                ].map(([key, value]) => (
-                  <div className="flex justify-between gap-3" key={key}>
-                    <dt className="text-muted-foreground">{key}</dt>
-                    <dd>{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-            {plan && preview && (
-              <section
-                className="grid min-w-0 gap-2 border-t pt-4"
-                aria-label="Search preview"
-              >
-                <h2 className="text-sm font-medium">Search preview</h2>
-                <p className="break-all text-xs text-muted-foreground">
-                  {preview.url}
-                </p>
-                <p className="text-sm font-medium text-chart-1">{plan.title}</p>
-                <p className="text-muted-foreground">{preview.excerpt}</p>
-                <p className="break-words">
-                  By{" "}
-                  {preview.author.url ? (
-                    <Reference url={preview.author.url}>
-                      {preview.author.name}
-                    </Reference>
-                  ) : (
-                    preview.author.name
-                  )}
-                </p>
-                <details className="min-w-0 border-t pt-3">
-                  <summary className="cursor-pointer text-sm font-medium">
-                    Structured data
-                  </summary>
-                  <p className="mt-2 text-muted-foreground">
-                    Preview only. Dates reflect the first draft and latest
-                    revision. The website sets the publication date.
-                  </p>
-                  <pre className="mt-3 overflow-x-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
-                    {JSON.stringify(preview.schema, null, 2)}
-                  </pre>
-                </details>
+          </TabsContent>
+        )}
+        {tab !== "preview" && (
+          <div className="grid min-w-0 items-start gap-8 min-[1100px]:grid-cols-[minmax(0,1fr)_15rem] min-[1300px]:gap-14">
+            <div className="min-w-0" ref={panel}>
+              <TabsContent value="draft">
+                {tab === "draft" && draft && (
+                  <Draft draft={draft} sheet={evidence} />
+                )}
+              </TabsContent>
+              <TabsContent value="review">
+                {tab === "review" && (
+                  <Checks data={data} confirm={canChange ? confirm : null} />
+                )}
+              </TabsContent>
+              <TabsContent value="plan">
+                {tab === "plan" && plan && (
+                  <Plan plan={plan} sheet={evidence} />
+                )}
+              </TabsContent>
+              <TabsContent value="evidence">
+                {tab === "evidence" && evidence && (
+                  <Evidence sheet={evidence} />
+                )}
+              </TabsContent>
+              <TabsContent value="activity">
+                {tab === "activity" && (
+                  <>
+                    <Revisions
+                      data={data}
+                      restore={canChange ? confirm : null}
+                    />
+                    <Receipts article={data} />
+                  </>
+                )}
+              </TabsContent>
+            </div>
+            <aside className="grid min-w-0 gap-6 text-[13px] min-[1100px]:sticky min-[1100px]:top-32 min-[1100px]:max-h-[calc(100dvh-9rem)] min-[1100px]:overflow-y-auto">
+              {(tab === "draft" || tab === "plan") && (
+                <Outline key={tab} panel={panel} />
+              )}
+              <section className="grid gap-3" aria-label="Article details">
+                <h2 className="text-sm font-medium tracking-tight">
+                  Article details
+                </h2>
+                <dl className="grid gap-2.5">
+                  {[
+                    ["Type", data.target ? "Page update" : "New article"],
+                    [
+                      "Writing mode",
+                      modes.find((m) => m.value === data.mode)?.label,
+                    ],
+                    ["Verified facts", data.facts],
+                    ["Sources", data.sources],
+                    [
+                      "Recorded cost",
+                      data.receipts.length ? usd(data.costMicros) : "—",
+                    ],
+                  ].map(([key, value]) => (
+                    <div className="flex justify-between gap-3" key={key}>
+                      <dt className="text-muted-foreground">{key}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
               </section>
-            )}
-          </aside>
-        </div>
+              {plan && preview && (
+                <section
+                  className="grid min-w-0 gap-2 border-t pt-4"
+                  aria-label="Search preview"
+                >
+                  <h2 className="text-sm font-medium">Search preview</h2>
+                  <p className="break-all text-xs text-muted-foreground">
+                    {preview.url}
+                  </p>
+                  <p className="text-sm font-medium text-chart-1">
+                    {plan.title}
+                  </p>
+                  <p className="text-muted-foreground">{preview.excerpt}</p>
+                  <p className="break-words">
+                    By{" "}
+                    {preview.author.url ? (
+                      <Reference url={preview.author.url}>
+                        {preview.author.name}
+                      </Reference>
+                    ) : (
+                      preview.author.name
+                    )}
+                  </p>
+                  <details className="min-w-0 border-t pt-3">
+                    <summary className="cursor-pointer text-sm font-medium">
+                      Structured data
+                    </summary>
+                    <p className="mt-2 text-muted-foreground">
+                      Preview only. Dates reflect the first draft and latest
+                      revision. The website sets the publication date.
+                    </p>
+                    <pre className="mt-3 overflow-x-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
+                      {JSON.stringify(preview.schema, null, 2)}
+                    </pre>
+                  </details>
+                </section>
+              )}
+            </aside>
+          </div>
+        )}
       </Tabs>
     </>
   );
@@ -469,10 +531,11 @@ export default function ArticlePage({
         if (signal.aborted) return;
         setArticle(detail);
         fail(false);
-        if (active(detail))
+        if (active(detail) || building(detail.implementation))
           timer = setTimeout(
             load,
-            ["running", "queued", "waiting"].includes(detail.status)
+            building(detail.implementation) ||
+              ["running", "queued", "waiting"].includes(detail.status)
               ? 4000
               : 60000,
           );
@@ -490,11 +553,20 @@ export default function ArticlePage({
     run(async (send) => {
       await send(path, "POST", value, {
         ...errors,
+        NATIVE_REPOSITORY:
+          "Connect the GitHub repository for this website and recheck it before building the preview.",
+        NATIVE_ROUTE:
+          "The proposed article address conflicts with an existing route or cannot be confirmed. Recheck the repository in website settings.",
         CONTENT_CHANGED:
           "This draft changed. Reload the latest revision before trying again.",
         INVALID_INPUT:
           "Check your links and article structure. Use a single title, safe links and Markdown without raw HTML or JSX.",
       });
+      if (value.action === "implement") {
+        const url = new URL(location.href);
+        url.searchParams.set("tab", "preview");
+        window.history.replaceState(null, "", url);
+      }
       confirm(null);
       edit(undefined);
       setArticle(undefined);
@@ -558,6 +630,7 @@ export default function ArticlePage({
       {article ? (
         <Review
           data={article}
+          path={path}
           editable={editable}
           confirm={confirm}
           edit={() => {

@@ -765,3 +765,58 @@ test("34 · Review preferences preserve waiting articles and require two enabled
     expect(updated.preferences.houseRules).toBe("Write in short paragraphs.");
   });
 });
+
+test("35 · Only an approved article can request a website preview and a missing connection preserves the approval", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const { settings, workspaceId, projectId, api } = project(user.id);
+    const [draft] = fixture(
+      "content-data",
+      workspaceId,
+      projectId,
+      "editorial",
+      user.id,
+    );
+    const path = settings.replace(
+      "&view=google",
+      "&view=content&section=articles&article=" + draft.id + "&tab=preview",
+    );
+    await page.goto(path);
+    const preview = page.getByRole("tab", { name: "Preview", exact: true });
+    await expect(
+      page.getByRole("heading", { name: draft.title, level: 1 }),
+    ).toBeVisible();
+    await expect(preview).toHaveCount(0);
+    await expect(button(page, "Build preview")).toHaveCount(0);
+    const dialog = page.getByRole("dialog");
+    await button(page, "Approve draft").click();
+    await button(dialog, "Approve draft").click();
+    await expect(preview).toHaveAttribute("aria-selected", "true");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await expect(preview).toHaveAttribute("aria-selected", "true");
+    await expect(
+      page.getByRole("heading", {
+        name: "Preview this article on your website",
+      }),
+    ).toBeVisible();
+    await fitsPhone(page);
+    await button(page, "Build preview").click();
+    await expect(dialog).toContainText("provider credits");
+    await button(dialog, "Build preview").click();
+    await expect(dialog.getByRole("alert")).toContainText(/repository|worker/i);
+    await button(dialog, "Cancel").click();
+    const after = await (
+      await page.request.get(api + "/content/articles/" + draft.id)
+    ).json();
+    expect(after.review).toBe("approved");
+    expect(after.implementation ?? null).toBeNull();
+    await page.getByRole("tab", { name: "Review", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Editorial score" }),
+    ).toBeVisible();
+    await fitsPhone(page);
+  });
+});
