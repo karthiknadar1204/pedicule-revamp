@@ -1,5 +1,13 @@
 import {
-  assessmentModel,
+  utilityTarget,
+  isRouter,
+  matchesRoute,
+  monitoringEndpoint,
+  monitoringOutput,
+  monitoringUsage,
+  monitoringId,
+  type Usage,
+  type ModelOutput,
   parseSuggestions,
   directRequestBody,
   fitsInputLimit,
@@ -7,25 +15,8 @@ import {
 } from "@repo/contracts";
 import { assessmentEvidence, parseAssessment } from "./assessment";
 import { directTimeoutMs } from "./timeouts";
-import {
-  bodyLinks,
-  matched,
-  count,
-  nonblank,
-  object,
-  type ObjectFields,
-} from "./answer-evidence";
+import { bodyLinks, matched, count, nonblank, object } from "./answer-evidence";
 import { type Completion, type RequestSpec, type Submission } from "./openai";
-import {
-  claude,
-  gemini,
-  perplexity,
-  openrouter,
-  openai,
-  type Usage,
-  type ModelOutput,
-} from "./direct-models";
-
 const endpoint = "https://api.openai.com/v1/responses";
 const responseId = /^resp_[a-zA-Z0-9_-]{1,200}$/;
 const rejected = new Set([400, 401, 402, 403, 404, 413, 422, 429]);
@@ -40,91 +31,28 @@ type Request = {
 function create(input: RequestSpec, key: string): Request | null {
   const { route, model, search, purpose, question, outputTokens } = input;
   if (
-    route.channel !== (route.supplier === "openrouter" ? "router" : "api") ||
+    input.funding !== "customer" ||
+    route.channel !== (isRouter(route.supplier) ? "router" : "api") ||
     route.login !== "api-key" ||
     route.model !== model ||
     route.search !== search ||
     input.language !== "en"
   )
     return null;
+  if (purpose !== "measurement" && !utilityTarget(route)) return null;
   if (
     purpose === "assessment" &&
-    (route.supplier !== "openai" ||
-      route.id !== "nano" ||
-      model !== assessmentModel ||
-      search ||
-      input.inputTokens !== 8192 ||
+    (input.inputTokens !== 8192 ||
       outputTokens !== 1024 ||
       !assessmentEvidence(question).length)
   )
     return null;
-  if (
-    purpose === "onboarding" &&
-    (route.supplier !== "openai" || route.id !== "nano")
-  )
-    return null;
-  if (search && (route.supplier !== "openai" || route.id !== "nano-search"))
-    return null;
   const body = directRequestBody(route.supplier, input);
-  if (!body) return null;
-  switch (route.supplier) {
-    case "openai":
-      return {
-        url: endpoint,
-        headers: {
-          Authorization: "Bearer " + key,
-          "X-Client-Request-Id": input.attemptId,
-        },
-        body,
-      };
-    case "openrouter":
-      return {
-        url: "https://openrouter.ai/api/v1/chat/completions",
-        headers: { Authorization: "Bearer " + key },
-        body,
-      };
-    case "anthropic":
-      return {
-        url: "https://api.anthropic.com/v1/messages",
-        headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
-        body,
-      };
-    case "google":
-      return {
-        url:
-          "https://generativelanguage.googleapis.com/v1beta/models/" +
-          encodeURIComponent(model) +
-          ":generateContent",
-        headers: { "x-goog-api-key": key },
-        body,
-      };
-    case "perplexity":
-      return {
-        url: "https://api.perplexity.ai/v1/agent",
-        headers: { Authorization: "Bearer " + key },
-        body,
-      };
-    default:
-      return null;
-  }
-}
-
-function receipt(input: RequestSpec, data: ObjectFields) {
-  switch (input.route.supplier) {
-    case "google":
-      return data.responseId;
-    case "openrouter":
-      return data.object === "chat.completion" ? data.id : null;
-    case "anthropic":
-      return data.type === "message" && data.role === "assistant"
-        ? data.id
-        : null;
-    case "openai":
-      if (!nonblank(data.id) || !responseId.test(data.id)) return null;
-      return data.object === "response" ? data.id : null;
-    case "perplexity":
-      return data.object === "response" ? data.id : null;
-  }
+  const target = monitoringEndpoint(route.supplier, model, key);
+  if (!target || !body) return null;
+  if (route.supplier === "openai")
+    target.headers["X-Client-Request-Id"] = input.attemptId;
+  return { ...target, body };
 }
 
 function retryDelay(headers: Headers) {
@@ -170,11 +98,16 @@ async function request(
   } as const;
   if (
     read &&
-    (input.route.channel !== "api" ||
+    (input.funding !== "customer" ||
+      input.route.channel !== "api" ||
       input.route.supplier !== "openai" ||
       !responseId.test(call.id))
   )
     return unknown;
+  if (!nonblank(key))
+    return read
+      ? unknown
+      : { state: "rejected", error: "PROVIDER_UNAVAILABLE" };
   const body = read ? undefined : JSON.stringify(call.body);
   if (body && !fitsInputLimit(body, input.inputTokens))
     return { state: "rejected", error: "INPUT_LIMIT" };
@@ -197,7 +130,7 @@ async function request(
     const raw = await response.text();
     const data: unknown = JSON.parse(raw);
     if (!object(data)) return unknown;
-    const id = receipt(input, data);
+    const id = monitoringId(input.route, data);
     if (!response.ok) {
       if (
         !read &&
@@ -254,27 +187,19 @@ export function completeDirect(
   let cost: number | null = null;
   try {
     const data: unknown = JSON.parse(raw);
-    if (!object(data) || !nonblank(receipt(input, data)))
+    if (!object(data) || !nonblank(monitoringId(input.route, data)))
       return rejectedAnswer("INVALID_RECEIPT", null);
-    const adapters = {
-      openai,
-      anthropic: claude,
-      google: gemini,
-      perplexity,
-      openrouter,
-    };
     const { supplier, channel } = input.route;
     if (
-      channel !== (supplier === "openrouter" ? "router" : "api") ||
+      channel !== (isRouter(supplier) ? "router" : "api") ||
       supplier === "dataforseo"
     )
       return rejectedAnswer("UNSUPPORTED_PLAN", null);
-    const adapter = adapters[supplier];
-    const usage = adapter.usage(data, input);
+    const usage = monitoringUsage(input.route, input.price, data);
     if (!usage || !count(usage.costMicros))
       return rejectedAnswer("MISSING_USAGE", null);
     cost = usage.costMicros;
-    const output = adapter.extract(data);
+    const output = monitoringOutput(input.route, data);
     return finish(input, usage, output, receivedAt);
   } catch {
     return rejectedAnswer("ANALYSIS_FAILED", cost);
@@ -301,7 +226,14 @@ function finish(
   const { costMicros, ...tokens } = usage;
   if ("error" in output) return rejectedAnswer(output.error, costMicros);
   const searches = "searches" in output ? (output.searches ?? []) : [];
-  const searchRan = usage.searchCalls > 0 || searches.length > 0;
+  const searchRan =
+    usage.searchCalls > 0 ||
+    searches.length > 0 ||
+    ("citations" in output && !!output.citations?.length);
+  if (!input.search && searchRan)
+    return rejectedAnswer("UNEXPECTED_GROUNDING", costMicros);
+  if (input.search && !searchRan && !("refused" in output))
+    return rejectedAnswer("SEARCH_NOT_PERFORMED", costMicros);
   const actions = searches.filter((action) => action.type === "search");
   const returned = actions.filter((action) => action.queries !== null).length;
   const capture: Capture = {
@@ -328,9 +260,11 @@ function finish(
   const observedAt = output.observedAt ?? receivedAt;
   if (!nonblank(text) || !nonblank(model) || !observedAt)
     return rejectedAnswer("INCOMPLETE_ANSWER", costMicros);
+  if (!matchesRoute(input.route, model))
+    return rejectedAnswer("UNEXPECTED_MODEL", costMicros);
   const onboarding = input.purpose === "onboarding";
   const assessment = input.purpose === "assessment";
-  if (assessment && (model !== assessmentModel || searchRan))
+  if (assessment && (!utilityTarget(input.route) || searchRan))
     return rejectedAnswer("UNEXPECTED_ASSESSMENT", costMicros);
   return {
     outcome: "answered",

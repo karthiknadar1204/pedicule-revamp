@@ -42,7 +42,6 @@ type Variables = {
 export function workspaceRoutes(
   database: Database,
   vaultKey: string | undefined,
-  suppliers: readonly string[],
   credentials: Reporting,
   channels: { email: boolean; slack: boolean },
 ) {
@@ -270,9 +269,6 @@ export function workspaceRoutes(
   );
   workspace.route("/projects/:projectId/reports", reports);
   workspace.route("/projects/:projectId", libraryRoutes(database));
-  workspace.route(
-    "/projects/:projectId",
-    providerRoutes(database, vaultKey, suppliers),
-  );
+  workspace.route("/projects/:projectId", providerRoutes(database, vaultKey));
   return api;
 }

@@ -34,6 +34,7 @@ import {
   type Database,
 } from "@repo/db";
 import { z } from "zod";
+import type { agentScopes } from "./agent-oauth";
 
 export type AgentContext = {
   database: Database;
@@ -41,14 +42,13 @@ export type AgentContext = {
   workspaceId: string;
   projectId: string;
   vaultKey: string | undefined;
-  suppliers: readonly string[];
 };
 
 function operation<T extends z.ZodObject>(
   name: string,
   description: string,
   input: T,
-  scope: "read" | "prompts" | "checks",
+  scope: (typeof agentScopes)[number],
   execute: (context: AgentContext, args: z.output<T>) => Promise<unknown>,
 ) {
   return {
@@ -68,7 +68,7 @@ function scope(c: AgentContext) {
   return [c.database, c.actor, c.workspaceId, c.projectId] as const;
 }
 function checks(c: AgentContext) {
-  return checkService(...scope(c), c.vaultKey, c.suppliers);
+  return checkService(...scope(c), c.vaultKey);
 }
 function spending(c: AgentContext) {
   return spendingService(...scope(c), c.vaultKey);
@@ -115,7 +115,7 @@ async function visibility(c: AgentContext, filters: ReportQuery) {
 }
 
 function publicQuote(quote: SpendQuote) {
-  const { connectionMask, connectionVersion, ...preview } =
+  const { connectionMask, connectionVersion, targetConnections, ...preview } =
     spendQuote.parse(quote);
   return preview;
 }
@@ -434,7 +434,7 @@ export const operations = [
   ),
   operation(
     "get_check_options",
-    "List eligible funding connections, provider targets and saved question sets.",
+    "List verified project connections, provider targets and saved question sets.",
     none,
     "checks",
     async (c) => {
@@ -454,7 +454,7 @@ export const operations = [
   ),
   operation(
     "create_quote",
-    "Preview cost and coverage of a one-time check without spending.",
+    "Preview cost and coverage without spending. Use connectionId for the first target and targetConnections for other targets requiring different project keys.",
     z
       .strictObject(quoteInput.shape)
       .refine((q) => quoteInput.safeParse(q).success),
@@ -470,7 +470,7 @@ export const operations = [
   ),
   operation(
     "start_check",
-    "Start an explicitly authorised, one-time check using a current quote. Reuse the same requestKey for retries.",
+    "Start a one-time check on the project keys in a current quote. Reuse the same requestKey for retries.",
     z.strictObject(checkInput.shape),
     "checks",
     (c, args) => checks(c).start(args),

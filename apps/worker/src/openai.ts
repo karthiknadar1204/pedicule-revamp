@@ -1,4 +1,5 @@
 import {
+  type Funding,
   type ObservationRoute,
   type PriceVersion,
   type TopicVariation,
@@ -11,6 +12,7 @@ export type Completion = Parameters<Runner["complete"]>[2];
 
 export type RequestSpec = {
   route: ObservationRoute;
+  funding: Funding;
   repeat: number;
   language: string;
   attemptId: string;

@@ -96,6 +96,7 @@ test("discover both resources, require an audience-bound bearer and reject off-d
   ).toMatchObject({
     registration_endpoint: oauth + "/register",
     code_challenge_methods_supported: ["S256"],
+    scopes_supported: ["read", "prompts", "checks"],
   });
   expect((await register("http://example.org:42715/callback")).status).toBe(
     400,

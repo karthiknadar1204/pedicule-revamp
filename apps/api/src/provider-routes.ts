@@ -1,5 +1,4 @@
 import {
-  budgetInput,
   checkInput,
   assessmentInput,
   assessmentApprovalInput,
@@ -9,31 +8,44 @@ import {
   decision,
   connectionInput,
   marketInput,
+  modelSettings,
   quoteInput,
-  reserveInput,
   resourceId,
   rotateInput,
+  verifyInput,
   versionInput,
   type CurrentUser,
 } from "@repo/contracts";
-import { checkService, spendingService, type Database } from "@repo/db";
+import {
+  checkService,
+  projectModels,
+  spendingService,
+  type Database,
+} from "@repo/db";
 import { Hono } from "hono";
 import { id, json } from "./validation";
 
 export function providerRoutes(
   database: Database,
   vaultKey: string | undefined,
-  suppliers: readonly string[],
 ) {
   type Variables = {
     actor: CurrentUser;
     workspaceId: string;
     checks: ReturnType<typeof checkService>;
+    models: ReturnType<typeof projectModels>;
     spending: ReturnType<typeof spendingService>;
   };
   const api = new Hono<{ Variables: Variables }>();
   api.use(async (c, next) => {
     const projectId = id(c.req.param("projectId") ?? "", resourceId);
+    c.set(
+      "models",
+      projectModels(database, c.var.actor, {
+        workspaceId: c.var.workspaceId,
+        projectId,
+      }),
+    );
     c.set(
       "spending",
       spendingService(
@@ -52,11 +64,14 @@ export function providerRoutes(
         c.var.workspaceId,
         projectId,
         vaultKey,
-        suppliers,
       ),
     );
     return next();
   });
+  api.get("/models", async (c) => c.json(await c.var.models.get()));
+  api.patch("/models", json(modelSettings), async (c) =>
+    c.json(await c.var.models.save(c.req.valid("json"))),
+  );
   api.get("/providers", async (c) => c.json(await c.var.spending.get()));
   api.get("/targets", async (c) => c.json(await c.var.spending.targets()));
   api.patch("/targets/:id", json(marketInput), async (c) =>
@@ -76,7 +91,7 @@ export function providerRoutes(
       ),
     ),
   );
-  api.post("/connections/:id/verify", json(versionInput), async (c) =>
+  api.post("/connections/:id/verify", json(verifyInput), async (c) =>
     c.json(
       await c.var.spending.credentials.verify(
         id(c.req.param("id"), resourceId),
@@ -92,27 +107,11 @@ export function providerRoutes(
       ),
     ),
   );
-  api.get("/budgets", async (c) => c.json(await c.var.spending.budgets()));
-  api.patch("/budgets", json(budgetInput), async (c) =>
-    c.json(await c.var.spending.budget(c.req.valid("json"))),
-  );
   api.post("/quotes", json(quoteInput), async (c) =>
     c.json(await c.var.spending.preview(c.req.valid("json")), 201),
   );
   api.get("/quotes/:id", async (c) =>
     c.json(await c.var.spending.quote(id(c.req.param("id"), resourceId))),
-  );
-  api.post("/quotes/:id/reserve", json(reserveInput), async (c) =>
-    c.json(
-      await c.var.spending.reserve(
-        id(c.req.param("id"), resourceId),
-        c.req.valid("json"),
-      ),
-      201,
-    ),
-  );
-  api.post("/holds/:id/release", async (c) =>
-    c.json(await c.var.spending.release(id(c.req.param("id"), resourceId))),
   );
   api.get("/check-settings", async (c) =>
     c.json(await c.var.checks.settings()),

@@ -237,6 +237,11 @@ test("unknown sessions are limited to approved US customer routes", async () => 
     request("google-mode"),
     { ...input, market: "India" },
     { ...input, funding: "trial" as const },
+    {
+      ...input,
+      route: { ...input.route, login: "signed-out" as const },
+      funding: "managed" as const,
+    },
   ]) {
     expect(await submitCollection(blocked, "")).toEqual({
       state: "rejected",

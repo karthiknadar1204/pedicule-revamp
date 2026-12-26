@@ -3,12 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "if [ -n \"$CHECK_OPENAI_KEY$CHECK_VAULT_KEY$CHECK_ANTHROPIC_KEY$CHECK_GEMINI_KEY$CHECK_PERPLEXITY_KEY$CHECK_DATAFORSEO_KEY\" ]; then bun src/index.ts; else bun --watch src/index.ts; fi",
+    "dev": "if [ -n \"$CHECK_VAULT_KEY\" ]; then bun src/index.ts; else bun --watch src/index.ts; fi",
     "build": "bun build src/index.ts --target bun --outdir dist",
     "start": "bun dist/index.js",
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
-    "test:integration": "bun test tests/lifecycle.test.ts tests/reader.test.ts tests/assessment.test.ts tests/collection.test.ts"
+    "test:integration": "bun test tests/lifecycle.test.ts tests/reader.test.ts tests/assessment.test.ts tests/collection.test.ts tests/direct.test.ts"
   },
   "dependencies": {
     "@repo/config": "workspace:*",

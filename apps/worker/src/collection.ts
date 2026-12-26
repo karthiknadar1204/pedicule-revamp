@@ -1,4 +1,4 @@
-import { collectionEligible, type Funding } from "@repo/contracts";
+import { collectionEligible } from "@repo/contracts";
 import {
   count,
   nonblank,
@@ -10,12 +10,10 @@ import { collectionTimeoutMs, overviewTimeoutMs } from "./timeouts";
 import { markets, observation } from "./collection-evidence";
 import type { Completion, RequestSpec, Submission } from "./openai";
 
-type CollectionRequest = RequestSpec & { funding: Funding };
-
 const taskId = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const uncertain = { state: "unknown", error: "SUBMISSION_UNCERTAIN" } as const;
 
-function target(input: CollectionRequest) {
+function target(input: RequestSpec) {
   const { route, question, market, language } = input;
   const location = markets.get(market)?.location;
   if (
@@ -103,10 +101,10 @@ function receipt(data: ObjectFields, path: string, attemptId: string) {
 }
 
 export async function submitCollection(
-  input: CollectionRequest,
+  input: RequestSpec,
   key: string,
 ): Promise<Submission> {
-  const plan = target(input);
+  const plan = input.funding === "customer" ? target(input) : null;
   if (!plan) return { state: "rejected", error: "UNSUPPORTED_PLAN" };
   if (!/^[^:\s]+:\S+$/.test(key))
     return { state: "rejected", error: "PROVIDER_UNAVAILABLE" };
@@ -165,7 +163,7 @@ function failure(error: string, costMicros: number | null): Completion {
 
 export function completeCollection(
   raw: string,
-  input: CollectionRequest,
+  input: RequestSpec,
 ): Completion {
   let cost: number | null = null;
   try {
