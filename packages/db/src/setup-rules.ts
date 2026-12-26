@@ -1,5 +1,6 @@
 import {
   setupMarkets,
+  setupEdit,
   type SetupPreferences,
   type SetupState,
   type Qualification,
@@ -82,22 +83,22 @@ export function editorial(
     )
   )
     throw new WorkspaceError(400, "SETUP_MARKET");
-  const seen = new Set<string>(),
-    ownerFacts: string[] = [];
-  for (const value of input.ownerFacts) {
-    const text = value.trim().replace(/\s+/gu, " ");
+  const parsed = setupEdit.safeParse(input);
+  if (!parsed.success) throw new WorkspaceError(400, "INVALID_INPUT");
+  const seen = new Set<string>();
+  const ownerFacts = (parsed.data.ownerFacts ?? []).filter((text) => {
     const key = text.toLowerCase();
-    if (text.length < 8 || seen.has(key)) continue;
+    if (seen.has(key)) return false;
     seen.add(key);
-    ownerFacts.push(text);
-  }
+    return true;
+  });
   return {
     review,
     houseRules: houseRules.trim(),
     launchDate,
     ownerFacts,
-    disabledBlocks: [...new Set(input.disabledBlocks)],
-    disabledTypes: [...new Set(input.disabledTypes)],
+    disabledBlocks: parsed.data.disabledBlocks ?? [],
+    disabledTypes: parsed.data.disabledTypes ?? [],
   };
 }
 export function launchAge(

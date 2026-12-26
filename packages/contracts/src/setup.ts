@@ -51,6 +51,33 @@ export const setupAddress = z.strictObject({
   workspaceId: z.optional(resourceId),
   projectId: z.optional(resourceId),
 });
+const ownerFacts = z.array(z.string()).check(
+  z.overwrite((values) =>
+    values.map((value) => value.replace(/\s+/gu, " ").trim()).filter(Boolean),
+  ),
+  z.maxLength(8),
+  z.refine((values) =>
+    values.every(
+      (value) =>
+        value.length >= 8 && value.length <= 240 && !value.includes("\0"),
+    ),
+  ),
+);
+
+function disabled<const T extends readonly string[]>(
+  options: T,
+  minimum: number,
+) {
+  return z.pipe(
+    z
+      .array(z.string())
+      .check(
+        z.overwrite((values) => options.filter((key) => values.includes(key))),
+      ),
+    z.array(z.enum(options)).check(z.maxLength(options.length - minimum)),
+  );
+}
+
 export const setupEdit = z.strictObject({
   company: z.optional(item(160)),
   description: z.optional(bounded(1000)),
@@ -65,13 +92,9 @@ export const setupEdit = z.strictObject({
   ),
   review: z.optional(z.boolean()),
   houseRules: z.optional(bounded(2000)),
-  ownerFacts: z.optional(z.array(bounded(240)).check(z.maxLength(8))),
-  disabledTypes: z.optional(
-    z.array(z.enum(articleTypes)).check(z.maxLength(articleTypes.length - 2)),
-  ),
-  disabledBlocks: z.optional(
-    z.array(z.enum(articleBlocks)).check(z.maxLength(articleBlocks.length)),
-  ),
+  ownerFacts: z.optional(ownerFacts),
+  disabledTypes: z.optional(disabled(articleTypes, 2)),
+  disabledBlocks: z.optional(disabled(articleBlocks, 0)),
 });
 export type SetupSummary = {
   workspaceId: string;
