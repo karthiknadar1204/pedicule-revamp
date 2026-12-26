@@ -35,3 +35,4 @@ export * from "./inventory-schema";
 export * from "./model-schema";
 export * from "./keyword-schema";
 export * from "./research-schema";
+export * from "./content-schema";

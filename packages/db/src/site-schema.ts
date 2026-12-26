@@ -1,3 +1,4 @@
+import type { ContentSettings } from "./content-schema";
 import type { WebsiteSetup } from "./setup-types";
 import type { SiteRead } from "@repo/contracts";
 import { sql } from "drizzle-orm";
@@ -31,6 +32,8 @@ export const siteProfiles = pgTable(
     hostname: text("hostname").notNull(),
     url: text("url").notNull(),
     company: text("company").notNull().default(""),
+    content: jsonb("content").$type<ContentSettings>(),
+    contentAt: time("content_at"),
     setup: jsonb("setup").$type<WebsiteSetup>(),
     brandNames: jsonb("brand_names")
       .$type<{ aliases: string[]; exclusions: string[] }>()
@@ -50,6 +53,9 @@ export const siteProfiles = pgTable(
       columns: [t.workspaceId, t.projectId],
       foreignColumns: [projects.workspaceId, projects.id],
     }).onDelete("cascade"),
+    index("content_due")
+      .on(t.contentAt)
+      .where(sql`content_at is not null`),
     index("site_hostname_idx").on(t.workspaceId, t.hostname),
   ],
 ).enableRLS();
