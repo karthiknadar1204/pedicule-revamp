@@ -42,7 +42,7 @@ function destinations({ input, evidence }: EditorialContext) {
       internal,
     });
   }
-  add(new URL("/", site.url).href, site.name, [], true);
+  add(new URL("/", input.profile.url).href, site.name, [], true);
   for (const p of [...input.pages, ...input.history.pages])
     add(p.url, p.title, [], true);
   for (const p of site.pages) add(p.url, p.title, ["S" + p.n], true);
@@ -56,6 +56,32 @@ function destinations({ input, evidence }: EditorialContext) {
   return map;
 }
 
+export function canonicalLinks(ctx: EditorialContext) {
+  const map = destinations(ctx);
+  const home = new Map(
+    [...map.values()].filter((d) => d.internal).map((d) => [key(d.url), d.url]),
+  );
+  const { markdown } = ctx.draft;
+  const root = new URL("/", ctx.input.profile.url).href;
+  if (map.has(root)) home.set(key(root), root);
+  const { lines } = proseLines(markdown);
+  return markdown
+    .split("\n")
+    .map((line, i) => {
+      if (!lines[i]) return line;
+      return line.replace(
+        /`+[^`\n]*`+|\[([^[\]\n]*)\]\(([^()\n]*)\)/gu,
+        (full, label: string | undefined, url: string | undefined) => {
+          if (!url || (!safe(url) && !/^\/(?![\\/])[^\s\\<>]*$/.test(url)))
+            return full;
+          const to = URL.parse(url, ctx.evidence.site.url);
+          const target = to && !to.port && home.get(key(to.href));
+          return target ? "[" + label + "](" + target + ")" : full;
+        },
+      );
+    })
+    .join("\n");
+}
 function references(ctx: EditorialContext, issues: EditorialIssue[]) {
   const map = destinations(ctx);
   const draft = syncFaq(ctx.draft, ctx.draft.markdown);
@@ -111,7 +137,10 @@ function references(ctx: EditorialContext, issues: EditorialIssue[]) {
   return { ...draft, citations };
 }
 export function synchronizeArticle(ctx: EditorialContext): ArticleDraft {
-  return references(ctx, []);
+  return references(
+    { ...ctx, draft: { ...ctx.draft, markdown: canonicalLinks(ctx) } },
+    [],
+  );
 }
 
 function addLinks(ctx: EditorialContext, fixes: string[]) {
@@ -135,9 +164,13 @@ function addLinks(ctx: EditorialContext, fixes: string[]) {
           (m) => " ".repeat(m.length),
         ),
   );
-  let count = 0;
+  let count = new Set(
+    candidates
+      .map((c) => key(c.url))
+      .filter((k) => k && existing.has(k) && k !== key(input.profile.url)),
+  ).size;
   for (const { url, title, keywords } of candidates) {
-    if (count === 5) break;
+    if (count >= 5) break;
     if (
       !safe(url) ||
       !belongsTo(new URL(url).hostname, own) ||

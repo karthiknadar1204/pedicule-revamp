@@ -108,7 +108,7 @@ function context(): EditorialContext {
   const plan: ArticlePlan = {
     mode: "new",
     targetUrl: null,
-    archetype: "reference",
+    archetype: "tutorial",
     angle: "Study after work",
     intent: [],
     title,
@@ -329,6 +329,7 @@ test("reject unsafe prose, placeholders, prohibited topics, invalid layout and d
     "\n\n**open\n\n[missing](javascript:foo) [f99] lorem ipsum\n\nIn this article we delve into prohibited matters.";
   ctx.input.profile.blockedTopics = ["prohibited matters"];
   ctx.input.ownerFacts = ["Every student receives monthly tuition rebates"];
+  ctx.plan.archetype = "reference";
   ctx.plan.layout = { summary: true, table: true, faq: true };
   ctx.input.prior = [{ title, slug: ctx.plan.slug, headings: [] }];
   expect(codes(ctx)).toEqual(
@@ -341,9 +342,73 @@ test("reject unsafe prose, placeholders, prohibited topics, invalid layout and d
       "owner_evidence",
       "layout_summary",
       "layout_table",
-      "faq_missing",
       "duplicate_title",
       "duplicate_slug",
     ]),
   );
+});
+test("canonical page links allow only known aliases and internal paths, excluding code and third-party URLs", () => {
+  const ctx = context();
+  const page = url + "resources/classes";
+  ctx.evidence.site.pages.push({
+    n: 1,
+    title: "Schools",
+    url: page,
+    snippet: "Class details",
+    why: "Schools",
+    says: [],
+  });
+  ctx.draft.markdown +=
+    "\n\n[school](https://www.studio.example.org) [sessions](/resources/classes/?from=study#days) `[inline](/resources/classes)` [external](https://www.school.edu/costs)";
+  const result = editorialChecks(ctx);
+  expect(result.draft.markdown).toContain(
+    "[school](" + url + ") [sessions](" + page + ")",
+  );
+  expect(result.draft.markdown).toContain("`[inline](/resources/classes)`");
+  expect(result.draft.markdown).toContain(
+    "[external](https://www.school.edu/costs)",
+  );
+  expect(
+    result.issues
+      .filter((i) => i.code === "invalid_link")
+      .map((i) => i.passage),
+  ).toEqual(["[external](https://www.school.edu/costs)"]);
+});
+test("link placement never grows after replay or inserts into a heading, code or existing anchor", () => {
+  const ctx = context();
+  const labels = [
+    "our evening",
+    "the example",
+    "your teacher",
+    "spoken lesson",
+    "a sample phrase",
+    "study practice",
+    "their tutor",
+  ];
+  const more = labels.join(". ");
+  ctx.input.pages = labels.map((title, n) => ({
+    ...inventory().pages[0]!,
+    title,
+    url: url + "classes/" + n,
+  }));
+  ctx.draft.markdown += "\n\n" + more;
+  const first = editorialChecks(ctx).draft;
+  expect(
+    first.citations.filter(
+      (c) => c.internal && c.url.startsWith(url + "classes/"),
+    ),
+  ).toHaveLength(5);
+  expect(first.markdown).toContain("## Study practice\n");
+  expect(editorialChecks({ ...ctx, draft: first }).draft).toEqual(first);
+});
+test("table in a tutorial body is allowed after a heading, comparison pages need one before the first section", () => {
+  const ctx = context();
+  ctx.plan.layout.table = true;
+  ctx.draft.markdown += "\n\n| Choice | Cost |\n| --- | --- |\n| Day | $20 |";
+  expect(codes(ctx)).not.toContain("layout_table");
+  ctx.plan.archetype = "comparison";
+  expect(codes(ctx)).toContain("layout_table");
+  ctx.input.disabledBlocks = ["comparison_table"];
+  expect(codes(ctx)).not.toContain("layout_table");
+  expect(codes(ctx)).toContain("disabled_block");
 });

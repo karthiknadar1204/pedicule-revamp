@@ -3,6 +3,7 @@ import type { EditorialContext } from "./editorial-context";
 import { words } from "./article-evidence-sources";
 import {
   duplicateTitle,
+  articleLayout,
   inventory,
   stopWords,
   urlSegment,
@@ -15,7 +16,7 @@ import {
   verifyNumbers,
 } from "./editorial-check-numbers";
 import { checkOriginality } from "./editorial-check-originality";
-import { checkLinks } from "./editorial-check-links";
+import { canonicalLinks, checkLinks } from "./editorial-check-links";
 import { sectionBlocks } from "./editorial-judge-sections";
 export { editorialSignature } from "./editorial-check-originality";
 export { synchronizeArticle } from "./editorial-check-links";
@@ -301,13 +302,19 @@ function structuralChecks(ctx: EditorialContext, report: Report) {
       return cells.length > 1 && cells.every((c) => /^:?-+:?$/.test(c.trim()));
     });
   const summary = /^>\s*\*\*TL;DR/i.test(start!.text);
-  if (plan.layout.summary && !summary)
+  if (plan.layout.summary && !input.disabledBlocks.includes("tldr") && !summary)
     report(
       "layout_summary",
       "Open with a TL;DR blockquote that answers the question.",
       start!.text.slice(0, 300),
     );
-  if (plan.layout.table && !table(start!.text))
+  const layout = articleLayout(
+    input.runId,
+    plan.archetype,
+    plan.faq,
+    input.disabledBlocks,
+  );
+  if (layout.table && !table(start!.text))
     report(
       "layout_table",
       "Place the planned comparison table before the first H2.",
@@ -342,8 +349,17 @@ function structuralChecks(ctx: EditorialContext, report: Report) {
         q.question,
       );
   }
-  if (plan.layout.faq && !draft.faq.length)
-    report("faq_missing", "Add the planned questions with supported answers.");
+  if (
+    plan.layout.faq &&
+    !input.disabledBlocks.includes("faq") &&
+    !draft.faq.length
+  )
+    report(
+      "faq_missing",
+      "The planned FAQ was omitted because it lacks supported answers.",
+      undefined,
+      true,
+    );
   proseChecks(ctx, visible, report);
 }
 
@@ -362,7 +378,14 @@ export function editorialChecks(ctx: EditorialContext) {
     report("word_count", "Reduce the article to at most 200,000 characters.");
     return { issues, fixes, plan, draft: ctx.draft, score: 0 };
   }
-  const markdown = verifyNumbers(ctx, issues, fixes);
+  const canonical = canonicalLinks(ctx);
+  if (canonical !== ctx.draft.markdown)
+    fixes.push("Resolved internal links to their verified website URLs.");
+  const markdown = verifyNumbers(
+    { ...ctx, draft: { ...ctx.draft, markdown: canonical } },
+    issues,
+    fixes,
+  );
   const updated = { ...ctx, draft: { ...ctx.draft, markdown } };
   metadata(updated, report);
   structuralChecks(updated, report);
