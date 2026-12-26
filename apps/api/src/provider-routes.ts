@@ -90,9 +90,9 @@ export function providerRoutes(
     return { id };
   }
   api.get("/workflows", async (c) => {
-    const operations = await c.var.workflows.list();
+    const history = await c.var.workflows.history();
     const service = (await control?.health()) ?? "disabled";
-    return c.json({ service, operations });
+    return c.json({ service, ...history });
   });
   api.post("/workflows", json(startWorkflow), async (c) => {
     if (!vaultKey || (await control?.health()) !== "ready")

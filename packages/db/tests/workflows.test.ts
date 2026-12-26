@@ -350,6 +350,50 @@ test("a different operation on a busy connection waits without consuming an atte
   });
 });
 
+test("queue health separates overdue, active and exhausted work by project and failure window", async () => {
+  const { service, input } = await project("Health");
+  const sibling = await project("Unrelated");
+  const a = await service.start(input);
+  const b = await service.start({
+    ...input,
+    mode: "test",
+    requestKey: randomUUID(),
+  });
+  await db`update workflow_operations set next_at=now()-interval '3 minutes' where id=${a.id}`;
+  await db`update workflow_operations set status='running', claim=${randomUUID()},attempts=${maxAttempts},next_at=now()+interval '1 minute' where id=${b.id}`;
+  expect((await service.history()).queue).toEqual({
+    pending: 1,
+    inFlight: 1,
+    failed: 0,
+    failedKinds: [],
+    wedged: 0,
+    oldestPendingMinutes: 3,
+  });
+  await db`update workflow_operations set next_at=now()-interval '1 minute' where id=${b.id}`;
+  expect((await service.history()).queue).toMatchObject({
+    inFlight: 0,
+    wedged: 1,
+  });
+  await dueWorkflows(api, b.id);
+  expect((await service.history()).queue).toMatchObject({
+    failed: 1,
+    failedKinds: ["test"],
+    wedged: 0,
+  });
+  expect((await sibling.service.history()).queue).toEqual({
+    pending: 0,
+    inFlight: 0,
+    failed: 0,
+    failedKinds: [],
+    wedged: 0,
+    oldestPendingMinutes: null,
+  });
+  await db`update workflow_operations set created_at=now()-interval '8 days' where id=${b.id}`;
+  const history = await service.history();
+  expect(history.queue).toMatchObject({ failed: 0, failedKinds: [] });
+  expect(history.operations.find((x) => x.id === b.id)?.status).toBe("failed");
+});
+
 test("a worker crash at the attempt limit does not block other projects or duplicate recovered receipts", async () => {
   const exhausted = await project("Exhausted");
   const failed = await exhausted.service.start(exhausted.input);

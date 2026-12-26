@@ -260,7 +260,7 @@ export function WorkflowActivity({
   const [detailsId, setDetailsId] = useState<string>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const { run, pending, error, clearError } = useMutation();
-  const { operations, service } = history;
+  const { operations, service, queue } = history;
   const ready = service === "ready";
   const detail = operations.find((entry) => entry.id === detailsId);
   const active = operations.some((op) => op.nextAt !== null);
@@ -408,6 +408,31 @@ export function WorkflowActivity({
             Select a verified key in Model settings to check access.
           </p>
         )
+      )}
+      {active && (
+        <p className="text-muted-foreground" role="status">
+          {queue.inFlight} running · {queue.pending} pending
+          {queue.oldestPendingMinutes
+            ? ` · Oldest due ${queue.oldestPendingMinutes} min ago`
+            : null}
+        </p>
+      )}
+      {(queue.wedged > 0 || queue.failed > 0) && (
+        <div role="alert" className="grid gap-1 text-destructive">
+          {queue.wedged > 0 && (
+            <p>{queue.wedged} stalled at the attempt limit</p>
+          )}
+          {queue.failed > 0 && (
+            <p>
+              {queue.failed} reached the retry limit in the past 7 days ·{" "}
+              {queue.failedKinds
+                .map((kind) =>
+                  kind === "access" ? "Access checks" : "Model tests",
+                )
+                .join(", ")}
+            </p>
+          )}
+        </div>
       )}
       {!detail && !confirmation && message}
       {operations.length > 0 && (

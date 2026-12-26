@@ -52,7 +52,16 @@ export const workflowOperation = z.object({
   canRetry: z.boolean(),
   canReconcile: z.boolean(),
 });
+const count = z.int().check(z.nonnegative());
 export const workflowHistory = z.object({
+  queue: z.object({
+    pending: count,
+    inFlight: count,
+    failed: count,
+    failedKinds: z.array(mode),
+    wedged: count,
+    oldestPendingMinutes: z.nullable(count),
+  }),
   service: z.enum([
     "disabled",
     "misconfigured",

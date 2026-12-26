@@ -742,8 +742,17 @@ test("workflow activity stays project-scoped on mobile and does not start work w
 }) => {
   await connectOpenAI(page.request, api, false);
   const history = api + "/workflows";
+  const queue = {
+    pending: 0,
+    inFlight: 0,
+    failed: 0,
+    failedKinds: [],
+    wedged: 0,
+    oldestPendingMinutes: null,
+  };
   expect(await read(page, history)).toEqual({
     service: "disabled",
+    queue,
     operations: [],
   });
   const writes: string[] = [];
@@ -786,6 +795,7 @@ test("workflow activity stays project-scoped on mobile and does not start work w
   expect(writes).toEqual([]);
   expect(await read(page, history)).toEqual({
     service: "disabled",
+    queue,
     operations: [],
   });
 });

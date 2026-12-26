@@ -5,6 +5,7 @@ import {
   type CurrentUser,
   type StartWorkflow,
   type WorkflowOperation,
+  type WorkflowHistory,
 } from "@repo/contracts";
 import type { Database } from "./index";
 import { utilityRoutes } from "./automation";
@@ -67,7 +68,7 @@ export function workflowService(
   );
   const scoped = matches(scope, operations);
 
-  async function list(): Promise<WorkflowOperation[]> {
+  async function history(): Promise<Omit<WorkflowHistory, "service">> {
     return access("spend.read", async (tx) => {
       const rows = await tx
         .select({
@@ -99,7 +100,25 @@ export function workflowService(
           desc(operations.id),
         )
         .limit(100);
-      return rows.map(({ op, supplier, cost }) => ({
+      const running = sql`(claim is not null and next_at > now())`;
+      const pending = sql`(next_at is not null and not ${running} and attempts < ${maxAttempts})`;
+      const failed = sql`(status='failed' and attempts >= ${maxAttempts} and created_at >= now() - interval '7 days')`;
+      const [queue] = await tx
+        .select({
+          pending: sql<number>`(count(*) filter(where ${pending}))::int`,
+          inFlight: sql<number>`(count(*) filter(where ${running}))::int`,
+          wedged: sql<number>`(count(*) filter(where next_at is not null and not ${running} and attempts >= ${maxAttempts}))::int`,
+          failed: sql<number>`(count(*) filter(where ${failed}))::int`,
+          failedKinds: sql<
+            WorkflowOperation["mode"][]
+          >`coalesce(array_agg(distinct mode order by mode) filter(where ${failed}),'{}')`,
+          oldestPendingMinutes: sql<
+            number | null
+          >`max(greatest(0, round(extract(epoch from (now()-next_at))/60))) filter(where ${pending})::int`,
+        })
+        .from(operations)
+        .where(and(scoped, sql`(next_at is not null or ${failed})`));
+      const items = rows.map(({ op, supplier, cost }) => ({
         id: op.id,
         mode: op.mode,
         role: op.role,
@@ -119,6 +138,7 @@ export function workflowService(
             Date.now(),
         ...controls(op, supplier),
       }));
+      return { queue: required(queue), operations: items };
     });
   }
   function start(input: StartWorkflow) {
@@ -225,7 +245,8 @@ export function workflowService(
     });
   }
   return {
-    list,
+    history,
+    list: async () => (await history()).operations,
     start,
     cancel: (id: string) => change(id, "cancel"),
     retry: (id: string) => change(id, "retry"),
