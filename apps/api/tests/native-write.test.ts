@@ -532,3 +532,19 @@ test("affixes are inferred from the complete collection, including slugs outside
   expect(ctx.native.articleRoutes.length).toBe(8);
   expect(nativeSlug(ctx.native, ctx.files, slug)).toBe(slug);
 });
+
+test("normalize separated list markers and empty citation punctuation without modifying literal code", () => {
+  const ctx = input(
+    { "content/journal/foret.md": front },
+    ["/journal/foret"],
+    articleRoute,
+    "",
+  );
+  ctx.article.draft!.cover = cover;
+  ctx.article.draft!.markdown =
+    "## Étapes\n\n1. \n**Un** (, ).\n\n2. \n**Deux**.\n\n`Code (, ).`\n\n```text\n1. \nExemple (, ).\n```";
+  const md = [...writeNative(ctx).values()].find((v) => v.includes("Étapes"))!;
+  expect(md).toContain("1. **Un**.\n\n2. **Deux**.");
+  expect(md).toContain("`Code (, ).`");
+  expect(md).toContain("```text\n1. \nExemple (, ).\n```");
+});

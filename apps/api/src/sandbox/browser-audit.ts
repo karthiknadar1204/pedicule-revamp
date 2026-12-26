@@ -116,12 +116,13 @@ export async function inspectPage(
           el instanceof HTMLAnchorElement && visible(el),
       );
       const urls = controls.slice(0, 400).map((a) => a.href.slice(0, 2500));
-      const broken = controls
+      const broken = [...main.querySelectorAll<HTMLAnchorElement>("a[href]")]
         .filter(
           (a) =>
-            a.origin === location.origin &&
+            (a.origin === location.origin || a.origin === base) &&
             a.pathname === location.pathname &&
-            a.hash,
+            a.hash &&
+            (visible(a) || !!a.closest("details")),
         )
         .some((a) => {
           try {

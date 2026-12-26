@@ -54,8 +54,15 @@ function safeMarkdown(text: string, origin: URL) {
     if (token.type === "link") slugPath(token.href, origin);
   });
   return tokens
-    .map((t) => {
+    .map((t, i) => {
       if (t.type === "code") return t.raw;
+      if (
+        t.type === "space" &&
+        /^[ \t]*\n$/.test(t.raw) &&
+        /^\d{1,9}[.)]$/.test(tokens[i - 1]?.raw ?? "") &&
+        tokens[i + 1]?.type === "paragraph"
+      )
+        return " ";
       if (
         /^\s*(?:import|export)\s/m.test(t.raw) ||
         /[{}]|<(?=[a-z!/])/i.test(t.raw.replace(/`+[^`\n]*`+/g, " "))
@@ -64,9 +71,9 @@ function safeMarkdown(text: string, origin: URL) {
           "Article content may not introduce executable markup.",
         );
       return t.raw.replace(
-        /`+[^`\n]*`+|\]\((https?:\/\/[^()\s]+)\)/gi,
-        (match, url: string | undefined) =>
-          url ? "](" + slugPath(url, origin) + ")" : match,
+        /`+[^`\n]*`+|\]\((https?:\/\/[^()\s]+)\)|([ \t]+\([,; \t]*[,;][,; \t]*\)(?=[.!?]))/gi,
+        (match, url: string | undefined, empty: string | undefined) =>
+          empty ? "" : url ? "](" + slugPath(url, origin) + ")" : match,
       );
     })
     .join("");

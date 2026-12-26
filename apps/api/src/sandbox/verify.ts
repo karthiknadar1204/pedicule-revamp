@@ -334,10 +334,15 @@ export function verify(
       "Restore " + absent + " missing approved links or citations.",
     );
     test(
+      "Section links",
+      !post.broken,
+      "Point each section link at an existing heading ID, including links inside the collapsed table of contents.",
+    );
+    test(
       "Internal destinations",
-      !post.broken && !post.failed.length,
-      "Fix article fragment links or internal page destinations. Failed internal link positions: " +
-        (post.failed.map((i) => i + 1).join(", ") || "fragment") +
+      !post.failed.length,
+      "Fix internal page destinations at link positions " +
+        post.failed.map((i) => i + 1).join(", ") +
         ".",
     );
     if (post.forwarded)

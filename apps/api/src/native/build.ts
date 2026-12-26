@@ -34,7 +34,7 @@ const sizes = [
 const maxRepairs = 2;
 function retry(input: NativeBuild, problems: string[]) {
   const { diagnostics, view } = input;
-  const issues = [...new Set(problems)]
+  const issues = [...new Set([...problems, ...diagnostics])]
     .slice(0, 12)
     .map((s) => s.slice(0, 440));
   if (view.repairs >= maxRepairs)

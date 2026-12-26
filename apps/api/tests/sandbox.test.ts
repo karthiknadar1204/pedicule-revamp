@@ -450,7 +450,7 @@ test("native article verification follows real links, expands answers and reject
     article.url +
     '"><script type="application/ld+json">' +
     JSON.stringify(schema) +
-    '</script><main><h1>First article</h1><img src="/class.svg" alt="Class timetable"><p>Choose a <a href="/classes">class</a> with a 12.50% deposit.</p><h2>Questions</h2><details><summary>Where?</summary>Attend online.</details><a href="/journal/exams#dates">Read on</a><a href="/posts">All articles</a></main>';
+    '</script><main><h1>First article</h1><img src="/class.svg" alt="Class timetable"><p>Choose a <a href="/classes">class</a> with a 12.50% deposit.</p><details><summary>Sections</summary><a href="#questions">Questions</a></details><h2 id="questions">Questions</h2><details><summary>Where?</summary>Attend online.</details><a href="/journal/exams#dates">Read on</a><a href="/posts">All articles</a></main>';
   const listing =
     '<main><h1>Articles</h1><a href="' +
     article.url +
@@ -464,6 +464,7 @@ test("native article verification follows real links, expands answers and reject
         .replace("First article", "Generic link"),
       "posts/first/index.html": page
         .replace("12.50%", "1250")
+        .replace('href="#questions"', 'href="#unavailable"')
         .replace("class.svg", "missing.svg")
         .replace('"/classes"', '"/error"')
         .replace("rel=canonical", "rel=alternate")
@@ -505,6 +506,7 @@ test("native article verification follows real links, expands answers and reject
         "images",
         "missing or changed",
         "internal page",
+        "section link",
         "citations",
         "typefaces",
       ])
