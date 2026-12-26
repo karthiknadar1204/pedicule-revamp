@@ -1,4 +1,5 @@
 "use client";
+import css from "./readings.module.css";
 
 import { googleFailure, type SearchDashboard } from "@repo/contracts";
 import { ArrowUpRight, Check, Copy, TriangleAlert } from "lucide-react";
@@ -145,7 +146,7 @@ export function Indexing({
       )}
       {pages.length > 0 && (
         <Card className="min-w-0 gap-0 overflow-hidden py-0">
-          <Table aria-label="URL inspection results">
+          <Table className={css.readings} aria-label="URL inspection results">
             <TableHeader>
               <TableRow>
                 <TableHead>Page</TableHead>
@@ -200,9 +201,15 @@ export function Indexing({
                         </p>
                       )}
                     </TableCell>
-                    <TableCell>{when(row.checkedAt)}</TableCell>
-                    <TableCell>{when(row.lastCrawledAt)}</TableCell>
-                    <TableCell>{when(row.indexedAt)}</TableCell>
+                    <TableCell data-label="Checked">
+                      {when(row.checkedAt)}
+                    </TableCell>
+                    <TableCell data-label="Last crawl">
+                      {when(row.lastCrawledAt)}
+                    </TableCell>
+                    <TableCell data-label="First indexed">
+                      {when(row.indexedAt)}
+                    </TableCell>
                   </TableRow>
                 );
               })}

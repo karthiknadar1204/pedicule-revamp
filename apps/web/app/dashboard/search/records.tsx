@@ -1,4 +1,5 @@
 "use client";
+import css from "./readings.module.css";
 
 import { useState } from "react";
 import {
@@ -119,7 +120,7 @@ function Rows({
           {filtered.length} results
         </span>
       </div>
-      <Table className="text-right tabular-nums">
+      <Table className={css.readings + " text-right tabular-nums"}>
         <TableHeader>
           <TableRow>
             {[label, "Clicks", "Impressions", "CTR", "Position", "Change"].map(
@@ -144,7 +145,7 @@ function Rows({
                     className="group flex w-full cursor-pointer items-center justify-between gap-2 py-1 text-left hover:underline"
                     onClick={() => choose({ row: item })}
                   >
-                    <span className="grid max-w-[min(32rem,56vw)] gap-1 whitespace-normal wrap-anywhere">
+                    <span className="grid md:max-w-[min(32rem,56vw)] gap-1 whitespace-normal wrap-anywhere">
                       {phrase || page}
                       {page && phrase && (
                         <span className="text-xs text-muted-foreground">
@@ -155,11 +156,15 @@ function Rows({
                     <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
                   </button>
                 </TableCell>
-                <TableCell>{amount(m.clicks)}</TableCell>
-                <TableCell>{amount(m.impressions)}</TableCell>
-                <TableCell>{rate(m.ctr)}</TableCell>
-                <TableCell>{amount(m.position)}</TableCell>
-                <TableCell>
+                <TableCell data-label="Clicks">{amount(m.clicks)}</TableCell>
+                <TableCell data-label="Impr.">
+                  {amount(m.impressions)}
+                </TableCell>
+                <TableCell data-label="CTR">{rate(m.ctr)}</TableCell>
+                <TableCell data-label="Position">
+                  {amount(m.position)}
+                </TableCell>
+                <TableCell data-label="Change">
                   <Trend
                     value={
                       compare && p?.position != null && m.position !== null
@@ -194,7 +199,7 @@ function Ranks({
         Missing days keep the last observation.
       </p>
       {ranks.length ? (
-        <Table>
+        <Table className={css.readings}>
           <TableHeader>
             <TableRow>
               {[
@@ -220,14 +225,18 @@ function Ranks({
                     {rank.query}
                   </button>
                 </TableCell>
-                <TableCell>{amount(rank.current)}</TableCell>
-                <TableCell>
+                <TableCell data-label="Position">
+                  {amount(rank.current)}
+                </TableCell>
+                <TableCell data-label="7 days">
                   <Trend value={rank.change} />
                 </TableCell>
-                <TableCell>
+                <TableCell data-label="30 days">
                   <Trend value={rank.change30} />
                 </TableCell>
-                <TableCell>{rank.lastSeen ?? "No readings"}</TableCell>
+                <TableCell data-label="Last seen">
+                  {rank.lastSeen ?? "No readings"}
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -435,7 +444,10 @@ export function Records({
     <div className="grid min-w-0 gap-4">
       <Tabs defaultValue="Queries" className="min-w-0 gap-5">
         <div className="max-w-full overflow-x-auto">
-          <TabsList variant="line">
+          <TabsList
+            variant="line"
+            className="max-sm:grid max-sm:h-auto max-sm:w-full max-sm:grid-cols-3 max-sm:gap-y-3 max-sm:pb-2"
+          >
             {[
               "Queries",
               "Pages",
@@ -444,7 +456,11 @@ export function Records({
               "Articles",
               "Indexing",
             ].map((t) => (
-              <TabsTrigger key={t} value={t}>
+              <TabsTrigger
+                className="scroll-mt-28 max-sm:min-h-9 max-sm:px-0 max-sm:text-xs"
+                key={t}
+                value={t}
+              >
                 {t}
               </TabsTrigger>
             ))}

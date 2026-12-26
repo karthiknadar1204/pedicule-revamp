@@ -458,6 +458,12 @@ test("28 · Search history, breakdowns and indexing follow the selected property
           panel.getByRole("button", { name: "budget tools" }),
         ).toHaveCount(0);
         await fitsPhone(viewer);
+        await expect(phrase).toBeVisible();
+        expect((await phrase.boundingBox())?.width).toBeGreaterThan(220);
+        await tab("Indexing").click();
+        await expect(
+          panel.getByRole("heading", { name: "URL inspection" }),
+        ).toBeVisible();
       });
     } finally {
       await viewer.close();
