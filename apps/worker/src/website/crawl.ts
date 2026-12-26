@@ -58,6 +58,15 @@ function start(cursor: CrawlCursor | null): CrawlBatch {
   };
 }
 
+export async function websiteHome(site: string, net: Network = network) {
+  const scope = siteScope(site, [], null);
+  const request = pageRequest(net, { ...scope, sampleBytes });
+  const { body, page } = await request.visit(
+    scope.root.href.replace(/\/?$/, "/"),
+  );
+  return { html: body, url: page.href };
+}
+
 async function readPage(
   net: Network,
   scope: SiteScope,

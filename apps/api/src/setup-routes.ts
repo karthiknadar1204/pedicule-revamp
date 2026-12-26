@@ -35,6 +35,7 @@ const activate = z.strictObject({
 type Service = ReturnType<typeof setupService>;
 type Variables = Identity & {
   service: Service;
+  scope: { workspaceId: string; projectId: string };
   view: (
     refresh?: boolean,
     google?: SetupState["google"],
@@ -111,6 +112,7 @@ export function setupRoutes(
         (await service.current()).site,
         connect,
       );
+    c.set("scope", { workspaceId, projectId });
     c.set("service", service);
     c.set("search", search);
     c.set("view", async (refresh, googleStatus) => {
@@ -159,7 +161,12 @@ export function setupRoutes(
   });
   project.post(
     "/github/begin",
-    json(z.strictObject({ install: z.boolean() })),
+    json(
+      z.strictObject({
+        install: z.boolean(),
+        handoff: z.optional(z.string().check(z.regex(/^[\w-]{43}$/))),
+      }),
+    ),
     async (c) => {
       await c.var.service.current();
       return c.json({
@@ -168,13 +175,19 @@ export function setupRoutes(
           c.req.param("workspaceId"),
           c.req.param("projectId"),
           c.req.valid("json").install,
+          c.req.valid("json").handoff,
         ),
       });
     },
   );
   project.get("/github", async (c) => {
     const { prior, used } = await c.var.service.previous();
-    const result = await github.choices(c.var.sessionId, c.var.actor.id, prior);
+    const result = await github.choices(
+      c.var.sessionId,
+      c.var.actor.id,
+      c.var.scope,
+      prior,
+    );
     return c.json({
       ...result,
       options: result.options.filter((o) => !used.includes(o.repositoryId)),
@@ -188,6 +201,7 @@ export function setupRoutes(
     const repo = await github.select(
       c.var.sessionId,
       c.var.actor.id,
+      c.var.scope,
       prior,
       selected,
     );
@@ -196,7 +210,7 @@ export function setupRoutes(
   });
   project.delete("/github", async (c) => {
     await c.var.service.repository(null);
-    await github.clear(c.var.sessionId, c.var.actor.id);
+    await github.clear(c.var.sessionId, c.var.actor.id, c.var.scope);
     return c.json(await c.var.view());
   });
   project.post("/activate", json(activate), async (c) => {

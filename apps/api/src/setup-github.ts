@@ -21,12 +21,22 @@ import {
   reuseInstallation,
 } from "./setup-github-client";
 
+const opaque = /^[\w-]{43}$/;
+const scope = z.strictObject({
+  workspaceId: resourceId,
+  projectId: resourceId,
+});
+type Scope = z.infer<typeof scope>;
+const handoff = z.strictObject({
+  installation: setupRepositoryOption.shape.installationId,
+  fresh: z.boolean(),
+});
 const intent = z.strictObject({
-  workspace: resourceId,
-  project: resourceId,
+  scope,
+  flow: z.string().check(z.regex(opaque)),
   install: z.boolean(),
-  installation: z.nullable(setupRepositoryOption.shape.installationId),
-  verifier: z.string(),
+  selection: z.nullable(handoff),
+  verifier: z.string().check(z.regex(opaque)),
 });
 const access = z.strictObject({
   ...setupGithubChoices.shape,
@@ -36,6 +46,18 @@ const access = z.strictObject({
 const hash = (raw: string) =>
   createHash("sha256").update(raw).digest("base64url");
 const nonce = () => randomBytes(32).toString("base64url");
+const stateSeconds = 600;
+const pickerSeconds = 900;
+
+function installation(value: string | undefined, action: string | undefined) {
+  if (!value || !/^[1-9]\d*$/.test(value)) return null;
+  const id = setupRepositoryOption.shape.installationId.safeParse(
+    Number(value),
+  );
+  return id.success
+    ? { installation: id.data, fresh: action === "install" }
+    : null;
+}
 
 export function setupGithub(
   origin: string,
@@ -51,30 +73,23 @@ export function setupGithub(
       : null;
   const namespace =
     "pedicule:github-setup:" + hash(origin + ":" + app?.id) + ":";
-  const stateKey = (session: string, state: string) =>
-    namespace + "state:" + hash(session + ":" + state);
-  const userKey = (session: string, owner: string) =>
-    namespace + "selection:" + hash(session + ":" + owner);
+  const key = (kind: string, ...parts: string[]) =>
+    namespace + kind + ":" + hash(JSON.stringify(parts));
+  const current = (session: string, site: Scope) =>
+    key("flow", session, site.workspaceId, site.projectId);
   const redirectUri = origin + "/api/v1/github/callback";
   const routes = new Hono<{ Variables: Identity }>();
 
-  async function start(
-    session: string,
-    workspace: string,
-    project: string,
-    install: boolean,
-    installation: number | null,
-  ) {
+  async function start(session: string, data: z.infer<typeof intent>) {
     if (!app || !cache) throw new WorkspaceError(409, "GITHUB_UNAVAILABLE");
-    const state = nonce(),
-      verifier = nonce();
+    const state = nonce();
     await cache.send("SET", [
-      stateKey(session, state),
-      JSON.stringify({ workspace, project, install, installation, verifier }),
+      key("state", session, state),
+      JSON.stringify(data),
       "EX",
-      "600",
+      String(stateSeconds),
     ]);
-    if (install)
+    if (data.install)
       return (
         "https://github.com/apps/" +
         app.slug +
@@ -87,10 +102,43 @@ export function setupGithub(
         client_id: app.clientId,
         redirect_uri: redirectUri,
         state,
-        code_challenge: hash(verifier),
+        code_challenge: hash(data.verifier),
         code_challenge_method: "S256",
       })
     );
+  }
+
+  async function begin(
+    session: string,
+    workspaceId: string,
+    projectId: string,
+    install: boolean,
+    ticket?: string,
+  ) {
+    if (!app || !cache) throw new WorkspaceError(409, "GITHUB_UNAVAILABLE");
+    const site = { workspaceId, projectId };
+    let selection = null;
+    if (ticket !== undefined) {
+      if (install || !opaque.test(ticket))
+        throw new WorkspaceError(409, "GITHUB_ACCESS");
+      const raw = await cache.send("GETDEL", [key("handoff", session, ticket)]);
+      if (!raw) throw new WorkspaceError(409, "GITHUB_ACCESS");
+      selection = handoff.parse(JSON.parse(raw));
+    }
+    const flow = nonce();
+    await cache.send("SET", [
+      current(session, site),
+      flow,
+      "EX",
+      String(2 * stateSeconds + pickerSeconds),
+    ]);
+    return start(session, {
+      scope: site,
+      flow,
+      install,
+      selection,
+      verifier: nonce(),
+    });
   }
 
   routes.get("/github/:action", async (c) => {
@@ -98,51 +146,104 @@ export function setupGithub(
     const action = c.req.param("action");
     if (action !== "callback" && action !== "installed") return c.notFound();
     const { sessionId, actor } = c.var;
-    const state = c.req.query("state");
+    const { state, setup_action, installation_id, code, error } = c.req.query();
     let to = origin + "/start?github=";
-    if (!app || !cache || !state || !/^[\w-]{43}$/.test(state))
+    if (
+      !app ||
+      !cache ||
+      Object.values(c.req.queries()).some((values) => values?.length !== 1)
+    )
       return c.redirect(to + "error", 303);
     try {
-      const raw = await cache.send("GETDEL", [stateKey(sessionId, state)]);
+      const selection = installation(installation_id, setup_action);
+      if (state === undefined) {
+        const choose = origin + "/start?new=1&github=";
+        if (error !== undefined) return c.redirect(to + "error", 303);
+        if (setup_action === "request")
+          return c.redirect(choose + "pending", 303);
+        if (
+          !selection ||
+          (setup_action !== "install" && setup_action !== "update")
+        )
+          return c.redirect(to + "error", 303);
+        const ticket = nonce();
+        await cache.send("SET", [
+          key("handoff", sessionId, ticket),
+          JSON.stringify(selection),
+          "EX",
+          String(stateSeconds),
+        ]);
+        return c.redirect(
+          choose +
+            (selection.fresh ? "install" : "updated") +
+            "&handoff=" +
+            ticket,
+          303,
+        );
+      }
+      if (!opaque.test(state)) return c.redirect(to + "error", 303);
+      const raw = await cache.send("GETDEL", [key("state", sessionId, state)]);
       if (!raw) return c.redirect(to + "error", 303);
       const info = intent.parse(JSON.parse(raw));
-      const { workspace, project } = info;
+      if ((await cache.get(current(sessionId, info.scope))) !== info.flow)
+        return c.redirect(to + "error", 303);
+      const { workspaceId: workspace, projectId: project } = info.scope;
       to =
         origin +
         "/start?" +
         new URLSearchParams({ workspace, project, step: "github" }) +
         "&github=";
-      if (info.install !== (action === "installed") || c.req.query("error"))
-        return c.redirect(to + "error", 303);
+      if (error !== undefined) return c.redirect(to + "error", 303);
       if (info.install) {
-        if (c.req.query("setup_action") === "request")
-          return c.redirect(to + "pending", 303);
-        const id = setupRepositoryOption.shape.installationId.safeParse(
-          Number(c.req.query("installation_id")),
-        );
-        if (!id.success) return c.redirect(to + "error", 303);
+        if (setup_action === "request") return c.redirect(to + "pending", 303);
+        if (
+          !selection ||
+          (setup_action !== "install" &&
+            setup_action !== "update" &&
+            !(action === "installed" && setup_action === undefined))
+        )
+          return c.redirect(to + "error", 303);
         return c.redirect(
-          await start(sessionId, workspace, project, false, id.data),
+          await start(sessionId, {
+            ...info,
+            install: false,
+            selection,
+            verifier: nonce(),
+          }),
           303,
         );
       }
-      const code = c.req.query("code");
-      if (!code || code.length > 256) return c.redirect(to + "error", 303);
+      if (
+        action !== "callback" ||
+        setup_action !== undefined ||
+        installation_id !== undefined ||
+        !code ||
+        code.length > 256
+      )
+        return c.redirect(to + "error", 303);
       const proof = await authorizedRepositories(
         app,
         code,
         info.verifier,
         redirectUri,
-        info.installation,
+        info.selection?.installation ?? null,
       );
+      if ((await cache.get(current(sessionId, info.scope))) !== info.flow)
+        return c.redirect(to + "error", 303);
       await cache.send("SET", [
-        userKey(sessionId, actor.id),
+        key("selection", sessionId, actor.id, info.flow),
         JSON.stringify(proof),
         "EX",
-        "900",
+        String(pickerSeconds),
       ]);
+      const automatic = info.selection?.fresh && proof.options.length === 1;
       return c.redirect(
-        to + (proof.options.length ? "connected" : "empty"),
+        to +
+          (automatic
+            ? "installed"
+            : proof.options.length
+              ? "connected"
+              : "empty"),
         303,
       );
     } catch {
@@ -153,10 +254,13 @@ export function setupGithub(
   async function grant(
     session: string,
     owner: string,
+    site: Scope,
     prior: SetupRepository | null,
   ) {
     if (!app || !cache) return null;
-    const raw = await cache.get(userKey(session, owner));
+    const flow = await cache.get(current(session, site));
+    const raw =
+      flow && (await cache.get(key("selection", session, owner, flow)));
     if (raw) return access.parse(JSON.parse(raw));
     if (!prior || prior.ownerId !== owner) return null;
     try {
@@ -172,77 +276,96 @@ export function setupGithub(
     }
   }
 
-  async function check(
-    repository: SetupRepository,
-  ): Promise<SetupGithubStatus> {
-    if (!app) return "unknown";
+  async function candidate(
+    session: string,
+    ownerId: string,
+    site: Scope,
+    prior: SetupRepository | null,
+    input: SetupRepositoryOption,
+  ) {
+    if (!app || !cache) throw new WorkspaceError(409, "GITHUB_UNAVAILABLE");
+    const verified = await grant(session, ownerId, site, prior);
+    const option = verified?.options.find(
+      (o) =>
+        o.installationId === input.installationId &&
+        o.repositoryId === input.repositoryId &&
+        o.fullName === input.fullName,
+    );
+    if (!option || !verified) throw new WorkspaceError(409, "GITHUB_ACCESS");
+    return {
+      ...option,
+      login: verified.login,
+      githubUserId: verified.githubUserId,
+      ownerId,
+    };
+  }
+
+  async function verify(repository: SetupRepository): Promise<{
+    status: SetupGithubStatus;
+    repository: SetupRepository | null;
+  }> {
+    if (!app) return { status: "unknown", repository: null };
     try {
       const stored = setupRepository.parse(repository);
       const latest = await repositoryHead(app, stored, stored);
-      if (stored.sha !== latest.sha || stored.branch !== latest.branch)
-        return "changed";
-      if (!latest.canPublish) return "read_only";
-      return stored.canPublish ? "ready" : "changed";
+      const updated = setupRepository.parse({ ...stored, ...latest });
+      const changed =
+        stored.fullName !== updated.fullName ||
+        stored.sha !== updated.sha ||
+        stored.branch !== updated.branch;
+      const status = changed
+        ? "changed"
+        : !updated.canPublish
+          ? "read_only"
+          : stored.canPublish
+            ? "ready"
+            : "changed";
+      return { status, repository: updated };
     } catch (error) {
       if (error instanceof WorkspaceError) {
-        if (error.code === "GITHUB_ACCESS") return "revoked";
+        if (error.code === "GITHUB_ACCESS")
+          return { status: "revoked", repository: null };
         if (error.code === "GITHUB_CHANGED" || error.code === "GITHUB_EMPTY")
-          return "changed";
+          return { status: "changed", repository: null };
       }
-      return "unknown";
+      return { status: "unknown", repository: null };
     }
   }
   return {
     configured: Boolean(app && cache),
     routes,
-    check,
-    begin: (
-      session: string,
-      workspace: string,
-      project: string,
-      install: boolean,
-    ) => githubRequest(() => start(session, workspace, project, install, null)),
+    verify,
+    check: async (repo: SetupRepository) => (await verify(repo)).status,
+    begin: (...params: Parameters<typeof begin>) =>
+      githubRequest(() => begin(...params)),
     choices: (
       session: string,
       owner: string,
+      site: Scope,
       prior: SetupRepository | null,
     ): Promise<SetupGithubChoices> =>
       githubRequest(async () => {
-        const verified = await grant(session, owner, prior);
+        const verified = await grant(session, owner, site, prior);
         return {
           login: verified?.login ?? null,
           options: verified?.options ?? [],
         };
       }),
+    candidate: (...params: Parameters<typeof candidate>) =>
+      githubRequest(() => candidate(...params)),
     select: (
-      session: string,
-      ownerId: string,
-      prior: SetupRepository | null,
-      input: SetupRepositoryOption,
+      ...params: Parameters<typeof candidate>
     ): Promise<SetupRepository> =>
       githubRequest(async () => {
-        if (!app || !cache) throw new WorkspaceError(409, "GITHUB_UNAVAILABLE");
-        const verified = await grant(session, ownerId, prior);
-        const option = verified?.options.find(
-          (o) =>
-            o.installationId === input.installationId &&
-            o.repositoryId === input.repositoryId &&
-            o.fullName === input.fullName,
-        );
-        if (!option || !verified)
-          throw new WorkspaceError(409, "GITHUB_ACCESS");
-        const head = await repositoryHead(app, option, verified);
-        return setupRepository.parse({
-          ...option,
-          ...head,
-          login: verified.login,
-          githubUserId: verified.githubUserId,
-          ownerId,
-        });
+        if (!app) throw new WorkspaceError(409, "GITHUB_UNAVAILABLE");
+        const selected = await candidate(...params);
+        const head = await repositoryHead(app, selected, selected);
+        return setupRepository.parse({ ...selected, ...head });
       }),
-    clear: (session: string, owner: string) =>
+    clear: (session: string, owner: string, site: Scope) =>
       githubRequest(async () => {
-        await cache?.del(userKey(session, owner));
+        const flow = await cache?.send("GETDEL", [current(session, site)]);
+        if (flow) await cache?.del(key("selection", session, owner, flow));
       }),
     close: () => cache?.close(),
   };

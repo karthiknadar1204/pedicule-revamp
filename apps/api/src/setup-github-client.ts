@@ -31,7 +31,17 @@ export function githubApp(env: Record<string, string | undefined>) {
 type App = NonNullable<ReturnType<typeof githubApp>>;
 type Installer = Pick<SetupRepository, "login" | "githubUserId">;
 const id = setupRepositoryOption.shape.repositoryId;
+const level = z.optional(z.string());
+const permissions = z.object({
+  admin: z.optional(z.boolean()),
+  maintain: z.optional(z.boolean()),
+  push: z.optional(z.boolean()),
+});
 const githubUser = z.object({ id, login: setupRepository.shape.login });
+const permission = z.object({
+  permission: level,
+  user: z.nullish(z.object({ id, permissions: z.nullish(permissions) })),
+});
 const repository = z.object({
   id,
   full_name: setupRepositoryOption.shape.fullName,
@@ -41,6 +51,7 @@ const repository = z.object({
 const installation = z.object({
   id,
   app_id: id,
+  permissions: z.object({ contents: level, pull_requests: level }),
   suspended_at: z.nullable(z.string()),
 });
 
@@ -69,10 +80,28 @@ export async function githubRequest<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+export function githubFailure(
+  status: number,
+  headers: Headers,
+  message: string,
+) {
+  if (status >= 300 && status < 400) return "GITHUB_CHANGED";
+  if (status === 409) return "GITHUB_EMPTY";
+  if (status === 404 || status === 422) return "GITHUB_ACCESS";
+  if (
+    status === 403 &&
+    !headers.has("retry-after") &&
+    headers.get("x-ratelimit-remaining") !== "0" &&
+    !/rate limit/i.test(message)
+  )
+    return "GITHUB_ACCESS";
+  return "GITHUB_UNAVAILABLE";
+}
+
 async function request(token: string, path: string, body?: object) {
   const response = await fetch("https://api.github.com" + path, {
     method: body ? "POST" : "GET",
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(10000),
     headers: {
       Authorization: "Bearer " + token,
@@ -82,18 +111,14 @@ async function request(token: string, path: string, body?: object) {
     },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (response.status === 301 || response.status === 307)
-    throw new WorkspaceError(409, "GITHUB_CHANGED");
-  if (response.status === 409) throw new WorkspaceError(409, "GITHUB_EMPTY");
-  if (
-    response.status === 404 ||
-    response.status === 422 ||
-    (response.status === 403 &&
-      !response.headers.has("retry-after") &&
-      response.headers.get("x-ratelimit-remaining") !== "0")
-  )
-    throw new WorkspaceError(409, "GITHUB_ACCESS");
-  if (!response.ok) throw new WorkspaceError(409, "GITHUB_UNAVAILABLE");
+  if (!response.ok) {
+    const message = response.status === 403 ? await response.text() : "";
+    if (!response.bodyUsed) await response.body?.cancel();
+    throw new WorkspaceError(
+      409,
+      githubFailure(response.status, response.headers, message),
+    );
+  }
   return response.json();
 }
 
@@ -102,32 +127,79 @@ async function appToken(
   installationId: number,
   repositoryId: number | null,
 ) {
-  const { token } = z
-    .object({ token: z.string() })
-    .parse(
-      await request(
-        bearer(app),
-        "/app/installations/" + installationId + "/access_tokens",
-        repositoryId
-          ? {
-              repository_ids: [repositoryId],
-              permissions: { contents: "read" },
-            }
-          : { permissions: { metadata: "read" } },
-      ),
-    );
+  const { token } = z.object({ token: z.string().check(z.minLength(1)) }).parse(
+    await request(
+      bearer(app),
+      "/app/installations/" + installationId + "/access_tokens",
+      repositoryId
+        ? {
+            repository_ids: [repositoryId],
+            permissions: { contents: "read" },
+          }
+        : { permissions: { metadata: "read" } },
+    ),
+  );
   return token;
+}
+
+function pushAllowed(access: z.infer<typeof permissions>) {
+  return !!(access.admin || access.maintain || access.push);
+}
+
+export function installerAccess(result: unknown, userId: number) {
+  const data = permission.parse(result);
+  if (data.permission && ["none", "read", "triage"].includes(data.permission))
+    return false;
+  if (!data.user) throw new WorkspaceError(409, "GITHUB_UNAVAILABLE");
+  if (data.user.id !== userId) return false;
+  if (data.permission)
+    return ["admin", "maintain", "write"].includes(data.permission);
+  if (data.user.permissions) return pushAllowed(data.user.permissions);
+  throw new WorkspaceError(409, "GITHUB_UNAVAILABLE");
 }
 
 async function canPush(token: string, repo: string, who: Installer) {
   const path = "/repos/" + repo + "/collaborators/" + who.login + "/permission";
-  const data = z
-    .object({ permission: z.string(), user: githubUser })
-    .parse(await request(token, path));
-  return (
-    data.user.id === who.githubUserId &&
-    ["admin", "write", "maintain"].includes(data.permission)
+  return installerAccess(await request(token, path), who.githubUserId);
+}
+
+const pageSize = 100;
+const count = z.int().check(z.nonnegative());
+const repositoryBatch = z.object({
+  total_count: count,
+  repositories: z.array(
+    z.object({ ...repository.shape, permissions: z.nullish(permissions) }),
+  ),
+});
+const installationBatch = z.object({
+  total_count: count,
+  installations: z.array(installation),
+});
+
+function morePages(rows: { id: number }[], total: number, seen: Set<number>) {
+  for (const item of rows) {
+    if (seen.has(item.id)) throw new WorkspaceError(409, "GITHUB_UNAVAILABLE");
+    seen.add(item.id);
+  }
+  if (seen.size > total || (rows.length === 0 && seen.size < total))
+    throw new WorkspaceError(409, "GITHUB_UNAVAILABLE");
+  return seen.size < total;
+}
+
+export function repositoryPage(
+  input: unknown,
+  seen: Set<number>,
+  inherited: boolean,
+) {
+  const { repositories, total_count } = repositoryBatch.parse(input);
+  const more = morePages(repositories, total_count, seen);
+  const eligible = repositories.filter(
+    (r) =>
+      !r.disabled &&
+      !r.archived &&
+      (inherited || !r.permissions || pushAllowed(r.permissions)),
   );
+  return { eligible, more };
 }
 
 async function repositories(
@@ -140,22 +212,19 @@ async function repositories(
     ? "/installation/repositories"
     : "/user/installations/" + installationId + "/repositories";
   const options: SetupRepositoryOption[] = [];
+  const seen = new Set<number>();
   for (let page = 1; ; page++) {
-    const batch = z
-      .object({
-        repositories: z.array(
-          z.object({
-            ...repository.shape,
-            permissions: z.optional(z.object({ push: z.boolean() })),
-          }),
-        ),
-      })
-      .parse(await request(token, path + "?per_page=100&page=" + page));
-    const active = batch.repositories.filter((r) => !r.disabled && !r.archived);
-    for (let at = 0; at < active.length; at += 8) {
+    const { eligible, more } = repositoryPage(
+      await request(token, path + "?per_page=" + pageSize + "&page=" + page),
+      seen,
+      inherited,
+    );
+    const concurrency = 10;
+    for (let at = 0; at < eligible.length; at += concurrency) {
+      const batch = eligible.slice(at, at + concurrency);
       const allowed = await Promise.all(
-        active.slice(at, at + 8).map(async (r) => {
-          if (!inherited && r.permissions) return r.permissions.push;
+        batch.map(async (r) => {
+          if (!inherited && r.permissions) return true;
           try {
             return await canPush(token, r.full_name, who);
           } catch (error) {
@@ -168,9 +237,8 @@ async function repositories(
           }
         }),
       );
-      allowed.forEach((ok, index) => {
-        const r = active[at + index]!;
-        if (ok)
+      batch.forEach((r, index) => {
+        if (allowed[index])
           options.push({
             installationId,
             repositoryId: r.id,
@@ -178,11 +246,44 @@ async function repositories(
           });
       });
     }
-    if (batch.repositories.length < 100) return options;
+    if (!more) return options;
   }
 }
 
-export async function reuseInstallation(app: App, previous: SetupRepository) {
+export function installationCapability(
+  raw: unknown,
+  appId: string,
+  installationId: number,
+) {
+  const grant = installation.parse(raw);
+  if (
+    grant.id !== installationId ||
+    String(grant.app_id) !== appId ||
+    grant.suspended_at !== null ||
+    !["read", "write"].includes(grant.permissions.contents ?? "")
+  )
+    return "revoked";
+  return grant.permissions.contents === "write" &&
+    grant.permissions.pull_requests === "write"
+    ? "ready"
+    : "read_only";
+}
+
+async function capability(app: App, installationId: number) {
+  const grant = await request(
+    bearer(app),
+    "/app/installations/" + installationId,
+  );
+  const status = installationCapability(grant, app.id, installationId);
+  if (status === "revoked") throw new WorkspaceError(409, "GITHUB_ACCESS");
+  return status;
+}
+
+export async function reuseInstallation(
+  app: App,
+  previous: Installer & Pick<SetupRepository, "installationId">,
+) {
+  await capability(app, previous.installationId);
   const token = await appToken(app, previous.installationId, null);
   return repositories(token, previous.installationId, previous, true);
 }
@@ -214,56 +315,44 @@ export async function authorizedRepositories(
   const user = githubUser.parse(await request(token, "/user"));
   const installer = { login: user.login, githubUserId: user.id };
   const options: SetupRepositoryOption[] = [];
+
+  const seen = new Set<number>();
   for (let page = 1; ; page++) {
-    const { installations } = z
-      .object({ installations: z.array(installation) })
-      .parse(
-        await request(token, "/user/installations?per_page=100&page=" + page),
-      );
+    const { installations, total_count } = installationBatch.parse(
+      await request(
+        token,
+        "/user/installations?per_page=" + pageSize + "&page=" + page,
+      ),
+    );
+    const more = morePages(installations, total_count, seen);
     for (const grant of installations) {
-      if (
-        String(grant.app_id) !== app.id ||
-        grant.suspended_at ||
-        (selected && grant.id !== selected)
-      )
+      if (selected && grant.id !== selected) continue;
+      if (installationCapability(grant, app.id, grant.id) === "revoked")
         continue;
       options.push(...(await repositories(token, grant.id, installer, false)));
     }
-    if (installations.length < 100) return { ...installer, options };
+    if (!more || (selected && seen.has(selected)))
+      return { ...installer, options };
   }
 }
 
-export async function repositoryHead(
+const details = z.object({
+  ...repository.shape,
+  default_branch: setupRepository.shape.branch,
+});
+const commit = z.object({ sha: setupRepository.shape.sha });
+
+async function openRepository(
   app: App,
   option: SetupRepositoryOption,
   installer: Installer,
 ) {
-  const base = "/repos/" + option.fullName;
-  const grant = z
-    .object({
-      ...installation.shape,
-      permissions: z.object({
-        contents: z.optional(z.string()),
-        pull_requests: z.optional(z.string()),
-      }),
-    })
-    .parse(await request(bearer(app), base + "/installation"));
-  if (
-    grant.id !== option.installationId ||
-    String(grant.app_id) !== app.id ||
-    grant.suspended_at ||
-    !["read", "write"].includes(grant.permissions.contents ?? "")
-  )
-    throw new WorkspaceError(409, "GITHUB_ACCESS");
-  const token = await appToken(app, grant.id, option.repositoryId);
-  const data = z
-    .object({
-      ...repository.shape,
-      default_branch: setupRepository.shape.branch,
-      size: z.int(),
-    })
-    .parse(await request(token, base));
-  if (data.id !== option.repositoryId || data.full_name !== option.fullName)
+  const status = await capability(app, option.installationId);
+  const token = await appToken(app, option.installationId, option.repositoryId);
+  const data = details.parse(
+    await request(token, "/repositories/" + option.repositoryId),
+  );
+  if (data.id !== option.repositoryId)
     throw new WorkspaceError(409, "GITHUB_CHANGED");
   if (
     data.archived ||
@@ -271,29 +360,67 @@ export async function repositoryHead(
     !(await canPush(token, data.full_name, installer))
   )
     throw new WorkspaceError(409, "GITHUB_ACCESS");
-  try {
-    const head = z
-      .object({ commit: z.object({ sha: setupRepository.shape.sha }) })
-      .parse(
-        await request(
-          token,
-          base + "/branches/" + encodeURIComponent(data.default_branch),
-        ),
-      );
-    return {
-      branch: data.default_branch,
-      sha: head.commit.sha,
-      canPublish:
-        grant.permissions.contents === "write" &&
-        grant.permissions.pull_requests === "write",
-    };
-  } catch (error) {
-    if (
-      !data.size &&
-      error instanceof WorkspaceError &&
-      error.code === "GITHUB_ACCESS"
-    )
-      throw new WorkspaceError(409, "GITHUB_EMPTY");
-    throw error;
-  }
+  const base = "/repos/" + data.full_name;
+  const commits = z
+    .array(commit)
+    .parse(await request(token, base + "/commits?per_page=1"));
+  const latest = commits[0];
+  if (!latest) throw new WorkspaceError(409, "GITHUB_EMPTY");
+  const head = {
+    fullName: data.full_name,
+    branch: data.default_branch,
+    sha: latest.sha,
+    canPublish: status === "ready",
+  };
+  return { head, token };
+}
+
+export async function repositoryHead(
+  app: App,
+  option: SetupRepositoryOption,
+  installer: Installer,
+) {
+  return (await openRepository(app, option, installer)).head;
+}
+
+const tree = z.object({
+  truncated: z.boolean(),
+  tree: z
+    .array(z.object({ type: z.string(), path: z.string() }))
+    .check(z.maxLength(100000)),
+});
+
+async function files(token: string, fullName: string, sha: string) {
+  const result = tree.parse(
+    await request(
+      token,
+      "/repos/" + fullName + "/git/trees/" + sha + "?recursive=1",
+    ),
+  );
+  return {
+    paths: result.tree
+      .filter((item) => item.type === "blob")
+      .map((item) => item.path),
+    truncated: result.truncated,
+  };
+}
+
+export async function repositoryFiles(app: App, repository: SetupRepository) {
+  const { head, token } = await openRepository(app, repository, repository);
+  if (
+    head.fullName !== repository.fullName ||
+    head.branch !== repository.branch ||
+    head.sha !== repository.sha
+  )
+    throw new WorkspaceError(409, "GITHUB_CHANGED");
+  return files(token, head.fullName, head.sha);
+}
+
+export async function repositoryPaths(
+  app: App,
+  option: SetupRepositoryOption,
+  installer: Installer,
+) {
+  const { head, token } = await openRepository(app, option, installer);
+  return { ...head, ...(await files(token, head.fullName, head.sha)) };
 }
