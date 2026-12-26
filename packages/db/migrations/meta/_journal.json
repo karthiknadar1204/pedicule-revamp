@@ -316,6 +316,13 @@
       "when": 1798292820784,
       "tag": "0071_article_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1798297291765,
+      "tag": "0072_editorial_review",
+      "breakpoints": true
     }
   ]
 }

@@ -95,3 +95,4 @@ export * from "./article-evidence";
 export * from "./article-writer";
 export * from "./articles";
 export * from "./article-submission";
+export * from "./editorial";

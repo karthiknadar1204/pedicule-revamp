@@ -1,5 +1,6 @@
 import type {
   ArticleDetail,
+  EditorialHistory,
   ArticleDraft,
   ArticlePlan,
   ArticleStatus,
@@ -65,6 +66,7 @@ export const articleRuns = pgTable(
     unread: jsonb("unread").$type<EvidenceUnread[]>(),
     plan: jsonb("plan").$type<ArticlePlan>(),
     signature: jsonb("signature").$type<string[]>(),
+    editorial: jsonb("editorial").$type<EditorialHistory>(),
     draft: jsonb("draft").$type<ArticleDraft>(),
     task: jsonb("task").$type<WriterTask>(),
     nextAt: time("next_at"),
@@ -86,8 +88,12 @@ export const articleRuns = pgTable(
         sql`status in ('queued','running','waiting','paused','failed','uncertain')`,
       ),
     check(
+      "article_review_state",
+      sql`editorial is null or (draft is not null and plan is not null and evidence is not null and (editorial->>'state') in ('checking','blocked','ready','approved','discarded') and jsonb_array_length(editorial->'revisions')>0)`,
+    ),
+    check(
       "article_state",
-      sql`status in ('queued','running','waiting','paused','failed','uncertain','parked','completed','cancelled') and stage in ('research','plan','write') and (status in ('queued','running','waiting'))=(next_at is not null) and (status<>'completed' or draft is not null)`,
+      sql`status in ('queued','running','waiting','paused','failed','uncertain','parked','completed','cancelled') and stage in ('research','plan','write','verify') and (status in ('queued','running','waiting'))=(next_at is not null) and (status<>'completed' or draft is not null)`,
     ),
   ],
 ).enableRLS();

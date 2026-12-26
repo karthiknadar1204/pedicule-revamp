@@ -49,7 +49,7 @@ try {
       verifiedAt: new Date(),
     });
     if (process.argv[4] === "empty") return [];
-    if (process.argv[4] === "articles")
+    if (["articles", "editorial"].includes(process.argv[4] ?? ""))
       return savedArticles(tx, profile, required(process.argv[5]));
     const fields = { ...scope, site: profile.url };
     return tx
@@ -148,8 +148,9 @@ async function savedArticles(
     };
   };
   const ready = await run(keyword, "review");
-  const parkedTitle = "vendor reminders";
-  const parked = await run(parkedTitle, "parked");
+  const editorial = process.argv[4] === "editorial";
+  const parkedTitle = editorial ? "Vendor reminders" : "vendor reminders";
+  const parked = await run(parkedTitle, editorial ? "review" : "parked");
   await tx.insert(articleRuns).values([
     {
       ...ready,
@@ -258,6 +259,89 @@ Compare the [payment reference](${url}) with each invoice.`,
       reason,
     },
   ]);
+  if (editorial) {
+    const [existing] = await tx
+      .select()
+      .from(articleRuns)
+      .where(eq(articleRuns.id, ready.id));
+    const plan = required(existing?.plan);
+    const draft = required(existing?.draft);
+    for (const row of [ready, parked]) {
+      const blocked = row.id === parked.id;
+      const heading = blocked ? parkedTitle : title;
+      const markdown = draft.markdown.replace(title, heading);
+      const at = new Date().toISOString();
+      const revision = {
+        title: heading,
+        description: plan.description,
+        at,
+        faq: draft.faq,
+      };
+      const body =
+        markdown +
+        "\n\n| Reference | Result |\n| --- | --- |\n| Invoice | Match |\n";
+      const question = "Compare the payment reference with each invoice.";
+      await tx
+        .update(articleRuns)
+        .set({
+          plan: { ...plan, title: heading },
+          draft: { ...draft, markdown: body.trim() },
+          evidence: required(existing?.evidence),
+          editorial: {
+            state: blocked ? "blocked" : "ready",
+            decisions: [],
+            revisions: [
+              {
+                ...revision,
+                revision: 1,
+                origin: "writer",
+                markdown,
+                report: null,
+              },
+              {
+                ...revision,
+                revision: 2,
+                origin: "edit",
+                markdown: body.trim(),
+                report: {
+                  at,
+                  score: blocked ? 78 : 100,
+                  issues: blocked
+                    ? [
+                        {
+                          code: "citation",
+                          message: "The source does not support this claim.",
+                          passage: question,
+                          severity: "block",
+                          factIds: ["f1"],
+                        },
+                      ]
+                    : [],
+                  claims: [
+                    {
+                      text: question,
+                      reason: blocked
+                        ? "The reference is unrelated."
+                        : "The payment reference identifies the invoice.",
+                      confidence: 0.95,
+                      verdict: blocked ? "contradicted" : "supported",
+                      factIds: ["f1"],
+                    },
+                  ],
+                  scores: { specificity: 1 },
+                  fixes: [],
+                },
+              },
+            ],
+          },
+          reason: null,
+          stage: "verify",
+          status: "completed",
+          step: blocked ? "Needs revision" : "Ready for review",
+        })
+        .where(eq(articleRuns.id, row.id));
+    }
+  }
   return [
     { id: ready.id, title },
     { id: parked.id, title: parkedTitle, reason },

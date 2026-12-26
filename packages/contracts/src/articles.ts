@@ -1,3 +1,8 @@
+import {
+  editorialCommand,
+  type EditorialState,
+  type EditorialHistory,
+} from "./editorial";
 import { z } from "zod/mini";
 import { resourceId } from "./workspaces";
 import { item } from "./text";
@@ -16,6 +21,7 @@ export const writerSettings = z.strictObject({
 });
 export type WriterSettings = z.infer<typeof writerSettings>;
 export const articleCommand = z.union([
+  editorialCommand,
   z.strictObject({ action: z.literal("settings"), settings: writerSettings }),
   z.strictObject({
     action: z.literal("start"),
@@ -55,7 +61,10 @@ export type ArticleSummary = {
   title: string | null;
   target: string | null;
   status: ArticleStatus;
-  stage: "research" | "plan" | "write";
+  stage: "research" | "plan" | "write" | "verify";
+  review?: EditorialState | null;
+  revision?: number | null;
+  score?: number | null;
   step: string;
   reason: string | null;
   mode: WriterSettings["mode"];
@@ -68,6 +77,7 @@ export type ArticleSummary = {
   taskId: string | null;
 };
 export type ArticleDetail = ArticleSummary & {
+  editorial?: EditorialHistory | null;
   evidence: EvidenceSheet | null;
   plan: ArticlePlan | null;
   draft: ArticleDraft | null;
