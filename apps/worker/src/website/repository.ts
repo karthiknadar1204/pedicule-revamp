@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { createHash } from "node:crypto";
 import { load } from "cheerio/slim";
 import type { CrawlPage, SiteDigest } from "@repo/contracts";
 import type { CrawlBatch } from "./crawl";
@@ -80,7 +81,7 @@ function pages(files: string[], folder: string, router: Plan[]) {
     .map((p) => p.slice(0, p.lastIndexOf("/") + 1));
   const base =
     [
-      folder,
+      folder + "/",
       "",
       "docs/",
       "public/",
@@ -249,7 +250,7 @@ export async function repositoryCrawl(
 ): Promise<(CrawlBatch & { digest: SiteDigest }) | null> {
   const scope = siteScope(site, exclusions, site);
   const root = scope.root;
-  const folder = root.pathname.replace(/^\//, "").replace(/\/?$/, "/");
+  const folder = root.pathname.slice(1);
   const files = source.files
     .filter(
       (f) =>
@@ -275,12 +276,21 @@ export async function repositoryCrawl(
   const plans = pages(files, folder, await routerPages(files, read));
   const choices = new Map<string, Plan[]>();
   for (const plan of plans) {
-    const url = resolve("/" + folder.replace(/^\//, "") + plan.slug, root);
+    const url = resolve(posix.join("/", folder, plan.slug), root);
     if (!url) continue;
     if (!choices.has(url)) choices.set(url, [plan]);
     else if (url === root.href && plan.exact) choices.get(url)!.push(plan);
   }
   const targets = [...choices].slice(0, 150);
+  const aliases = new Map<string, string>();
+  for (const [url] of targets) {
+    const short = url.replace(staticPage, "");
+    if (short !== url && !choices.has(short)) aliases.set(short, url);
+  }
+  function link(raw: string | undefined, base: URL) {
+    const href = resolve(raw, base);
+    return href ? (aliases.get(href) ?? href) : null;
+  }
   const result: CrawlPage[] = [];
   const skipped: CrawlBatch["skipped"] = [];
   async function parse([url, alternatives]: [string, Plan[]]) {
@@ -309,13 +319,29 @@ export async function repositoryCrawl(
         continue;
       const data = extractPage(
         { $, page, headers: new Headers() },
-        resolve,
+        link,
         url === root.href,
         plan.exact,
       );
       if (data.title || data.text) items.push(data);
     }
-    return items.sort((a, b) => b.text.length - a.text.length)[0];
+    const [shell, route] = items;
+    if (!shell || !route) return shell;
+    const copy = route.text.length > shell.text.length ? route : shell;
+    const combined = {
+      ...copy,
+      title: shell.title ?? route.title,
+      description: shell.description ?? route.description,
+      language: shell.language ?? route.language,
+      canonical: shell.canonical ?? route.canonical,
+      brand: shell.brand ?? route.brand,
+      links: [...new Set([...shell.links, ...route.links])].slice(0, 200),
+      fingerprint: createHash("sha256")
+        .update(shell.fingerprint)
+        .update(route.fingerprint)
+        .digest("hex"),
+    };
+    return combined;
   }
   for (let i = 0; i < targets.length; i += 6) {
     const batch = await Promise.all(targets.slice(i, i + 6).map(parse));

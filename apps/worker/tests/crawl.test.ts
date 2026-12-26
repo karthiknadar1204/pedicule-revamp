@@ -317,7 +317,7 @@ test("a verified repository separates real routes from guessed posts and ignores
     ["README.md", "# Viveros Alba\n\nCultivamos variedades de temporada."],
     [
       "app/(public)/page.tsx",
-      `export const metadata={title:"Viveros Alba"}; export default function Page(){return <main><h1>Viveros Alba</h1><p>Vendemos semillas de temporada.</p></main>}`,
+      `export const metadata={title:"Viveros de temporada"}; export default function Page(){return <main><h1>Viveros Alba</h1><p>Vendemos semillas de temporada.</p></main>}`,
     ],
     [
       "app/(public)/services/page.tsx",
@@ -325,7 +325,10 @@ test("a verified repository separates real routes from guessed posts and ignores
     ],
     ["app/[slug]/page.tsx", "<h1>Dynamic route</h1>"],
     ["tests/private/index.html", "<title>Fixture</title>"],
-    ["public/index.html", "<title>Shell</title><div id='app'></div>"],
+    [
+      "public/index.html",
+      "<html lang='es'><title>Viveros Alba</title><meta name='description' content='Plantas y semillas'><div id='app'></div><a href='/plants'>Tienda</a></html>",
+    ],
     [
       "public/plants.html",
       "<title>Catálogo</title><h1>Plantas<br>de temporada</h1><h2>Semillas</h2>",
@@ -359,6 +362,12 @@ test("a verified repository separates real routes from guessed posts and ignores
     };
     const results = await repositoryCrawl(site, ["/exclude.html"], source);
     expect(results?.home?.text).toContain("semillas de temporada");
+    expect(results?.home).toMatchObject({
+      title: "Viveros Alba",
+      language: "es",
+      description: "Plantas y semillas",
+      links: [site + "/plants.html"],
+    });
     expect(results?.pages.map((p) => new URL(p.url).pathname).sort()).toEqual([
       "/",
       "/blog/primavera",
