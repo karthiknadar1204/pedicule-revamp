@@ -1,3 +1,4 @@
+import { previewKey } from "./repository-preview";
 import { createHash, randomBytes } from "node:crypto";
 import {
   resourceId,
@@ -12,7 +13,7 @@ import {
 import { WorkspaceError } from "@repo/db";
 import { Hono } from "hono";
 import { z } from "zod/mini";
-import { recoverRepository, findSiteRepository } from "./setup-github-recovery";
+import { findSiteRepository } from "./setup-github-recovery";
 import type { Identity } from "./google-routes";
 import {
   authorizedRepositories,
@@ -375,13 +376,10 @@ export function setupGithub(
   }
   return {
     configured: Boolean(app && cache),
+    preview: async (id: string, index: number, side: string) =>
+      cache?.get(previewKey(id, index, side)),
     routes,
     verify,
-    review: (site: string, selected: SetupRepository, used: number[]) =>
-      githubRequest(async () => {
-        if (!app) throw new WorkspaceError(409, "GITHUB_UNAVAILABLE");
-        return recoverRepository(app, site, selected, used);
-      }),
     alternative: (
       site: string,
       selected: Awaited<ReturnType<typeof candidate>>,

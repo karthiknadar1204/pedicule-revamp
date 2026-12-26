@@ -6,6 +6,7 @@ type Site = {
   fullName: string;
   homepage: string | null;
   pagesUrl: string | null;
+  exclusions?: string[];
 };
 
 const hostname = (url: URL) => url.hostname.replace(/^www\./, "");
@@ -40,7 +41,10 @@ export async function repositoryHome(
   network?: Parameters<typeof websiteHome>[1],
 ) {
   try {
-    return { ...(await websiteHome(input.site, network)), proposal: null };
+    return {
+      ...(await websiteHome(input.site, network, input.exclusions)),
+      proposal: null,
+    };
   } catch (error) {
     if (
       new URL(input.site).pathname !== "/" ||
@@ -49,7 +53,9 @@ export async function repositoryHome(
     )
       throw error;
     for (const proposal of folders(input)) {
-      const home = await websiteHome(proposal, network).catch(() => null);
+      const home = await websiteHome(proposal, network, input.exclusions).catch(
+        () => null,
+      );
       if (home?.html.trim()) return { ...home, proposal };
     }
     throw error;

@@ -1,3 +1,4 @@
+import { repositoryReader } from "./repository-inspection";
 import { setupWorkflows } from "./setup-workflows";
 import {
   inventoryWorkflows,
@@ -142,7 +143,10 @@ export function createWorkflows(
       if (due.length) await step.sendEvent("dispatch", due.map(message));
     },
   );
-  const inventory = inventoryWorkflows(client, database, vault, websiteReader);
+  const inventory = inventoryWorkflows(client, database, vault, {
+    ...websiteReader,
+    repository: repositoryReader(env),
+  });
   const setup = setupWorkflows(client, database, vault, env, inventory.control);
   const handler = serve({
     client,

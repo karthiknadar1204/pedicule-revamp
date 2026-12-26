@@ -178,6 +178,7 @@ async function facts(tx: Tx, scope: ProviderScope, site: Site) {
       current?.profile ?? null,
     ),
     inventory,
+    snapshot: current?.snapshot,
     published: current?.snapshot?.digest.oldestDate ?? null,
   };
 }
@@ -186,8 +187,7 @@ type Live = {
   google?: SetupState["google"];
   available: boolean;
 };
-async function snapshot(tx: Tx, scope: ProviderScope, site: Site, live: Live) {
-  const setup = site.setup ?? {};
+async function siteProof(tx: Tx, scope: ProviderScope, site: Site) {
   const [proof] = await tx
     .select({
       verified: sql<boolean>`pedicule.host_verified(${scope.workspaceId},${scope.projectId},${site.hostname})`,
@@ -200,7 +200,12 @@ async function snapshot(tx: Tx, scope: ProviderScope, site: Site, live: Live) {
         eq(projects.id, scope.projectId),
       ),
     );
-  const { name, verified } = required(proof);
+  return required(proof);
+}
+
+async function snapshot(tx: Tx, scope: ProviderScope, site: Site, live: Live) {
+  const setup = site.setup ?? {};
+  const { name, verified } = await siteProof(tx, scope, site);
   const route = await onboardingRoute(tx, scope);
   const [dfs] = await tx
     .select({ id: connections.id, version: connections.version })
@@ -269,19 +274,35 @@ async function snapshot(tx: Tx, scope: ProviderScope, site: Site, live: Live) {
   }
   const age = launchAge(setup, earliest, published);
   const repository = setup.repository ?? null;
+  const inspection = setup.repositoryReview?.inspection;
+  const changed =
+    !!inspection &&
+    (inspection.sha !== repository?.sha ||
+      inspection.site !== site.url ||
+      live.github === "changed");
   const github: SetupState["github"] =
     setup.reconnect && !repository
       ? "revoked"
       : setup.githubJob &&
           (live.github === "ready" || live.github === "read_only")
-        ? "checking"
+        ? live.available
+          ? "checking"
+          : "queued"
         : live.github !== "ready"
           ? live.github
-          : setup.repositoryReview?.verdict === "mismatch"
-            ? "mismatch"
-            : setup.repositoryReview?.verdict === "failed"
-              ? "unknown"
-              : live.github;
+          : changed
+            ? "changed"
+            : setup.repositoryReview?.verdict === "mismatch"
+              ? "mismatch"
+              : inspection &&
+                  (!verified ||
+                    inspection.proposal ||
+                    inspection.identity.verdict !== "match" ||
+                    inspection.preview?.status !== "complete")
+                ? "unknown"
+                : setup.repositoryReview?.verdict === "failed"
+                  ? "unknown"
+                  : live.github;
   const providers = { model: !!route, research: !!dfs };
   const revision = createHash("sha256")
     .update(
@@ -337,7 +358,7 @@ async function snapshot(tx: Tx, scope: ProviderScope, site: Site, live: Live) {
     github,
     repository,
     reconnect: setup.reconnect ?? null,
-    repositoryReview: setup.repositoryReview ?? null,
+    repositoryReview: changed ? null : (setup.repositoryReview ?? null),
     google,
     providers,
     inventory,
@@ -436,6 +457,28 @@ export function setupService(
       await save(tx, { ...prior, qualification: q, age });
     });
   }
+  function repositoryInputs() {
+    return access("read", async (tx, site) => {
+      const { preferences: pref, snapshot } = await facts(tx, scope, site);
+      const { name, verified } = await siteProof(tx, scope, site);
+      const pages =
+        snapshot && snapshot.source !== "repo" ? snapshot.pages : [];
+      return {
+        site: site.url,
+        exclusions: site.exclusions,
+        brand: pref.company || name,
+        verified,
+        pages: pages.map(({ url, title, h1, headings, links, navigation }) => ({
+          url,
+          title,
+          h1,
+          headings,
+          links,
+          navigation,
+        })),
+      };
+    });
+  }
   async function previous() {
     const selected = await access("read", async (_tx, _site, setup) =>
       setup.repository?.ownerId === actor.id ? setup.repository : null,
@@ -479,7 +522,7 @@ export function setupService(
   ) {
     const expected = change?.expected;
     const { job, review } = change?.completed ?? {};
-    return access("write", async (tx, _site, setup) => {
+    return access("write", async (tx, site, setup) => {
       if (value && value.ownerId !== actor.id)
         throw new WorkspaceError(403, "GITHUB_ACCESS");
       if (
@@ -488,6 +531,12 @@ export function setupService(
       )
         throw new WorkspaceError(409, "SETUP_CHANGED");
       if (job && job !== setup.githubJob) return;
+      const inspection = review?.inspection;
+      if (
+        inspection &&
+        (inspection.sha !== value?.sha || inspection.site !== site.url)
+      )
+        throw new WorkspaceError(409, "SETUP_CHANGED");
       const same = isDeepStrictEqual(value, setup.repository ?? null);
       if (same && !review && value) return;
       const {
@@ -506,11 +555,20 @@ export function setupService(
         review,
       );
       const keep =
-        same && result?.verdict !== "mismatch" && result?.verdict !== "failed";
+        same &&
+        (!result || result.verdict === "match") &&
+        (!result?.inspection ||
+          result.inspection.preview?.status === "pending" ||
+          result.inspection.preview?.status === "complete");
       await save(tx, {
         ...rest,
         repository: value,
-        githubJob: review || expected === undefined ? undefined : randomUUID(),
+        githubJob:
+          review?.inspection?.preview?.status === "pending"
+            ? job
+            : review || expected === undefined
+              ? undefined
+              : randomUUID(),
         repositoryReview: result,
         launch: keep ? launch : undefined,
       });
@@ -525,6 +583,7 @@ export function setupService(
     event:
       GithubInstallationChange | { action: "initial" | "recheck"; removed: [] },
     expected?: SetupRepository,
+    job?: string,
   ) {
     return access("write", async (tx, _site, setup) => {
       const repo = setup.repository;
@@ -532,6 +591,7 @@ export function setupService(
         !repo ||
         repo.ownerId !== actor.id ||
         repo.installationId !== installationId ||
+        (job !== undefined && setup.githubJob !== job) ||
         (expected && !isDeepStrictEqual(expected, repo))
       )
         return false;
@@ -565,7 +625,7 @@ export function setupService(
       return false;
     });
   }
-  function revoke(expected: SetupRepository) {
+  function revoke(expected: SetupRepository, job?: string) {
     return githubEvent(
       expected.installationId,
       {
@@ -573,6 +633,7 @@ export function setupService(
         removed: [{ id: expected.repositoryId, fullName: expected.fullName }],
       },
       expected,
+      job,
     );
   }
   function repository(value: SetupRepository | null) {
@@ -606,7 +667,25 @@ export function setupService(
   }
   function failed(id: string) {
     return access("write", async (tx, _site, setup) => {
-      if (setup.githubJob === id)
+      if (setup.githubJob === id) {
+        const review = setup.repositoryReview;
+        if (review?.inspection?.preview?.status === "pending") {
+          return save(tx, {
+            ...setup,
+            githubJob: undefined,
+            launch: undefined,
+            repositoryReview: {
+              ...review,
+              inspection: {
+                ...review.inspection,
+                preview: {
+                  status: "failed",
+                  reason: "The build could not finish. Recheck the repository.",
+                },
+              },
+            },
+          });
+        }
         return save(tx, {
           ...setup,
           githubJob: undefined,
@@ -619,6 +698,7 @@ export function setupService(
             previous: null,
           }),
         });
+      }
       if (setup.inspection === id)
         return save(tx, {
           ...setup,
@@ -667,6 +747,7 @@ export function setupService(
     bind,
     revoke,
     githubEvent,
+    repositoryInputs,
     previous,
     inspect,
     inspected,
@@ -675,8 +756,9 @@ export function setupService(
     advance,
     failed,
     current: () =>
-      access("read", async (_tx, site) => ({
+      access("read", async (tx, site) => ({
         site: site.url,
+        verified: (await siteProof(tx, scope, site)).verified,
         setup: site.setup ?? {},
       })),
     state: (live: Live) =>

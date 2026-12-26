@@ -14,6 +14,9 @@ import {
 import { qualifyWebsite, websiteAge } from "worker/website";
 import type { InventoryControl } from "./inventory-workflows";
 import { setupGithub } from "./setup-github";
+import { githubApp } from "./setup-github-client";
+import { reviewRepository } from "./repository-inspection";
+import { cleanPreview, previewRepository } from "./repository-preview";
 import { verifySearch } from "./setup-google";
 
 const workItem = z.strictObject({
@@ -37,6 +40,7 @@ export function setupWorkflows(
   env: Record<string, string | undefined>,
   inventory: InventoryControl,
 ) {
+  const app = githubApp(env);
   const github = setupGithub(env.BETTER_AUTH_URL ?? "", env);
   const google = readGoogleConfig(env);
   const runner = client.createFunction(
@@ -50,11 +54,22 @@ export function setupWorkflows(
         if (!parsed.success) return;
         const { ownerId, workspaceId, projectId, id } = parsed.data;
         const actor = await setupActor(database, ownerId);
-        if (actor)
-          await setupService(database, actor, {
-            workspaceId,
-            projectId,
-          }).failed(id);
+        if (!actor) return;
+        const service = setupService(database, actor, {
+          workspaceId,
+          projectId,
+        });
+        const { setup } = await service.current();
+        if (
+          setup.githubJob === id &&
+          setup.repositoryReview?.inspection?.preview?.status === "pending"
+        )
+          await cleanPreview(id, env).catch(() =>
+            console.warn(
+              JSON.stringify({ event: "preview_cleanup_failed", id }),
+            ),
+          );
+        await service.failed(id);
       },
     },
     async ({ event, step }) => {
@@ -68,37 +83,90 @@ export function setupWorkflows(
       const { site, setup } = await service.current();
       if (setup.githubJob === id && setup.repository?.ownerId === ownerId) {
         const repo = setup.repository;
-        await step.run("review-repository", async () => {
+        if (!app) return service.failed(id);
+        const pending = await step.run("review-repository", async () => {
           const { used } = await service.previous();
           try {
-            const result = await github.review(site, repo, used);
-            const target = result.replacement ?? repo;
-            await service.bind(target, {
+            const { selected, review } = await reviewRepository(
+              app,
+              repo,
+              await service.repositoryInputs(),
+              used,
+              setup.repositoryReview?.previous ?? null,
+            );
+            await service.bind(selected, {
               expected: repo,
-              completed: {
-                job: id,
-                review: {
-                  verdict: result.verdict,
-                  named: result.named,
-                  found: result.found,
-                  matches: result.matches.length,
-                  previous: result.replacement
-                    ? repo.fullName
-                    : (setup.repositoryReview?.previous ?? null),
-                },
-              },
+              completed: { job: id, review },
             });
+            return review.inspection?.preview?.status === "pending";
           } catch (error) {
             if (!(error instanceof WorkspaceError)) throw error;
-            if (error.code === "GITHUB_ACCESS") return service.revoke(repo);
-            if (
-              error.code === "GITHUB_CHANGED" ||
-              error.code === "GITHUB_IN_USE"
+            if (error.code === "GITHUB_ACCESS") await service.revoke(repo, id);
+            else if (
+              [
+                "GITHUB_CHANGED",
+                "GITHUB_IN_USE",
+                "GITHUB_UNSAFE",
+                "GITHUB_TOO_LARGE",
+                "GITHUB_EMPTY",
+              ].includes(error.code)
             )
-              return service.failed(id);
-            if (error.code !== "SETUP_CHANGED") throw error;
+              await service.failed(id);
+            else if (error.code === "SETUP_CHANGED") await service.failed(id);
+            else throw error;
+            return false;
           }
         });
+        if (pending)
+          await step.run("preview-repository", async () => {
+            const { setup: current } = await service.current();
+            const next = current.repository,
+              review = current.repositoryReview,
+              inspection = review?.inspection;
+            if (
+              current.githubJob !== id ||
+              next?.ownerId !== ownerId ||
+              !inspection ||
+              inspection.sha !== next.sha ||
+              inspection.preview?.status !== "pending"
+            )
+              return;
+            const input = await service.repositoryInputs();
+            if (input.site !== inspection.site || !input.verified)
+              return service.failed(id);
+            try {
+              const preview = await previewRepository(
+                app,
+                next,
+                inspection,
+                id,
+                input.exclusions,
+                env,
+              );
+              const status = await github.check(next);
+              if (status === "revoked") return service.revoke(next, id);
+              if (
+                status === "changed" ||
+                status === "unknown" ||
+                (next.canPublish && status === "read_only")
+              )
+                return service.failed(id);
+              await service.bind(next, {
+                expected: next,
+                completed: {
+                  job: id,
+                  review: { ...review, inspection: { ...inspection, preview } },
+                },
+              });
+            } catch (error) {
+              if (!(error instanceof WorkspaceError)) throw error;
+              if (error.code === "GITHUB_ACCESS")
+                return service.revoke(next, id);
+              if (error.code === "GITHUB_CHANGED") return service.failed(id);
+              if (error.code === "SETUP_CHANGED") return service.failed(id);
+              throw error;
+            }
+          });
         return;
       }
       const inspect = setup.inspection === id;

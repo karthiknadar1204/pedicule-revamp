@@ -1,3 +1,4 @@
+import { downloadArchive } from "./repository-archive";
 import { sign } from "node:crypto";
 import {
   setupRepository,
@@ -51,7 +52,12 @@ const repository = z.object({
 const installation = z.object({
   id,
   app_id: id,
-  permissions: z.object({ contents: level, pull_requests: level }),
+  permissions: z.object({
+    contents: level,
+    pull_requests: level,
+    deployments: level,
+    pages: level,
+  }),
   suspended_at: z.nullable(z.string()),
 });
 
@@ -276,7 +282,7 @@ async function capability(app: App, installationId: number) {
   );
   const status = installationCapability(grant, app.id, installationId);
   if (status === "revoked") throw new WorkspaceError(409, "GITHUB_ACCESS");
-  return status;
+  return { status, permissions: installation.parse(grant).permissions };
 }
 
 export async function reuseInstallation(
@@ -339,6 +345,8 @@ export async function authorizedRepositories(
 const details = z.object({
   ...repository.shape,
   default_branch: setupRepository.shape.branch,
+  homepage: z.nullish(z.string()),
+  has_pages: z.optional(z.boolean()),
 });
 const commit = z.object({ sha: setupRepository.shape.sha });
 
@@ -347,7 +355,7 @@ async function openRepository(
   option: SetupRepositoryOption,
   installer: Installer,
 ) {
-  const status = await capability(app, option.installationId);
+  const { status, permissions } = await capability(app, option.installationId);
   const token = await appToken(app, option.installationId, option.repositoryId);
   const data = details.parse(
     await request(token, "/repositories/" + option.repositoryId),
@@ -372,7 +380,13 @@ async function openRepository(
     sha: latest.sha,
     canPublish: status === "ready",
   };
-  return { head, token };
+  return {
+    head,
+    token,
+    permissions,
+    homepage: data.homepage ?? null,
+    pages: data.has_pages,
+  };
 }
 
 export async function repositoryHead(
@@ -405,15 +419,16 @@ async function files(token: string, fullName: string, sha: string) {
   };
 }
 
-export async function repositoryFiles(app: App, repository: SetupRepository) {
-  const { head, token } = await openRepository(app, repository, repository);
+async function pinnedRepository(app: App, repository: SetupRepository) {
+  const pinned = await openRepository(app, repository, repository);
+  const { head } = pinned;
   if (
     head.fullName !== repository.fullName ||
     head.branch !== repository.branch ||
     head.sha !== repository.sha
   )
     throw new WorkspaceError(409, "GITHUB_CHANGED");
-  return files(token, head.fullName, head.sha);
+  return pinned;
 }
 
 export async function repositoryPaths(
@@ -423,4 +438,76 @@ export async function repositoryPaths(
 ) {
   const { head, token } = await openRepository(app, option, installer);
   return { ...head, ...(await files(token, head.fullName, head.sha)) };
+}
+
+export async function repositoryArchive(app: App, repository: SetupRepository) {
+  const { head, token } = await pinnedRepository(app, repository);
+  return downloadArchive(token, head.fullName, head.sha);
+}
+
+async function deploymentHints(
+  app: App,
+  repo: SetupRepository,
+  permissions: z.infer<typeof installation>["permissions"],
+  pages: boolean,
+) {
+  const path = "/repos/" + repo.fullName;
+  const optional = {
+    ...(permissions.deployments && { deployments: "read" }),
+    ...(pages && permissions.pages && { pages: "read" }),
+  };
+  if (!Object.keys(optional).length) return { deployments: [], pagesUrl: null };
+  const { token } = z
+    .object({ token: z.string() })
+    .parse(
+      await request(
+        bearer(app),
+        "/app/installations/" + repo.installationId + "/access_tokens",
+        { repository_ids: [repo.repositoryId], permissions: optional },
+      ),
+    );
+  const pagesUrl = optional.pages
+    ? await request(token, path + "/pages")
+        .then((v) => z.object({ html_url: z.string() }).parse(v).html_url)
+        .catch(() => null)
+    : null;
+  const deployments: string[] = [];
+  if (optional.deployments) {
+    const list = z
+      .array(z.object({ id, sha: z.string() }))
+      .parse(
+        await request(token, path + "/deployments?per_page=5&sha=" + repo.sha),
+      );
+    const status = z.array(
+      z.object({ state: z.string(), environment_url: z.nullish(z.string()) }),
+    );
+    for (const row of list) {
+      if (row.sha !== repo.sha) continue;
+      const latest = status.parse(
+        await request(
+          token,
+          path + "/deployments/" + row.id + "/statuses?per_page=1",
+        ),
+      )[0];
+      const url = latest?.environment_url && URL.parse(latest.environment_url);
+      if (latest?.state === "success" && url && url.protocol === "https:")
+        deployments.push(url.origin + url.pathname);
+    }
+  }
+  return { deployments, pagesUrl };
+}
+
+export async function inspectionSource(app: App, repo: SetupRepository) {
+  const { head, token, permissions, homepage, pages } = await pinnedRepository(
+    app,
+    repo,
+  );
+  const [archive, hints] = await Promise.all([
+    downloadArchive(token, head.fullName, head.sha),
+    deploymentHints(app, repo, permissions, !!pages).catch(() => ({
+      deployments: [],
+      pagesUrl: null,
+    })),
+  ]);
+  return { archive, homepage, ...hints };
 }

@@ -143,7 +143,13 @@ export type SetupState = SetupSummary & {
     atLeast: boolean;
   };
   repository: SetupRepository | null;
-  github: "missing" | "disabled" | "checking" | "mismatch" | SetupGithubStatus;
+  github:
+    | "missing"
+    | "disabled"
+    | "queued"
+    | "checking"
+    | "mismatch"
+    | SetupGithubStatus;
   reconnect: string | null;
   repositoryReview: RepositoryReview | null;
   google:

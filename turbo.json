@@ -57,6 +57,8 @@
         "DATABASE_POOL_MAX",
         "REDIS_URL",
         "NODE_ENV",
+        "PATH",
+        "HOME",
         "PUBLICATION_SANDBOX",
         "AGENT37_API_KEY",
         "GITHUB_APP_ID",

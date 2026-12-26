@@ -236,7 +236,12 @@ export function siteService(
       const { products: names, subdomains, ...fields } = profile;
       const [updated] = await tx
         .update(siteProfiles)
-        .set({ ...fields, editedAt: sql`now()` })
+        .set({
+          ...fields,
+          editedAt: sql`now()`,
+          setup: sql`case when ${siteProfiles.exclusions} <> ${JSON.stringify(fields.exclusions)}::text::jsonb and ${siteProfiles.setup} ? 'repository'
+          then ${siteProfiles.setup} - 'repositoryReview' - 'githubJob' - 'launch' else ${siteProfiles.setup} end`,
+        })
         .where(matches(siteProfiles))
         .returning({ hostname: siteProfiles.hostname });
       const { hostname } = required(updated);

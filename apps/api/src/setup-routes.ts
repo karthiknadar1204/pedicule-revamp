@@ -75,10 +75,11 @@ export function setupRoutes(
     if (status === "revoked") await service.revoke(repo);
     if (
       repository &&
-      (repository.fullName !== repo.fullName ||
-        (repo.canPublish && !repository.canPublish)) &&
-      repository.sha === repo.sha &&
-      repository.branch === repo.branch
+      ((review === "recheck" && status === "changed") ||
+        ((repository.fullName !== repo.fullName ||
+          (repo.canPublish && !repository.canPublish)) &&
+          repository.sha === repo.sha &&
+          repository.branch === repo.branch))
     ) {
       await service.bind(repository, { expected: repo });
       await notify(projectId);
@@ -150,14 +151,20 @@ export function setupRoutes(
     c.set("service", service);
     c.set("search", search);
     c.set("view", async (refresh, googleStatus) => {
-      const { setup } = await service.current();
+      const { setup, site, verified } = await service.current();
       const repo = setup.repository;
       if (refresh === "recheck" && (!repo || repo.ownerId !== c.var.actor.id))
         throw new WorkspaceError(409, "GITHUB_ACCESS");
-      const review =
-        refresh === "recheck"
+      const prior = setup.repositoryReview;
+      const needsCheck = prior?.inspection
+        ? prior.inspection.site !== site ||
+          (verified && prior.inspection.preview?.status === "unverified")
+        : prior?.verdict === "match" || prior?.verdict === "unknown";
+      const review = setup.githubJob
+        ? null
+        : refresh === "recheck" || needsCheck
           ? "recheck"
-          : setup.repositoryReview || setup.githubJob
+          : prior
             ? null
             : "initial";
       const available =
@@ -222,6 +229,35 @@ export function setupRoutes(
       });
     },
   );
+  project.get("/github/preview/:id/:index/:side", async (c) => {
+    const { id, index, side } = c.req.param();
+    const { setup, site, verified } = await c.var.service.current();
+    const inspection = setup.repositoryReview?.inspection,
+      preview = inspection?.preview;
+    if (
+      !setup.repository ||
+      setup.repository.ownerId !== c.var.actor.id ||
+      !verified ||
+      setup.githubJob ||
+      inspection?.site !== site ||
+      inspection.sha !== setup.repository.sha ||
+      preview?.status !== "complete" ||
+      preview.id !== id ||
+      Date.parse(preview.expiresAt) <= Date.now() ||
+      !/^\d$/.test(index) ||
+      !["live", "build"].includes(side)
+    )
+      return c.notFound();
+    const capture = preview.captures[Number(index)];
+    if (!capture || (side === "live" && !capture.live)) return c.notFound();
+    const data = await github.preview(id, Number(index), side);
+    if (!data) return c.notFound();
+    return c.body(new Uint8Array(Buffer.from(data, "base64")), 200, {
+      "Content-Type": "image/png",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+  });
   project.get("/github", async (c) => {
     const { prior, used } = await c.var.service.previous();
     const result = await github.choices(

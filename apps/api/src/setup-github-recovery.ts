@@ -7,7 +7,6 @@ import { WorkspaceError } from "@repo/db";
 import { websiteHome } from "worker/website";
 import {
   type githubApp,
-  repositoryFiles,
   repositoryPaths,
   reuseInstallation,
 } from "./setup-github-client";
@@ -191,8 +190,8 @@ async function discover(
   return chooseRepository(evidence, candidates);
 }
 
-function assetsFor(site: string) {
-  return websiteHome(site)
+function assetsFor(site: string, exclusions: string[]) {
+  return websiteHome(site, undefined, exclusions)
     .then(homepageAssets)
     .catch(() => []);
 }
@@ -202,36 +201,14 @@ export async function findSiteRepository(
   site: string,
   current: Selection,
   used: number[],
+  exclusions: string[] = [],
 ): Promise<RepositoryRecovery> {
-  const assets = await assetsFor(site);
+  const assets = await assetsFor(site, exclusions);
   return discover(
     app,
     current,
     used,
     assets,
     repositoryEvidence(assets, { paths: [], truncated: false }),
-  );
-}
-
-export async function recoverRepository(
-  app: App,
-  site: string,
-  current: SetupRepository,
-  used: number[],
-): Promise<RepositoryRecovery> {
-  const [assets, files] = await Promise.all([
-    assetsFor(site),
-    repositoryFiles(app, current).catch((error) => {
-      if (error instanceof WorkspaceError && error.code === "GITHUB_EMPTY")
-        return { paths: [], truncated: false };
-      throw error;
-    }),
-  ]);
-  return discover(
-    app,
-    current,
-    used,
-    assets,
-    repositoryEvidence(assets, files),
   );
 }

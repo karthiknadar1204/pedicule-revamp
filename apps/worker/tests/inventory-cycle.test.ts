@@ -1,17 +1,23 @@
 import { SQL } from "bun";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash, randomInt, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
-import { linkCandidates, websiteInventory } from "@repo/contracts";
+import {
+  linkCandidates,
+  setupRepository,
+  websiteInventory,
+  type RepositoryInspection,
+} from "@repo/contracts";
 import {
   authSchema,
   claimInventories,
   inventoryRunner,
   inventoryService,
   openDatabase,
+  setupService,
   siteService,
   workspaceService,
   type InventoryEvent,
@@ -257,22 +263,119 @@ test("an authorized source supplies evidence during an outage and cannot overrid
   });
   const root = await mkdtemp(join(tmpdir(), "inventory-"));
   try {
+    const folder = "apps/studio";
+    const directory = join(root, folder);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(root, "index.html"), "<title>Other project</title>");
     const files = [
       ["README.md", "Internal build setup"],
       ["index.html", "<title>Studio</title><h1>Sewing lessons</h1>"],
       ["sewing.md", "---\ntitle: Sewing\n---\nBeginner lessons in person."],
     ] as const;
-    for (const [name, text] of files) await writeFile(join(root, name), text);
-    const flow = await setup(server, (_scope, site, exclusions) =>
-      repositoryCrawl(site, exclusions, {
+    for (const [name, text] of files)
+      await writeFile(join(directory, name), text);
+    const repository = setupRepository.parse({
+      ownerId: owner.id,
+      login: "publisher",
+      githubUserId: randomInt(1, 2 ** 31),
+      installationId: randomInt(1, 2 ** 31),
+      repositoryId: randomInt(1, 2 ** 31),
+      fullName: "publisher/studio",
+      branch: "main",
+      sha: createHash("sha1").update(JSON.stringify(files)).digest("hex"),
+      canPublish: false,
+    });
+    const reads: string[] = [];
+    const flow = await setup(server, async (repo, app, site, exclusions) => {
+      reads.push(app);
+      expect(repo).toEqual(repository);
+      expect(app).toBe(folder);
+      const source = join(root, app);
+      return repositoryCrawl(site, exclusions, {
         files: files.map(([path, text]) => ({
           path,
           size: Buffer.byteLength(text),
         })),
-        read: (path) => readFile(join(root, path), "utf8"),
-      }),
-    );
-    const first = await flow.complete(await flow.claim());
+        read: (path) => readFile(join(source, path), "utf8"),
+      });
+    });
+    const store = setupService(db, owner, flow.scope);
+    const inspection: RepositoryInspection = {
+      sha: repository.sha,
+      site: url,
+      inspectedAt: new Date().toISOString(),
+      files: files.length,
+      excluded: 0,
+      pages: 0,
+      deployments: 0,
+      proposal: null,
+      implementation: null,
+      preview: null,
+      identity: {
+        verdict: "match",
+        root: folder,
+        candidates: [folder],
+        signals: ["Site address"],
+        assets: { named: 0, found: 0 },
+      },
+    };
+    async function bind(result: RepositoryInspection | null) {
+      await store.bind(repository, { expected: null });
+      if (!result) return;
+      const job = (await store.current()).setup.githubJob;
+      if (!job) throw new Error("Missing repository inspection job");
+      await store.bind(repository, {
+        expected: repository,
+        completed: {
+          job,
+          review: {
+            inspection: result,
+            verdict: result.identity.verdict === "match" ? "match" : "unknown",
+            named: 0,
+            found: 0,
+            matches: 1,
+            previous: null,
+          },
+        },
+      });
+    }
+    async function unavailable() {
+      const scan = await flow.rescan();
+      expect(scan).toMatchObject({
+        status: "queued",
+        error: "READ_FAILED",
+        snapshot: null,
+      });
+      expect(reads).toEqual([]);
+      await flow.service.cancel(scan.id);
+    }
+    await unavailable();
+    for (const result of [
+      null,
+      { ...inspection, sha: "" },
+      {
+        ...inspection,
+        sha: createHash("sha1").update("prior version").digest("hex"),
+      },
+      { ...inspection, site: url + "other/" },
+      { ...inspection, proposal: url + "pending/" },
+      {
+        ...inspection,
+        identity: { ...inspection.identity, verdict: "unknown" as const },
+      },
+      { ...inspection, identity: { ...inspection.identity, root: null } },
+    ]) {
+      if (result && (result.site !== url || result.sha !== repository.sha))
+        await expect(bind(result)).rejects.toMatchObject({
+          code: "SETUP_CHANGED",
+        });
+      else await bind(result);
+      await unavailable();
+      await store.repository(null);
+    }
+    await bind(inspection);
+    const first = await flow.rescan();
+    expect(reads).toEqual([folder]);
     expect(first.status).toBe("completed");
     expect(first.snapshot?.source).toBe("repo");
     expect(first.snapshot?.digest.source).toBe("repo");
@@ -285,12 +388,14 @@ test("an authorized source supplies evidence during an outage and cannot overrid
       first.snapshot?.pages.find((p) => p.title === "Sewing"),
     ).toMatchObject({ exact: false });
     denied = true;
+    reads.length = 0;
     server.requests.length = 0;
     const blocked = await flow.rescan();
     expect(blocked.status).toBe("failed");
     expect(blocked.error).toBe("SITE_BLOCKED");
     expect(blocked.snapshot).toEqual(first.snapshot);
     expect(server.requests).toEqual([url + "robots.txt"]);
+    expect(reads).toEqual([]);
     await sql`update verification_challenges set verified_at=null where project_id=${flow.scope.projectId}`;
     await flow.expire();
     expect(await claimInventories(db, flow.scope)).toEqual([]);

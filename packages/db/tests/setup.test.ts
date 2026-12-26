@@ -2,7 +2,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
-import { qualification, setupRepository } from "@repo/contracts";
+import {
+  qualification,
+  setupRepository,
+  type RepositoryPreview,
+} from "@repo/contracts";
 import {
   authSchema,
   googleService,
@@ -615,4 +619,132 @@ test("review jobs belong to one binding and only the active review can replace i
     completed: { job: await queued(), review: { ...review, previous: null } },
   });
   expect(await service.state(live)).toMatchObject({ github: "ready" });
+});
+
+test("preview checkpoints preserve the active binding, isolate retries and expire when the site scope changes", async () => {
+  const scope = await sites.open(qualify(""), {
+    workspaceId: await workspace(),
+  });
+  const { projectId, workspaceId, url } = scope;
+  const monitor = siteService(api, owner, workspaceId, projectId);
+  await monitor.issue({ hostname: new URL(url).hostname, method: "dns" });
+  await admin`update verification_challenges set verified_at=now(),checked_at=now() where project_id=${projectId}`;
+  const service = setupService(api, owner, scope);
+  const repo = setupRepository.parse({
+    installationId: 381,
+    repositoryId: 449,
+    fullName: "team/content",
+    branch: "main",
+    sha: "d".repeat(40),
+    login: "studio",
+    ownerId: owner.id,
+    githubUserId: 7,
+    canPublish: true,
+  });
+  const live = { github: "ready", available: true } as const;
+  await service.bind(repo, { expected: null });
+  const first = (await service.current()).setup.githubJob!;
+  expect((await service.state({ ...live, available: false })).github).toBe(
+    "queued",
+  );
+  const retry = async () => {
+    expect(
+      await service.githubEvent(
+        repo.installationId,
+        { action: "recheck", removed: [] },
+        repo,
+      ),
+    ).toBeTrue();
+    return (await service.current()).setup.githubJob!;
+  };
+  const complete = (job: string, preview: RepositoryPreview) =>
+    service.bind(repo, {
+      expected: repo,
+      completed: {
+        job,
+        review: {
+          verdict: "match",
+          previous: null,
+          named: 3,
+          found: 3,
+          matches: 0,
+          inspection: {
+            sha: repo.sha,
+            site: url,
+            inspectedAt: new Date().toISOString(),
+            identity: {
+              root: "",
+              verdict: "match",
+              signals: [],
+              candidates: [""],
+              assets: { named: 3, found: 3 },
+            },
+            files: 3,
+            excluded: 0,
+            pages: 1,
+            deployments: 0,
+            proposal: null,
+            implementation: null,
+            preview,
+          },
+        },
+      },
+    });
+  const pending = { status: "pending", reason: "Building" } as const;
+  const done = {
+    status: "complete" as const,
+    id: first,
+    expiresAt: new Date(Date.now() + 3600000).toISOString(),
+    captures: [],
+  };
+  await complete(first, done);
+  const ready = await service.state(live);
+  expect(ready.github).toBe("ready");
+  const launch = {
+    id: randomUUID(),
+    stage: "live",
+    status: "complete",
+    revision: ready.revision,
+    error: null,
+  } as const;
+  await admin`update site_profiles set setup=jsonb_set(setup,'{launch}',${JSON.stringify(launch)}::text::jsonb) where project_id=${projectId}`;
+  const second = await retry();
+  await complete(second, pending);
+  await service.revoke(repo, first);
+  await complete(first, done);
+  expect((await service.current()).setup).toMatchObject({
+    githubJob: second,
+    repository: repo,
+    launch,
+    repositoryReview: { inspection: { preview: pending } },
+  });
+  await complete(second, { ...done, id: second });
+  expect((await service.current()).setup.launch).toEqual(launch);
+  expect(
+    (await service.state({ ...live, github: "changed" })).repositoryReview,
+  ).toBeNull();
+  await monitor.save((await monitor.get())!.profile);
+  expect((await service.current()).setup.launch).toEqual(launch);
+  const third = await retry();
+  await complete(third, pending);
+  await service.failed(third);
+  expect(await service.state(live)).toMatchObject({
+    github: "unknown",
+    canActivate: false,
+    launch: null,
+    repositoryReview: {
+      inspection: { sha: repo.sha, preview: { status: "failed" } },
+    },
+  });
+  const fourth = await retry();
+  await complete(fourth, pending);
+  await monitor.save({
+    ...(await monitor.get())!.profile,
+    exclusions: ["/internal"],
+  });
+  await complete(fourth, { ...done, id: fourth });
+  const result = await service.current();
+  expect(result.setup.repository).toEqual(repo);
+  expect(result.setup.githubJob).toBeUndefined();
+  expect(result.setup.repositoryReview).toBeUndefined();
 });

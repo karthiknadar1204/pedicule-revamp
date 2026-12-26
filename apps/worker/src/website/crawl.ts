@@ -74,8 +74,12 @@ function pageData(scope: SiteScope, document: PageDocument, home: boolean) {
   );
 }
 
-export async function websiteHome(site: string, net: Network = network) {
-  const scope = siteScope(site, [], null);
+export async function websiteHome(
+  site: string,
+  net: Network = network,
+  exclusions: string[] = [],
+) {
+  const scope = siteScope(site, exclusions, null);
   const request = pageRequest(net, { ...scope, sampleBytes });
   const document = await request.visit(scope.root.href.replace(/\/?$/, "/"));
   return {

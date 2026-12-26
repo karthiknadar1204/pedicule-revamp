@@ -180,8 +180,12 @@ function transport(network: Network, signal: AbortSignal) {
   };
 }
 
-export function guardedFetch(url: URL, signal: AbortSignal) {
-  return transport(network, signal)(url, "*/*");
+export function guardedFetch(
+  url: URL,
+  signal: AbortSignal,
+  net: Network = network,
+) {
+  return transport(net, signal)(url, "*/*");
 }
 
 export function publicClient(

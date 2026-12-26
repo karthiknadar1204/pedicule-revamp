@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql, and } from "drizzle-orm";
 import {
+  type SetupRepository,
   type CrawlPage,
   type SiteDesign,
   type SiteDigest,
@@ -264,7 +265,8 @@ export type InventoryReader = {
     exclusions: string[],
   ) => Promise<{ design: SiteDesign; image: string } | null>;
   repository?: (
-    scope: ProviderScope,
+    repo: SetupRepository,
+    root: string,
     url: string,
     exclusions: string[],
   ) => Promise<Batch | null>;
@@ -281,8 +283,13 @@ export function inventoryRunner(
   reader: InventoryReader,
 ) {
   async function advance(event: InventoryEvent): Promise<Step> {
-    const input = await active(database, event, async (_tx, { row }) => row);
-    if (!input) return "done";
+    const currentScan = await active(
+      database,
+      event,
+      async (_tx, candidate) => candidate,
+    );
+    if (!currentScan) return "done";
+    const { row: input, site: sourceSite } = currentScan;
     const current = stage(input);
     if (input.checkpoint !== event.checkpoint) return current;
     const increment = { checkpoint: input.checkpoint + 1, nextAt: expiry() };
@@ -298,12 +305,25 @@ export function inventoryRunner(
         !input.reading &&
         reader.repository
       ) {
-        const repo = await reader.repository(
-          { workspaceId: event.workspaceId, projectId: event.projectId },
-          input.url,
-          input.exclusions,
-        );
-        if (repo?.pages.length) batch = repo;
+        const repo = sourceSite.setup?.repository;
+        const inspection = sourceSite.setup?.repositoryReview?.inspection;
+        if (
+          repo &&
+          inspection &&
+          inspection.sha === repo.sha &&
+          inspection.site === input.url &&
+          !inspection.proposal &&
+          inspection.identity.verdict === "match" &&
+          inspection.identity.root !== null
+        ) {
+          const fallback = await reader.repository(
+            repo,
+            inspection.identity.root,
+            input.url,
+            input.exclusions,
+          );
+          if (fallback?.pages.length) batch = fallback;
+        }
       }
       const reading = combine(input.reading, batch);
       return (
