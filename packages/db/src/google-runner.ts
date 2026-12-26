@@ -2,6 +2,7 @@ import type {
   GoogleBatch,
   GoogleFailure,
   GoogleRefresh,
+  GoogleProperty,
   GoogleRequest,
   GoogleTokens,
 } from "@repo/contracts";
@@ -84,5 +85,15 @@ export function googleRunner({ db }: Database, vaultKey: string | undefined) {
     return rows[0]?.ok === true;
   }
 
-  return { due, claim, complete, fail, refresh };
+  async function repair(
+    { linkId, lease }: GoogleJob,
+    property: GoogleProperty,
+  ) {
+    const { rows } = await db.execute<{ ok: boolean }>(
+      sql`select pedicule.repair_google(${linkId},${lease},${JSON.stringify(property)}::jsonb) as ok`,
+    );
+    return rows[0]?.ok === true;
+  }
+
+  return { db, due, claim, complete, fail, refresh, repair };
 }

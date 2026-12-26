@@ -62,6 +62,11 @@ export const searchArticleReport = z.object({
       ctr: z.nullable(z.number()),
     }),
   ),
+  queryCount: z.number(),
   unattributed: z.number(),
 });
 export type SearchArticleReport = z.infer<typeof searchArticleReport>;
+export const noteIndexRequest = z.strictObject({
+  linkId: z.uuid(),
+  page: z.url().check(z.maxLength(2048)),
+});

@@ -30,6 +30,7 @@ async function searchRows(
         sum(clicks)::float8/nullif(sum(impressions),0) as ctr,
         sum(position*impressions)/nullif(sum(impressions) filter (where position is not null),0) as position
       from search_daily where workspace_id=${scope.workspaceId} and project_id=${scope.projectId}
+        and report in ('totals','pages','queries')
         and link_id=${link.id} and published and date between ${period.from} and ${period.to}
       group by report,key
     )

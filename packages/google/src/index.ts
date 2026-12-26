@@ -18,3 +18,4 @@ export {
 } from "./hourly";
 export { confirmZeroImpressions } from "./search-health";
 export { inspectPage } from "./inspection";
+export { articleStats } from "./article";

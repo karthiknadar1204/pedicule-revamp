@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   can,
+  searchSetupScopes,
   type CurrentUser,
   type GoogleGrant,
   type GoogleLink,
@@ -69,6 +70,7 @@ async function ownerGrants(
       email: grants.email,
       services: grants.services,
       reconnect: grants.reconnect,
+      setupAccess: sql<boolean>`${grants.scopes} @> ${JSON.stringify(searchSetupScopes)}::jsonb`,
       canRevoke: sql<boolean>`not pedicule.google_shared(${grants.id}) and not pedicule.google_revoking(${grants.subject})`,
       linkId: links.id,
       projectName: projects.name,
@@ -249,12 +251,29 @@ export function googleService(
       await tx.update(grants).set({ reconnect: true }).where(ownGrant(grantId));
     });
   }
-  function link(grantId: string, property: GoogleProperty) {
+  function link(grantId: string, property: GoogleProperty, replace?: string) {
     return manage("write", async (tx) => {
       const grant = await active(tx, grantId);
       await lockSubject(tx, grant.subject);
       if (!grant.services.includes(property.service))
         throw new WorkspaceError(409, "GOOGLE_RECONNECT");
+      if (replace) {
+        if (property.service !== "search")
+          throw new WorkspaceError(409, "GOOGLE_LINKS_CHANGED");
+        const [prior] = await tx
+          .update(links)
+          .set({ unlinkedAt: sql`now()` })
+          .where(
+            and(
+              projectLink(replace),
+              eq(links.grantId, grantId),
+              eq(links.service, "search"),
+              isNull(links.syncedAt),
+            ),
+          )
+          .returning({ id: links.id });
+        if (!prior) throw new WorkspaceError(409, "GOOGLE_LINKS_CHANGED");
+      }
       const id = randomUUID();
       const result =
         await tx.execute(sql`insert into property_links (workspace_id, project_id,id,grant_id,service,property)
@@ -334,26 +353,24 @@ export function googleService(
       await tx.update(grants).set({ revokingAt }).where(ownGrant(grantId));
       return { token, revokingAt };
     });
-    let revoked = false;
+    let revoked: boolean;
     try {
       await revokeRemote(pending.token);
       revoked = true;
-    } finally {
-      await manage("write", async (tx) => {
-        const [done] = await tx
-          .update(grants)
-          .set(
-            revoked
-              ? { revokingAt: null, sealed: null, revision: sql`revision+1` }
-              : { revokingAt: null, reconnect: true },
-          )
-          .where(
-            and(ownGrant(grantId), eq(grants.revokingAt, pending.revokingAt)),
-          )
-          .returning({ id: grants.id });
-        required(done);
-      });
+    } catch {
+      revoked = false;
     }
+    await manage("write", async (tx) => {
+      const [done] = await tx
+        .update(grants)
+        .set({ revokingAt: null, sealed: null, revision: sql`revision+1` })
+        .where(
+          and(ownGrant(grantId), eq(grants.revokingAt, pending.revokingAt)),
+        )
+        .returning({ id: grants.id });
+      required(done);
+    });
+    return revoked;
   }
 
   return {

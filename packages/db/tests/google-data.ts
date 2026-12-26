@@ -255,6 +255,7 @@ try {
     ],
     null,
   );
+  await publish(searchId, "pairs", [], null);
   const referral = {
     key: "/accounting?private=omit",
     source: "chatgpt.com?private=omit",

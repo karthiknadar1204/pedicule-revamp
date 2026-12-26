@@ -6,12 +6,14 @@ import {
   readWorkerDatabaseConfig,
 } from "@repo/config";
 import type {
+  GoogleReportKind,
   GoogleProperty,
   GoogleTokens,
   GoogleRow,
   GoogleBatch,
 } from "@repo/contracts";
 import { sql } from "drizzle-orm";
+import { searchSetupScopes } from "@repo/contracts";
 import {
   authSchema,
   googleRunner,
@@ -191,7 +193,7 @@ test("Google credentials stay encrypted and scoped, and revocation requires an e
   await expect(main.revoke(grant, [first], check)).rejects.toMatchObject({
     code: "GOOGLE_LINKS_CHANGED",
   });
-  await main.revoke(grant, [first, second], check);
+  expect(await main.revoke(grant, [first, second], check)).toBeTrue();
   expect(await main.status()).toEqual({ grants: [], links: [] });
   expect((await other.status()).links).toEqual([]);
   expect(await runner.due(20)).not.toContain(second);
@@ -212,7 +214,7 @@ test("Search Console pagination resumes across lost leases and quotas, then publ
   const totals = (a ?? b)!;
   const day = totals.request.to;
   expect(totals.request.report).toBe("totals");
-  expect(Date.parse(day) - Date.parse(totals.request.from)).toBe(29 * 86400000);
+  expect(Date.parse(day) - Date.parse(totals.request.from)).toBe(57 * 86400000);
   const summary = {
     ...empty,
     rows: [row(day, { clicks: 11, impressions: 112, position: 8.4 })],
@@ -261,6 +263,10 @@ test("Search Console pagination resumes across lost leases and quotas, then publ
     ...empty,
     rows: [row(day, { key: "photo tools", clicks: 2, impressions: 12 })],
   });
+  expect(await read(p)).toHaveLength(0);
+  const pairs = (await runner.claim(link))!;
+  expect(pairs.request.report).toBe("pairs");
+  expect(await runner.complete(pairs, empty)).toBe(true);
   expect((await main.status()).links[0]).toMatchObject({
     status: "ready",
     limited: true,
@@ -271,12 +277,13 @@ test("Search Console pagination resumes across lost leases and quotas, then publ
   expect(await read(q)).toHaveLength(0);
   await main.requestSync(link);
   const refresh = (await runner.claim(link))!;
-  expect(Date.parse(day) - Date.parse(refresh.request.from)).toBe(4 * 86400000);
+  expect(Date.parse(day) - Date.parse(refresh.request.from)).toBe(7 * 86400000);
   await runner.complete(refresh, {
     ...empty,
     rows: [row(day, { clicks: 9, impressions: 110 })],
   });
   expect(await read(p)).toHaveLength(3);
+  await runner.complete((await runner.claim(link))!, empty);
   await runner.complete((await runner.claim(link))!, empty);
   await runner.complete((await runner.claim(link))!, empty);
   expect(await read(p)).toMatchObject([
@@ -347,4 +354,206 @@ test("GA4 stores fractional key events separately from sessions and stops worker
   await expect(
     Promise.resolve(api.db.execute(sql`select pedicule.claim_google(${link})`)),
   ).rejects.toMatchObject({ cause: { code: "42501" } });
+}, 30000);
+
+test("Only the active first-sync claim may replace a missing property and queue a clean import", async () => {
+  const { main } = await setup();
+  const grant = await main.connect(tokens(), ["search"]);
+  const link = await main.link(grant, search);
+  const job = (await runner.claim(link))!;
+  expect(job.request.firstSync).toBeTrue();
+  const replacement = { ...search, id: search.siteUrl! };
+  expect(
+    await runner.repair({ ...job, lease: randomUUID() }, replacement),
+  ).toBeFalse();
+  expect(await runner.repair(job, search)).toBeFalse();
+  expect(await runner.repair(job, replacement)).toBeTrue();
+  expect(await runner.complete(job, empty)).toBeFalse();
+  expect(await runner.repair(job, replacement)).toBeFalse();
+  const { links } = await main.status();
+  expect(links).toHaveLength(1);
+  const newLink = links[0]!;
+  expect(newLink.id).not.toBe(link);
+  expect(newLink.property.id).toBe(replacement.id);
+  const next = (await runner.claim(newLink.id))!;
+  expect(next.request).toMatchObject({
+    firstSync: true,
+    report: "totals",
+    offset: 0,
+  });
+  expect(await runner.complete(next, empty)).toBeTrue();
+  const pages = (await runner.claim(newLink.id))!;
+  expect(await runner.repair(pages, search)).toBeFalse();
+}, 30000);
+
+test("Independent reports preserve anonymous totals, replace provisional readings, and keep complete settled hours", async () => {
+  const { main } = await setup();
+  const grant = await main.connect(tokens(), ["search"]);
+  const link = await main.link(grant, search);
+  const start = (await runner.claim(link))!;
+  expect(start.request).toMatchObject({ fresh: true, report: "totals" });
+  const date = start.request.to;
+  const settled = new Date(Date.parse(date) - 5 * 86400000)
+    .toISOString()
+    .slice(0, 10);
+  const hour = (at: string, clicks: number, provisional: boolean) => ({
+    at,
+    clicks,
+    impressions: 10,
+    provisional,
+  });
+  const settledHours = [
+    hour(settled + "T01:00:00-07:00", 1, false),
+    hour(settled + "T01:00:00-08:00", 3, false),
+  ];
+  const currentHour = date + "T04:00:00-08:00";
+  expect(
+    await runner.complete(start, {
+      ...empty,
+      rows: [row(date, { impressions: 100, provisional: true })],
+      hours: [...settledHours, hour(currentHour, 2, true)],
+    }),
+  ).toBeTrue();
+  const query = "photo tools";
+  const page = "https://photos.invalid/new";
+  const publish = async (report: GoogleReportKind, rows: GoogleRow[]) => {
+    const job = (await runner.claim(link))!;
+    expect(job.request.report).toBe(report);
+    expect(await runner.complete(job, { ...empty, rows })).toBeTrue();
+  };
+  await publish("pages", [row(date, { key: page, impressions: 90 })]);
+  await publish("queries", [row(date, { key: query, impressions: 75 })]);
+  await publish("pairs", [
+    row(date, {
+      key: query,
+      source: page,
+      country: "ind",
+      device: "MOBILE",
+      impressions: 20,
+    }),
+    row(date, {
+      key: query,
+      source: page,
+      country: "usa",
+      device: "DESKTOP",
+      impressions: 15,
+    }),
+  ]);
+  const read =
+    () => db`select report, sum(impressions)::int as impressions, bool_or(provisional) as provisional
+    from search_daily where link_id=${link} and published and report<>'hours' group by report order by report`;
+  expect(await read()).toEqual([
+    { report: "pages", impressions: 90, provisional: false },
+    { report: "pairs", impressions: 35, provisional: false },
+    { report: "queries", impressions: 75, provisional: false },
+    { report: "totals", impressions: 100, provisional: true },
+  ]);
+  await main.requestSync(link);
+  const refresh = (await runner.claim(link))!;
+  expect(refresh.request.firstSync).toBeFalse();
+  expect(
+    await runner.repair(refresh, { ...search, id: search.siteUrl! }),
+  ).toBeFalse();
+  expect(
+    await runner.complete(refresh, {
+      ...empty,
+      rows: [row(date, { impressions: 84, provisional: false })],
+      hours: [settledHours[0]!, hour(currentHour, 1, false)],
+    }),
+  ).toBeTrue();
+  await publish("pages", []);
+  await publish("queries", []);
+  expect(await read()).toHaveLength(4);
+  await publish("pairs", []);
+  expect(await read()).toEqual([
+    { report: "totals", impressions: 84, provisional: false },
+  ]);
+  const hours =
+    await db`select key as "at", clicks::int,impressions::int,provisional from search_daily
+    where link_id=${link} and report='hours' and published order by key`;
+  expect(hours).toEqual([...settledHours, hour(currentHour, 1, false)]);
+}, 30000);
+
+test("Search history backfills contiguous dates even for a new site with no reported searches, then waits three hours", async () => {
+  const { main } = await setup();
+  const grant = await main.connect(tokens(), ["search"]);
+  const link = await main.link(grant, search);
+  let days = 0;
+  let lastFrom: number | null = null;
+  for (let i = 0; i < 9; i++) {
+    const totals = (await runner.claim(link))!;
+    expect(totals.request.fresh).toBe(i === 0);
+    const to = Date.parse(totals.request.to);
+    if (lastFrom !== null) expect(to + 86400000).toBe(lastFrom);
+    lastFrom = Date.parse(totals.request.from);
+    days += (to - lastFrom) / 86400000 + 1;
+    expect(await runner.complete(totals, empty)).toBeTrue();
+    for (const report of ["pages", "queries", "pairs"]) {
+      const job = (await runner.claim(link))!;
+      expect(job.request).toMatchObject({
+        report,
+        from: totals.request.from,
+        to: totals.request.to,
+      });
+      expect(await runner.complete(job, empty)).toBeTrue();
+    }
+  }
+  expect(days).toBe(480);
+  expect(await runner.claim(link)).toBeNull();
+  const [state] =
+    await db`select status,extract(epoch from next_at-now())::int as delay from sync_cursors where link_id=${link}`;
+  expect(state.status).toBe("ready");
+  expect(state.delay).toBeGreaterThan(10790);
+  expect(state.delay).toBeLessThanOrEqual(10800);
+}, 30000);
+
+test("first sync repair stays on the same project, grant and service and failed remote revocation still purges credentials", async () => {
+  const { main, other, reader, manager } = await setup();
+  const secret = tokens();
+  const id = await main.connect(
+    { ...secret, scopes: [...searchSetupScopes] },
+    secret.services,
+  );
+  expect((await main.status()).grants[0]?.setupAccess).toBeTrue();
+  expect((await reader.status()).grants).toHaveLength(0);
+  const old = await main.link(id, search);
+  const target = { ...search, id: search.siteUrl! };
+  const another = await main.connect(tokens(), ["search"]);
+  expect(
+    (await main.status()).grants.find((g) => g.id === another)?.setupAccess,
+  ).toBeFalse();
+  await expect(other.link(id, target, old)).rejects.toMatchObject({
+    code: "GOOGLE_LINKS_CHANGED",
+  });
+  await expect(main.link(another, target, old)).rejects.toMatchObject({
+    code: "GOOGLE_LINKS_CHANGED",
+  });
+  await expect(main.link(id, analytics, old)).rejects.toMatchObject({
+    code: "GOOGLE_LINKS_CHANGED",
+  });
+  await expect(manager.link(id, target, old)).rejects.toMatchObject({
+    status: 404,
+  });
+  const fresh = await main.link(id, target, old);
+  expect(await runner.claim(old)).toBeNull();
+  expect((await main.status()).links.map((l) => l.id)).toEqual([fresh]);
+  await expect(main.link(id, target, old)).rejects.toMatchObject({
+    code: "GOOGLE_LINKS_CHANGED",
+  });
+  const stream = await main.link(id, analytics);
+  await main.unlink(stream);
+  expect((await main.status()).links.map((l) => l.id)).toEqual([fresh]);
+  const cancelled = async () => {
+    await fetch("http://localhost/", { signal: AbortSignal.abort() });
+  };
+  await expect(main.revoke(id, [old], cancelled)).rejects.toMatchObject({
+    code: "GOOGLE_LINKS_CHANGED",
+  });
+  expect(await main.revoke(id, [fresh], cancelled)).toBeFalse();
+  expect((await main.status()).links).toHaveLength(0);
+  await expect(main.credential(id)).rejects.toMatchObject({ status: 404 });
+  expect(await runner.claim(fresh)).toBeNull();
+  expect(
+    (await db`select sealed from google_grants where id=${id}`)[0].sealed,
+  ).toBeNull();
 }, 30000);

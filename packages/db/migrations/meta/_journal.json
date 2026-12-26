@@ -267,6 +267,20 @@
       "when": 1798272900945,
       "tag": "0064_github_installations",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1798277892003,
+      "tag": "0065_search_intelligence",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1798278387819,
+      "tag": "0066_search_inspections",
+      "breakpoints": true
     }
   ]
 }
