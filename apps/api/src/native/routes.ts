@@ -1,0 +1,222 @@
+import { posix } from "node:path";
+import type { Project } from "./project";
+
+const restricted =
+  /(?:^|\/)(?:api|admin|auth|account|dashboard|graphql|internal|private|sign-?in|sign-?out|sign-?up|login|logout|checkout|cart|token|webhooks?|settings|wp-admin|(?:not-?found|404|500))(?:\/|$)/i;
+const safePart = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_.~-]{0,159}$/u;
+export const editorial =
+  /(?:^|\/)(?:blogs?|_?posts?|articles?|guides?|news|journal|insights|stories|writing|resources)(?:\/|$)/i;
+
+export function publicPath(raw: string) {
+  const path = raw.split(/[?#]/, 1)[0]!;
+  if (
+    !path.startsWith("/") ||
+    path.length > 300 ||
+    path.includes("//") ||
+    restricted.test(path)
+  )
+    return null;
+  try {
+    const parts = path
+      .split("/")
+      .slice(1)
+      .filter(Boolean)
+      .map((part) => decodeURIComponent(part));
+    if (!parts.every((p) => safePart.test(p))) return null;
+    const clean = "/" + parts.join("/");
+    return restricted.test(clean) ? null : clean;
+  } catch {
+    return null;
+  }
+}
+
+export function fileRoute(path: string) {
+  const page =
+    /^(?:src\/)?(?:app\/(.*)page\.(?:[jt]sx?|mdx?)|routes\/(.*)\+page\.(?:svelte|md|svx))$/.exec(
+      path,
+    );
+  const pages =
+    /^(?:src\/)?pages\/(.+)\.(?:[jt]sx?|mdx?|astro|svelte|vue)$/.exec(path);
+  const remix = /^app\/routes\/([\w$.-]+?)(?:\/route)?\.[jt]sx?$/.exec(path);
+  let route: string;
+  if (page) {
+    route = page[1] ?? page[2]!;
+    if (route && !route.endsWith("/")) return null;
+  } else if (pages) {
+    route = pages[1]!.replace(/(^|\/)index$/, "");
+  } else if (remix) {
+    route = remix[1]!.replace(/(^|\.)_index$/, "").replaceAll(".", "/");
+  } else if (/\.html?$/i.test(path)) {
+    route = path
+      .replace(/^public\//, "")
+      .replace(/(^|\/)index\.html?$/i, "")
+      .replace(/\.html?$/i, "");
+  } else return null;
+  const parts = route.split("/").filter((p) => p && !/^\(.+\)$/.test(p));
+  const dynamic = /^(?:\[[\w-]+\]|\$[\w-]+)$/.test(parts.at(-1) ?? "");
+  if (dynamic) parts.pop();
+  const base = publicPath("/" + parts.join("/"));
+  return base ? { base, dynamic } : null;
+}
+
+function forwards(path: string, text: string) {
+  const rules: string[] = [];
+  if (
+    path === "vercel.json" ||
+    path === "firebase.json" ||
+    /^next\.config\./.test(path)
+  ) {
+    for (const m of text.matchAll(
+      /\b(?:source|src)["']?\s*:\s*["'](\/[^"'?#\s]{1,300})["']/g,
+    ))
+      rules.push(m[1]!);
+  }
+  if (path === "netlify.toml")
+    for (const m of text.matchAll(
+      /^\s*from\s*=\s*["'](\/[^"'\s]{1,300})["']/gm,
+    ))
+      rules.push(m[1]!);
+  if (/^(public\/|static\/)?_redirects$/.test(path)) {
+    for (const line of text.split("\n")) {
+      const source = line.trim().split(/\s+/, 1)[0];
+      if (source?.startsWith("/")) rules.push(source);
+    }
+  }
+  return rules.flatMap((value) => {
+    const source = publicPath(value.split(/\/[:*(]/, 1)[0]!);
+    return source ? [source] : [];
+  });
+}
+
+function articleType(text: string) {
+  if (
+    /["']@type["']\s*:\s*["'](?:\w*Article|BlogPosting|HowTo)["']/i.test(text)
+  )
+    return "article";
+  if (
+    /["']@type["']\s*:\s*["'](?:Dataset|Product|FAQPage|SoftwareApplication)["']/i.test(
+      text,
+    )
+  )
+    return "specialist";
+  if (/<article\b|\barticleBody\b/i.test(text)) return "article";
+  return null;
+}
+
+export type Pattern = {
+  address: string;
+  base: string;
+  records: Map<string, string>;
+};
+
+function livePosts(paths: string[], forwarded: Set<string>) {
+  const patterns = new Map<string, Pattern>();
+  for (const raw of paths) {
+    const path = publicPath(raw);
+    if (
+      !path ||
+      Array.from(forwarded).some(
+        (root) => path === root || path.startsWith(root + "/"),
+      )
+    )
+      continue;
+    const base = posix.dirname(path);
+    const leaf = posix.basename(path);
+    const ext = leaf.match(/\.html?$/)?.[0] ?? "";
+    const slug = leaf.slice(0, leaf.length - ext.length);
+    if (
+      base === "/" ||
+      slug.includes(".") ||
+      /^(?:categor(?:y|ies)|kategorien?|tags?|topics?|authors?|autoren?|page|seite|feed|rss|archive?|archiv)$/i.test(
+        slug,
+      )
+    )
+      continue;
+    const suffix = ext || (raw.endsWith("/") ? "/" : "");
+    const address = base + "/{slug}" + suffix;
+    if (!patterns.has(address))
+      patterns.set(address, { base, address, records: new Map() });
+    patterns.get(address)!.records.set(slug, path + (!ext ? suffix : ""));
+  }
+  return Array.from(patterns.values());
+}
+
+export function pageMap(
+  project: Project,
+  prefix: string,
+  paths: string[],
+  files: ReadonlyMap<string, string>,
+) {
+  const forwarded = new Set<string>();
+  const occupied = new Set<string>();
+  const internalLinks = new Set<string>();
+  const concrete = new Map<string, string>();
+  const dynamic = new Map<string, string>();
+  const links = new Map<string, Set<string>>();
+  for (const path of paths) {
+    const relative = path.slice(prefix.length);
+    const page = fileRoute(relative);
+    if (page) {
+      (page.dynamic ? dynamic : concrete).set(page.base, path);
+      if (page.base !== "/") occupied.add("/" + page.base.split("/")[1]);
+    }
+    const match = /^(?:public|static)\/([\w-]+)\//.exec(relative);
+    if (match) occupied.add("/" + match[1]);
+  }
+  for (const [path, text] of files) {
+    for (const root of forwards(path.slice(prefix.length), text))
+      forwarded.add(root);
+    if (!/\.(?:[jt]sx?|astro|vue|svelte|mdx?|html?)$/i.test(path)) continue;
+    const destinations = new Set<string>();
+    for (const m of text.matchAll(
+      /\b(?:href|to)\s*(?:=|:)\s*\{?\s*["'\x60](\/[^"'\x60\s$?#]{1,300})/gi,
+    )) {
+      const url = publicPath(m[1]!);
+      if (!url) continue;
+      destinations.add(url);
+      internalLinks.add(url);
+    }
+    if (destinations.size) links.set(path, destinations);
+  }
+  if (prefix)
+    for (const file of ["vercel.json", "netlify.toml", "_redirects"]) {
+      const body = project.files.get(file);
+      if (body) for (const root of forwards(file, body)) forwarded.add(root);
+    }
+  for (const root of [...forwarded, ...project.routes, ...internalLinks]) {
+    const path = publicPath(root);
+    if (path && path !== "/") occupied.add("/" + path.split("/")[1]);
+  }
+  const sections = new Map<
+    string,
+    { index: string; template: string; examples: string[] }
+  >();
+  const examples: string[] = [];
+  const specialist = new Set<string>();
+  const publicRoutes = new Set(project.routes.map(publicPath));
+  for (const [url, path] of concrete) {
+    const base = posix.dirname(url);
+    const index = concrete.get(base);
+    if (!index || base === "/" || forwarded.has(base)) continue;
+    if (!links.get(index)?.has(url) && !publicRoutes.has(url)) continue;
+    const type = articleType(files.get(path) ?? "");
+    if (type === "specialist") {
+      specialist.add(base);
+      examples.push(url);
+    } else if (type === "article" || editorial.test(base)) {
+      if (!sections.has(base))
+        sections.set(base, { index, template: path, examples: [] });
+      sections.get(base)!.examples.push(url);
+    }
+  }
+  return {
+    sections,
+    occupied,
+    internalLinks,
+    forwarded,
+    dynamic,
+    specialist,
+    examples,
+    patterns: livePosts(project.routes, forwarded),
+  };
+}

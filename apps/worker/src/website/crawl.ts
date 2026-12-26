@@ -1,6 +1,11 @@
 import { load } from "cheerio/slim";
 import type { CrawlPage } from "@repo/contracts";
-import { pageRequest, redirect, redirectCodes } from "./document";
+import {
+  pageRequest,
+  redirect,
+  redirectCodes,
+  type PageDocument,
+} from "./document";
 import { network, SiteError, type Network } from "./network";
 import { extractPage } from "./page-data";
 import { siteScope, type SiteScope } from "./scope";
@@ -58,13 +63,26 @@ function start(cursor: CrawlCursor | null): CrawlBatch {
   };
 }
 
+function pageData(scope: SiteScope, document: PageDocument, home: boolean) {
+  if (!document.body.trim()) throw new SiteError("unreadable", "empty_page");
+  if (home) scope.lock(document.page);
+  return extractPage(
+    document,
+    (raw, base) => scope.resolve(raw, base, "page"),
+    home,
+    true,
+  );
+}
+
 export async function websiteHome(site: string, net: Network = network) {
   const scope = siteScope(site, [], null);
   const request = pageRequest(net, { ...scope, sampleBytes });
-  const { body, page } = await request.visit(
-    scope.root.href.replace(/\/?$/, "/"),
-  );
-  return { html: body, url: page.href };
+  const document = await request.visit(scope.root.href.replace(/\/?$/, "/"));
+  return {
+    html: document.body,
+    url: document.page.href,
+    page: pageData(scope, document, true),
+  };
 }
 
 async function readPage(
@@ -76,14 +94,7 @@ async function readPage(
   const request = pageRequest(net, { ...scope, sampleBytes });
   try {
     const document = await request.visit(url);
-    if (!document.body.trim()) throw new SiteError("unreadable", "empty_page");
-    if (home) scope.lock(document.page);
-    const page = extractPage(
-      document,
-      (raw, base) => scope.resolve(raw, base, "page"),
-      home,
-      true,
-    );
+    const page = pageData(scope, document, home);
     return { page, rules: document.rules, partial: document.partial };
   } catch (error) {
     const { reason } = request.failure(error);

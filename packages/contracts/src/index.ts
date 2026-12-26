@@ -79,3 +79,7 @@ export * from "./inventory";
 export * from "./qualification";
 export * from "./setup-github";
 export * from "./setup";
+
+export * from "./native";
+export * from "./identity";
+export * from "./inspection";

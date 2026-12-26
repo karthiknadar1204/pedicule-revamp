@@ -1,3 +1,4 @@
+import type { RepositoryInspection } from "./inspection";
 import { googleMatch, type GoogleProperty } from "./google";
 import { normalizeWebsite } from "./sites";
 import { z } from "zod/mini";
@@ -121,6 +122,7 @@ export type SetupLaunch = {
 export type SetupStep =
   "website" | "github" | "google" | "providers" | "activate";
 export type RepositoryReview = {
+  inspection?: RepositoryInspection;
   verdict: "match" | "unknown" | "mismatch" | "failed";
   named: number;
   found: number;

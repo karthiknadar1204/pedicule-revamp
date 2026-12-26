@@ -9,10 +9,11 @@
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
     "test": "bun test tests/app.test.ts tests/collector.test.ts",
-    "test:integration": "bun test tests/qualification.test.ts tests/setup-github.test.ts tests/setup-github-client.test.ts tests/setup-github-recovery.test.ts tests/setup-github-webhook.test.ts tests/server.test.ts tests/readiness.test.ts tests/auth.test.ts tests/workspaces.test.ts tests/provider-webhooks.test.ts tests/slack.test.ts tests/mail-webhooks.test.ts tests/agents.test.ts tests/agent-spend.test.ts tests/workflow-health.test.ts",
+    "test:integration": "bun test tests/qualification.test.ts tests/setup-github.test.ts tests/setup-github-client.test.ts tests/setup-github-recovery.test.ts tests/repository-identity.test.ts tests/native.test.ts tests/setup-github-webhook.test.ts tests/server.test.ts tests/readiness.test.ts tests/auth.test.ts tests/workspaces.test.ts tests/provider-webhooks.test.ts tests/slack.test.ts tests/mail-webhooks.test.ts tests/agents.test.ts tests/agent-spend.test.ts tests/workflow-health.test.ts",
     "test:workflows": "bun --no-env-file test tests/workflow-recovery.test.ts"
   },
   "dependencies": {
+    "@babel/parser": "7.29.21",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@node-oauth/oauth2-server": "5.3.1",
     "@repo/config": "workspace:*",
@@ -20,18 +21,24 @@
     "@repo/db": "workspace:*",
     "@repo/google": "workspace:*",
     "better-auth": "1.7.31",
+    "cheerio": "1.2.0",
     "hono": "5.0.4",
-    "standardwebhooks": "1.4.2",
-    "zod": "4.6.7",
     "inngest": "4.28.1",
+    "modern-tar": "0.7.7",
+    "pixelmatch": "7.1.0",
+    "playwright-core": "1.66.1",
+    "pngjs": "7.0.0",
+    "standardwebhooks": "1.4.2",
     "worker": "workspace:*",
-    "playwright-core": "1.66.1"
+    "zod": "4.6.7"
   },
   "devDependencies": {
+    "@babel/types": "7.29.20",
     "@hono/cli": "1.0.1",
     "@repo/eslint-config": "workspace:*",
     "@repo/typescript-config": "workspace:*",
     "@types/bun": "1.3.3",
+    "@types/pngjs": "6.0.5",
     "eslint": "10.9.1",
     "typescript": "7.0.2"
   }
