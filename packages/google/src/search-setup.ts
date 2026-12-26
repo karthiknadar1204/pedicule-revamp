@@ -113,10 +113,10 @@ export function sitemapReading(
       ? new Date(submitted).toISOString()
       : null,
     pending:
+      errors === 0 &&
       age >= 0 &&
       age < 12 * 3600000 &&
-      (match?.isPending === true ||
-        (errors === 0 && (last === null || submitted > last))),
+      (match?.isPending === true || last === null || submitted > last),
     errors,
     warnings: Number(match?.warnings ?? 0),
     lastReadAt: last === null ? null : new Date(last).toISOString(),

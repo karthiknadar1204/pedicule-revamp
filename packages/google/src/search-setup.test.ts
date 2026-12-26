@@ -165,7 +165,7 @@ test("sitemap submission persists across serialization until Google reads the fi
     lastDownloaded: "2026-10-20T12:00:00.000Z",
     isPending: true,
     warnings: "3",
-    errors: "2",
+    errors: "0",
   };
   const reading = sitemapReading(site, map, [submitted], now);
   const cached = JSON.stringify({ ...reading, canSubmit: true });
@@ -174,11 +174,12 @@ test("sitemap submission persists across serialization until Google reads the fi
     stale: true,
     submittedAt: submitted.lastSubmitted,
     lastReadAt: submitted.lastDownloaded,
-    errors: 2,
+    errors: 0,
     warnings: 3,
   });
   const read = {
     ...submitted,
+    errors: "2",
     isPending: false,
     lastDownloaded: now.toISOString(),
   };
@@ -188,6 +189,24 @@ test("sitemap submission persists across serialization until Google reads the fi
     lastReadAt: read.lastDownloaded,
     errors: 2,
     warnings: 3,
+  });
+});
+
+test("a failed Google fetch remains actionable even when Google marks it pending", () => {
+  const map = site + "sitemap.xml";
+  const failed = {
+    path: map,
+    lastSubmitted: "2026-12-26T10:35:07.610Z",
+    isPending: true,
+    errors: "1",
+    warnings: "0",
+  };
+  const checked = new Date("2026-12-26T10:37:28.985Z");
+  expect(sitemapReading(site, map, [failed], checked)).toMatchObject({
+    pending: false,
+    stale: true,
+    lastReadAt: null,
+    errors: 1,
   });
 });
 

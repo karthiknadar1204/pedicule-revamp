@@ -119,7 +119,7 @@ export async function sitemapForProject(
           key,
           JSON.stringify(result),
           "EX",
-          result.pending ? "60" : "43200",
+          result.pending || result.errors > 0 ? "60" : "43200",
         ])
         .catch(() => undefined);
     return result;
