@@ -5,6 +5,8 @@ import {
   projects,
 } from "@repo/contracts";
 import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
+import { ArrowUpRight } from "lucide-react";
 import { read } from "./api";
 import { portfolio, workspacePath } from "./paths";
 import ui from "./workspace.module.css";
@@ -45,6 +47,9 @@ export async function History({
       : null,
   ]);
   const page = Number(parsed.data?.page ?? 1);
+  const project = list.find(
+    (item) => item.id === (query.projectId || query.context),
+  );
   function go(n: number) {
     const search = new URLSearchParams(params);
     search.set("page", String(n));
@@ -52,7 +57,23 @@ export async function History({
   }
   return (
     <>
-      <h1>Activity</h1>
+      <div className={ui.row}>
+        <h1>Activity</h1>
+        {project && (
+          <Link
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+            href={
+              portfolio(workspaceId) +
+              "&project=" +
+              project.id +
+              "&view=providers&section=connections#workflow-activity"
+            }
+            prefetch={false}
+          >
+            Workflow activity <ArrowUpRight />
+          </Link>
+        )}
+      </div>
       <form
         action="/dashboard"
         method="get"

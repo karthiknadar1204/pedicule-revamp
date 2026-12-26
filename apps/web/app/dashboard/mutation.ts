@@ -55,5 +55,5 @@ export function useMutation() {
       }
     });
   }
-  return { run, pending, error };
+  return { run, pending, error, clearError: () => setError("") };
 }

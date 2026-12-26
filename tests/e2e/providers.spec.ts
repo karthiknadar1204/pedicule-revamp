@@ -602,7 +602,7 @@ test("rotation and revocation hide credentials and cannot silently change the pa
 test("provider settings respect project grants and separate administrator access from spending", async ({
   page,
   browser,
-  project: { api, workspace, projectId },
+  project: { api, workspace, projectId, dashboard },
 }) => {
   const input = {
     ...plan(await approvedSet(page, api)),
@@ -631,6 +631,12 @@ test("provider settings respect project grants and separate administrator access
         supplier: "openrouter",
         key: randomBytes(32).toString("base64url"),
       });
+      expect((await admin.request.get(api + "/workflows")).status()).toBe(403);
+      await admin.goto(dashboard + "&view=providers&section=connections");
+      await expect(button(admin, "Add connection")).toBeVisible();
+      await expect(
+        admin.getByRole("region", { name: "Workflow activity" }),
+      ).toHaveCount(0);
       const state = await read(admin, api + "/providers");
       expect(state.connections).toContainEqual(
         expect.objectContaining({ id: connection.id }),
@@ -727,5 +733,59 @@ test("the model settings drawer saves distinct suggestion and analysis keys with
   expect((await read(page, api + "/providers")).usage).toMatchObject({
     spentMicros: 0,
     spentUnits: 0,
+  });
+});
+
+test("workflow activity stays project-scoped on mobile and does not start work without Inngest", async ({
+  page,
+  project: { api, dashboard, projectId },
+}) => {
+  await connectOpenAI(page.request, api, false);
+  const history = api + "/workflows";
+  expect(await read(page, history)).toEqual({
+    service: "disabled",
+    operations: [],
+  });
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.url().startsWith(baseURL + history) &&
+      request.method() !== "GET"
+    ) {
+      writes.push(request.method());
+    }
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const activity = new URL(dashboard, baseURL);
+  activity.searchParams.delete("project");
+  activity.searchParams.set("view", "activity");
+  activity.searchParams.set("context", projectId);
+  await page.goto(activity.href);
+  await page.getByRole("link", { name: "Workflow activity" }).click();
+  await expect(page).toHaveURL(
+    baseURL +
+      dashboard +
+      "&view=providers&section=connections#workflow-activity",
+  );
+  const panel = page.getByRole("region", { name: "Workflow activity" });
+  await expect(panel).toContainText("Workflow execution is off");
+  await expect(button(panel, "Check access")).toBeDisabled();
+  await expect(button(panel, "Test model")).toBeDisabled();
+  await panel.getByRole("combobox", { name: "Saved model role" }).click();
+  await page
+    .getByRole("option", { name: "Sentiment and recommendations" })
+    .click();
+  await expect(panel.getByRole("combobox")).toContainText(
+    "Sentiment and recommendations",
+  );
+  await button(panel, "Refresh workflow activity").click();
+  await expect(button(panel, "Refresh workflow activity")).toBeEnabled();
+  expect(
+    await panel.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  expect(writes).toEqual([]);
+  expect(await read(page, history)).toEqual({
+    service: "disabled",
+    operations: [],
   });
 });

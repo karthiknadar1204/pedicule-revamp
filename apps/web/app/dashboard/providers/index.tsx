@@ -14,6 +14,7 @@ import {
   type SpendQuote,
   type Schedule,
   type Workspace,
+  type WorkflowHistory,
 } from "@repo/contracts";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -25,6 +26,7 @@ import { ConnectionForm, Connections, type KeyAction } from "./connections";
 import { Plan, Review } from "./plan";
 import { Schedules } from "./schedules";
 import { Targets } from "./targets";
+import { WorkflowActivity } from "./workflows";
 import ui from "../workspace.module.css";
 import styles from "../library/library.module.css";
 
@@ -80,12 +82,14 @@ export function Providers({
   settings,
   schedules,
   initialSection,
+  history,
 }: {
   workspace: Workspace;
   project: Project;
   state: ProviderState;
   settings: CheckSettings | null;
   schedules: Schedule[];
+  history: WorkflowHistory | null;
   initialSection: string | undefined;
 }) {
   const router = useRouter();
@@ -254,6 +258,9 @@ export function Providers({
           <>
             <Connections state={state} open={open} />
             {spend && <ModelPreferences path={path} state={state} />}
+            {history && (
+              <WorkflowActivity path={path} state={state} history={history} />
+            )}
             {spend && (
               <p className="text-sm text-muted-foreground">
                 Usage for {state.usage.period} · {state.usage.spentUnits}{" "}

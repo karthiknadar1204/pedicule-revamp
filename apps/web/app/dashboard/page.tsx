@@ -10,6 +10,7 @@ import {
   runProgress,
   invitations,
   providerState,
+  workflowHistory,
   members,
   reportQuery,
   projects,
@@ -217,7 +218,7 @@ export default async function Dashboard({
         />
       );
     } else if (view === "providers") {
-      const [state, settings, recurring] = await Promise.all([
+      const [state, settings, recurring, history] = await Promise.all([
         read(path + "/providers", providerState),
         can(workspace.role, "spend")
           ? read(path + "/check-settings", checkSettings)
@@ -225,6 +226,9 @@ export default async function Dashboard({
         can(workspace.role, "schedules.manage")
           ? read(path + "/schedules", schedules)
           : [],
+        can(workspace.role, "spend")
+          ? read(path + "/workflows", workflowHistory)
+          : null,
       ]);
       content = (
         <Providers
@@ -234,6 +238,7 @@ export default async function Dashboard({
           state={state}
           settings={settings}
           schedules={recurring}
+          history={history}
         />
       );
     } else if (view === "library") {
