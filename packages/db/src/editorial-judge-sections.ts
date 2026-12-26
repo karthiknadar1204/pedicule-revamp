@@ -22,14 +22,18 @@ export function sectionBlocks(markdown: string) {
 }
 
 export function syncFaq(draft: ArticleDraft, markdown: string): ArticleDraft {
-  if (!draft.faqHeading || !draft.faq.length) return { ...draft, markdown };
+  if (!draft.faqHeading && !draft.faq.length) return { ...draft, markdown };
   const last = sectionBlocks(markdown).at(-1)!;
-  if (last.heading !== draft.faqHeading)
-    return { ...draft, markdown, faqHeading: null, faq: [] };
+  if (!last.heading) return { ...draft, markdown, faqHeading: null, faq: [] };
   const faq = [
     ...last.text.matchAll(
       /^(?:\*\*([^*\n]+)\*\*|###[ \t]+([^\n]+))[ \t]*\n+([\s\S]+?)(?=\n(?:\*\*[^*\n]+\*\*|###[ \t]+[^\n]+)[ \t]*\n|(?![\s\S]))/gm,
     ),
   ].map((m) => ({ question: (m[1] ?? m[2]!).trim(), answer: m[3]!.trim() }));
-  return { ...draft, markdown, faq };
+  const matches =
+    last.heading === draft.faqHeading ||
+    faq.some((q) => draft.faq.some((old) => old.question === q.question));
+  if (!matches || !faq.length)
+    return { ...draft, markdown, faqHeading: null, faq: [] };
+  return { ...draft, markdown, faqHeading: last.heading, faq };
 }

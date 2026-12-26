@@ -276,3 +276,27 @@ test("required rubric identifies material rival promotion and records missing co
     3,
   );
 });
+test("restoring a removed localized FAQ rebuilds its heading and answers from the saved Markdown", () => {
+  const faq = [
+    { question: "¿Cuál es el límite?", answer: "Depende del plan." },
+  ];
+  const saved =
+    draft.markdown +
+    "\n\n## Preguntas frecuentes\n\n**¿Cuál es el límite?**\n\nDepende del plan.";
+  const restored = syncFaq({ ...draft, faq }, saved);
+  expect(restored.faqHeading).toBe("Preguntas frecuentes");
+  expect(restored.faq).toEqual(faq);
+  const edited = syncFaq(
+    { ...restored, faq: [] },
+    saved.replace("Depende del plan.", "Consulte su plan."),
+  );
+  expect(edited.faq[0]?.answer).toBe("Consulte su plan.");
+  const deleted = syncFaq(restored, draft.markdown);
+  expect(deleted.faq).toEqual([]);
+  expect(deleted.faqHeading).toBeNull();
+  const other = syncFaq(
+    { ...draft, faq },
+    draft.markdown + "\n\n**Another subsection**\n\nBody.",
+  );
+  expect(other.faq).toEqual([]);
+});
