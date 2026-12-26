@@ -286,13 +286,11 @@ export async function rivalHosts(
 ) {
   const { site } = sheet;
   if (!site.about.trim()) return [];
-  const sources = sheet.sources
-    .slice(0, 12)
-    .map((s) => ({
-      host: s.host,
-      title: s.title,
-      says: sheet.facts.find((f) => f.url === s.url)?.quote.slice(0, 240) ?? "",
-    }));
+  const sources = sheet.sources.slice(0, 12).map((s) => ({
+    host: s.host,
+    title: s.title,
+    says: sheet.facts.find((f) => f.url === s.url)?.quote.slice(0, 240) ?? "",
+  }));
   const questions: JudgmentQuestions = {};
   for (let i = 0; i < sources.length; i++)
     questions["rival_" + i] = {
