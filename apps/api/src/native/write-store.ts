@@ -17,7 +17,7 @@ import {
   type Entry,
   type NativeInput,
 } from "./write-content";
-import { fields, faqKey } from "./write-fields";
+import { faqKey } from "./write-fields";
 
 function locate(store: ArticleStore, text: string) {
   const fields = [...store.collection];
@@ -257,7 +257,27 @@ function companions(
   for (const { path, after } of matches) story.changes.set(path, after);
 }
 
-export function writeStore(
+function uniqueSlugs(entries: Entry[], store: ArticleStore) {
+  const slugs = entries.map((row) => {
+    const value = row[store.slugKey];
+    if (typeof value !== "string") throw new UnknownConvention();
+    return value;
+  });
+  if (entries.length < store.matched || new Set(slugs).size !== entries.length)
+    throw new UnknownConvention();
+  return slugs;
+}
+
+export function storeSlugs(
+  store: ArticleStore,
+  files: ReadonlyMap<string, string>,
+) {
+  if (store.format === "file")
+    return uniqueSlugs([...entriesByFile(store, files).values()], store);
+  return uniqueSlugs(locate(store, files.get(store.path) ?? "").entries, store);
+}
+
+export function prepareStore(
   input: NativeInput,
   store: ArticleStore,
   slug: string,
@@ -270,13 +290,7 @@ export function writeStore(
   const entries = collection?.entries ?? [
     ...entriesByFile(store, files).values(),
   ];
-  const slugs = entries.map((row) => row[store.slugKey]);
-  if (
-    entries.length < store.matched ||
-    !slugs.every((v) => typeof v === "string") ||
-    new Set(slugs).size !== entries.length
-  )
-    throw new UnknownConvention();
+  const slugs = uniqueSlugs(entries, store);
   const index = slugs.indexOf(slug);
   const edit = !!article.target;
   if (
@@ -290,49 +304,63 @@ export function writeStore(
   const peers = [...entries];
   if (index >= 0) peers.unshift(...peers.splice(index, 1));
   const sample = peers[0]!;
-  const story = content(input, path, slug, sample, {
-    titleInBody: false,
-    coverInBody: !Object.keys(sample).some(coverKey),
-    separateFaq: Object.keys(sample).some(faqKey),
-  });
-  const entry = fields(peers, story, true, store);
-  if (collection && before) {
-    const rank =
-      store.order === "sorted"
-        ? slugs.findIndex((s) => s.localeCompare(slug) > 0)
-        : -1;
-    const position = edit
-      ? index
-      : store.order === "start"
-        ? 0
-        : rank < 0
-          ? entries.length
-          : rank;
-    const text = replace(path, before, collection.node, position, edit, (s) =>
-      s(entry),
-    );
-    const next = locate(store, text).entries;
-    const expected = [...entries];
-    expected.splice(position, Number(edit), entry);
-    if (JSON.stringify(next) !== JSON.stringify(expected))
-      throw new NativeWriteError(
-        "The proposed edit changes unrelated entries.",
-      );
-    if (text !== before) story.changes.set(path, text);
-  } else {
-    if (before !== undefined && !edit)
-      throw new NativeWriteError(
-        "The JSON article would overwrite an existing file.",
-      );
-    const source = files.get(
-      store.path.replace("{slug}", String(sample[store.slugKey])),
-    )!;
-    const { serialize } = style(path, source, 0);
-    const text = serialize(entry) + (source.endsWith("\n") ? eol(source) : "");
-    if (JSON.stringify(JSON.parse(text)) !== JSON.stringify(entry))
-      throw new UnknownConvention();
-    if (text !== before) story.changes.set(path, text);
+  const keys = Object.keys(sample).filter(
+    (k) => edit || peers.every((r) => Object.hasOwn(r, k)),
+  );
+  function render(coverInBody: boolean, separateFaq: boolean) {
+    return content(input, path, slug, sample, {
+      titleInBody: false,
+      coverInBody,
+      separateFaq,
+    });
   }
-  companions(input, store, entries, story);
-  return story.changes;
+  function save(story: Content, entry: Entry) {
+    if (collection && before) {
+      const rank =
+        store.order === "sorted"
+          ? slugs.findIndex((s) => s.localeCompare(slug) > 0)
+          : -1;
+      const position = edit
+        ? index
+        : store.order === "start"
+          ? 0
+          : rank < 0
+            ? entries.length
+            : rank;
+      const text = replace(path, before, collection.node, position, edit, (s) =>
+        s(entry),
+      );
+      const next = locate(store, text).entries;
+      const expected = [...entries];
+      expected.splice(position, Number(edit), entry);
+      if (JSON.stringify(next) !== JSON.stringify(expected))
+        throw new NativeWriteError(
+          "The proposed edit changes unrelated entries.",
+        );
+      if (text !== before) story.changes.set(path, text);
+    } else {
+      if (before !== undefined && !edit)
+        throw new NativeWriteError(
+          "The JSON article would overwrite an existing file.",
+        );
+      const source = files.get(
+        store.path.replace("{slug}", String(sample[store.slugKey])),
+      )!;
+      const { serialize } = style(path, source, 0);
+      const text =
+        serialize(entry) + (source.endsWith("\n") ? eol(source) : "");
+      if (JSON.stringify(JSON.parse(text)) !== JSON.stringify(entry))
+        throw new UnknownConvention();
+      if (text !== before) story.changes.set(path, text);
+    }
+    companions(input, store, entries, story);
+    return story.changes;
+  }
+  return {
+    peers,
+    render,
+    save,
+    coverInBody: !keys.some(coverKey),
+    separateFaq: keys.some(faqKey),
+  };
 }

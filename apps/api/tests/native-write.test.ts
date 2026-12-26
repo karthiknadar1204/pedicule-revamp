@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ArticleDetail, ArticleVisual } from "@repo/contracts";
 import { analyzeImplementation } from "../src/native";
+import { customMapping } from "../src/native/write-custom";
 import { nativeSlug, writeNative, NativeWriteError } from "../src/native/write";
 
 const stamp = "2026-03-01T09:00:00.000Z";
@@ -386,4 +387,109 @@ test("slug prefixes and suffixes follow the existing structured store and remain
   expect(JSON.parse(writeNative(ctx).get("src/posts.json")!)[0].slug).toBe(
     normalized,
   );
+});
+
+test("structured blocks preserve the existing paragraph and heading types, order and FAQ", () => {
+  const path = "src/posts.json";
+  const data = simple().map(({ body, ...entry }) => ({
+    ...entry,
+    blocks: [
+      { type: "heading", level: 2, text: entry.title },
+      { type: "paragraph", text: body },
+    ],
+  }));
+  const ctx = input({ [path]: JSON.stringify(data) }, routes, articleRoute, "");
+  const updated = JSON.parse(writeNative(ctx).get(path)!);
+  expect(updated.slice(1)).toEqual(data);
+  expect(updated[0].blocks).toContainEqual({
+    type: "heading",
+    level: 2,
+    text: heading,
+  });
+  expect(updated[0].blocks).toContainEqual({
+    type: "heading",
+    level: 3,
+    text: "Où ?",
+  });
+  expect(updated[0].blocks.at(-1)).toEqual({
+    type: "paragraph",
+    text: "À la plage.",
+  });
+});
+
+test("custom store mapping sends only field types and combines local article assets and data without exposing sibling content", () => {
+  const path = "src/posts.json";
+  const data = simple().map(({ slug, title, date }) => ({
+    slug,
+    title,
+    storyMarkdown:
+      "## Passage " + slug + "\n\nNe jamais transférer ce paragraphe.",
+    heroPath: "/images/" + slug + ".svg",
+    search: { summary: "Résumé " + slug, publication: date, kind: "article" },
+    questions: [
+      { question: "Que visiter ?", answer: "La commune de " + slug + "." },
+    ],
+  }));
+  const ctx = input({ [path]: JSON.stringify(data) }, routes, articleRoute, "");
+  ctx.article.draft!.cover = cover;
+  expect(writeNative(ctx).size).toBe(0);
+  const mapping = customMapping(ctx);
+  const payload = JSON.stringify(mapping.task(""));
+  expect(payload).not.toContain("Ne jamais transférer");
+  expect(payload).not.toContain(ctx.article.plan!.title);
+  expect(payload).not.toContain("commune");
+  expect(payload).not.toContain(cover.svg);
+  const entry = {
+    slug: "$slug",
+    title: "$title",
+    storyMarkdown: "$markdown",
+    heroPath: "$cover",
+    search: {
+      summary: "$description",
+      publication: "$date",
+      kind: "$constant",
+    },
+    questions: "$faq",
+  };
+  const changes = mapping.apply(JSON.stringify({ entry }));
+  expect(changes.size).toBe(2);
+  const result = JSON.parse(changes.get(path)!);
+  expect(result.slice(0, 3)).toEqual(data);
+  expect(result[3]).toMatchObject({
+    slug,
+    title,
+    questions: ctx.article.draft!.faq,
+    search: {
+      summary: "Au bord",
+      publication: stamp.slice(0, 10),
+      kind: "article",
+    },
+  });
+  expect(changes.get("public" + result[3].heroPath)).toBe(cover.svg);
+  expect(result[3].storyMarkdown).toContain(heading);
+  expect(result[3].storyMarkdown).not.toContain("### Où");
+  expect(result[3].storyMarkdown).not.toContain(".svg");
+  for (const patch of [
+    { slug: "$title" },
+    { title: "$description" },
+    { storyMarkdown: "<script>replace()</script>" },
+    { storyMarkdown: "$description" },
+    { storyMarkdown: "$paragraphs" },
+    { storyMarkdown: "$current" },
+    { admin: "$constant" },
+    { search: { ...entry.search, publication: "$title" } },
+    { search: { ...entry.search, kind: undefined } },
+    { questions: "$markdown" },
+  ])
+    expect(() =>
+      mapping.apply(
+        JSON.stringify({ entry: { ...entry, ...patch }, ignored: "$markdown" }),
+      ),
+    ).toThrow();
+  const sensitive = data.map((p) => ({ ...p, accessToken: "not-public" }));
+  expect(() =>
+    customMapping(
+      input({ [path]: JSON.stringify(sensitive) }, routes, articleRoute, ""),
+    ),
+  ).toThrow(NativeWriteError);
 });

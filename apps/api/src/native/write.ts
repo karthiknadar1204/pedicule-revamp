@@ -7,8 +7,9 @@ import {
   UnknownConvention,
   type NativeInput,
 } from "./write-content";
+import { fields } from "./write-fields";
 import { writeMarkdown } from "./write-markdown";
-import { writeStore } from "./write-store";
+import { prepareStore, storeSlugs } from "./write-store";
 
 export { NativeWriteError } from "./write-content";
 
@@ -31,30 +32,38 @@ export function nativeSlug(
     (store.format !== "file" && !files.has(store.path))
   )
     return slug;
-  const samples = native.articleRoutes.map(leaf);
-  const initial = samples[0]!;
-  let name = slug;
-  for (let n = Math.min(12, initial.length - 1); n > 0; n--) {
-    const start = initial.slice(0, n);
-    if (start.endsWith("-") && samples.every((s) => s.startsWith(start))) {
-      if (!name.startsWith(start)) name = start + name;
-      break;
-    }
+  let samples;
+  try {
+    samples = storeSlugs(store, files);
+  } catch (error) {
+    if (error instanceof UnknownConvention || error instanceof SyntaxError)
+      throw new NativeWriteError("The article slugs could not be verified.");
+    throw error;
   }
-  for (let n = Math.min(12, initial.length - 1); n > 0; n--) {
-    const end = initial.slice(-n);
-    if (end.startsWith("-") && samples.every((s) => s.endsWith(end))) {
-      if (!name.endsWith(end)) name += end;
-      break;
-    }
+  const first = samples[0]!;
+  let name = slug.toLowerCase();
+  for (
+    let i = first.lastIndexOf("-");
+    i > 0;
+    i = first.lastIndexOf("-", i - 1)
+  ) {
+    const part = first.slice(0, i + 1);
+    if (!samples.every((s) => s.startsWith(part))) continue;
+    if (part.length <= 12 && !name.startsWith(part)) name = part + name;
+    break;
+  }
+  for (let i = first.indexOf("-"); i >= 0; i = first.indexOf("-", i + 1)) {
+    const part = first.slice(i);
+    if (!samples.every((s) => s.endsWith(part))) continue;
+    if (part.length <= 12 && !name.endsWith(part)) name += part;
+    break;
   }
   return name;
 }
 
-export function writeNative(input: NativeInput): Map<string, string> {
+export function verifiedInput(input: NativeInput) {
   const { article, native, route } = input;
-  const { kind, pattern, store } = native.articles;
-  if (!["markdown", "mdx", "structured"].includes(kind)) return new Map();
+  const { pattern } = native.articles;
   const { draft, plan, preview } = article;
   if (
     !draft ||
@@ -68,9 +77,27 @@ export function writeNative(input: NativeInput): Map<string, string> {
     throw new NativeWriteError("An approved current manuscript is required.");
   const slug = leaf(route);
   const target = article.target && URL.parse(article.target);
+  const base = article.evidence?.site.url
+    ? new URL(article.evidence.site.url).pathname.replace(/\/+$/, "")
+    : "";
+  const canonical = URL.parse(preview.url);
+  if (
+    !canonical ||
+    !["http:", "https:"].includes(canonical.protocol) ||
+    canonical.username ||
+    canonical.password ||
+    publicPath(canonical.pathname) !== publicPath(route) ||
+    (target &&
+      target.hostname.replace(/^www\./, "") !==
+        canonical.hostname.replace(/^www\./, ""))
+  )
+    throw new NativeWriteError(
+      "The destination does not match the approved website.",
+    );
   if (
     pattern &&
-    publicPath(pattern.replace("{slug}", slug)) !== publicPath(route)
+    publicPath(pattern.replace("{slug}", slug)) !== publicPath(route) &&
+    publicPath(base + pattern.replace("{slug}", slug)) !== publicPath(route)
   )
     throw new NativeWriteError(
       "The route does not match the article collection.",
@@ -94,11 +121,7 @@ export function writeNative(input: NativeInput): Map<string, string> {
     paths: [...input.files.keys()],
     routes: [],
   });
-  const scoped = { ...input, files };
-  try {
-    const changes = store
-      ? writeStore(scoped, store, slug)
-      : writeMarkdown(scoped, slug);
+  function verified(changes: Map<string, string>) {
     for (const [path, text] of changes) {
       if (
         !text.trim() ||
@@ -115,6 +138,20 @@ export function writeNative(input: NativeInput): Map<string, string> {
         );
     }
     return changes;
+  }
+  return { scoped: { ...input, files }, slug, verified };
+}
+
+export function writeNative(input: NativeInput): Map<string, string> {
+  const { kind, store } = input.native.articles;
+  if (!["markdown", "mdx", "structured"].includes(kind)) return new Map();
+  const { scoped, slug, verified } = verifiedInput(input);
+  try {
+    if (!store) return verified(writeMarkdown(scoped, slug));
+    const draft = prepareStore(scoped, store, slug);
+    const story = draft.render(draft.coverInBody, draft.separateFaq);
+    const entry = fields(draft.peers, story, true, store);
+    return verified(draft.save(story, entry));
   } catch (error) {
     if (error instanceof UnknownConvention) return new Map();
     if (error instanceof SyntaxError)

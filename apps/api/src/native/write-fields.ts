@@ -25,7 +25,7 @@ const authorKey = /^(author|authorname|authors|byline)$/;
 const constant =
   /^(type|kind|layout|language|lang|locale|category|categories|section|status|template|format|collection|theme|variant|group|style)$/;
 
-function dateLike(sample: unknown, instant: string) {
+export function dateLike(sample: unknown, instant: string) {
   if (typeof sample !== "string") throw new UnknownConvention();
   if (/^\d{4}-\d\d-\d\d$/.test(sample)) return instant.slice(0, 10);
   if (/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(sample))
@@ -129,7 +129,11 @@ function prose(samples: unknown[], key: string, story: Content) {
   return markdown;
 }
 
-function validate(value: unknown, samples: unknown[], short: boolean): void {
+export function validate(
+  value: unknown,
+  samples: unknown[],
+  short: boolean,
+): void {
   const kind = (v: unknown) =>
     Array.isArray(v) ? "array" : v === null ? "null" : typeof v;
   const peers = samples.filter((item) => kind(item) === kind(value));
@@ -139,6 +143,12 @@ function validate(value: unknown, samples: unknown[], short: boolean): void {
     const max = Math.max(...existing.map((s) => s.length));
     const distinct = new Set(existing);
     if (max && !value.trim()) throw new UnknownConvention();
+    const pattern =
+      existing.length >= 3 &&
+      [/^\d{4}-\d\d-\d\d$/, /^\d{4}-\d\d-\d\dT\d\d:\d\d/, /^\d+$/].find(
+        (format) => existing.every((s) => format.test(s)),
+      );
+    if (pattern && !pattern.test(value)) throw new UnknownConvention();
     if (
       short &&
       peers.length >= 3 &&
@@ -148,8 +158,8 @@ function validate(value: unknown, samples: unknown[], short: boolean): void {
     )
       throw new UnknownConvention();
     if (
-      short &&
       max <= 40 &&
+      !existing.some((v) => /^https?:/.test(v)) &&
       peers.length >= 6 &&
       distinct.size <= Math.min(12, peers.length / 3) &&
       !distinct.has(value) &&
@@ -158,12 +168,29 @@ function validate(value: unknown, samples: unknown[], short: boolean): void {
       throw new UnknownConvention();
     return;
   }
+  if (
+    typeof value === "number" &&
+    !Number.isInteger(value) &&
+    peers.length >= 3 &&
+    peers.every(Number.isInteger)
+  )
+    throw new UnknownConvention();
   if (Array.isArray(value)) {
     const arrays = peers.filter(Array.isArray);
     const all = arrays.flat();
     if (
       arrays.length >= 3 &&
       value.length < Math.min(...arrays.map((a) => a.length))
+    )
+      throw new UnknownConvention();
+    const expected = arrays[0]!.at(-1);
+    const last = value.at(-1);
+    if (
+      arrays.length >= 3 &&
+      record(expected) &&
+      typeof expected.type === "string" &&
+      arrays.every((a) => a.at(-1)?.type === expected.type) &&
+      (!record(last) || last.type !== expected.type)
     )
       throw new UnknownConvention();
     for (const child of value) {

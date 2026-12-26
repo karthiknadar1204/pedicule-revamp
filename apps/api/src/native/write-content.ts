@@ -107,7 +107,7 @@ function assetPath(
   const base =
     choices.find((p) => input.files.has(p + sample)) ??
     choices.find((p) => paths.some((path) => path.startsWith(p + "/"))) ??
-    choices[0]!;
+    posix.join(root, "public");
   return { path: posix.join(base, media, name), ref: posix.join(media, name) };
 }
 
