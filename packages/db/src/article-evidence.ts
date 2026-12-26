@@ -112,9 +112,22 @@ export function reusableEvidence(
 type ReadState = {
   next: number;
   waits: number;
+  held: Map<number, { attempt: number; issue: EvidenceUnread }>;
   seen: Set<string>;
   unread: EvidenceUnread[];
 };
+export function redirectAction({
+  held,
+  waits,
+}: Pick<ReadState, "held" | "waits">) {
+  if (!held.size) return null;
+  const ready = [...held]
+    .filter(([, row]) => row.attempt < waits)
+    .slice(0, 4)
+    .map(([index]) => index);
+  if (ready.length) return { urls: ready };
+  return waits < 3 ? { wait: waits + 1 } : null;
+}
 async function readRound(
   input: ArticleInput,
   runtime: ArticleRuntime,
@@ -123,7 +136,7 @@ async function readRound(
   want: number,
 ) {
   const pages: EvidencePage[] = [];
-  const held = new Map<number, EvidenceUnread>();
+  const { held } = state;
   const read = async (indexes: number[], attempt: number) => {
     const results = await Promise.all(
       indexes.map((i) =>
@@ -140,7 +153,7 @@ async function readRound(
       if (!result.ok) {
         const issue = result.unread;
         if (issue.reason === "redirect" && /google redirector/i.test(issue.why))
-          held.set(i, issue);
+          held.set(i, { attempt, issue });
         else state.unread.push(issue);
         continue;
       }
@@ -184,14 +197,15 @@ async function readRound(
     const indexes = Array.from({ length: count }, () => state.next++);
     await read(indexes, 0);
   }
-  while (held.size && pages.length < want && state.waits < 3) {
-    state.waits++;
-    await runtime.wait("evidence-redirect-" + state.waits, 300_000);
-    const indexes = [...held.keys()];
-    for (let at = 0; at < indexes.length && pages.length < want; at += 4)
-      await read(indexes.slice(at, at + 4), state.waits);
+  while (pages.length < want) {
+    const action = redirectAction(state);
+    if (!action) break;
+    if (action.urls) await read(action.urls, state.waits);
+    else {
+      state.waits = action.wait;
+      await runtime.wait("evidence-redirect-" + state.waits, 300_000);
+    }
   }
-  state.unread.push(...held.values());
   return pages;
 }
 
@@ -252,11 +266,21 @@ async function searchEvidence(
     );
   const { organic, urls } = rankSources(search.results, profile.domain, intent);
   const minimum = evidenceMinimum(input);
-  const state: ReadState = { next: 0, waits: 0, seen: new Set(), unread: [] };
+  const state: ReadState = {
+    next: 0,
+    waits: 0,
+    held: new Map(),
+    seen: new Set(),
+    unread: [],
+  };
   const pages: EvidencePage[] = [],
     found: Passage[] = [];
   let facts: EvidenceFact[] = [];
-  for (let round = 0; round < 4 && state.next < urls.length; round++) {
+  for (
+    let round = 0;
+    round < 4 && (state.next < urls.length || redirectAction(state));
+    round++
+  ) {
     const batch = await readRound(
       input,
       runtime,
@@ -288,6 +312,7 @@ async function searchEvidence(
     facts = consolidate(found, language);
     if (sufficient(facts, minimum)) break;
   }
+  state.unread.push(...[...state.held.values()].map((row) => row.issue));
   checkEvidence(facts, minimum, pages.length, state.unread);
   const sources = pages
     .filter((page) => facts.some((f) => f.url === page.url))

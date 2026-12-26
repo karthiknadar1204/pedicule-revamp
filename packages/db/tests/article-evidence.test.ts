@@ -4,6 +4,7 @@ import { inventory, url, profile } from "./inventory-fixture";
 import { ArticleModelError, ArticlePark } from "../src/article-runtime";
 import {
   checkEvidence,
+  redirectAction,
   evidenceMinimum,
   reusableEvidence,
   sufficient,
@@ -302,4 +303,28 @@ test("Only current supporting external sources contribute to a reusable sheet", 
       site,
     ),
   ).toBeNull();
+});
+
+test("Deferred Google links remain available to broaden later rounds without a second timer or another search", () => {
+  const issue = {
+    url: "https://google.com/goto",
+    reason: "redirect" as const,
+    why: "Google redirector has no destination yet.",
+  };
+  const held = new Map(
+    Array.from({ length: 7 }, (_, i) => [i, { issue, attempt: 0 }]),
+  );
+  expect(redirectAction({ held, waits: 0 })).toEqual({ wait: 1 });
+  expect(redirectAction({ held, waits: 1 })).toEqual({ urls: [0, 1, 2, 3] });
+  held.set(0, { issue, attempt: 1 });
+  for (const i of [1, 2, 3]) held.delete(i);
+  expect(redirectAction({ held, waits: 1 })).toEqual({ urls: [4, 5, 6] });
+  for (const i of [4, 5, 6]) held.delete(i);
+  expect(redirectAction({ held, waits: 1 })).toEqual({ wait: 2 });
+  held.set(0, { issue, attempt: 2 });
+  expect(redirectAction({ held, waits: 2 })).toEqual({ wait: 3 });
+  held.set(0, { issue, attempt: 3 });
+  expect(redirectAction({ held, waits: 3 })).toBeNull();
+  held.clear();
+  expect(redirectAction({ held, waits: 1 })).toBeNull();
 });
