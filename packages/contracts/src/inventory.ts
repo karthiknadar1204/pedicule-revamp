@@ -52,6 +52,7 @@ export const websiteInventory = z.object({
   snapshot: z.nullable(inventorySnapshot),
   profile: z.nullable(websiteProfile),
   profileLocked: z.boolean(),
+  canReconcile: z.boolean(),
   profileStatus: z.enum([
     "idle",
     "queued",

@@ -31,3 +31,4 @@ export * from "./notification-schema";
 export * from "./agent-schema";
 export * from "./verification-schema";
 export * from "./workflow-schema";
+export * from "./inventory-schema";
