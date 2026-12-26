@@ -8,6 +8,7 @@ import {
   type EditorialHistory,
   type EditorialRevision,
 } from "@repo/contracts";
+import { queueNative, nativeView } from "./native-plan";
 import { articleRuns as runs, type ArticleRun } from "./article-schema";
 import { articleAuthorization, ongoing } from "./article-input";
 import { editorialSignature, synchronizeArticle } from "./editorial-checks";
@@ -148,6 +149,14 @@ export async function changeEditorial(
   const idea = state.displayed.find((row) => row.id === run.ideaId);
   if (latest?.id !== run.id || !idea || idea.status !== "review") changed();
   const now = new Date(Math.max(+state.now, +run.updatedAt + 1));
+  const build = nativeView(
+    run.context.native ?? null,
+    site,
+    actor.id,
+    run.editorial,
+    false,
+  );
+  if (build?.status === "queued" || build?.status === "running") changed();
   const history =
     run.editorial ?? newHistory(required(run.plan), required(run.draft), now);
   const current = required(history.revisions.at(-1));
@@ -192,10 +201,14 @@ export async function changeEditorial(
       });
     if (config.enabled && !config.pause)
       await saveContent(tx, state, config, now);
-    return save(
-      approve ? "Approved for implementation" : "Draft discarded",
-      {},
-    );
+    return save(approve ? "Approved for implementation" : "Draft discarded", {
+      context: {
+        ...run.context,
+        native: approve
+          ? queueNative(site, actor.id, run.plan, history, now, false)
+          : undefined,
+      },
+    });
   }
   if (command.action === "edit" || command.action === "restore") {
     const restored =
@@ -221,6 +234,7 @@ export async function changeEditorial(
     history.state = "blocked";
     await changeIdea(tx, state, idea, { title: plan.title });
     return save("Verification required", {
+      context: { ...run.context, native: undefined },
       plan,
       draft,
       signature: editorialSignature(plan, draft, run.input.keyword),
@@ -246,6 +260,7 @@ export async function changeEditorial(
   const { authorization } = await researchAuthorization(tx, scope, vault);
   const context = {
     ...run.context,
+    native: undefined,
     previous: "review" as const,
     earliest: config.earliest,
     check: null,

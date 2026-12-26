@@ -16,6 +16,7 @@ import {
   ArticlePark,
   ArticleModelError,
 } from "./article-runtime";
+import { queueNative } from "./native-plan";
 import { newHistory } from "./editorial-service";
 import { reviewPass, reviewContext } from "./editorial-workflow";
 import { preferences, queueNotice } from "./notification-planner";
@@ -106,6 +107,17 @@ export async function runArticleJob(
           action: "automatic",
         });
         patch.step = "Approved for implementation";
+        patch.context = {
+          ...(patch.context ?? row.context),
+          native: queueNative(
+            state.research.site,
+            actorId,
+            patch.plan ?? row.plan,
+            history,
+            now,
+            false,
+          ),
+        };
       }
       if (!(await checkpoint(tx, { ...patch, nextAt: null, task: null })))
         return false;

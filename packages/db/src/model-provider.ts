@@ -83,12 +83,31 @@ export function modelPayload(
   const tokens = judge ? 8192 : task.maxOutputTokens;
   const search = !judge && task.search;
   const protocol = monitoringProtocol(supplier, model);
+  const images = judge ? undefined : task.images;
+  const question = json
+    ? "Return a JSON object for the following data.\n" + input
+    : input;
+  const url = (image: string) => "data:image/png;base64," + image;
+
   if (protocol === "messages") {
     return {
       model,
       system,
       max_tokens: tokens,
-      messages: [{ role: "user", content: input }],
+      messages: [
+        {
+          role: "user",
+          content: images
+            ? [
+                ...images.map((data) => ({
+                  type: "image",
+                  source: { type: "base64", media_type: "image/png", data },
+                })),
+                { type: "text", text: question },
+              ]
+            : input,
+        },
+      ],
       ...(schema && {
         output_config: {
           format: { type: "json_schema", schema: portableSchema(schema, true) },
@@ -105,7 +124,17 @@ export function modelPayload(
   if (protocol === "gemini") {
     return {
       systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: "user", parts: [{ text: input }] }],
+      contents: [
+        {
+          role: "user",
+          parts: [
+            ...(images ?? []).map((data) => ({
+              inlineData: { mimeType: "image/png", data },
+            })),
+            { text: input },
+          ],
+        },
+      ],
       generationConfig: {
         candidateCount: 1,
         maxOutputTokens: tokens,
@@ -125,7 +154,18 @@ export function modelPayload(
       model,
       messages: [
         { role: "system", content: system },
-        { role: "user", content: input },
+        {
+          role: "user",
+          content: images
+            ? [
+                { type: "text", text: question },
+                ...images.map((data) => ({
+                  type: "image_url",
+                  image_url: { url: url(data) },
+                })),
+              ]
+            : input,
+        },
       ],
       max_tokens: tokens,
       provider: {
@@ -148,8 +188,21 @@ export function modelPayload(
     model,
     store: false,
     instructions: system,
-    input:
-      !judge && json
+    input: images
+      ? [
+          {
+            role: "user",
+            content: [
+              { type: "input_text", text: question },
+              ...images.map((data) => ({
+                type: "input_image",
+                image_url: url(data),
+                detail: "high",
+              })),
+            ],
+          },
+        ]
+      : !judge && json
         ? "Return a JSON object for the following data.\n" + input
         : input,
     max_output_tokens: tokens,

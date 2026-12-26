@@ -126,6 +126,15 @@ export const modelTask = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("generate"),
     instructions: item(16000),
+    images: z.optional(
+      z
+        .array(
+          z
+            .string()
+            .check(z.maxLength(1200000), z.regex(/^[a-zA-Z0-9+/]+={0,2}$/)),
+        )
+        .check(z.minLength(1), z.maxLength(5)),
+    ),
     state: z.json(),
     format: z.enum(["json", "text", "svg"]),
     search: z.boolean(),

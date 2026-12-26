@@ -189,3 +189,10 @@ export {
 export { articleService } from "./article-service";
 export { dueArticleProjects, runArticleJob } from "./article-jobs";
 export { submitArticle } from "./article-submission";
+export {
+  runNativeJob,
+  dueNativeProjects,
+  NativeFailure,
+  type NativeBuild,
+} from "./native-jobs";
+export { nativeDestination } from "./native-plan";

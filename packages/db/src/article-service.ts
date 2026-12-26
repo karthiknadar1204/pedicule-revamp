@@ -8,6 +8,7 @@ import type {
   WriterAnswer,
   WriterTask,
 } from "@repo/contracts";
+import { nativeView, requestNative, type NativeJob } from "./native-plan";
 import { articlePreview } from "./article-preview";
 import { changeEditorial } from "./editorial-service";
 import type { Database } from "./index";
@@ -151,6 +152,8 @@ export function articleService(
       const [row] = await tx
         .select({
           ...summary,
+          requester: runs.requesterId,
+          job: sql<NativeJob | null>`${runs.context}->'native'`,
           evidence: runs.evidence,
           plan: runs.plan,
           draft: runs.draft,
@@ -163,10 +166,27 @@ export function articleService(
         .from(runs)
         .where(and(forSite(required(site).url), eq(runs.id, id)));
       const data = required(row);
-      const article = dates(data);
+      const { requester, job, ...rowData } = data;
+      const implementation = nativeView(
+        job,
+        required(site),
+        requester,
+        data.editorial,
+        data.superseded,
+      );
+      const article = dates(rowData);
+      const preview = articlePreview(article, required(prefs));
+      if (preview && implementation && implementation.status !== "stale") {
+        const url = new URL(implementation.route, preview.url).href;
+        preview.url = url;
+        const graph = preview.schema["@graph"];
+        const main = Array.isArray(graph) ? graph[0] : preview.schema;
+        main.mainEntityOfPage = { "@type": "WebPage", "@id": url };
+      }
       return {
         ...article,
-        preview: articlePreview(article, required(prefs)),
+        preview,
+        implementation,
         unread: data.unread ?? data.evidence?.unread ?? [],
       };
     });
@@ -215,6 +235,10 @@ export function articleService(
       const { research, config } = state;
       const { site } = research;
       if (!site) unavailable();
+      if (command.action === "implement") {
+        await requestNative(tx, scope, actor.id, site, command, now);
+        return note(actor, tx, scope, "Requested native preview");
+      }
       if ("updatedAt" in command)
         return changeEditorial(tx, actor, state, vault, command);
       const record = (text: string) => note(actor, tx, scope, text);

@@ -38,6 +38,7 @@ export type ArticleStep = {
   retry?: number;
 };
 type Context = {
+  native?: import("./native-plan").NativeJob;
   verification?: {
     start: number;
     manual: boolean;
