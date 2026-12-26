@@ -1,6 +1,5 @@
 import type { RepositoryInspection } from "./inspection";
-import type { GoogleProperty } from "./google";
-import { searchCandidates } from "./search-setup";
+export { matchesSearchProperty as setupProperty } from "./search-setup";
 import { normalizeWebsite } from "./sites";
 import { z } from "zod/mini";
 import type { Qualification } from "./qualification";
@@ -162,12 +161,6 @@ export type SetupState = SetupSummary & {
   launch: SetupLaunch | null;
 };
 
-export function setupProperty(address: string, property: GoogleProperty) {
-  return (
-    property.service === "search" &&
-    searchCandidates(address).includes(property.id)
-  );
-}
 export function websiteIdentity(address: string) {
   const u = normalizeWebsite(address);
   if (!u) return null;

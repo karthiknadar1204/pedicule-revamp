@@ -266,3 +266,201 @@ test("17B–C · A resumed import keeps page, search and session totals separate
     );
   });
 });
+
+test("28 · Search history, breakdowns and indexing follow the selected property and viewer permissions", async ({
+  page,
+  context,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  await withSession(context, async ({ user }) => {
+    const { workspaceId, projectId, otherId, workspace, api } = project(
+      user.id,
+    );
+    const {
+      from,
+      to,
+      searchId,
+    }: { from: string; to: string; searchId: string } = fixture(
+      "google-data",
+      user.id,
+      workspaceId,
+      projectId,
+    );
+    const range = new URLSearchParams({ from, to });
+    const report = api + "/google/search";
+    const url =
+      "/dashboard?" +
+      new URLSearchParams({
+        workspace: workspaceId,
+        project: projectId,
+        view: "search",
+        from,
+        to,
+      });
+    const target = "https://reports.invalid/accounting";
+    const firstDay = new Intl.DateTimeFormat("en-US", {
+      dateStyle: "medium",
+      timeZone: "UTC",
+    }).format(new Date(from));
+    const viewer = await browser.newPage({ baseURL });
+    try {
+      await withSession(viewer.context(), async ({ user: guest }) => {
+        expect((await viewer.request.get(report)).status()).toBe(404);
+        const invite = await page.request.post(workspace + "/invitations", {
+          headers,
+          data: { email: guest.email, role: "viewer", projectIds: [projectId] },
+        });
+        await expect(invite).toBeOK();
+        await expect(
+          await viewer.request.post("/api/v1/invitations/accept", {
+            headers,
+            data: await invite.json(),
+          }),
+        ).toBeOK();
+        expect(
+          (
+            await viewer.request.get(report.replace(projectId, otherId))
+          ).status(),
+        ).toBe(404);
+        expect((await viewer.request.get(report + "/live")).status()).toBe(403);
+        expect(
+          (
+            await viewer.request.post(report + "/requested", {
+              headers,
+              data: { page: target, linkId: searchId },
+            })
+          ).status(),
+        ).toBe(403);
+        const reading = await viewer.request.get(report + "?" + range);
+        await expect(reading).toBeOK();
+        expect(await reading.json()).toMatchObject({
+          manage: false,
+          report: {
+            from,
+            to,
+            link: { id: searchId },
+            metrics: { clicks: 15, impressions: 150, position: 4.5 },
+            countries: ["usa"],
+            devices: ["DESKTOP"],
+          },
+        });
+        await viewer.goto(url);
+        await expect(
+          viewer.getByRole("heading", { name: "Google Search", exact: true }),
+        ).toBeVisible();
+        const tab = (name: string) =>
+          viewer.getByRole("tab", { name, exact: true });
+        const panel = viewer.locator('[role="tabpanel"]:not([inert])');
+        const dialog = viewer.getByRole("dialog");
+        const close = async () => {
+          await dialog
+            .getByRole("button", { name: "Close", exact: true })
+            .click();
+          await expect(dialog).toBeHidden();
+        };
+        await viewer.getByRole("button", { name: "Daily history" }).click();
+        await expect(dialog).toHaveAttribute("data-side", "right");
+        await expect(
+          dialog
+            .getByRole("row")
+            .filter({ hasText: firstDay })
+            .getByRole("cell"),
+        ).toHaveText([firstDay, "15", "150", "4.5"]);
+        await expect(
+          dialog.getByText("No report", { exact: true }),
+        ).toHaveCount(2);
+        await viewer.mouse.click(8, 200);
+        await expect(dialog).toBeVisible();
+        await close();
+        await tab("Queries").click();
+        const filter = panel.getByRole("textbox", { name: "Filter Query" });
+        await filter.fill("ACCOUNTING");
+        await expect(
+          panel.getByRole("button", { name: "budget tools" }),
+        ).toHaveCount(0);
+        const phrase = panel.getByRole("button", {
+          name: "accounting software",
+          exact: true,
+        });
+        await phrase.click();
+        await expect(
+          dialog
+            .getByRole("row")
+            .filter({ hasText: firstDay })
+            .getByRole("cell"),
+        ).toHaveText([firstDay, "6", "60", "4"]);
+        await close();
+        await tab("Pages").click();
+        await panel.getByRole("button", { name: target, exact: true }).click();
+        await expect(
+          dialog.getByRole("link", { name: target }),
+        ).toHaveAttribute("href", target);
+        await expect(
+          dialog.getByRole("button", { name: "Check article performance" }),
+        ).toHaveCount(0);
+        await close();
+        await tab("Query pairs").click();
+        const pair = panel
+          .getByRole("row")
+          .filter({ hasText: "accounting software" });
+        await expect(pair).toContainText(target);
+        await expect(pair.getByRole("cell").nth(4)).toHaveText("3");
+        await tab("Rankings").click();
+        await panel.getByRole("button", { name: "Books", exact: true }).click();
+        await expect(dialog.getByText("No observed positions.")).toBeVisible();
+        await close();
+        await tab("Articles").click();
+        await expect(panel.getByText(/No articles found/)).toBeVisible();
+        await expect(
+          panel.getByRole("button", { name: "Check article" }),
+        ).toHaveCount(0);
+        await tab("Indexing").click();
+        await expect(
+          panel.getByRole("heading", { name: "URL inspection" }),
+        ).toBeVisible();
+        await expect(
+          panel.getByText(/No inspection results yet/),
+        ).toBeVisible();
+        await expect(
+          panel.getByRole("button", { name: "Mark as requested" }),
+        ).toHaveCount(0);
+        await viewer.setViewportSize({ width: 390, height: 844 });
+        await fitsPhone(viewer);
+        for (const [name, option] of [
+          ["Country", "USA"],
+          ["Device", "Desktop"],
+        ] as const) {
+          await viewer.getByLabel(name, { exact: true }).click();
+          await viewer
+            .getByRole("option", { name: option, exact: true })
+            .click();
+        }
+        await viewer
+          .getByRole("button", { name: "Apply", exact: true })
+          .click();
+        await expect(
+          viewer.getByText(/Filtered totals include visible/),
+        ).toBeVisible();
+        expect(new URL(viewer.url()).searchParams.get("country")).toBe("usa");
+        expect(new URL(viewer.url()).searchParams.get("device")).toBe(
+          "DESKTOP",
+        );
+        await tab("Queries").click();
+        await expect(
+          panel
+            .getByRole("row")
+            .filter({ hasText: "accounting software" })
+            .getByRole("cell")
+            .nth(4),
+        ).toHaveText("3");
+        await expect(
+          panel.getByRole("button", { name: "budget tools" }),
+        ).toHaveCount(0);
+        await fitsPhone(viewer);
+      });
+    } finally {
+      await viewer.close();
+    }
+  });
+});

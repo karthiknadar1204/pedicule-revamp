@@ -41,17 +41,23 @@ import { propertyName, serviceNames } from "./status";
 export function AccessForm({
   initial,
   authorize,
+  setupEnabled,
 }: {
   initial: GoogleService[];
-  authorize: (services: GoogleService[]) => void;
+  setupEnabled: boolean;
+  authorize: (services: GoogleService[], setupAccess: boolean) => void;
 }) {
   const [services, setServices] = useState(initial);
+  const [setupAccess, setSetupAccess] = useState(false);
   return (
     <form
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        authorize(services);
+        authorize(
+          services,
+          setupEnabled && services.includes("search") && setupAccess,
+        );
       }}
     >
       <DialogDescription>
@@ -86,6 +92,23 @@ export function AccessForm({
           </Label>
         ))}
       </div>
+      {setupEnabled && services.includes("search") && (
+        <Label className="cursor-pointer items-start gap-3 rounded-lg border p-3 leading-5">
+          <Checkbox
+            aria-label="Allow Search Console setup"
+            checked={setupAccess}
+            onCheckedChange={setSetupAccess}
+          />
+          <span>
+            <strong>Allow Search Console setup</strong>
+            <span className="block text-[13px] text-muted-foreground">
+              Optional. Allow Google site verification, adding a property and
+              submitting sitemaps. A separate confirmation is required to change
+              a repository.
+            </span>
+          </span>
+        </Label>
+      )}
       <Button type="submit" disabled={!services.length}>
         Continue to Google <ArrowUpRight />
       </Button>
@@ -143,11 +166,13 @@ export function PropertyForm({
   const [choice, setChoice] = useState<GoogleProperty | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const matches = (item: GoogleProperty) =>
-    setup && service === "search"
+    service === "search"
       ? !!siteUrl && setupProperty(siteUrl, item)
       : googleMatch(siteUrl, item);
+  const exactFolder =
+    service === "search" && !!siteUrl && new URL(siteUrl).pathname !== "/";
   const options = properties
-    ?.filter((item) => !setup || matches(item))
+    ?.filter((item) => (!setup && !exactFolder) || matches(item))
     .sort((a, b) => Number(matches(b)) - Number(matches(a)));
   const mismatch = choice && siteUrl && !matches(choice);
   const canLink = choice && (!mismatch || (!setup && confirmed));

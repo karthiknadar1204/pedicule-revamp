@@ -2,6 +2,7 @@
 
 import {
   googlePropertiesList,
+  setupProperty,
   googleServiceName,
   type GoogleGrant,
   type GoogleLink,
@@ -26,6 +27,7 @@ import { Modal } from "../modal";
 import { workspacePath } from "../paths";
 import { useRefresh } from "../refresh";
 import { AccessForm, PropertyForm, RevokeAccess } from "./forms";
+import { PropertySetup, SitemapStatus } from "./search-setup";
 import {
   SyncDetails,
   SyncStatus,
@@ -128,6 +130,8 @@ export function GoogleConnections({
     result === "connected" ? "" : callbackMessage(result),
   );
   const { configured, grants, links, siteUrl } = status;
+  const search = links.find((link) => link.property.service === "search");
+  const accounts = accountsFor(grants, "search");
   useRefresh(!pending && !panel && links.some(importing), 6000);
 
   function open(next: Panel | null) {
@@ -209,18 +213,35 @@ export function GoogleConnections({
           <div className="grid gap-1">
             <h1>Google connections</h1>
             <p className="text-[13px] text-muted-foreground">
-              Read-only reporting for {project}. Google sign-in stays separate.
+              Reporting for {project}. Google sign-in stays separate.
             </p>
           </div>
-          {links.length > 0 && (
-            <Link
-              href={traffic}
-              prefetch={false}
-              className={buttonVariants({ variant: "outline" })}
-            >
-              View traffic <ArrowRight />
-            </Link>
-          )}
+          <div className="flex flex-wrap gap-2">
+            {links.some((l) => l.property.service === "search") && (
+              <Link
+                href={
+                  "/dashboard?workspace=" +
+                  workspaceId +
+                  "&project=" +
+                  projectId +
+                  "&view=search"
+                }
+                prefetch={false}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                Google Search <ArrowRight />
+              </Link>
+            )}
+            {links.length > 0 && (
+              <Link
+                href={traffic}
+                prefetch={false}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                View traffic <ArrowRight />
+              </Link>
+            )}
+          </div>
         </header>
       )}
       {!configured && <p role="alert">{unavailable}</p>}
@@ -324,6 +345,26 @@ export function GoogleConnections({
             );
           })}
         </Card>
+        {configured &&
+          siteUrl &&
+          search &&
+          setupProperty(siteUrl, search.property) &&
+          accounts.some((g) => g.id === search.grantId) && (
+            <SitemapStatus
+              key={search.id}
+              endpoint={endpoint}
+              linkId={search.id}
+            />
+          )}
+        {configured && siteUrl && !search && accounts.length > 0 && (
+          <PropertySetup
+            key={siteUrl}
+            endpoint={endpoint}
+            siteUrl={siteUrl}
+            accounts={accounts}
+            setupEnabled={!!status.setupEnabled}
+          />
+        )}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2>Google accounts</h2>
@@ -355,6 +396,7 @@ export function GoogleConnections({
                   <strong>{grant.email}</strong>
                   <p className="text-[13px] text-muted-foreground">
                     {grant.services.map((s) => serviceNames[s]).join(" · ")}
+                    {grant.setupAccess && " · Setup access"}
                   </p>
                   {!grant.canRevoke && (
                     <p className="text-[13px] text-muted-foreground">
@@ -411,7 +453,8 @@ export function GoogleConnections({
             {panel.title === "Connect Google" && (
               <AccessForm
                 initial={panel.services}
-                authorize={(services) =>
+                setupEnabled={!!status.setupEnabled}
+                authorize={(services, setupAccess) =>
                   request(
                     "/api/integrations/google/authorize",
                     {
@@ -419,6 +462,7 @@ export function GoogleConnections({
                       projectId,
                       services,
                       ...(setup && { setup }),
+                      ...(setupAccess && { setupAccess }),
                     },
                     (data) => {
                       if (
@@ -490,7 +534,18 @@ export function GoogleConnections({
                         (item) => item.linkId,
                       ),
                     },
-                    "Google reporting access revoked.",
+                    (result) => {
+                      setPanel(null);
+                      setNotice(
+                        result &&
+                          typeof result === "object" &&
+                          "revoked" in result &&
+                          result.revoked
+                          ? "Google reporting access revoked."
+                          : "Pedicule removed this connection. Google did not confirm revocation. Remove Pedicule in your Google Account under Third-party connections.",
+                      );
+                      router.refresh();
+                    },
                   )
                 }
               />

@@ -6,6 +6,8 @@ import {
   checkList,
   checkSettings,
   googleStatus,
+  searchDashboard,
+  searchFilters,
   schedules,
   runProgress,
   invitations,
@@ -27,6 +29,7 @@ import { History } from "./activity";
 import { Agents } from "./agents";
 import { OperatorDashboard } from "./operations";
 import { Checks, Details } from "./checks";
+import { SearchView } from "./search";
 import { GoogleConnections } from "./google";
 import { Library } from "./library";
 import { Providers } from "./providers";
@@ -60,6 +63,10 @@ type Query = {
   revision?: string;
   section?: string;
   google?: string;
+  from?: string;
+  to?: string;
+  country?: string;
+  device?: string;
   days?: string;
 };
 
@@ -126,6 +133,7 @@ export default async function Dashboard({
         "checks",
         "reports",
         "google",
+        "search",
         "agents",
       ].includes(view) ||
       !resourceId.safeParse(query.project).success
@@ -204,6 +212,25 @@ export default async function Dashboard({
           key={selected.id}
           workspaceId={workspace.id}
           project={selected}
+        />
+      );
+    } else if (view === "search") {
+      if (!can(workspace.role, "reports.read")) notFound();
+      const { from, to, country, device } = query;
+      const filters = searchFilters.safeParse({ from, to, country, device });
+      if (!filters.success) notFound();
+      const params = new URLSearchParams();
+      for (const [key, value] of Object.entries(filters.data))
+        if (value) params.set(key, value);
+      const endpoint = path + "/google/search";
+      const data = await read(endpoint + "?" + params, searchDashboard);
+      content = (
+        <SearchView
+          key={selected.id + "?" + params}
+          data={data}
+          filters={filters.data}
+          path={endpoint}
+          base={base + "&project=" + selected.id}
         />
       );
     } else if (view === "google") {
@@ -322,6 +349,7 @@ export default async function Dashboard({
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (
+      view !== "search" &&
       typeof value === "string" &&
       (Object.hasOwn(reportQuery.shape, key) || key === "snapshotId")
     )

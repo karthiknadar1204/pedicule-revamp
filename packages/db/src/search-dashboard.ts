@@ -1,6 +1,7 @@
 import {
   can,
   googleMatch,
+  setupProperty,
   type CurrentUser,
   type GoogleLink,
   type SearchFilters,
@@ -33,7 +34,7 @@ async function context(tx: Tx, scope: ProviderScope) {
   const links = await readGoogleLinks(tx, scope.workspaceId, scope.projectId);
   const link =
     links.find(
-      (l) => l.property.service === "search" && googleMatch(url, l.property),
+      (l) => l.property.service === "search" && setupProperty(url, l.property),
     ) ?? null;
   const [record] = link
     ? await tx

@@ -251,6 +251,24 @@ export async function Traffic({
         <p className={ui.muted}>
           AI citations · {periodName(from, to)} · {timeZone}
         </p>
+        {hasSearch && (
+          <Link
+            href={
+              "/dashboard?" +
+              new URLSearchParams({
+                workspace: report.workspaceId,
+                project: report.projectId,
+                view: "search",
+                from,
+                to,
+              })
+            }
+            prefetch={false}
+            className="inline-flex items-center gap-1"
+          >
+            Google Search <ArrowRight size={13} />
+          </Link>
+        )}
         {settings && (
           <Link
             href={settings}

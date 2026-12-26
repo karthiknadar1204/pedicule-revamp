@@ -255,7 +255,22 @@ try {
     ],
     null,
   );
-  await publish(searchId, "pairs", [], null);
+  await publish(
+    searchId,
+    "pairs",
+    [
+      row({
+        key: "accounting software",
+        source: page,
+        country: "usa",
+        device: "DESKTOP",
+        clicks: 6,
+        impressions: 60,
+        position: 3,
+      }),
+    ],
+    null,
+  );
   const referral = {
     key: "/accounting?private=omit",
     source: "chatgpt.com?private=omit",

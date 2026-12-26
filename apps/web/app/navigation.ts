@@ -121,6 +121,17 @@ export function destinations({
     dashboard("competitors", Swords),
     sources,
   ];
+  const searchReport = can(workspace.role, "reports.read")
+    ? [
+        {
+          key: "search",
+          name: "Google Search",
+          href: scope + "&view=search",
+          icon: ChartColumn,
+          keywords: "search console gsc keywords rankings impressions indexing",
+        },
+      ]
+    : [];
   const google = can(workspace.role, "connections.manage")
     ? [
         {
@@ -194,6 +205,7 @@ export function destinations({
     settings,
     providers,
     ...google,
+    ...searchReport,
     ...agents,
     {
       name: "Traffic",
@@ -233,7 +245,12 @@ export function destinations({
     },
     {
       parent: visibility,
-      tabs: [{ ...visibility, name: "Overview" }, checks, reports],
+      tabs: [
+        { ...visibility, name: "Overview" },
+        ...searchReport,
+        checks,
+        reports,
+      ],
     },
     { parent: prompts, tabs: [{ ...prompts, name: "Overview" }, library] },
   ];

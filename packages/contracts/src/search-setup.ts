@@ -1,5 +1,5 @@
 import { z } from "zod/mini";
-import type { GoogleProperty } from "./google";
+import { googleMatch, type GoogleProperty } from "./google";
 import { resourceId } from "./workspaces";
 
 export const searchSetupScopes = [
@@ -30,6 +30,19 @@ export function searchCandidates(address: string) {
   ];
 }
 
+export function matchesSearchProperty(
+  address: string,
+  property: GoogleProperty,
+) {
+  if (property.service !== "search") return false;
+  if (searchCandidates(address).includes(property.id)) return true;
+  return (
+    URL.parse(address)?.pathname === "/" &&
+    property.id.startsWith("sc-domain:") &&
+    googleMatch(address, property)
+  );
+}
+
 export function chooseSearchProperty(
   siteUrl: string,
   properties: GoogleProperty[],
@@ -39,8 +52,8 @@ export function chooseSearchProperty(
   const available = new Map(
     properties.filter((p) => p.service === "search").map((p) => [p.id, p]),
   );
-  if (currentId && candidates.includes(currentId) && available.has(currentId))
-    return available.get(currentId)!;
+  const current = currentId && available.get(currentId);
+  if (current && matchesSearchProperty(siteUrl, current)) return current;
   for (const id of candidates) {
     const match = available.get(id);
     if (match) return match;
