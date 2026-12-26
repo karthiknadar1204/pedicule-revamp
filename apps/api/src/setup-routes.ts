@@ -1,0 +1,211 @@
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod/mini";
+import {
+  normalizeWebsite,
+  websiteIdentity,
+  resourceId,
+  setupAddress,
+  setupEdit,
+  setupRepositoryOption,
+  type SetupState,
+} from "@repo/contracts";
+import {
+  setupDirectory,
+  setupService,
+  WorkspaceError,
+  googleService,
+  type Database,
+} from "@repo/db";
+import { json, id } from "./validation";
+import type { Identity, Reporting } from "./google-routes";
+import { verifySearch } from "./setup-google";
+import type { WorkflowControl } from "./workflows";
+import type { SetupGithub } from "./setup-github";
+import {
+  pendingQualification,
+  clearQualification,
+} from "./qualification-routes";
+
+const empty = z.strictObject({});
+const activate = z.strictObject({
+  revision: z.string().check(z.regex(/^[0-9a-f]{64}$/)),
+});
+type Service = ReturnType<typeof setupService>;
+type Variables = Identity & {
+  service: Service;
+  view: (
+    refresh?: boolean,
+    google?: SetupState["google"],
+  ) => Promise<SetupState>;
+  search: (connect: boolean) => Promise<SetupState["google"]>;
+};
+export function setupRoutes(
+  database: Database,
+  secret: string,
+  vault: string | undefined,
+  google: Reporting,
+  github: SetupGithub,
+  workflows: WorkflowControl | undefined,
+) {
+  const api = new Hono<{ Variables: Variables }>();
+  api.onError((e, c) => {
+    if (e instanceof WorkspaceError) return c.json({ code: e.code }, e.status);
+    if (e instanceof HTTPException && e.status === 400)
+      return c.json({ code: "INVALID_INPUT" }, 400);
+    if (e instanceof HTTPException && e.status === 404) return c.notFound();
+    throw e;
+  });
+  const notify = async () =>
+    workflows
+      ?.setup?.()
+      .catch(() =>
+        console.warn(JSON.stringify({ event: "setup_dispatch_pending" })),
+      );
+  const limit = bodyLimit({ maxSize: 32768 });
+  api.get("/setup", async (c) =>
+    c.json({ projects: await setupDirectory(database, c.var.actor).list() }),
+  );
+  api.post("/setup", limit, json(setupAddress), async (c) => {
+    const data = c.req.valid("json");
+    const pending = await pendingQualification(c, secret);
+    const directory = setupDirectory(database, c.var.actor);
+    if (!pending) {
+      const identity = websiteIdentity(data.url);
+      const existing = (await directory.list()).filter(
+        (s) =>
+          identity &&
+          (!data.workspaceId || s.workspaceId === data.workspaceId) &&
+          (!data.projectId || s.projectId === data.projectId) &&
+          websiteIdentity(s.url) === identity,
+      );
+      if (existing.length === 1) return c.json(existing[0]!);
+      throw new WorkspaceError(409, "QUALIFICATION_REQUIRED");
+    }
+    if (
+      !pending.canContinue ||
+      normalizeWebsite(data.url)?.href !== pending.url
+    )
+      throw new WorkspaceError(409, "QUALIFICATION_REQUIRED");
+    const current = await directory.open(pending, data);
+    await notify();
+    clearQualification(c);
+    return c.json(current);
+  });
+  const project = api.basePath(
+    "/workspaces/:workspaceId/projects/:projectId/setup",
+  );
+  project.use("*", limit, async (c, next) => {
+    const workspaceId = id(c.req.param("workspaceId") ?? "", resourceId),
+      projectId = id(c.req.param("projectId") ?? "", resourceId);
+    const service = setupService(database, c.var.actor, {
+      workspaceId,
+      projectId,
+    });
+    const search = async (connect: boolean) =>
+      verifySearch(
+        googleService(database, c.var.actor, workspaceId, projectId, vault),
+        service,
+        google,
+        (await service.current()).site,
+        connect,
+      );
+    c.set("service", service);
+    c.set("search", search);
+    c.set("view", async (refresh, googleStatus) => {
+      const { setup } = await service.current();
+      const repo = setup.repository;
+      const available =
+        !!workflows?.setup && (await workflows.health()) === "ready";
+      const git: SetupState["github"] = !github.configured
+        ? "disabled"
+        : !repo
+          ? "missing"
+          : repo.ownerId !== c.var.actor.id
+            ? "revoked"
+            : refresh
+              ? await github.check(repo)
+              : repo.canPublish
+                ? "ready"
+                : "read_only";
+      return service.state({ github: git, google: googleStatus, available });
+    });
+    await next();
+  });
+  project.get("/", async (c) =>
+    c.json(await c.var.view(c.req.query("refresh") === "1")),
+  );
+  project.post("/inspect", json(empty), async (c) => {
+    await c.var.service.inspect();
+    await notify();
+    return c.json({ ok: true }, 202);
+  });
+  project.patch("/", json(setupEdit), async (c) => {
+    await c.var.service.edit(c.req.valid("json"));
+    return c.json(await c.var.view());
+  });
+  project.post("/google", json(empty), async (c) => {
+    const result = await c.var.search(true);
+    return c.json(await c.var.view(false, result));
+  });
+  project.post(
+    "/github/begin",
+    json(z.strictObject({ install: z.boolean() })),
+    async (c) => {
+      await c.var.service.current();
+      return c.json({
+        url: await github.begin(
+          c.var.sessionId,
+          c.req.param("workspaceId"),
+          c.req.param("projectId"),
+          c.req.valid("json").install,
+        ),
+      });
+    },
+  );
+  project.get("/github", async (c) => {
+    const { prior, used } = await c.var.service.previous();
+    const result = await github.choices(c.var.sessionId, c.var.actor.id, prior);
+    return c.json({
+      ...result,
+      options: result.options.filter((o) => !used.includes(o.repositoryId)),
+    });
+  });
+  project.post("/github", json(setupRepositoryOption), async (c) => {
+    const { prior, used } = await c.var.service.previous();
+    const selected = c.req.valid("json");
+    if (used.includes(selected.repositoryId))
+      throw new WorkspaceError(409, "GITHUB_IN_USE");
+    const repo = await github.select(
+      c.var.sessionId,
+      c.var.actor.id,
+      prior,
+      selected,
+    );
+    await c.var.service.repository(repo);
+    return c.json(await c.var.view());
+  });
+  project.delete("/github", async (c) => {
+    await c.var.service.repository(null);
+    await github.clear(c.var.sessionId, c.var.actor.id);
+    return c.json(await c.var.view());
+  });
+  project.post("/activate", json(activate), async (c) => {
+    const { revision } = c.req.valid("json");
+    const state = await c.var.view(true);
+    if (state.revision !== revision || state.github === "changed")
+      throw new WorkspaceError(409, "SETUP_CHANGED");
+    if (!workflows?.setup || (await workflows.health()) !== "ready")
+      throw new WorkspaceError(409, "SETUP_OFFLINE");
+    if (!state.canActivate || (await c.var.search(false)) !== "ready")
+      throw new WorkspaceError(409, "SETUP_INCOMPLETE");
+    await c.var.service.activate(revision, {
+      github: state.github,
+      available: true,
+    });
+    await notify();
+    return c.json(await c.var.view(), 202);
+  });
+  return api;
+}

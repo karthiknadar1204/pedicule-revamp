@@ -1,0 +1,537 @@
+import { user } from "./auth-schema";
+import { isDeepStrictEqual } from "node:util";
+import { createHash, randomUUID } from "node:crypto";
+import { and, desc, eq, sql } from "drizzle-orm";
+import {
+  setupProperty,
+  websiteIdentity,
+  normalizeWebsite,
+  type CurrentUser,
+  type Qualification,
+  type SetupState,
+  type SetupSummary,
+  type SetupPreferences,
+  type SetupRepository,
+} from "@repo/contracts";
+import type { Database } from "./index";
+import { tenant, setScope, required, WorkspaceError, type Tx } from "./tenant";
+import { projects } from "./workspace-schema";
+import { siteProfiles, projectDomains, siteReads } from "./site-schema";
+import { inventories } from "./inventory-schema";
+import { scopeChanged, type Site } from "./inventory";
+import { readGoogleLinks } from "./google-service";
+import { googleGrants, searchDaily } from "./google-schema";
+import { connections } from "./provider-schema";
+import { matches, type ProviderScope } from "./provider-targets";
+import { onboardingRoute } from "./automation";
+import { workspaceService } from "./workspaces";
+import {
+  editorial,
+  preferences,
+  marketName,
+  launchAge,
+  inferredMarket,
+} from "./setup-rules";
+import type { WebsiteSetup } from "./setup-types";
+
+const summaryFields = {
+  workspaceId: projects.workspaceId,
+  projectId: projects.id,
+  name: projects.name,
+  url: siteProfiles.url,
+  active: sql<boolean>`coalesce(${siteProfiles.setup}->'launch'->>'status' in ('queued','running','waiting','complete'),false)`,
+};
+function directory(tx: Tx, workspaceId: string) {
+  return tx
+    .select(summaryFields)
+    .from(projects)
+    .innerJoin(
+      siteProfiles,
+      and(
+        eq(projects.id, siteProfiles.projectId),
+        eq(projects.workspaceId, siteProfiles.workspaceId),
+      ),
+    )
+    .where(eq(projects.workspaceId, workspaceId))
+    .orderBy(desc(projects.createdAt));
+}
+function requireOwner(role: string) {
+  if (role !== "owner") throw new WorkspaceError(403, "OWNER_ONLY");
+}
+export function setupDirectory(database: Database, actor: CurrentUser) {
+  const service = workspaceService(database, actor);
+  const { scoped, audit } = tenant(database, actor);
+  const workspaces = async () =>
+    (await service.listWorkspaces()).filter((w) => w.role === "owner");
+  async function list() {
+    const rows = await Promise.all(
+      (await workspaces()).map((w) =>
+        scoped(w.id, null, "read", (tx) => directory(tx, w.id)),
+      ),
+    );
+    return rows.flat().sort((a, b) => Number(a.active) - Number(b.active));
+  }
+  async function open(
+    q: Qualification,
+    input: { workspaceId?: string; projectId?: string },
+  ): Promise<SetupSummary> {
+    if (!q.canContinue) throw new WorkspaceError(409, "QUALIFICATION_REQUIRED");
+    const url = required(normalizeWebsite(q.url));
+    const owned = await workspaces();
+    const w = required(
+      owned.find((w) =>
+        input.workspaceId ? w.id === input.workspaceId : w.personal,
+      ),
+    ).id;
+    return scoped(w, null, "write", async (tx, role) => {
+      requireOwner(role);
+      const sites = await directory(tx, w);
+      const existing = sites.find(
+        (s) => websiteIdentity(s.url) === websiteIdentity(q.url),
+      );
+      if (existing) return existing;
+      if (input.projectId && sites.some((s) => s.projectId === input.projectId))
+        throw new WorkspaceError(409, "PRIMARY_DOMAIN_SET");
+      const fields = { id: projects.id, name: projects.name };
+      const project = input.projectId
+        ? required(
+            (
+              await tx
+                .select(fields)
+                .from(projects)
+                .where(
+                  and(
+                    eq(projects.workspaceId, w),
+                    eq(projects.id, input.projectId),
+                  ),
+                )
+            )[0],
+          )
+        : required(
+            (
+              await tx
+                .insert(projects)
+                .values({
+                  workspaceId: w,
+                  name: (q.company || url.hostname).slice(0, 80),
+                })
+                .returning(fields)
+            )[0],
+          );
+      const scope = { workspaceId: w, projectId: project.id };
+      await setScope(tx, actor.id, w, project.id, "");
+      if (!input.projectId)
+        await audit(tx, w, project.id, "project.created", project.name);
+      const locale = inferredMarket({ market: "", language: "" }, q, null);
+      await tx.insert(siteProfiles).values({
+        ...scope,
+        url: url.href,
+        hostname: url.hostname,
+        market: marketName(locale.country),
+        language: locale.language,
+        setup: { qualification: q, inspection: randomUUID() },
+      });
+      await tx
+        .insert(projectDomains)
+        .values({ ...scope, hostname: url.hostname });
+      const job = await tx.execute<{ status: string }>(
+        sql`select pedicule.queue_site(${w},${project.id},null) as status`,
+      );
+      if (!["queued", "pending"].includes(required(job.rows[0]).status))
+        throw new WorkspaceError(429, "WEBSITE_LIMIT");
+      return { ...scope, url: url.href, name: project.name, active: false };
+    });
+  }
+  return { list, open };
+}
+
+async function facts(tx: Tx, scope: ProviderScope, site: Site) {
+  const [scan] = await tx
+    .select()
+    .from(inventories)
+    .where(matches(scope, inventories));
+  const current = scan && !scopeChanged(site, scan) ? scan : null;
+  const [latest] = await tx
+    .select({ data: siteReads.data })
+    .from(siteReads)
+    .where(matches(scope, siteReads))
+    .orderBy(desc(siteReads.readAt))
+    .limit(1);
+  const inventory: SetupState["inventory"] = !current
+    ? "missing"
+    : current.status === "running" || current.status === "queued"
+      ? "scanning"
+      : current.status === "failed" ||
+          current.profileStatus === "failed" ||
+          current.profileStatus === "uncertain"
+        ? "failed"
+        : !current.snapshot
+          ? "missing"
+          : !current.profile
+            ? "profile"
+            : "ready";
+  return {
+    preferences: preferences(
+      site,
+      latest?.data ?? null,
+      current?.profile ?? null,
+    ),
+    inventory,
+    published: current?.snapshot?.digest.oldestDate ?? null,
+  };
+}
+type Live = {
+  github: SetupState["github"];
+  google?: SetupState["google"];
+  available: boolean;
+};
+async function snapshot(tx: Tx, scope: ProviderScope, site: Site, live: Live) {
+  const setup = site.setup ?? {};
+  const [proof] = await tx
+    .select({
+      verified: sql<boolean>`pedicule.host_verified(${scope.workspaceId},${scope.projectId},${site.hostname})`,
+      name: projects.name,
+    })
+    .from(projects)
+    .where(
+      and(
+        eq(projects.workspaceId, scope.workspaceId),
+        eq(projects.id, scope.projectId),
+      ),
+    );
+  const { name, verified } = required(proof);
+  const route = await onboardingRoute(tx, scope);
+  const [dfs] = await tx
+    .select({ id: connections.id, version: connections.version })
+    .from(connections)
+    .where(
+      and(
+        matches(scope, connections),
+        eq(connections.supplier, "dataforseo"),
+        eq(connections.status, "verified"),
+        sql`pedicule.connection_granted(${scope.workspaceId},${scope.projectId},${connections.ownerId})`,
+      ),
+    )
+    .orderBy(desc(connections.updatedAt))
+    .limit(1);
+  const grants = await tx
+    .select({
+      id: googleGrants.id,
+      services: googleGrants.services,
+      reconnect: googleGrants.reconnect,
+    })
+    .from(googleGrants)
+    .where(
+      and(
+        eq(googleGrants.workspaceId, scope.workspaceId),
+        sql`${googleGrants.sealed} is not null`,
+      ),
+    );
+  const links = await readGoogleLinks(tx, scope.workspaceId, scope.projectId);
+  const link = links.find((l) => l.property.service === "search");
+  const authorized = grants.filter((g) => g.services.includes("search"));
+  const stored: SetupState["google"] = link
+    ? !setupProperty(site.url, link.property)
+      ? "mismatch"
+      : link.error === "reconnect" ||
+          link.error === "forbidden" ||
+          !authorized.some((g) => g.id === link.grantId && !g.reconnect)
+        ? "revoked"
+        : "ready"
+    : authorized.some((g) => !g.reconnect)
+      ? "connected"
+      : authorized.length
+        ? "revoked"
+        : "missing";
+  const google = live.google && live.google !== "ready" ? live.google : stored;
+  const {
+    preferences: pref,
+    inventory,
+    published,
+  } = await facts(tx, scope, site);
+  let earliest: string | null = null;
+  if (link && google === "ready") {
+    const [row] = await tx
+      .select({ first: sql<string | null>`min(${searchDaily.date})::text` })
+      .from(searchDaily)
+      .where(
+        and(
+          eq(searchDaily.linkId, link.id),
+          eq(searchDaily.published, true),
+          sql`${searchDaily.impressions}>0`,
+        ),
+      );
+    earliest =
+      [setup.search?.linkId === link.id ? setup.search.date : null, row?.first]
+        .filter((s): s is string => !!s)
+        .sort()[0] ?? null;
+  }
+  const age = launchAge(setup, earliest, published);
+  const repository = setup.repository ?? null;
+  const github = live.github;
+  const providers = { model: !!route, research: !!dfs };
+  const revision = createHash("sha256")
+    .update(
+      JSON.stringify([
+        scope.workspaceId,
+        scope.projectId,
+        site.url,
+        repository,
+        link?.id,
+        route?.pin,
+        dfs,
+      ]),
+    )
+    .digest("hex");
+  const step =
+    !repository || github !== "ready"
+      ? "github"
+      : google !== "ready"
+        ? "google"
+        : !route || !dfs
+          ? "providers"
+          : !verified
+            ? "website"
+            : "activate";
+  const canActivate = step === "activate" && live.available;
+  const launch = setup.launch;
+  const failedScan =
+    launch?.status === "waiting" &&
+    inventory === "failed" &&
+    ["website", "profile", "repository"].includes(launch.stage);
+  const active =
+    !failedScan &&
+    !!launch &&
+    launch.revision === revision &&
+    step === "activate" &&
+    launch.status !== "failed";
+  const state: SetupState = {
+    ...scope,
+    name,
+    active,
+    url: site.url,
+    verified,
+    qualification: setup.qualification ?? null,
+    preferences: pref,
+    age,
+    github,
+    repository,
+    google,
+    providers,
+    inventory,
+    revision,
+    step,
+    canActivate,
+    launch: launch
+      ? {
+          id: launch.id,
+          status: failedScan ? "failed" : launch.status,
+          stage:
+            launch.status === "waiting" &&
+            ["website", "profile", "repository"].includes(launch.stage)
+              ? inventory === "ready"
+                ? "repository"
+                : inventory === "profile"
+                  ? "profile"
+                  : "website"
+              : launch.stage,
+          error: failedScan ? "INVENTORY_FAILED" : launch.error,
+        }
+      : null,
+  };
+  return state;
+}
+export function setupService(
+  database: Database,
+  actor: CurrentUser,
+  scope: ProviderScope,
+) {
+  const { scoped } = tenant(database, actor);
+  const { workspaceId, projectId } = scope;
+  function access<T>(
+    mode: "read" | "write",
+    fn: (tx: Tx, site: Site, setup: WebsiteSetup) => Promise<T>,
+  ) {
+    return scoped(workspaceId, projectId, mode, async (tx, role) => {
+      requireOwner(role);
+      const [site] = await tx
+        .select()
+        .from(siteProfiles)
+        .where(matches(scope, siteProfiles));
+      return fn(tx, required(site), site?.setup ?? {});
+    });
+  }
+  async function save(tx: Tx, setup: WebsiteSetup) {
+    await tx
+      .update(siteProfiles)
+      .set({ setup })
+      .where(matches(scope, siteProfiles));
+  }
+  function edit(changes: Partial<SetupPreferences>) {
+    return access("write", async (tx, site, setup) => {
+      const old = (await facts(tx, scope, site)).preferences;
+      const pref = { ...old, ...changes };
+      const business =
+        changes.company !== undefined || changes.description !== undefined;
+      await tx
+        .update(siteProfiles)
+        .set({
+          ...(business
+            ? {
+                company: pref.company,
+                description: pref.description,
+                editedAt: new Date(),
+              }
+            : {}),
+          market: marketName(pref.country),
+          language: pref.language,
+          setup: { ...setup, editorial: editorial(pref) },
+        })
+        .where(matches(scope, siteProfiles));
+    });
+  }
+  function inspect() {
+    return access("write", async (tx, _site, setup) => {
+      if (setup.inspection) return setup.inspection;
+      if (setup.qualification && setup.age) return;
+      const inspection = randomUUID();
+      await save(tx, { ...setup, inspection });
+      return inspection;
+    });
+  }
+  function inspected(
+    id: string,
+    q: Qualification,
+    age: Required<WebsiteSetup>["age"],
+  ) {
+    return access("write", async (tx, site, setup) => {
+      if (id !== setup.inspection || site.url !== q.url) return;
+      const { inspection, ...prior } = setup;
+      await save(tx, { ...prior, qualification: q, age });
+    });
+  }
+  function previous() {
+    return scoped(workspaceId, null, "read", async (tx, role) => {
+      requireOwner(role);
+      const items = await tx
+        .select({ project: siteProfiles.projectId, setup: siteProfiles.setup })
+        .from(siteProfiles)
+        .where(eq(siteProfiles.workspaceId, workspaceId));
+      required(items.find((i) => i.project === projectId));
+      const all = items.filter(
+        (i) => i.setup?.repository?.ownerId === actor.id,
+      );
+      return {
+        prior:
+          all.find((i) => i.project === projectId)?.setup?.repository ??
+          all[0]?.setup?.repository ??
+          null,
+        used: all
+          .filter((i) => i.project !== projectId)
+          .map((i) => i.setup!.repository!.repositoryId),
+      };
+    });
+  }
+  function repository(value: SetupRepository | null) {
+    return access("write", async (tx, _site, setup) => {
+      if (value && value.ownerId !== actor.id)
+        throw new WorkspaceError(403, "GITHUB_ACCESS");
+      if (isDeepStrictEqual(value, setup.repository ?? null)) return;
+      const { launch, repository, ...rest } = setup;
+      await save(tx, value ? { ...rest, repository: value } : rest);
+    }).catch((error) => {
+      if ((error.cause ?? error).constraint === "setup_owner_repository")
+        throw new WorkspaceError(409, "GITHUB_IN_USE");
+      throw error;
+    });
+  }
+  function searched(linkId: string, date: string) {
+    return access("write", async (tx, _site, setup) => {
+      if (setup.search?.linkId === linkId && setup.search.date <= date) return;
+      await save(tx, { ...setup, search: { linkId, date } });
+    });
+  }
+  function activate(revision: string, live: Live) {
+    return access("write", async (tx, site, setup) => {
+      const state = await snapshot(tx, scope, site, live);
+      if (state.revision !== revision)
+        throw new WorkspaceError(409, "SETUP_CHANGED");
+      if (!state.canActivate) throw new WorkspaceError(409, "SETUP_INCOMPLETE");
+      if (state.active) return;
+      await save(tx, {
+        ...setup,
+        launch: {
+          id: randomUUID(),
+          revision,
+          status: "queued",
+          stage: "website",
+          error: null,
+        },
+      });
+    });
+  }
+  function advance(id: string, live: Live) {
+    return access("write", async (tx, site, setup) => {
+      const launch = setup.launch;
+      if (launch?.id !== id || launch.status !== "queued") return;
+      const state = await snapshot(tx, scope, site, live);
+      const stale = state.revision !== launch.revision || !state.canActivate;
+      const stage =
+        state.inventory === "ready"
+          ? "repository"
+          : state.inventory === "profile"
+            ? "profile"
+            : "website";
+      const error = stale
+        ? "SETUP_CHANGED"
+        : state.inventory === "failed"
+          ? "INVENTORY_FAILED"
+          : null;
+      await save(tx, {
+        ...setup,
+        launch: {
+          ...launch,
+          status: error ? "failed" : "waiting",
+          stage,
+          error,
+        },
+      });
+    });
+  }
+  return {
+    edit,
+    repository,
+    previous,
+    inspect,
+    inspected,
+    searched,
+    activate,
+    advance,
+    current: () =>
+      access("read", async (_tx, site) => ({
+        site: site.url,
+        setup: site.setup ?? {},
+      })),
+    state: (live: Live) =>
+      access("read", (tx, site) => snapshot(tx, scope, site, live)),
+  };
+}
+export type PendingSetup = ProviderScope & {
+  ownerId: string;
+  inspection: string | null;
+  activation: string | null;
+};
+export async function pendingSetups(database: Database) {
+  const { rows } = await database.db.execute<PendingSetup>(
+    sql`select * from pedicule.setup_pending()`,
+  );
+  return rows;
+}
+
+export async function setupActor(database: Database, ownerId: string) {
+  const [actor] = await database.db
+    .select({ id: user.id, name: user.name, email: user.email })
+    .from(user)
+    .where(and(eq(user.id, ownerId), eq(user.emailVerified, true)));
+  return actor;
+}

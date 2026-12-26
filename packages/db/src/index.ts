@@ -158,3 +158,10 @@ export {
   type InventoryReader,
   type InventoryEvent,
 } from "./inventory-runner";
+export {
+  setupActor,
+  setupDirectory,
+  setupService,
+  pendingSetups,
+  type PendingSetup,
+} from "./setup";

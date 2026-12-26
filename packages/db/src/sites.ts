@@ -152,7 +152,10 @@ export function siteService(
         company: editedAt ? company : (read?.name ?? ""),
         brandNames: site.brandNames,
         market,
-        language: editedAt ? language : (read?.language ?? ""),
+        language:
+          editedAt || (site.setup && language)
+            ? language
+            : (read?.language ?? ""),
         description: editedAt ? description : (read?.description ?? ""),
         timeZone,
         exclusions,

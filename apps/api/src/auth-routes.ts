@@ -1,3 +1,6 @@
+import { setupRoutes } from "./setup-routes";
+import { setupGithub, type SetupGithub } from "./setup-github";
+import { qualificationRoutes } from "./qualification-routes";
 import type { WorkflowControl } from "./workflows";
 import { agentConsent } from "./agent-consent";
 import { agentOAuth } from "./agent-oauth";
@@ -23,6 +26,7 @@ export function authRoutes(
   slack?: SlackConfig | null,
   channels?: { email: boolean; slack: boolean },
   workflows?: WorkflowControl,
+  githubAdapter?: SetupGithub,
 ) {
   const routes = new Hono<{ Variables: Identity }>();
 
@@ -80,7 +84,25 @@ export function authRoutes(
   };
   routes.route("/", agentOAuth(database, auth.options.baseURL));
   routes.route("/", agentAPI(database, auth.options.baseURL, vaultKey));
+  const github =
+    githubAdapter ?? setupGithub(auth.options.baseURL, process.env);
+  routes.route(
+    "/api/v1/qualification",
+    qualificationRoutes(auth.options.secret, auth.options.baseURL),
+  );
   routes.use("/api/v1/*", protect);
+  routes.route("/api/v1", github.routes);
+  routes.route(
+    "/api/v1",
+    setupRoutes(
+      database,
+      auth.options.secret,
+      vaultKey,
+      credentials ?? null,
+      github,
+      workflows,
+    ),
+  );
   routes.route("/api/v1/agents", agentConsent(database));
   routes.use("/api/integrations/google/*", protect);
   routes.use("/api/integrations/slack/*", protect);

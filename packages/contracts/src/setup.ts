@@ -1,3 +1,5 @@
+import { googleMatch, type GoogleProperty } from "./google";
+import { normalizeWebsite } from "./sites";
 import { z } from "zod/mini";
 import type { Qualification } from "./qualification";
 import type { SetupGithubStatus, SetupRepository } from "./setup-github";
@@ -140,3 +142,21 @@ export type SetupState = SetupSummary & {
   canActivate: boolean;
   launch: SetupLaunch | null;
 };
+
+export function setupProperty(address: string, property: GoogleProperty) {
+  if (property.service !== "search") return false;
+  const root = new URL(address);
+  const folder = root.pathname.replace(/\/$/, "");
+  if (folder) return property.id === root.origin + folder + "/";
+  if (googleMatch(address, property)) return true;
+  if (property.id.startsWith("sc-domain:")) return false;
+  root.hostname = root.hostname.startsWith("www.")
+    ? root.hostname.slice(4)
+    : "www." + root.hostname;
+  return googleMatch(root.href, property);
+}
+export function websiteIdentity(address: string) {
+  const u = normalizeWebsite(address);
+  if (!u) return null;
+  return u.hostname.replace(/^www\./, "") + u.pathname.replace(/\/$/, "");
+}

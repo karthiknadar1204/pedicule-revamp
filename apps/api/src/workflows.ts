@@ -1,3 +1,4 @@
+import { setupWorkflows } from "./setup-workflows";
 import {
   inventoryWorkflows,
   websiteReader,
@@ -23,6 +24,7 @@ import {
 type Environment = Record<string, string | undefined>;
 type Health = WorkflowHistory["service"];
 export type WorkflowControl = {
+  setup?: () => Promise<void>;
   inventory?: InventoryControl & { health: () => Promise<Health> };
   health: () => Promise<Health>;
   dispatch: (id?: string) => Promise<void>;
@@ -141,9 +143,17 @@ export function createWorkflows(
     },
   );
   const inventory = inventoryWorkflows(client, database, vault, websiteReader);
+  const setup = setupWorkflows(client, database, vault, env, inventory.control);
   const handler = serve({
     client,
-    functions: [worker, recover, inventory.worker, inventory.maintain],
+    functions: [
+      worker,
+      recover,
+      inventory.worker,
+      inventory.maintain,
+      setup.runner,
+      setup.recover,
+    ],
   });
   let lastPulse = 0;
   const health = async (): Promise<Health> => {
@@ -171,6 +181,7 @@ export function createWorkflows(
   return {
     health: vault ? health : async (): Promise<Health> => "misconfigured",
     inventory: { ...inventory.control, health },
+    setup: setup.dispatch,
     dispatch,
     async cancel(id: string) {
       await client.send({ name: cancelled, id: "cancel-" + id, data: { id } });

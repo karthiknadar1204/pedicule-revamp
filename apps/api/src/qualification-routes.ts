@@ -31,6 +31,9 @@ export async function pendingQualification(
   }
 }
 
+export function clearQualification(c: Context) {
+  deleteCookie(c, pending, { path: "/" });
+}
 export function qualificationRoutes(secret: string, origin: string) {
   const app = new Hono();
   const options = {

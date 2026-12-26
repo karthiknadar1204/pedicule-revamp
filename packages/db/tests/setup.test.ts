@@ -223,7 +223,7 @@ test("repository selection survives resume, blocks duplicate assignment and reje
   const live = { github: "ready", available: true } as const;
   expect((await first.state(live)).step).toBe("google");
   const ready = await first.state({ ...live, google: "ready" });
-  expect(ready).toMatchObject({ step: "providers", canActivate: false });
+  expect(ready).toMatchObject({ step: "google", canActivate: false });
   for (const github of [
     "revoked",
     "unknown",
