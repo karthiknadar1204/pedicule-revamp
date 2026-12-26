@@ -101,7 +101,7 @@ function Report({
                   <span className="first-letter:uppercase">
                     {issue.code.replace(/[_-]/g, " ").toLowerCase()}
                   </span>
-                  {issue.confidence != null && (
+                  {issue.confidence != null && issue.confidence > 0 && (
                     <span>
                       · {Math.round(issue.confidence * 100)}% confidence
                     </span>
@@ -109,7 +109,10 @@ function Report({
                 </div>
                 {issue.passage && (
                   <blockquote className="border-l-2 pl-3 leading-relaxed text-muted-foreground">
-                    {issue.passage}
+                    {issue.passage.replace(
+                      /\[([^\]\n]+)\]\(https?:\/\/[^)\n]+\)/gu,
+                      "$1",
+                    )}
                   </blockquote>
                 )}
                 <p className="leading-relaxed">{issue.message}</p>
@@ -199,7 +202,7 @@ function Report({
                   >
                     {verdicts[claim.verdict]}
                   </Badge>
-                  {claim.verdict !== "unjudged" && (
+                  {claim.verdict !== "unjudged" && claim.confidence > 0 && (
                     <span>
                       {Math.round(claim.confidence * 100)}% confidence
                     </span>
@@ -207,6 +210,11 @@ function Report({
                 </div>
                 <p>{claim.text}</p>
                 <p className="text-muted-foreground">{claim.reason}</p>
+                {claim.quote && !claim.factIds.length && (
+                  <blockquote className="border-l-2 pl-3 text-muted-foreground">
+                    {claim.quote}
+                  </blockquote>
+                )}
                 <Support ids={claim.factIds} sheet={sheet} />
               </li>
             ))}

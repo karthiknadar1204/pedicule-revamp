@@ -62,6 +62,7 @@ export type ArticleSummary = {
   target: string | null;
   status: ArticleStatus;
   stage: "research" | "plan" | "write" | "verify";
+  superseded?: boolean;
   review?: EditorialState | null;
   revision?: number | null;
   score?: number | null;

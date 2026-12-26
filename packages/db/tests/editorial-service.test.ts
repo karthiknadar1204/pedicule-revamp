@@ -463,9 +463,38 @@ test("a new completed run for the same idea supersedes a previously open review"
     createdAt: new Date(+earlier.createdAt + 1000),
   };
   await admin.db.insert(articleRuns).values(later);
+  expect((await service.detail(earlier.id)).superseded).toBe(true);
+  expect((await service.detail(later.id)).superseded).toBe(false);
+  expect((await service.pending()).articles.map((a) => a.id)).toEqual([
+    later.id,
+  ]);
   await expect(
     service.change({ ...cursor(earlier), action: "approve" }),
   ).rejects.toMatchObject(conflict);
   await service.change({ ...cursor(later), action: "approve" });
   expect((await service.detail(later.id)).review).toBe("approved");
+});
+
+test("a waiting review stays visible after the hundred most recent attempts", async () => {
+  const { scope, service } = await project("Review backlog");
+  const draft = await manuscript(scope, "fall semester");
+  await admin.db.insert(articleRuns).values(
+    Array.from({ length: 100 }, (_, index) => ({
+      ...draft,
+      id: randomUUID(),
+      createdAt: new Date(+draft.createdAt + (index + 1) * 1000),
+      status: "parked" as const,
+      draft: null,
+      editorial: null,
+    })),
+  );
+  const dashboard = await service.dashboard();
+  expect(dashboard.articles).toHaveLength(101);
+  expect(dashboard.articles.at(-1)?.id).toBe(draft.id);
+  expect((await service.pending()).articles.map((a) => a.id)).toEqual([
+    draft.id,
+  ]);
+  await service.change({ ...cursor(draft), action: "approve" });
+  expect((await service.pending()).articles).toHaveLength(0);
+  expect((await service.dashboard()).articles).toHaveLength(100);
 });

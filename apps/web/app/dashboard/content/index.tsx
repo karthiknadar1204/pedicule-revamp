@@ -161,8 +161,11 @@ function Board({
   const current = writing?.articles.find(active);
   const awaiting =
     writing?.articles
-      .filter((article) => article.review === "ready" && !active(article))
-      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)) ?? [];
+      .filter(
+        (article) =>
+          article.review === "ready" && !article.superseded && !active(article),
+      )
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt)) ?? [];
   const next = items.find((item) => item.id === data.nextId);
   const approved = items.filter((item) => item.status === "approved");
   const selected =

@@ -1,6 +1,6 @@
 import type { NotificationSettings } from "@repo/contracts";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { articleRuns } from "./article-schema";
+import { articleRuns, latestManuscript } from "./article-schema";
 import { user } from "./auth-schema";
 import { saveReceipt } from "./checkpoint";
 import type { Database } from "./index";
@@ -84,6 +84,7 @@ async function eligible(tx: Tx, scope: ProviderScope, row: Notice) {
         and(
           matches(scope, articleRuns),
           eq(articleRuns.id, id),
+          latestManuscript,
           eq(articleRuns.requesterId, row.userId),
           eq(articleRuns.status, "completed"),
           sql`${articleRuns.editorial}->>'state' in ('ready','blocked') and jsonb_array_length(${articleRuns.editorial}->'revisions')=${Number(version)}`,

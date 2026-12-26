@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
+import { liveEvidence } from "./editorial-live";
 import { and, desc, eq, ne, sql } from "drizzle-orm";
-import type { EditorialIssue, EditorialReport } from "@repo/contracts";
+import type { EditorialReport } from "@repo/contracts";
 import { articleRuns as runs, type ArticleRun } from "./article-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { required, type Tx } from "./tenant";
@@ -26,12 +26,14 @@ export async function reviewContext(
 ): Promise<EditorialContext> {
   const progress = required(run.context.verification);
   const { input } = run;
-  const corpus = await tx
+  const inventory = await tx
     .select({
       keyword: sql<string>`${runs.input}->>'keyword'`,
       title: sql<string>`${runs.plan}->>'title'`,
       slug: sql<string>`${runs.plan}->>'slug'`,
-      markdown: sql<string>`${runs.draft}->>'markdown'`,
+      markdown: sql<
+        string | null
+      >`case when row_number() over (order by ${runs.createdAt} desc, ${runs.id} desc) <= 8 then ${runs.draft}->>'markdown' end`,
     })
     .from(runs)
     .where(
@@ -42,14 +44,25 @@ export async function reviewContext(
         sql`${runs.input}#>>'{profile,url}'=${input.profile.url} and (${runs.editorial}->>'state') is distinct from 'discarded'`,
       ),
     )
-    .orderBy(desc(runs.createdAt))
-    .limit(8);
+    .orderBy(desc(runs.createdAt), desc(runs.id))
+    .limit(1000);
+  const corpus = inventory.flatMap((i) =>
+    i.markdown ? [{ ...i, markdown: i.markdown }] : [],
+  );
+
   const { rows } = await tx.execute<{ signature: string[] }>(
     sql`select * from pedicule.article_signatures(${scope.workspaceId},${scope.projectId},${input.keyword},${input.market.country},${input.market.language})`,
   );
-  const { prefs } = await researchSite(tx, scope);
+  const { prefs, current } = await researchSite(tx, scope);
   const reviewInput = {
     ...input,
+    pages: current?.snapshot?.pages ?? input.pages,
+    prior: inventory.map(({ title, keyword, slug }) => ({
+      title,
+      keyword,
+      slug,
+      headings: [],
+    })),
     instructions: prefs?.houseRules ?? input.instructions,
     ownerFacts: prefs?.ownerFacts ?? input.ownerFacts,
     disabledBlocks: prefs?.disabledBlocks ?? input.disabledBlocks,
@@ -71,33 +84,6 @@ export async function reviewContext(
     cacheKey,
     round: progress.patches,
   };
-}
-
-async function linkChecks(ctx: EditorialContext, runtime: ArticleRuntime) {
-  const urls = new Set(synchronizeArticle(ctx).citations.map((c) => c.url));
-  const issues: EditorialIssue[] = [];
-  for (const url of urls) {
-    const key =
-      ctx.cacheKey +
-      "-source-" +
-      createHash("sha256").update(url).digest("hex").slice(0, 20);
-    const page = await runtime.read(key, url, ctx.input.market.language);
-    if (page.ok) continue;
-    const { reason, why } = page.unread;
-    const broken =
-      reason === "private" ||
-      reason === "invalid-url" ||
-      /^HTTP (404|410|451)$/.test(why);
-    issues.push({
-      code: broken ? "broken_link" : "source_unavailable",
-      message: broken
-        ? "Remove or replace the unavailable link. " + why
-        : "The live page could not be confirmed. " + why,
-      severity: broken ? "block" : "warning",
-      passage: url,
-    });
-  }
-  return issues;
 }
 
 export async function reviewPass(
@@ -137,7 +123,7 @@ export async function reviewPass(
     : [
         ...corrected.issues,
         ...required(judged).issues,
-        ...(await linkChecks(reviewed, runtime)),
+        ...(await liveEvidence(reviewed, runtime, required(judged).claims)),
       ];
   const blocking = issues.filter((i) => i.severity === "block");
   const report: EditorialReport = {
@@ -212,10 +198,7 @@ export async function reviewPass(
         : "Ready for review",
     reason:
       !retry && blocking.length
-        ? blocking
-            .map((i) => i.message)
-            .join(" ")
-            .slice(0, 800)
+        ? [...new Set(blocking.map((i) => i.message))].join(" ").slice(0, 800)
         : null,
   };
 }

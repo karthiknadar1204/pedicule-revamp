@@ -22,6 +22,7 @@ const stages = {
   verify: "Verifying",
 };
 function label(a: ArticleSummary) {
+  if (a.superseded) return "Superseded";
   if (a.status === "completed") {
     if (!a.review) return "Draft ready";
     const labels = {

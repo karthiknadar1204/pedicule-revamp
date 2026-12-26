@@ -12,6 +12,7 @@ export type EditorialIssue = {
   confidence?: number;
 };
 export type EditorialClaim = {
+  quote?: string;
   text: string;
   verdict: "supported" | "contradicted" | "weak" | "unjudged" | "reasoning";
   reason: string;

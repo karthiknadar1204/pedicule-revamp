@@ -122,6 +122,7 @@ function Review({
     status === "completed" &&
     !!draft &&
     !!plan &&
+    !data.superseded &&
     data.review !== "discarded";
   const available = sections.filter(({ key }) =>
     key === "review" ? !!draft : key === "activity" || data[key],

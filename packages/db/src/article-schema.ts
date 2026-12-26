@@ -105,3 +105,9 @@ export const articleRuns = pgTable(
   ],
 ).enableRLS();
 export type ArticleRun = typeof articleRuns.$inferSelect;
+
+export const latestManuscript = sql`not exists(
+  select 1 from article_runs newer
+  where newer.workspace_id=${articleRuns.workspaceId} and newer.project_id=${articleRuns.projectId}
+  and newer.idea_id=${articleRuns.ideaId} and newer.status='completed'
+  and (newer.created_at,newer.id)>(${articleRuns.createdAt},${articleRuns.id}))`;

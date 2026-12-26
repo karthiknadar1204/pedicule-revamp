@@ -11,7 +11,11 @@ import type {
 import { changeEditorial } from "./editorial-service";
 import type { Database } from "./index";
 import { matches, type ProviderScope } from "./provider-targets";
-import { articleRuns as runs, type ArticleRun } from "./article-schema";
+import {
+  articleRuns as runs,
+  latestManuscript,
+  type ArticleRun,
+} from "./article-schema";
 import { enqueueArticle, defaultWriter, ongoing } from "./article-input";
 import { authorizeArticle } from "./article-provider";
 import { cancelBatch } from "./article-batch";
@@ -30,6 +34,7 @@ import { required, WorkspaceError, type Tx } from "./tenant";
 
 const summary = {
   id: runs.id,
+  superseded: sql<boolean>`not (${latestManuscript})`,
   review: sql<ArticleSummary["review"]>`${runs.editorial}->>'state'`,
   revision: sql<
     number | null
@@ -80,6 +85,20 @@ export function articleService(
   const active = ongoing(scope);
   const forSite = (url: string) =>
     and(match, sql`${runs.input}#>>'{profile,url}'=${url}`);
+  async function waiting(tx: Tx, url: string) {
+    return tx
+      .select(summary)
+      .from(runs)
+      .where(
+        and(
+          forSite(url),
+          eq(runs.status, "completed"),
+          latestManuscript,
+          sql`${runs.editorial}->>'state' in ('blocked','ready')`,
+        ),
+      )
+      .orderBy(runs.createdAt, runs.id);
+  }
   async function dashboard(): Promise<ArticleDashboard> {
     return access("reports.read", async (tx, role) => {
       const { site, current } = await researchSite(tx, scope);
@@ -91,6 +110,10 @@ export function articleService(
             .orderBy(desc(runs.createdAt))
             .limit(100)
         : [];
+      const older =
+        site && rows.length === 100 ? await waiting(tx, site.url) : [];
+      const listed = new Set(rows.map((r) => r.id));
+      rows.push(...older.filter((r) => !listed.has(r.id)));
       return {
         editable: role === "owner",
         articles: rows.map(dates),
@@ -106,22 +129,7 @@ export function articleService(
   async function pending() {
     return access("spend.read", async (tx) => {
       const { site, prefs } = await researchSite(tx, scope);
-      const rows = site
-        ? await tx
-            .select(summary)
-            .from(runs)
-            .where(
-              and(
-                forSite(site.url),
-                eq(runs.status, "completed"),
-                sql`${runs.editorial}->>'state' in ('blocked','ready') and not exists(
-          select 1 from article_runs newer where newer.workspace_id=${scope.workspaceId} and newer.project_id=${scope.projectId}
-          and newer.idea_id=${runs.ideaId} and newer.status='completed'
-          and (newer.created_at,newer.id)>(${runs.createdAt},${runs.id}))`,
-              ),
-            )
-            .orderBy(runs.updatedAt, runs.id)
-        : [];
+      const rows = site ? await waiting(tx, site.url) : [];
       return {
         articles: rows.map(dates),
         preferences: prefs
