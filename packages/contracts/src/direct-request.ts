@@ -4,7 +4,8 @@ import { isRouter, monitoringProtocol } from "./monitoring-endpoints";
 import { portableSchema } from "./model-routing";
 import { judgment } from "./analysis";
 import {
-  websiteClaimKind,
+  profileEvidence,
+  secondaryKinds,
   websiteProfileLimits as limits,
 } from "./website-profile";
 
@@ -103,6 +104,14 @@ const assessmentFormat = {
   }),
 };
 
+const citation = {
+  subject: {
+    type: "string",
+    enum: ["site", "other", "publication", "unknown"],
+  },
+  page: { type: "integer", minimum: 1 },
+  quote: field(6, limits.claims.length),
+};
 const websiteFormat = {
   type: "json_schema",
   name: "website_profile",
@@ -124,16 +133,25 @@ const websiteFormat = {
       maxItems: limits.tags.count,
       items: field(1, limits.tags.length),
     },
+    ...Object.fromEntries(
+      Object.entries(profileEvidence).map(([key, rule]) => [
+        key,
+        {
+          type: "array",
+          maxItems: rule.max,
+          items: object({
+            ...citation,
+            value: field(1, limits.offerings.length),
+          }),
+        },
+      ]),
+    ),
     facts: {
       type: "array",
-      minItems: 1,
-      maxItems: limits.claims.count,
+      maxItems: 5,
       items: object({
-        kind: { type: "string", enum: websiteClaimKind.options },
-        subject: { type: "string", enum: ["site", "other", "unknown"] },
-        value: field(1, limits.offerings.length),
-        page: { type: "integer", minimum: 1 },
-        quote: field(6, limits.claims.length),
+        ...citation,
+        kind: { type: "string", enum: secondaryKinds },
       }),
     },
   }),

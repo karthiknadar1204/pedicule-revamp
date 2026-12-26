@@ -77,7 +77,6 @@ const input: WebsiteProfileInput = {
   }),
 };
 const offering = {
-  kind: "offering",
   subject: "site",
   page: 1,
   value: "Reparación de bicicletas",
@@ -89,7 +88,7 @@ const answer = {
   categories: ["Ciclismo", "Ciclismo"],
   tags: ["bici", "bici", "frenos"],
   language: "ES",
-  facts: [offering],
+  offerings: [offering],
 };
 
 function provider(supplier: Supplier): ProviderCall {
@@ -144,7 +143,7 @@ test("verified page samples stay within the original origin and folder and omit 
 test("each fact preserves its own evidence and excludes competitors, invented quantities and article-only offers", () => {
   const text = JSON.stringify({
     ...answer,
-    facts: [
+    offerings: [
       offering,
       offering,
       { ...offering, page: 2, value: "Inventado" },
@@ -162,16 +161,11 @@ test("each fact preserves its own evidence and excludes competitors, invented qu
       },
       { ...offering, value: "Servimos a 500 clientes" },
       { ...offering, value: "Entregas", quote: "Hacemos entregas." },
+    ],
+    facts: [{ kind: "feature", subject: "site", page: 2, quote: service.text }],
+    writingStyle: [
       {
         ...offering,
-        kind: "feature",
-        page: 2,
-        value: "Ajuste de frenos",
-        quote: service.text,
-      },
-      {
-        ...offering,
-        kind: "writingStyle",
         value: "Voz directa",
         quote: "Trae tu bicicleta al taller.",
       },
@@ -188,20 +182,88 @@ test("each fact preserves its own evidence and excludes competitors, invented qu
     claims: [
       { kind: "offering", value: offering.value, url, quote: offering.quote },
       {
-        kind: "feature",
-        value: "Ajuste de frenos",
-        url: service.url,
-        quote: service.text,
-      },
-      {
         kind: "writingStyle",
         value: "Voz directa",
         url,
         quote: "Trae tu bicicleta al taller.",
       },
+      {
+        kind: "feature",
+        url: service.url,
+        quote: service.text,
+      },
     ],
   });
   expect(websiteProfile.safeParse(result).success).toBe(true);
+});
+
+test("customer and voice evidence is distinct from publications and unverified supplementary labels", () => {
+  const study = {
+    ...home,
+    url: url + "informe",
+    purpose: "landing" as const,
+    text: "Las cifras excluyen las reparaciones parciales.",
+  };
+  const sources = profileSources({ ...input, pages: [home, study] });
+  const result = readWebsiteProfile(
+    JSON.stringify({
+      ...answer,
+      audience: [{ ...offering, value: "Usuarios de bicicletas urbanas" }],
+      problems: [{ ...offering, value: "Averías de bicicletas urbanas" }],
+      writingStyle: [
+        {
+          ...offering,
+          value: "Tono directo",
+          quote: "Trae tu bicicleta al taller.",
+        },
+      ],
+      differentiators: [
+        {
+          ...offering,
+          page: 2,
+          value: "Excluye reparaciones parciales",
+          quote: study.text,
+        },
+      ],
+      facts: [
+        {
+          ...offering,
+          kind: "feature",
+          value: "Entrega de bicicletas a domicilio",
+        },
+        { kind: "action", subject: "publication", page: 2, quote: study.text },
+        {
+          kind: "pricing",
+          subject: "site",
+          page: 1,
+          quote: "Gratis para todas las personas.",
+        },
+        { kind: "unknown", subject: "site", page: 2, quote: study.text },
+      ],
+    }),
+    input.name,
+    sources,
+  );
+  expect(result).toMatchObject({
+    audience: "Usuarios de bicicletas urbanas",
+    problems: ["Averías de bicicletas urbanas"],
+    writingStyle: "Tono directo",
+    differentiators: [],
+  });
+  expect(result?.claims.map((c) => c.kind)).toEqual([
+    "offering",
+    "audience",
+    "problem",
+    "writingStyle",
+  ]);
+  expect(
+    readWebsiteProfile(JSON.stringify(answer), input.name, sources),
+  ).toMatchObject({
+    audience: "",
+    problems: [],
+    writingStyle: "",
+    differentiators: [],
+  });
 });
 
 test("thin, unparseable or unsupported profiles cannot replace usable descriptions", () => {
@@ -214,9 +276,9 @@ test("thin, unparseable or unsupported profiles cannot replace usable descriptio
     ...[
       { categories: [] },
       { short: "" },
-      { facts: [] },
+      { offerings: [] },
       { short: "Entregamos en 5 minutos." },
-      { facts: [{ ...offering, page: 100 }] },
+      { offerings: [{ ...offering, page: 100 }] },
     ].map((change) => JSON.stringify({ ...answer, ...change })),
   ]) {
     expect(readWebsiteProfile(raw, input.name, sources)).toBeNull();

@@ -19,17 +19,23 @@ export const websiteProfileLimits = {
   claims: { count: 18, length: 600 },
 } as const;
 
-export const websiteClaimKind = z.enum([
-  "offering",
-  "problem",
-  "differentiator",
-  "audience",
-  "writingStyle",
+export const profileEvidence = {
+  offerings: { kind: "offering", max: 5 },
+  audience: { kind: "audience", max: 1 },
+  problems: { kind: "problem", max: 3 },
+  writingStyle: { kind: "writingStyle", max: 1 },
+  differentiators: { kind: "differentiator", max: 3 },
+} as const;
+export const secondaryKinds = [
   "feature",
   "pricing",
   "limitation",
   "workflow",
   "action",
+] as const;
+export const websiteClaimKind = z.enum([
+  ...Object.values(profileEvidence).map((field) => field.kind),
+  ...secondaryKinds,
 ]);
 const limits = websiteProfileLimits;
 const list = ({ count, length }: { count: number; length: number }) =>
