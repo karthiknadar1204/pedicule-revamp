@@ -9,6 +9,7 @@ export { guardedFetch } from "./network";
 export { renderDocument } from "./scope";
 export { buildDigest, linkCandidates } from "./digest";
 
+const sampleBytes = 400_000;
 const pageLimit = 150;
 const depthLimit = 4;
 const concurrency = 4;
@@ -63,7 +64,7 @@ async function readPage(
   url: string,
   home: boolean,
 ) {
-  const request = pageRequest(net, scope);
+  const request = pageRequest(net, { ...scope, sampleBytes });
   try {
     const document = await request.visit(url);
     if (!document.body.trim()) throw new SiteError("unreadable", "empty_page");
@@ -74,7 +75,7 @@ async function readPage(
       home,
       true,
     );
-    return { page, rules: document.rules };
+    return { page, rules: document.rules, partial: document.partial };
   } catch (error) {
     const { reason } = request.failure(error);
     return {
@@ -142,18 +143,21 @@ async function begin(net: Network, scope: SiteScope): Promise<CrawlBatch> {
     read: [],
     titles: [],
     source: "sitemap",
-    truncated: urls.length > childrenLimit,
+    truncated: home.partial || urls.length > childrenLimit,
   };
   if (!cursor.maps.length) fallback(cursor, result);
   return finishBatch(cursor, result);
 }
 
 async function readMap(net: Network, scope: SiteScope, url: string) {
-  const request = pageRequest(net, scope);
+  const request = pageRequest(net, { ...scope, sampleBytes });
   try {
     let current = new URL(url);
     for (let hop = 0; ; hop++) {
-      const { status, headers, body } = await request.get(current, "sitemap");
+      const { status, headers, body, partial } = await request.get(
+        current,
+        "sitemap",
+      );
       if (redirectCodes.includes(status)) {
         current = scope.prepare(redirect(current, headers, hop), "sitemap");
         continue;
@@ -161,10 +165,14 @@ async function readMap(net: Network, scope: SiteScope, url: string) {
       if (status !== 200) throw new SiteError("unreadable", "http_" + status);
       if (
         /<!DOCTYPE|<!ENTITY/i.test(body) ||
-        !/<\/(urlset|sitemapindex)\s*>/i.test(body)
+        (!partial && !/<\/(urlset|sitemapindex)\s*>/i.test(body))
       )
         throw new SiteError("unreadable", "invalid_sitemap");
-      const $ = load(body, { xml: true });
+      const end = "</loc>";
+      const complete = partial
+        ? body.slice(0, body.lastIndexOf(end) + end.length)
+        : body;
+      const $ = load(complete, { xml: true });
       const root = $.root().children();
       if (root.length !== 1 || !root.is("sitemapindex,urlset"))
         throw new SiteError("unreadable", "invalid_sitemap");
@@ -174,7 +182,7 @@ async function readMap(net: Network, scope: SiteScope, url: string) {
         .children("loc")
         .map((_, el) => $(el).text().trim())
         .get();
-      return { index, entries, current };
+      return { index, entries, current, partial };
     }
   } catch (error) {
     return { url, reason: request.failure(error).reason };
@@ -203,6 +211,7 @@ async function maps(
         result.skipped.push({ url: response.url, reason: response.reason });
       continue;
     }
+    if (response.partial) cursor.truncated = true;
     if (response.index) {
       if (batch[i]!.child || response.entries.length > childrenLimit)
         cursor.truncated = true;
@@ -304,12 +313,13 @@ async function pages(
   const responses = await Promise.all(
     batch.map(({ url }) =>
       url === cursor.home.url
-        ? { page: cursor.home }
+        ? { page: cursor.home, partial: false }
         : readPage(net, scope, url, false),
     ),
   );
   cursor.seen.push(...batch.map((t) => t.url));
   for (const response of responses) {
+    if (response.partial) cursor.truncated = true;
     if (response.page) accept(cursor, result, response.page, depth);
     else result.skipped.push({ url: response.url, reason: response.reason });
   }
@@ -335,7 +345,7 @@ function finishBatch(cursor: CrawlCursor, result: CrawlBatch) {
   if (cursor.read.length === pageLimit) result.truncated = true;
   if (result.truncated)
     result.notes.push(
-      `Coverage is limited to ${pageLimit} pages, one level of child sitemaps and ${depthLimit} levels of links.`,
+      `Coverage is limited to ${pageLimit} pages, one level of child sitemaps, ${depthLimit} levels of links and ${sampleBytes} bytes per document.`,
     );
   if (
     cursor.titles.length >= 4 &&

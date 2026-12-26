@@ -94,7 +94,11 @@ async function addressFor(dns: Resolver, host: string) {
   return addresses[0];
 }
 
-async function text(response: Response, resource: Resource) {
+async function text(
+  response: Response,
+  resource: Resource,
+  sampleBytes: number | undefined,
+) {
   const contentType = response.headers
     .get("content-type")
     ?.split(";")[0]
@@ -107,18 +111,30 @@ async function text(response: Response, resource: Resource) {
     (encoding && encoding !== "identity")
   )
     throw new SiteError("unreadable", "unsupported_type");
-  const limit = limits[resource];
-  if (Number(response.headers.get("content-length")) > limit)
+  const sample =
+    sampleBytes !== undefined &&
+    (resource === "page" || resource === "sitemap");
+  const limit = sample
+    ? Math.min(sampleBytes, limits[resource])
+    : limits[resource];
+  if (!sample && Number(response.headers.get("content-length")) > limit)
     throw new SiteError("unreadable", "too_large");
-  if (!response.body) return "";
+  if (!response.body) return { body: "", partial: false };
   const chunks: Uint8Array[] = [];
   let length = 0;
+  let partial = false;
   for await (const part of response.body) {
+    if (length + part.byteLength > limit) {
+      if (!sample) throw new SiteError("unreadable", "too_large");
+      chunks.push(part.subarray(0, limit - length));
+      length = limit;
+      partial = true;
+      break;
+    }
     length += part.byteLength;
-    if (length > limit) throw new SiteError("unreadable", "too_large");
     chunks.push(part);
   }
-  return Buffer.concat(chunks, length).toString("utf8");
+  return { body: Buffer.concat(chunks, length).toString("utf8"), partial };
 }
 
 function transport(network: Network, signal: AbortSignal) {
@@ -155,14 +171,20 @@ export function guardedFetch(url: URL, signal: AbortSignal) {
   return transport(network, signal)(url, "*/*");
 }
 
-export function publicClient(network: Network, signal: AbortSignal) {
+export function publicClient(
+  network: Network,
+  signal: AbortSignal,
+  sampleBytes?: number,
+) {
   const request = transport(network, signal);
   return async (url: URL, resource: Resource) => {
     const response = await request(url, formats[resource].join(", "));
     try {
-      const body =
-        response.status === 200 ? await text(response, resource) : "";
-      return { status: response.status, headers: response.headers, body };
+      const content =
+        response.status === 200
+          ? await text(response, resource, sampleBytes)
+          : { body: "", partial: false };
+      return { status: response.status, headers: response.headers, ...content };
     } finally {
       if (!response.bodyUsed) await response.body?.cancel();
     }

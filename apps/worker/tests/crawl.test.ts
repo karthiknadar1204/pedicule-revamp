@@ -108,20 +108,22 @@ test("served origin, site folder, public parameters and denied pages constrain e
       "external_redirect",
     ]);
     expect(
-      requests.filter(
-        (url) => !url.endsWith("/robots.txt") && !url.endsWith(".xml"),
-      ),
-    ).toEqual([
-      url,
-      ...[
-        "/shop/",
-        "/shop/guide?locale=es",
-        "/shop/guide?locale=it",
-        "/shop/article",
-        "/shop/noindex",
-        "/shop/jump",
-      ].map((path) => served + path),
-    ]);
+      requests
+        .filter((url) => !url.endsWith("/robots.txt") && !url.endsWith(".xml"))
+        .sort(),
+    ).toEqual(
+      [
+        url,
+        ...[
+          "/shop/",
+          "/shop/guide?locale=es",
+          "/shop/guide?locale=it",
+          "/shop/article",
+          "/shop/noindex",
+          "/shop/jump",
+        ].map((path) => served + path),
+      ].sort(),
+    );
     const doc = await renderDocument(url, url, excluded, network);
     expect(doc.page.href).toBe(served + "/shop/");
     expect(doc.allowed(new URL(served + "/shop/styles.css"))).toBe(true);
@@ -284,6 +286,51 @@ test("a partial sitemap keeps its first 150 candidates and a dead map recovers t
     );
   } finally {
     await close();
+  }
+});
+
+test("large documents retain complete entries within the sample and earlier indexes have priority", async () => {
+  const padding = "x".repeat(410_000);
+  const server = await serveSite(({ pathname }) => {
+    if (pathname === "/")
+      return html("<title>Home</title><h1>Weekly<br>classes</h1>");
+    if (pathname === "/sitemap.xml") return map([site + "/child.xml"], true);
+    if (pathname === "/child.xml")
+      return new Response(
+        `<urlset><url><loc>${site}/first</loc></url><!--${padding}--><url><loc>${site}/outside</loc></url></urlset>`,
+        { headers: { "Content-Type": "application/xml" } },
+      );
+    if (pathname === "/sitemap_index.xml") return map([site + "/next"], false);
+    if (pathname === "/first")
+      return html(
+        `<title>First</title><h1>First</h1><!--${padding}--><a href="/outside">Unread</a>`,
+      );
+    if (pathname === "/next") return html("<title>Next</title>");
+    return missing();
+  });
+  try {
+    const result = await scan(server.network, site, []);
+    expect(result.home?.h1).toBe("Weekly classes");
+    expect(result.pages.map((p) => p.title)).toEqual(["First", "Next"]);
+    expect(result.pages[0]?.links).toEqual([]);
+    expect(result.batches.at(-1)?.truncated).toBe(true);
+    expect(server.requests).not.toContain(site + "/outside");
+  } finally {
+    await server.close();
+  }
+});
+
+test("a successful response with a non-page content type does not trigger repository fallback", async () => {
+  const server = await serveSite(({ pathname }) =>
+    pathname === "/" ? new Response("download") : missing(),
+  );
+  try {
+    const batch = await crawlBatch(site, [], null, server.network);
+    expect(batch.skipped[0]?.reason).toBe("unsupported_type");
+    expect(batch.unreachable).toBe(false);
+    expect(batch.denied).toBe(false);
+  } finally {
+    await server.close();
   }
 });
 

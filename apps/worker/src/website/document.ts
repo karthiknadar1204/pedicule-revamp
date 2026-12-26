@@ -63,6 +63,7 @@ export function pageRequest(
   network: Network,
   crawl?: {
     timeoutMs: number;
+    sampleBytes?: number;
     policies: Map<string, Rules>;
     prepare: (url: URL, resource: "robots" | "page" | "sitemap") => URL;
   },
@@ -71,7 +72,7 @@ export function pageRequest(
     allowed: boolean | null;
   } = { finalUrl: null, httpStatus: null, redirects: [], allowed: null };
   const signal = AbortSignal.timeout(crawl?.timeoutMs ?? 12_000);
-  const client = publicClient(network, signal);
+  const client = publicClient(network, signal, crawl?.sampleBytes);
   const get: Client = (url, resource) => {
     if (crawl && (resource === "robots" || resource === "sitemap"))
       return client(crawl.prepare(url, resource), resource);
@@ -96,7 +97,7 @@ export function pageRequest(
       if (!trace.allowed) throw new SiteError("blocked", "robots_denied");
       if ((crawl ? rules : previous)?.getCrawlDelay(agent))
         throw new SiteError("blocked", "crawl_delay");
-      const { status, headers, body } = await get(page, "page").catch(
+      const { status, headers, body, partial } = await get(page, "page").catch(
         (error) => {
           if (
             error instanceof SiteError &&
@@ -136,7 +137,7 @@ export function pageRequest(
       )
         throw new SiteError("blocked", "robots_denied");
 
-      return { $, page, rules, headers, body };
+      return { $, page, rules, headers, body, partial };
     }
   }
   function failure(error: unknown) {
@@ -170,6 +171,7 @@ export type PageDocument = {
   page: URL;
   rules: Rules;
   body: string;
+  partial: boolean;
   headers: Headers;
 };
 
