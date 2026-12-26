@@ -692,12 +692,14 @@ test("the model settings drawer saves distinct suggestion and analysis keys with
     await button(page, "Model settings").click();
     await expect(drawer).toBeVisible();
     await expect(drawer).toHaveAttribute("data-side", "right");
-    await expect(field("Question suggestions")).toBeEnabled();
+    await expect(
+      field("Website profile and question suggestions"),
+    ).toBeEnabled();
   }
   await page.goto(dashboard + "&view=providers");
   await openSettings();
   await expect(drawer.getByRole("combobox")).toHaveCount(2);
-  await field("Question suggestions").click();
+  await field("Website profile and question suggestions").click();
   await option(/^GPT-5\.4 mini · OpenAI/).click();
   await field("Sentiment and recommendations").click();
   await option(/^Gemini 3\.1 Flash-Lite · Google/).click();
@@ -720,11 +722,13 @@ test("the model settings drawer saves distinct suggestion and analysis keys with
   await expect(drawer).toBeHidden();
   await page.reload();
   await openSettings();
-  await expect(field("Question suggestions")).toContainText("GPT-5.4 mini");
+  await expect(field("Website profile and question suggestions")).toContainText(
+    "GPT-5.4 mini",
+  );
   await expect(field("Sentiment and recommendations")).toContainText(
     "Gemini 3.1 Flash-Lite",
   );
-  await field("Question suggestions").click();
+  await field("Website profile and question suggestions").click();
   await option(/^Default · /).click();
   await button(drawer, "Cancel").click();
   await expect(drawer).toBeHidden();

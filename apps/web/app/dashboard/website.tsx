@@ -34,6 +34,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { portfolio } from "./paths";
+import { Inventory } from "./inventory";
 import { Preview, Profile, Review, type Edits } from "./site-profile";
 import ui from "./workspace.module.css";
 import styles from "./website.module.css";
@@ -575,6 +576,21 @@ export function Website({
             )}
             {error && <p role="alert">{error}</p>}
             {notice && <p aria-live="polite">{notice}</p>}
+            {site && !reviewing && primary?.status === "verified" && (
+              <Inventory
+                path={path}
+                manage={manage}
+                owner={workspace.role === "owner"}
+                site={site}
+                onSave={setSite}
+                providers={
+                  portfolio(workspace.id) +
+                  "&project=" +
+                  projectId +
+                  "&view=providers&section=connections"
+                }
+              />
+            )}
             {site && manage && <Verification site={site} post={post} />}
             {site && manage && !reviewing && (
               <details className={styles.fold}>
