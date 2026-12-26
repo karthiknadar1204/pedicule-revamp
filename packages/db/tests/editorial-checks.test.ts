@@ -391,13 +391,17 @@ test("link placement never grows after replay or inserts into a heading, code or
     title,
     url: url + "classes/" + n,
   }));
-  ctx.draft.markdown += "\n\n" + more;
+  ctx.draft.markdown +=
+    "\n\n[Other information](" + url + "classes/6)\n\n" + more;
   const first = editorialChecks(ctx).draft;
   expect(
     first.citations.filter(
-      (c) => c.internal && c.url.startsWith(url + "classes/"),
+      (c) => c.insertedAnchor && c.url.startsWith(url + "classes/"),
     ),
   ).toHaveLength(5);
+  expect(
+    first.citations.filter((c) => c.url.startsWith(url + "classes/")),
+  ).toHaveLength(6);
   expect(first.markdown).toContain("## Study practice\n");
   expect(editorialChecks({ ...ctx, draft: first }).draft).toEqual(first);
 });

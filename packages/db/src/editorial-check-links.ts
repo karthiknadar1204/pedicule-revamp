@@ -82,7 +82,11 @@ export function canonicalLinks(ctx: EditorialContext) {
     })
     .join("\n");
 }
-function references(ctx: EditorialContext, issues: EditorialIssue[]) {
+function references(
+  ctx: EditorialContext,
+  issues: EditorialIssue[],
+  insertions?: Map<string, string>,
+) {
   const map = destinations(ctx);
   const draft = syncFaq(ctx.draft, ctx.draft.markdown);
   let section = ctx.plan.title;
@@ -127,7 +131,15 @@ function references(ctx: EditorialContext, issues: EditorialIssue[]) {
       const ids = prior?.factIds.filter((id) =>
         destination.factIds.includes(id),
       );
+      const anchor =
+        insertions?.get(url) ??
+        draft.citations.find(
+          (c) => c.url === url && c.insertedAnchor === match[1],
+        )?.insertedAnchor;
       citations.push({
+        ...(destination.internal && anchor && anchor === match[1]
+          ? { insertedAnchor: anchor }
+          : {}),
         ...destination,
         section,
         factIds: ids?.length ? ids : destination.factIds,
@@ -143,7 +155,11 @@ export function synchronizeArticle(ctx: EditorialContext): ArticleDraft {
   );
 }
 
-function addLinks(ctx: EditorialContext, fixes: string[]) {
+function addLinks(
+  ctx: EditorialContext,
+  fixes: string[],
+  insertions: Map<string, string>,
+) {
   const { input, evidence, draft } = ctx;
   if (!input.internalLinks) return draft.markdown;
   const lines = proseLines(draft.markdown).lines;
@@ -165,9 +181,9 @@ function addLinks(ctx: EditorialContext, fixes: string[]) {
         ),
   );
   let count = new Set(
-    candidates
-      .map((c) => key(c.url))
-      .filter((k) => k && existing.has(k) && k !== key(input.profile.url)),
+    draft.citations
+      .filter((c) => c.insertedAnchor && existing.has(key(c.url)))
+      .map((c) => key(c.url)),
   ).size;
   for (const { url, title, keywords } of candidates) {
     if (count >= 5) break;
@@ -202,6 +218,7 @@ function addLinks(ctx: EditorialContext, fixes: string[]) {
         " ".repeat(link.length) +
         plain[i]!.slice(after);
       fixes.push(`Linked “${anchor}” to ${url}.`);
+      insertions.set(encode(url), anchor);
       existing.add(key(url));
       count++;
       break;
@@ -215,10 +232,12 @@ export function checkLinks(
   fixes: string[],
 ) {
   const { evidence, input } = ctx;
-  const markdown = addLinks(ctx, fixes);
+  const insertions = new Map<string, string>();
+  const markdown = addLinks(ctx, fixes, insertions);
   const draft = references(
     { ...ctx, draft: { ...ctx.draft, markdown } },
     issues,
+    insertions,
   );
   const external = new Set<string>();
   for (const source of evidence.sources) {

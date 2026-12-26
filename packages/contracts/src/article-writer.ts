@@ -52,6 +52,7 @@ export type ArticleDraft = {
   faq: { question: string; answer: string }[];
   faqHeading: string | null;
   citations: {
+    insertedAnchor?: string;
     section: string;
     url: string;
     title: string;
