@@ -25,6 +25,7 @@ const catalog = operations.map((operation) => {
     "track_keywords",
     "check_serp",
     "suggest_keywords",
+    "submit_writer_task",
   ].includes(operation.name);
   const inputSchema = z.toJSONSchema(operation.input, {
     io: "input",
@@ -157,18 +158,14 @@ export function agentAPI(
   vaultKey: string | undefined,
   workflows: WorkflowControl | undefined,
 ) {
-  const routes = new Hono();
+  const routes = new Hono<{ Variables: { grant: Grant } }>();
   const store = agentStore(database);
   const rates = new Map<string, number>();
   let minute = 0;
   for (const path of ["/api/mcp", "/api/v1/agent", "/api/v1/agent/:name"]) {
     routes.all(
       path,
-      bodyLimit({
-        maxSize: 64 * 1024,
-        onError: (c) => c.json({ code: "PAYLOAD_TOO_LARGE" }, 413),
-      }),
-      async (c) => {
+      async (c, next) => {
         const mcp = path === "/api/mcp";
         const resource = mcp ? "/api/mcp" : "/api/v1";
         const caller = c.req.header("Origin");
@@ -211,6 +208,18 @@ export function agentAPI(
           );
           return c.json({ code: "RATE_LIMITED" }, 429);
         }
+        c.set("grant", grant);
+        const writing =
+          grant.scopes.includes("writer") &&
+          (mcp || c.req.param("name") === "submit_writer_task");
+        return bodyLimit({
+          maxSize: writing ? 1024 * 1024 : 64 * 1024,
+          onError: (c) => c.json({ code: "PAYLOAD_TOO_LARGE" }, 413),
+        })(c, next);
+      },
+      async (c) => {
+        const mcp = path === "/api/mcp";
+        const grant = c.get("grant");
         const { actor, workspaceId, projectId, scopes } = grant;
         const api = connection(store, grant, {
           actor,

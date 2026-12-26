@@ -13,16 +13,22 @@ const supportedScopes = [
   "keywords",
   "research",
   "suggestions",
+  "writer",
 ];
 const help = `Pedicule CLI
   pedicule login [--url http://localhost:3100] [--scopes ${supportedScopes.join(",")}] [--no-open]
   pedicule list
   pedicule get_project
   pedicule get_report --out report.json
+  pedicule get_articles
+  pedicule get_article --json '{"id":"article-uuid"}'
+  pedicule get_writer_tasks
+  pedicule submit_writer_task --json - < answer.json
   pedicule <operation> [--json '{"limit":10}'] [--out file]
   pedicule logout
 
 Sign-in requests read-only access by default. Select a project in the browser.
+Use --scopes writer at login for article access and delegated tasks.
 Use PEDICULE_TOKEN and PEDICULE_URL for an existing REST access token.
 Use PEDICULE_CONFIG_DIR to choose a private session directory.`;
 
@@ -95,7 +101,12 @@ async function run() {
     await logout(session);
     return console.log(JSON.stringify({ connected: false }));
   }
-  const input = command === "list" ? null : body(values.json ?? "{}");
+  const input =
+    command === "list"
+      ? null
+      : body(
+          values.json === "-" ? await Bun.stdin.text() : (values.json ?? "{}"),
+        );
   if (values.out && existsSync(values.out))
     throw new CliError("The export path already exists. Choose another file.");
   const token = session ? await accessToken(session) : supplied;

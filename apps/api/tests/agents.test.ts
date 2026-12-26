@@ -39,7 +39,7 @@ const auth = createAuth(
 );
 const app = createApp("agent-test", database).route(
   "/",
-  authRoutes(auth, database),
+  authRoutes(auth, database, randomBytes(32).toString("base64")),
 );
 const { test: accounts } = await betterAuth({
   ...auth.options,
@@ -142,6 +142,7 @@ test("discover both resources, require an audience-bound bearer and reject off-d
       "keywords",
       "research",
       "suggestions",
+      "writer",
     ],
   });
   expect((await register("http://example.org:42715/callback")).status).toBe(
@@ -158,7 +159,9 @@ async function authorize(workspaceId: string, projectId: string) {
   const { client_id } = (await registered.json()) as { client_id: string };
 
   async function connect(resource: string, requested: string) {
-    const accepted = ["keywords", "research", "suggestions"].includes(requested)
+    const accepted = ["keywords", "research", "suggestions", "writer"].includes(
+      requested,
+    )
       ? ["read", requested]
       : ["read"];
     const state = randomUUID();
@@ -698,5 +701,105 @@ test("31 · scoped proposals stay pending across REST, MCP and CLI retries", asy
     await client.close();
     await server.stop(true);
     await sql.close();
+  }
+}, 30_000);
+
+test("33 · article and delegated task data require the writer grant in REST, CLI and MCP", async () => {
+  const service = workspaceService(database, owner);
+  const { id: workspaceId } = await service.createWorkspace("Article access");
+  const { id: projectId } = await service.createProject(workspaceId, "Edition");
+  const { connect } = await authorize(workspaceId, projectId);
+  const limited = await connect(rest, "suggestions");
+  const writer = await connect(rest, "writer");
+  const tools = await connect(mcp, "writer");
+  const get = (token: Token, method: string) =>
+    app.request(rest + "/agent/" + method, { headers: bearer(token) });
+  const post = (token: Token, data: unknown) =>
+    app.request(rest + "/agent/submit_writer_task", {
+      method: "POST",
+      headers: { ...bearer(token), "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+  const names = [
+    "get_articles",
+    "get_article",
+    "get_writer_tasks",
+    "submit_writer_task",
+  ];
+  for (const name of names) expect((await get(limited, name)).status).toBe(403);
+  const missing = randomUUID();
+  expect((await post(limited, { id: missing, text: "draft" })).status).toBe(
+    403,
+  );
+  expect((await get(writer, "submit_writer_task")).status).toBe(405);
+  expect((await post(writer, { id: missing, text: "  " })).status).toBe(400);
+  expect(
+    (await post(writer, { id: missing, text: "draft", projectId })).status,
+  ).toBe(400);
+  expect(
+    (await get(writer, "get_writer_tasks?projectId=" + projectId)).status,
+  ).toBe(400);
+  expect((await get(writer, "get_article?id=" + missing)).status).toBe(404);
+  expect(await (await get(writer, "get_writer_tasks")).json()).toEqual([]);
+  const client = new Client({ name: "Writer integration", version: "1.0.0" });
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: app.fetch,
+  });
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("/api/mcp", server.url), {
+        requestInit: { headers: bearer(tools) },
+      }),
+    );
+    const catalog = (await client.listTools()).tools;
+    expect(
+      catalog.filter((t) => names.includes(t.name)).map((t) => t.name),
+    ).toEqual(names);
+    expect(
+      catalog.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name),
+    ).toEqual(["submit_writer_task"]);
+    const articles = await cli(server.url, writer, "get_articles", {});
+    expect(articles).toEqual({ rows: [], offset: 0, total: 0 });
+    const [response] = CallToolResultSchema.parse(
+      await client.callTool({ name: "get_articles", arguments: {} }),
+    ).content;
+    if (response?.type !== "text") throw new Error("Missing article response");
+    expect(JSON.parse(response.text)).toEqual(articles);
+    const answer = { id: missing, text: "À".repeat(40000) };
+    const stale = CallToolResultSchema.parse(
+      await client.callTool({ name: "submit_writer_task", arguments: answer }),
+    );
+    expect(stale.isError).toBeTrue();
+    expect(stale.content[0]).toMatchObject({
+      type: "text",
+      text: JSON.stringify({ code: "CONTENT_CHANGED" }),
+    });
+    const submission = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        import.meta.dir + "/../../cli/src/index.ts",
+        "submit_writer_task",
+        "--json",
+        "-",
+      ],
+      {
+        env: {
+          PEDICULE_URL: server.url.origin,
+          PEDICULE_TOKEN: writer.access_token,
+        },
+        stdin: new Blob([JSON.stringify(answer)]),
+        stderr: "pipe",
+      },
+    );
+    expect(await new Response(submission.stderr).text()).toContain(
+      "HTTP 409 CONTENT_CHANGED",
+    );
+    expect(await submission.exited).toBe(1);
+  } finally {
+    await client.close();
+    await server.stop(true);
   }
 }, 30_000);

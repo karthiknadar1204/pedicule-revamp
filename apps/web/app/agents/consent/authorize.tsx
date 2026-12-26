@@ -39,6 +39,11 @@ function projectLabel(project: ProjectChoice) {
 
 const extraScopes = [
   {
+    name: "writer",
+    label:
+      "Read drafts and sources and answer delegated writing tasks. Answers resume the article and can lead to further charges on your project keys.",
+  },
+  {
     name: "suggestions",
     label:
       "Propose article ideas for your approval. Only you can approve or reorder them.",
