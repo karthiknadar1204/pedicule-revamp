@@ -8,6 +8,7 @@ import {
 import {
   reviewableClaims,
   claimEvidence,
+  claimQuestions,
   resolveClaim,
   citationEdit,
 } from "../src/editorial-judge-claims";
@@ -299,4 +300,117 @@ test("restoring a removed localized FAQ rebuilds its heading and answers from th
     draft.markdown + "\n\n**Another subsection**\n\nBody.",
   );
   expect(other.faq).toEqual([]);
+});
+const selected = (choice: string) => ({
+  type: "choice" as const,
+  choice,
+  confidence: 0.97,
+  probabilities: { [choice]: 0.97, other: 0.03 },
+});
+test("conflict evidence resolves to the precise passage and source in a second question page", () => {
+  const unit = reviewableClaims(
+    "Each group is promised 290 GB ([docs.org](https://docs.org/capacity)).",
+    "en",
+  ).units[0]!;
+  const facts = Array.from({ length: 32 }, (_, index) => ({
+    id: "f" + (index + 1),
+    url: "https://docs.org/capacity",
+    quote:
+      index === 31
+        ? "The maximum capacity per group is 120 GB."
+        : "Section " + index + " concerns membership.",
+    own: false,
+  }));
+  const task = modelTask.parse(claimQuestions(facts.slice(0, 31), unit));
+  if (task.kind !== "judge") throw new Error("Claim task must be a judgment");
+  expect(task.questions.support?.type).toBe("choice");
+  expect(task.questions.conflict?.type).toBe("choice");
+  const result = resolveClaim(unit, facts, [
+    {
+      support: selected("none"),
+      conflict: selected("none"),
+      contradiction: { type: "noul", noul: 0.02 },
+    },
+    {
+      support: selected("none"),
+      conflict: selected("p0"),
+      contradiction: { type: "noul", noul: 0.96 },
+    },
+  ]);
+  expect(result.claim).toMatchObject({
+    verdict: "contradicted",
+    confidence: 0.96,
+    factIds: ["f32"],
+    quote: facts[31]!.quote,
+  });
+  expect(result.claim.reason).toContain(facts[31]!.quote);
+  expect(result.issues[0]).toMatchObject({
+    code: "contradiction",
+    severity: "block",
+    passage: unit.raw,
+    factIds: ["f32"],
+  });
+});
+test("the conflicting owner quote controls over a competing supporting offer", () => {
+  const unit = reviewableClaims(
+    "The $39 plan includes 220 GB ([storage.org](https://storage.org/pricing)).",
+    "en",
+  ).units[0]!;
+  const competitor = {
+    id: "f3",
+    url: "https://storage.net/pricing",
+    quote: "220 GB for $39.",
+    own: false,
+  };
+  const owner = {
+    id: "S1",
+    url: "https://storage.org/pricing",
+    quote: "$39 per month includes 120 GB.",
+    own: true,
+  };
+  const proof = [competitor, owner];
+  const conflicting = resolveClaim(unit, proof, [
+    {
+      support: selected("p0"),
+      conflict: selected("p1"),
+      offer: { type: "noul", noul: 0.94 },
+    },
+  ]);
+  expect(conflicting.claim.factIds).toEqual(["S1"]);
+  expect(conflicting.claim.quote).toBe(owner.quote);
+  expect(conflicting.claim.reason).toContain(owner.quote);
+  expect(conflicting.claim.reason).not.toContain(competitor.quote);
+  expect(conflicting.issues[0]).toMatchObject({
+    code: "own_offer",
+    factIds: ["S1"],
+  });
+  const unavailable = resolveClaim(unit, proof, [
+    {
+      support: selected("none"),
+      conflict: selected("p0"),
+      offer: { type: "noul", noul: 0.94 },
+    },
+  ]);
+  expect(unavailable.claim.factIds).toEqual([]);
+  expect(unavailable.claim.quote).toBeUndefined();
+  expect(unavailable.claim.reason).not.toContain(competitor.quote);
+});
+test("a repaired compound sentence can cite two separate claims without changing the introduction", () => {
+  const item = { ...issue, code: "unsupported_claim" };
+  const targets = repairTargets(ctx, [item]);
+  const replacement =
+    "Groups receive 120 GB ([docs.org](https://docs.org/capacity)). A single plan costs $39 ([storage.org](https://storage.org/pricing)).";
+  const { draft: edited } = applyRepair(
+    ctx,
+    targets,
+    "@@section_1\n" + replacement,
+  );
+  expect(edited.markdown).toEqual(
+    draft.markdown.replace(claim, () => replacement),
+  );
+  const reviewed = reviewableClaims(edited.markdown, "en");
+  expect(reviewed.units.map((unit) => unit.links)).toEqual([
+    ["https://docs.org/capacity"],
+    ["https://storage.org/pricing"],
+  ]);
 });

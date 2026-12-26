@@ -156,16 +156,24 @@ export async function evaluate(
     );
   return result.answers;
 }
-function claimQuestions(passages: Passage[], unit: Claim): JudgeTask {
+export function claimQuestions(passages: Passage[], unit: Claim): JudgeTask {
   const criteria: Record<string, string> = {
     none: "No single passage supports this claim with the same meaning and conditions.",
+  };
+  const conflicts: Record<string, string> = {
+    none: "No passage directly conflicts with a material claim about the same subject under the same conditions.",
   };
   const evidence = passages.map((p, i) => {
     const id = "p" + i;
     criteria[id] = "Passage " + id + " directly supports the claim in context.";
+    conflicts[id] =
+      "Passage " +
+      id +
+      " establishes a different value, condition, combination or assertion.";
     return {
       id,
       source: p.own ? "owner" : "external",
+      url: p.url,
       quote: p.quote,
       cited: unit.links.includes(p.url),
     };
@@ -174,8 +182,14 @@ function claimQuestions(passages: Passage[], unit: Claim): JudgeTask {
     support: {
       type: "choice",
       instructions:
-        "Find the strongest direct evidence for the claim. Respect units, conditions and scope. Prefer cited evidence when equally strong. A URL or a shared phrase by itself is insufficient.",
+        "Choose a single passage only if it supports every material factual assertion in the claim. If different passages are needed for different assertions, choose none. Respect units, conditions and scope. Prefer cited evidence when equally strong. A URL or a shared phrase by itself is insufficient.",
       criteria,
+    },
+    conflict: {
+      type: "choice",
+      instructions:
+        "Independently identify the single passage that most clearly disproves this claim. For this site's offer, choose its own precise price or plan description. Select none if evidence is merely incomplete, refers to a different service, or makes a compatible statement.",
+      criteria: conflicts,
     },
     contradiction: {
       type: "noul",
@@ -188,7 +202,14 @@ function claimQuestions(passages: Passage[], unit: Claim): JudgeTask {
         "This is advice, an example, conditional reasoning, or navigation. It makes no unsupported assertion of objective fact, product capability, tested outcome, or personal experience.",
     },
   };
-  if (unit.figures.length && passages.some((p) => p.own))
+  if (
+    passages.some(
+      (p) =>
+        p.own &&
+        (unit.figures.length ||
+          (unit.links.includes(p.url) && /\p{Nd}/u.test(unit.text))),
+    )
+  )
     questions.offer = {
       type: "noul",
       instructions:
@@ -210,6 +231,9 @@ export function resolveClaim(
   results: JudgmentAnswers[],
 ) {
   let best: Passage | undefined;
+  let conflict: Passage | undefined, ownerConflict: Passage | undefined;
+  let conflictConfidence = 0,
+    ownerConfidence = 0;
   let support = 0,
     contradiction = 0,
     offer = 0,
@@ -221,6 +245,18 @@ export function resolveClaim(
       a.choice === "none"
         ? undefined
         : evidence[batch * 31 + Number(a.choice.slice(1))];
+    const opposed = answers.conflict;
+    if (opposed?.type === "choice" && opposed.choice !== "none") {
+      const candidate = evidence[batch * 31 + Number(opposed.choice.slice(1))];
+      if (candidate && opposed.confidence > conflictConfidence) {
+        conflict = candidate;
+        conflictConfidence = opposed.confidence;
+      }
+      if (candidate?.own && opposed.confidence > ownerConfidence) {
+        ownerConflict = candidate;
+        ownerConfidence = opposed.confidence;
+      }
+    }
     if (pick && a.confidence > support) {
       best = pick;
       support = a.confidence;
@@ -233,7 +269,7 @@ export function resolveClaim(
     reasoning = Math.max(reasoning, probability(answers, "reasoning"));
   }
   const issues: EditorialIssue[] = [];
-  const factIds = best && best.id !== "site" ? [best.id] : [];
+
   const verdict = (
     status: EditorialClaim["verdict"],
     reason: string,
@@ -241,17 +277,40 @@ export function resolveClaim(
     code: string,
     severity: EditorialIssue["severity"],
   ) => {
+    const selected =
+      code === "own_offer"
+        ? ownerConflict
+        : status === "contradicted"
+          ? conflict
+          : best;
+    const factIds = selected && selected.id !== "site" ? [selected.id] : [];
+    const message =
+      selected && (status === "contradicted" || selected.own)
+        ? reason +
+          " " +
+          (selected.own ? "Site" : "Source") +
+          " evidence: “" +
+          selected.quote +
+          "”"
+        : reason;
     if (code)
       issues.push({
         code,
         severity,
         confidence,
         passage: unit.raw,
-        message: reason,
+        message,
         factIds,
       });
     return {
-      claim: { text: unit.text, verdict: status, reason, confidence, factIds },
+      claim: {
+        text: unit.text,
+        verdict: status,
+        reason: message,
+        ...(selected && { quote: selected.quote }),
+        confidence,
+        factIds,
+      },
       issues,
       best,
     };
