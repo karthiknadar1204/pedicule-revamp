@@ -97,6 +97,17 @@ afterAll(async () => {
   await Promise.all([api.close(), worker.close(), db.close()]);
 });
 
+test("a project without a website can open Search without claiming a connection", async () => {
+  const { id: workspaceId } = await org.createWorkspace("New");
+  const { id: projectId } = await org.createProject(workspaceId, "Empty");
+  const report = await searchService(api, owner, {
+    workspaceId,
+    projectId,
+  }).dashboard({}, rolling24);
+  expect(report.report.link).toBeNull();
+  expect(report.report.road).toBeNull();
+  expect(report.report.reportedDays).toBe(0);
+});
 async function project() {
   const { id: workspaceId } = await org.createWorkspace("Inspect");
   const { id: projectId } = await org.createProject(workspaceId, "Studio");

@@ -3,6 +3,7 @@ import {
   googleMatch,
   setupProperty,
   type CurrentUser,
+  type CrawlPage,
   type GoogleLink,
   type SearchFilters,
   type SearchDashboard,
@@ -14,6 +15,7 @@ import type { Database } from "./index";
 import { propertyLinks } from "./google-schema";
 import { readGoogleLinks } from "./google-service";
 import { matches, type ProviderScope } from "./provider-targets";
+import { projects } from "./workspace-schema";
 import { siteProfiles } from "./site-schema";
 import { inventories } from "./inventory-schema";
 import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
@@ -30,7 +32,27 @@ async function context(tx: Tx, scope: ProviderScope) {
     })
     .from(siteProfiles)
     .where(matches(scope, siteProfiles));
-  const { url, verified } = required(site);
+  if (!site) {
+    const [project] = await tx
+      .select({ id: projects.id })
+      .from(projects)
+      .where(
+        and(
+          eq(projects.workspaceId, scope.workspaceId),
+          eq(projects.id, scope.projectId),
+        ),
+      );
+    required(project);
+    return {
+      link: null,
+      verified: false,
+      url: "",
+      articles: [],
+      indexing: null,
+      requested: {},
+    };
+  }
+  const { url, verified } = site;
   const links = await readGoogleLinks(tx, scope.workspaceId, scope.projectId);
   const link =
     links.find(
@@ -46,27 +68,18 @@ async function context(tx: Tx, scope: ProviderScope) {
     : [];
   const indexing = record?.indexing?.state ?? null;
   const requested = record?.indexing?.requested ?? {};
-  const [crawl] = verified
-    ? await tx
-        .execute<{
-          pages:
-            | Pick<
-                import("@repo/contracts").CrawlPage,
-                "url" | "purpose" | "published" | "title" | "h1"
-              >[]
-            | null;
-        }>(
-          sql`
-   select jsonb_agg(jsonb_build_object('url',p->>'url','title',p->>'title','h1',p->>'h1','purpose',p->>'purpose','published',p->>'published')) as pages
-   from ${inventories} i join site_profiles s using (workspace_id,project_id)
-   cross join lateral jsonb_array_elements(i.snapshot->'pages') p
-   where i.workspace_id=${scope.workspaceId} and i.project_id=${scope.projectId} and i.url=s.url and i.exclusions=s.exclusions
-   and i.snapshot->>'source' is distinct from 'repo' and (p->>'exact')::boolean and p->>'purpose'='article'
- `,
-        )
-        .then((r) => r.rows)
-    : [];
-  const articles: SearchArticle[] = (crawl?.pages ?? [])
+  const pages = verified
+    ? await tx.execute<
+        Pick<CrawlPage, "url" | "published" | "title" | "h1">
+      >(sql`
+    select p->>'url' as url,p->>'title' as title,p->>'h1' as h1,p->>'published' as published
+    from ${inventories} i join site_profiles s using (workspace_id,project_id)
+    cross join lateral jsonb_array_elements(i.snapshot->'pages') p
+    where i.workspace_id=${scope.workspaceId} and i.project_id=${scope.projectId} and i.url=s.url and i.exclusions=s.exclusions
+    and i.snapshot->>'source' is distinct from 'repo' and (p->>'exact')::boolean and p->>'purpose'='article'
+  `)
+    : null;
+  const articles: SearchArticle[] = (pages?.rows ?? [])
     .filter((p) => sitePage(p.url, url))
     .map((p) => ({
       page: p.url,
@@ -157,7 +170,7 @@ export function searchService(
         rolling?.current.impressions ?? 0,
       );
       return {
-        report,
+        report: url ? report : { ...report, road: null },
         manage: can(role, "connections.manage"),
         rolling,
         hours,

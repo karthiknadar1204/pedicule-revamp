@@ -22,11 +22,6 @@ async function repairSelection(
   const { siteUrl, property, firstSync } = job.request;
   if (!firstSync || !siteUrl) return false;
   const available = await googleProperties(token, "search");
-  if (
-    new URL(siteUrl).pathname === "/" &&
-    available.some((p) => p.id === property.id)
-  )
-    return false;
   const selected = chooseSearchProperty(siteUrl, available, property.id);
   if (!selected) throw new GoogleError("forbidden");
   if (selected.id === property.id) return false;

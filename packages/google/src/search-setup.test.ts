@@ -50,6 +50,13 @@ test("verified matching properties win in domain and exact URL order while an ac
     { siteUrl: first, permissionLevel: "siteRestrictedUser" },
     { siteUrl: site, permissionLevel: "siteFullUser" },
   ]);
+  const parent = "sc-domain:example.org";
+  const explicit = searchProperties([
+    { siteUrl: parent, permissionLevel: "siteOwner" },
+  ]);
+  expect(chooseSearchProperty(site, explicit, null)).toBeNull();
+  expect(chooseSearchProperty(site, explicit, parent)?.id).toBe(parent);
+  expect(chooseSearchProperty(site + "docs/", explicit, parent)).toBeNull();
   expect(chooseSearchProperty(site, sites, domain)?.id).toBe(site);
   expect(chooseSearchProperty(site, sites, first)?.id).toBe(first);
   const verified = searchProperties([

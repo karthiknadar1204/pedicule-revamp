@@ -287,11 +287,14 @@ export function SearchView({ data, filters, path, base }: Props) {
       </header>
       {error && <p role="alert">{error}</p>}
       {!link ? (
-        <Card className="p-6 text-sm">
-          Connect a matching Search Console property to see clicks, impressions,
-          rankings and Google indexing. Research can begin before traffic
-          arrives.
-        </Card>
+        <>
+          <Signals r={r} />
+          <Card className="p-6 text-sm">
+            Connect a matching Search Console property to see clicks,
+            impressions, rankings and Google indexing. Research can begin before
+            traffic arrives.
+          </Card>
+        </>
       ) : (
         <>
           <Refresh active={importing(link)} />
