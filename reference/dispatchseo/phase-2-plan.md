@@ -1,6 +1,6 @@
 # Pedicule Phase 2 rebuild plan
 
-**Status** · [Stage 25A](README.md#stage-25a-validation), [Stage 25B](README.md#stage-25b-validation), [Stage 25C](README.md#stage-25c-validation) and [Stage 26](README.md#stage-26-validation) passed local validation on `phase2-rebuild` from the Stage 24 checkpoint. Stage 27A is next. Stage 26 used existing authorized connections. Fresh installation and consent checks carry into Stages 27–28. Production remains unchanged.
+**Status** · [Stage 25A](README.md#stage-25a-validation), [Stage 25B](README.md#stage-25b-validation), [Stage 25C](README.md#stage-25c-validation), [Stage 26](README.md#stage-26-validation) and [Stage 27A](README.md#stage-27a-validation) passed local validation on `phase2-rebuild` from the Stage 24 checkpoint. Stage 27B is next. GitHub OAuth used the existing installation. Fresh installation, organization approval and public webhook delivery remain unverified on GitHub. Production remains unchanged.
 
 [Stage index](#stage-index) · [Reference comparison](README.md) · [Missing behaviors](missing.md) · [Magnify evidence](magnify.md) · [Schema review](#schema-review) · [Stage acceptance](#stage-acceptance) · [Previous stage mapping](#previous-stage-mapping)
 

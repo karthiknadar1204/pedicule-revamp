@@ -6,6 +6,8 @@ How installation ownership, the live domain, the relevant application folder and
 
 The comparison uses DispatchSEO `3926fea` and Pedicule `eb02110`. [Status definitions](README.md#status-definitions) describe the evidence required for each result. The checks below are acceptance scenarios.
 
+[Stage 27A validation](README.md#stage-27a-validation) records the rebuilt connection, recovery and revocation behavior. The table below preserves the original baseline. Repository identification continues in Stage 27B.
+
 | ID | Decision | Status |
 | --- | --- | --- |
 | [27.01](#2701-app-installation-and-user-proof) | App installation and user proof | Different |
