@@ -1,10 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { readMigrationConfig } from "@repo/config";
 import { resourceId } from "@repo/contracts";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { openDatabase } from "../src";
-import { challenges, contentIdeas, siteProfiles } from "../src/schema";
-import { required } from "../src/tenant";
+import { defaultWriter } from "../src/article-input";
+import {
+  articleRuns,
+  challenges,
+  contentIdeas,
+  siteProfiles,
+} from "../src/schema";
+import { required, type Tx } from "../src/tenant";
 
 const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
 if (
@@ -43,6 +49,8 @@ try {
       verifiedAt: new Date(),
     });
     if (process.argv[4] === "empty") return [];
+    if (process.argv[4] === "articles")
+      return savedArticles(tx, profile, required(process.argv[5]));
     const fields = { ...scope, site: profile.url };
     return tx
       .insert(contentIdeas)
@@ -100,4 +108,158 @@ try {
   console.log(JSON.stringify(rows));
 } finally {
   await db.close();
+}
+
+async function savedArticles(
+  tx: Tx,
+  profile: typeof siteProfiles.$inferSelect,
+  requesterId: string,
+) {
+  const heading = "Match payments to the ledger";
+  const title = "Reconciling supplier invoices";
+  const keyword = "invoice reconciliation";
+  const reason = "No supporting pages could be read.";
+  const url = "https://accounts.example.org/guide";
+  const run = async (topic: string, status: "review" | "parked") => {
+    const ideaId = randomUUID();
+    await tx.insert(contentIdeas).values({
+      ...scope,
+      site: profile.url,
+      id: ideaId,
+      title: topic,
+      keyword: topic,
+      source: "owner",
+      status,
+    });
+    return {
+      ...scope,
+      id: randomUUID(),
+      ideaId,
+      requesterId,
+      context: {
+        settings: defaultWriter,
+        authorization: randomUUID(),
+        check: null,
+        previous: "approved" as const,
+        earliest: null,
+      },
+      input: sql`jsonb_build_object('keyword',${topic}::text,'profile',jsonb_build_object('url',${profile.url}::text))`,
+      memo: {},
+    };
+  };
+  const ready = await run(keyword, "review");
+  const parkedTitle = "vendor reminders";
+  const parked = await run(parkedTitle, "parked");
+  await tx.insert(articleRuns).values([
+    {
+      ...ready,
+      stage: "write",
+      status: "completed",
+      step: "Ready for review",
+      plan: {
+        mode: "new",
+        targetUrl: null,
+        title,
+        slug: "supplier-invoices",
+        description: "Verify supplier invoices against payments.",
+        introduction: "Start with a bank statement.",
+        targetWords: 900,
+        reader: "Accounts payable teams",
+        angle: "Find missing references",
+        intent: ["Reconciliation"],
+        archetype: "reference",
+        sections: [
+          {
+            heading,
+            outcome: "Check each transfer",
+            format: "prose",
+            factIds: ["f1"],
+          },
+        ],
+        gain: { type: "decision_rule", where: heading, backedBy: ["f1"] },
+        layout: { summary: false, table: false, faq: false },
+        reviews: [],
+        faq: [],
+      },
+      evidence: {
+        keyword,
+        grounding: "serp",
+        intent: "informational",
+        medianWords: 900,
+        retrievedAt: new Date().toISOString(),
+        site: {
+          name: profile.company,
+          url: profile.url,
+          about: profile.description,
+          tone: "",
+          ownerFacts: [],
+          rivals: [],
+          pages: [],
+          queries: [],
+          alreadyRanks: null,
+        },
+        sources: [
+          {
+            n: 1,
+            url,
+            title: "Payment matching",
+            host: new URL(url).hostname,
+            date: null,
+            wordCount: 900,
+            type: "guide",
+            headings: [],
+            shingles: [],
+          },
+        ],
+        facts: [
+          {
+            id: "f1",
+            url,
+            claim: "Check the reference",
+            quote: "Use the payment reference to find the invoice.",
+            kind: "step",
+            support: 1,
+            date: null,
+          },
+        ],
+        peopleAlsoAsk: [],
+        relatedSearches: [],
+        coverage: [],
+        organic: [],
+        unread: [],
+      },
+      draft: {
+        markdown: `# ${title}
+
+## ${heading}
+
+Compare the [payment reference](${url}) with each invoice.`,
+        citations: [
+          {
+            section: heading,
+            title: "Payment matching",
+            url,
+            factIds: ["f1"],
+            internal: false,
+          },
+        ],
+        faq: [],
+        faqHeading: null,
+        cover: null,
+        figures: [],
+        warnings: [],
+      },
+    },
+    {
+      ...parked,
+      stage: "research",
+      status: "parked",
+      step: "Search results",
+      reason,
+    },
+  ]);
+  return [
+    { id: ready.id, title },
+    { id: parked.id, title: parkedTitle, reason },
+  ];
 }

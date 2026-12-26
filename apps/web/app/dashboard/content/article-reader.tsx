@@ -6,10 +6,15 @@ import type {
   EvidenceSheet,
   EvidenceUnread,
 } from "@repo/contracts";
-import { ArrowUpRight } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowUpRight, Search } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import { Badge } from "@/components/ui/badge";
 import {
   Table,
@@ -152,17 +157,20 @@ export function Draft({
         </p>
       ))}
       {cover && <Illustration item={cover} sheet={sheet} />}
-      <div className="grid min-w-0 gap-4 text-[16px] leading-[1.8] [&_blockquote]:border-l-2 [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground [&_code]:whitespace-pre-wrap [&_h2]:mt-3 [&_h2]:text-xl [&_h3]:mt-2 [&_h3]:text-lg [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-4 [&_ul]:list-disc [&_ul]:pl-6">
+      <div className="grid min-w-0 gap-4 text-[16px] leading-[1.8] tracking-[-0.005em] text-foreground/90 sm:text-[17px] [&_h2]:text-foreground [&_h3]:text-foreground [&_blockquote]:border-l-2 [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground [&_code]:whitespace-pre-wrap [&_h2]:mt-5 [&_h2]:text-[1.4rem] [&_h2]:font-semibold [&_h3]:mt-2 [&_h3]:text-lg [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-4 [&_ul]:list-disc [&_ul]:pl-6">
         <Markdown
           remarkPlugins={[remarkGfm]}
           skipHtml
           disallowedElements={["img", "input"]}
           components={{
+            h1: () => null,
             a: ({ href, children }) =>
               href ? <Reference url={href}>{children}</Reference> : children,
             h2: ({ children }) => (
               <>
-                <h2>{children}</h2>
+                <h2 data-article-heading tabIndex={-1} className="scroll-mt-32">
+                  {children}
+                </h2>
                 {figures
                   .filter((f) => f.heading === children)
                   .map((item, i) => (
@@ -187,7 +195,9 @@ export function Draft({
       </div>
       {citations.length > 0 && (
         <section className="grid gap-4 border-t pt-5">
-          <h2>Links and citations</h2>
+          <h2 data-article-heading tabIndex={-1} className="scroll-mt-32">
+            Links and citations
+          </h2>
           {citations.map((c, i) => (
             <div className="grid gap-2" key={i}>
               <p className="text-xs text-muted-foreground">
@@ -213,7 +223,9 @@ export function Plan({
   return (
     <section className="grid gap-5">
       <div className="grid gap-2">
-        <h2>{plan.title}</h2>
+        <h2 data-article-heading tabIndex={-1} className="scroll-mt-32">
+          Page details
+        </h2>
         {plan.targetUrl ? (
           <Reference url={plan.targetUrl}>{plan.targetUrl}</Reference>
         ) : (
@@ -234,20 +246,28 @@ export function Plan({
         <p className="text-muted-foreground">{plan.intent.join(" · ")}</p>
       </div>
       <div className="grid gap-2">
-        <h3>Original contribution</h3>
+        <h3 data-article-heading tabIndex={-1} className="scroll-mt-32">
+          Original contribution
+        </h3>
         <p>{plan.angle}</p>
         <p className="text-muted-foreground">
-          {plan.gain.type} · {plan.gain.where}
+          {plan.gain.type.replaceAll("_", " ")} · {plan.gain.where}
         </p>
         <Support ids={plan.gain.backedBy} sheet={sheet} />
       </div>
       <div className="grid gap-2">
-        <h3>Introduction</h3>
+        <h3 data-article-heading tabIndex={-1} className="scroll-mt-32">
+          Introduction
+        </h3>
         <p>{plan.introduction}</p>
       </div>
       {plan.sections.map((s, i) => (
         <div key={i} className="grid gap-2 border-t pt-4">
-          <h3>
+          <h3
+            data-article-heading
+            tabIndex={-1}
+            className="scroll-mt-32 text-base"
+          >
             {i + 1}. {s.heading}
           </h3>
           <p>{s.outcome}</p>
@@ -264,7 +284,12 @@ export function Plan({
       )}
       {plan.reviews.map((review, i) => (
         <Details key={i} title={"Plan review · " + review.attempt}>
-          <Facts rows={Object.entries(review.scores)} />
+          <Facts
+            rows={Object.entries(review.scores).map(([key, value]) => [
+              key.replaceAll("_", " "),
+              value,
+            ])}
+          />
           {review.issues.map((s, i) => (
             <p key={i}>{s}</p>
           ))}
@@ -272,7 +297,7 @@ export function Plan({
             <p key={i}>Revision · {s}</p>
           ))}
           {review.unjudged.map((s, i) => (
-            <p key={i}>Unchecked · {s}</p>
+            <p key={i}>Unchecked · {s.replaceAll("_", " ")}</p>
           ))}
         </Details>
       ))}
@@ -298,26 +323,41 @@ function Unread({ rows }: { rows: EvidenceUnread[] }) {
 
 export function Evidence({ sheet }: { sheet: EvidenceSheet }) {
   const { site } = sheet;
+  const [query, search] = useState("");
+  const term = query.trim().toLowerCase();
+  const facts = term
+    ? sheet.facts.filter((f) =>
+        [f.id, f.quote, f.claim, f.kind, f.url]
+          .join(" ")
+          .toLowerCase()
+          .includes(term),
+      )
+    : sheet.facts;
   return (
     <section className="grid gap-5">
       <div className="grid gap-1">
-        <h2>Search intent</h2>
-        <p>{sheet.intent}</p>
+        <h2>{sheet.intent ? "Search intent" : "Evidence"}</h2>
+        {sheet.intent && <p>{sheet.intent}</p>}
         <p className="text-muted-foreground">
-          Retrieved {time(sheet.retrievedAt)} · Median length{" "}
-          {sheet.medianWords} words
+          Retrieved {time(sheet.retrievedAt)}
+          {sheet.medianWords > 0 &&
+            " · Median length " + sheet.medianWords + " words"}
         </p>
       </div>
-      <Details title={"Search results · " + sheet.organic.length}>
-        {sheet.organic.map((r, i) => (
-          <Reference key={i} url={r.url}>
-            {r.position}. {r.title || r.domain}
-          </Reference>
-        ))}
-        {[...sheet.peopleAlsoAsk, ...sheet.relatedSearches].map((q, i) => (
-          <p key={i}>{q}</p>
-        ))}
-      </Details>
+      {(sheet.organic.length > 0 ||
+        sheet.peopleAlsoAsk.length > 0 ||
+        sheet.relatedSearches.length > 0) && (
+        <Details title={"Search results · " + sheet.organic.length}>
+          {sheet.organic.map((r, i) => (
+            <Reference key={i} url={r.url}>
+              {r.position}. {r.title || r.domain}
+            </Reference>
+          ))}
+          {[...sheet.peopleAlsoAsk, ...sheet.relatedSearches].map((q, i) => (
+            <p key={i}>{q}</p>
+          ))}
+        </Details>
+      )}
       {sheet.coverage.length > 0 && (
         <Details title="Competitor coverage">
           {sheet.coverage.map((item, i) => (
@@ -358,7 +398,11 @@ export function Evidence({ sheet }: { sheet: EvidenceSheet }) {
           <div key={i}>
             <Reference url={r.url}>{r.title || r.host}</Reference>
             <p className="text-muted-foreground">
-              {[r.type, r.date && dateLabel(r.date), r.wordCount + " words"]
+              {[
+                r.type,
+                r.date && dateLabel(r.date),
+                r.wordCount > 0 && r.wordCount + " words",
+              ]
                 .filter(Boolean)
                 .join(" · ")}
             </p>
@@ -366,8 +410,34 @@ export function Evidence({ sheet }: { sheet: EvidenceSheet }) {
         ))}
       </Details>
       <Unread rows={sheet.unread} />
-      <h2>Verified passages</h2>
-      {sheet.facts.map((f) => (
+      <div className="grid gap-3 border-t pt-5">
+        <div className="flex items-center justify-between">
+          <h2>Verified passages</h2>
+          <span aria-live="polite" className="text-xs text-muted-foreground">
+            {facts.length} of {sheet.facts.length}
+          </span>
+        </div>
+        <InputGroup>
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+          <InputGroupInput
+            type="search"
+            aria-label="Search evidence"
+            placeholder="Search facts, quotes or sources"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+        </InputGroup>
+        {!facts.length && (
+          <p className="text-muted-foreground">
+            {term
+              ? "No passages match this search."
+              : "No verified passages yet."}
+          </p>
+        )}
+      </div>
+      {facts.map((f) => (
         <div key={f.id} className="grid gap-2 border-t pt-4">
           <p className="text-xs text-muted-foreground">
             <Badge variant="secondary">{f.id}</Badge>{" "}
@@ -417,7 +487,10 @@ export function Receipts({ article }: { article: ArticleDetail }) {
         rows={[
           ["Started", time(article.createdAt)],
           ["Updated", time(article.updatedAt)],
-          ["Recorded cost", usd(article.costMicros)],
+          [
+            "Recorded cost",
+            article.receipts.length ? usd(article.costMicros) : "—",
+          ],
         ]}
       />
       {!article.evidence && <Unread rows={article.unread} />}

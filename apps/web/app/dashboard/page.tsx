@@ -61,6 +61,7 @@ type Query = {
   context?: string;
   view?: string;
   check?: string;
+  article?: string;
   revision?: string;
   section?: string;
   google?: string;
@@ -93,6 +94,11 @@ export default async function Dashboard({
   const base = portfolio(workspace.id);
   const api = workspacePath(workspace.id);
   const view = query.view ?? "projects";
+  if (
+    query.article !== undefined &&
+    (view !== "content" || !resourceId.safeParse(query.article).success)
+  )
+    notFound();
   if (
     query.check !== undefined &&
     (view !== "checks" || !resourceId.safeParse(query.check).success)
@@ -221,6 +227,8 @@ export default async function Dashboard({
       content = (
         <Content
           key={selected.id}
+          article={query.article}
+          owner={workspace.role === "owner"}
           path={path + "/content"}
           base={base + "&project=" + selected.id}
         />

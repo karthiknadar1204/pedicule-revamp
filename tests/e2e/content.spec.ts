@@ -450,3 +450,79 @@ test("32–33 · Writing settings apply to future work, survive a reload and lea
     await fitsPhone(page);
   });
 });
+
+test("32–33 · Article review supports deep links, history and incomplete runs on desktop and mobile", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const { settings, workspaceId, projectId } = project(user.id);
+    const [ready, parked] = fixture(
+      "content-data",
+      workspaceId,
+      projectId,
+      "articles",
+      user.id,
+    );
+    const list = settings.replace(
+      "&view=google",
+      "&view=content&section=articles",
+    );
+    await page.goto(list);
+    const article = page.getByRole("link", {
+      name: new RegExp(ready.title, "i"),
+    });
+    const review = page.getByRole("tablist", { name: "Article details" });
+    const tab = (name: string) => review.getByRole("tab", { name });
+    await article.click();
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.get("article") === ready.id,
+    );
+    await expect(
+      page.getByRole("heading", { level: 1, name: ready.title }),
+    ).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(tab("Draft")).toHaveAttribute("aria-selected", "true");
+    await expect(
+      page.getByRole("link", { name: /payment reference/i }),
+    ).toHaveAttribute("href", "https://accounts.example.org/guide");
+    const outline = page.getByRole("navigation", { name: "On this page" });
+    await expect(outline.getByText("Links and citations")).toBeVisible();
+    await page.goBack();
+    await expect(article).toBeVisible();
+    await page.goForward();
+    await tab("Plan").click();
+    await expect(outline.getByText("Page details")).toBeVisible();
+    await expect(outline.getByText("Links and citations")).toHaveCount(0);
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.get("tab") === "plan",
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await expect(tab("Plan")).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("Accounts payable teams")).toBeVisible();
+    await fitsPhone(page);
+    await tab("Evidence").click();
+    await expect(
+      page
+        .getByRole("tabpanel", { name: "Evidence" })
+        .getByText("Use the payment reference to find the invoice."),
+    ).toBeVisible();
+    await fitsPhone(page);
+    await tab("Activity").click();
+    await expect(tab("Activity")).toHaveAttribute("aria-selected", "true");
+    await fitsPhone(page);
+    await page.getByRole("link", { name: "Back to articles" }).click();
+    await expect(article).toBeVisible();
+    await page
+      .getByRole("link", { name: new RegExp(parked.title, "i") })
+      .click();
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.get("article") === parked.id,
+    );
+    await expect(tab("Activity")).toHaveAttribute("aria-selected", "true");
+    await expect(tab("Draft")).toBeDisabled();
+    await expect(page.getByText(parked.reason)).toBeVisible();
+    await fitsPhone(page);
+  });
+});

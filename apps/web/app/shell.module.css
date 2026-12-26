@@ -279,6 +279,9 @@
     padding: 8px 10px;
     flex-wrap: wrap;
   }
+  .body:has([data-article-review]) .header {
+    position: static;
+  }
   .tabs {
     flex-basis: 100%;
   }

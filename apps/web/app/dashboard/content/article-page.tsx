@@ -1,0 +1,423 @@
+"use client";
+
+import type { ArticleCommand, ArticleDetail } from "@repo/contracts";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  FileText,
+  History,
+  Link2,
+  ListTree,
+  Search,
+} from "lucide-react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useMutation } from "../mutation";
+import { time, usd } from "../providers/format";
+import { dateLabel } from "../search/performance";
+import { active, modes } from "./article-controls";
+import { Draft, Evidence, Plan, Receipts, stepTitle } from "./article-reader";
+import { ArticleStatus } from "./articles";
+import { Confirm } from "./controls";
+
+const sections = [
+  { key: "draft", name: "Draft", icon: FileText },
+  { key: "plan", name: "Plan", icon: ListTree },
+  { key: "evidence", name: "Evidence", icon: BookOpen },
+  { key: "activity", name: "Activity", icon: History },
+] as const;
+
+type Action = Extract<ArticleCommand, { id: string }>;
+type Props = {
+  id: string;
+  path: string;
+  list: string;
+  editable: boolean;
+  errors: Record<string, string>;
+};
+
+function CopyLink() {
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(""), 2500);
+    return () => clearTimeout(timer);
+  }, [message]);
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      aria-live="polite"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(location.href);
+          setMessage("Copied");
+        } catch {
+          setMessage("Copy the address in your browser");
+        }
+      }}
+    >
+      {message === "Copied" ? <Check /> : <Link2 />}
+      <span className={message ? "" : "max-sm:sr-only"}>
+        {message || "Copy link"}
+      </span>
+    </Button>
+  );
+}
+
+function Review({
+  data,
+  editable,
+  confirm,
+}: {
+  data: ArticleDetail;
+  editable: boolean;
+  confirm: (action: Action) => void;
+}) {
+  const params = useSearchParams();
+  const { id, status, taskId, reason, nextAt, draft, plan, evidence } = data;
+  const available = sections.filter(
+    ({ key }) => key === "activity" || data[key],
+  );
+  const tab =
+    available.find((s) => s.key === params.get("tab"))?.key ??
+    available[0]!.key;
+  const panel = useRef<HTMLDivElement>(null);
+  const offsets = useRef(new Map<string, number>());
+  const title = data.title || data.keyword;
+  const words = useMemo(() => {
+    if (!draft) return null;
+    const prose = draft.markdown
+      .replace(/^# .+\n/, "")
+      .replace(/\]\([^)]+\)/g, "]");
+    const segments = new Intl.Segmenter(undefined, {
+      granularity: "word",
+    }).segment(prose);
+    let count = 0;
+    for (const segment of segments) if (segment.isWordLike) count++;
+    return count;
+  }, [draft]);
+  function change(value: string) {
+    const url = new URL(location.href);
+    url.searchParams.set("tab", value);
+    offsets.current.set(tab, window.scrollY);
+    window.history.replaceState(null, "", url);
+    requestAnimationFrame(() =>
+      window.scrollTo({
+        top: offsets.current.get(value) ?? 0,
+        behavior: "instant",
+      }),
+    );
+  }
+  return (
+    <>
+      <header className="grid gap-3">
+        <h1 className="max-w-[40ch] text-[clamp(1.6rem,3vw,2.15rem)] leading-[1.2] font-semibold tracking-[-0.035em] text-balance">
+          {title}
+        </h1>
+        <div
+          aria-live="polite"
+          className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-muted-foreground"
+        >
+          <ArticleStatus article={data} />
+          {title !== data.keyword && (
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <Search size={14} className="shrink-0" />
+              {data.keyword}
+            </span>
+          )}
+          {words != null && <span>{words.toLocaleString("en")} words</span>}
+          <time title={time(data.updatedAt)} dateTime={data.updatedAt}>
+            Updated {dateLabel(data.updatedAt)}
+          </time>
+        </div>
+      </header>
+      {(active(data) || reason) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 p-4">
+          <div className="grid min-w-0 flex-1 basis-60 gap-1">
+            {active(data) && (
+              <p className="font-medium">{stepTitle(data.step)}</p>
+            )}
+            {reason && <p className="text-muted-foreground">{reason}</p>}
+            {status === "waiting" && nextAt && (
+              <p>
+                {taskId ? "Task expires" : "Next check"} · {time(nextAt)}
+              </p>
+            )}
+            {taskId && (
+              <p>
+                Continue with CLI or MCP task <code>{taskId}</code>.
+              </p>
+            )}
+          </div>
+          {active(data) && editable && (
+            <div className="flex flex-wrap gap-2">
+              {(status === "failed" || status === "paused") && (
+                <Button
+                  size="sm"
+                  onClick={() => confirm({ action: "resume", id })}
+                >
+                  Resume article
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => confirm({ action: "cancel", id })}
+              >
+                Cancel article
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      <Tabs value={tab} onValueChange={change} className="min-w-0 gap-6">
+        <div className="z-9 flex min-w-0 items-center justify-between border-b bg-background sticky top-0 min-[801px]:top-[52px]">
+          <TabsList
+            aria-label="Article details"
+            variant="line"
+            className="-ml-1 w-full gap-0 px-0 group-data-horizontal/tabs:h-11 sm:w-auto sm:gap-4"
+          >
+            {sections.map(({ key, name, icon: Icon }) => (
+              <TabsTrigger
+                key={key}
+                value={key}
+                disabled={!available.some((s) => s.key === key)}
+                className="px-1 text-[13px] group-data-horizontal/tabs:after:bottom-[-4px] group-data-[variant=line]/tabs-list:after:bg-chart-1 sm:px-2 sm:text-sm"
+              >
+                <Icon className="hidden sm:block" />
+                {name}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
+        <div className="grid min-w-0 items-start gap-8 min-[1100px]:grid-cols-[minmax(0,1fr)_15rem] min-[1300px]:gap-14">
+          <div className="min-w-0" ref={panel}>
+            <TabsContent value="draft">
+              {tab === "draft" && draft && (
+                <Draft draft={draft} sheet={evidence} />
+              )}
+            </TabsContent>
+            <TabsContent value="plan">
+              {tab === "plan" && plan && <Plan plan={plan} sheet={evidence} />}
+            </TabsContent>
+            <TabsContent value="evidence">
+              {tab === "evidence" && evidence && <Evidence sheet={evidence} />}
+            </TabsContent>
+            <TabsContent value="activity">
+              {tab === "activity" && <Receipts article={data} />}
+            </TabsContent>
+          </div>
+          <aside className="grid min-w-0 gap-6 text-[13px] min-[1100px]:sticky min-[1100px]:top-32 min-[1100px]:max-h-[calc(100dvh-9rem)] min-[1100px]:overflow-y-auto">
+            {(tab === "draft" || tab === "plan") && (
+              <Outline key={tab} panel={panel} />
+            )}
+            <section className="grid gap-3" aria-label="Article details">
+              <h2 className="text-sm font-medium tracking-tight">
+                Article details
+              </h2>
+              <dl className="grid gap-2.5">
+                {[
+                  ["Type", data.target ? "Page update" : "New article"],
+                  [
+                    "Writing mode",
+                    modes.find((m) => m.value === data.mode)?.label,
+                  ],
+                  ["Verified facts", data.facts],
+                  ["Sources", data.sources],
+                  [
+                    "Recorded cost",
+                    data.receipts.length ? usd(data.costMicros) : "—",
+                  ],
+                ].map(([key, value]) => (
+                  <div className="flex justify-between gap-3" key={key}>
+                    <dt className="text-muted-foreground">{key}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          </aside>
+        </div>
+      </Tabs>
+    </>
+  );
+}
+
+function Outline({ panel }: { panel: React.RefObject<HTMLDivElement | null> }) {
+  const [headings, setHeadings] = useState<HTMLElement[]>([]);
+  const [selected, select] = useState<HTMLElement>();
+  useEffect(() => {
+    if (!panel.current) return;
+    const nodes = Array.from(
+      panel.current.querySelectorAll<HTMLElement>("[data-article-heading]"),
+    );
+    const reversed = [...nodes].reverse();
+    const observer = new IntersectionObserver(
+      () => {
+        setHeadings(nodes);
+        select(
+          reversed.find((node) => node.getBoundingClientRect().top <= 152),
+        );
+      },
+      { rootMargin: "-150px 0px 0px", threshold: [0, 1] },
+    );
+    nodes.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [panel]);
+  if (!headings.length) return null;
+  return (
+    <nav aria-label="On this page" className="hidden gap-3 min-[1100px]:grid">
+      <h2 className="text-sm font-medium tracking-tight">On this page</h2>
+      <div className="flex flex-col">
+        {headings.map((node, i) => (
+          <button
+            key={i}
+            type="button"
+            className="border-l-2 py-1.5 pl-3 text-left leading-5 text-muted-foreground hover:text-foreground aria-[current=location]:border-chart-1 aria-[current=location]:text-foreground"
+            aria-current={node === selected ? "location" : undefined}
+            onClick={() => {
+              node.scrollIntoView({ block: "start" });
+              node.focus({ preventScroll: true });
+            }}
+          >
+            {node.textContent}
+          </button>
+        ))}
+      </div>
+      <Separator className="mt-2" />
+    </nav>
+  );
+}
+
+export default function ArticlePage({
+  id,
+  path,
+  list,
+  editable,
+  errors,
+}: Props) {
+  const [article, setArticle] = useState<ArticleDetail>();
+  const [failed, fail] = useState(false);
+  const [version, refresh] = useState(0);
+  const [command, confirm] = useState<Action | null>(null);
+  const { run, pending, error, clearError } = useMutation();
+  useEffect(() => {
+    if (pending) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        const result = await fetch(path + "/" + id, {
+          cache: "no-store",
+          redirect: "error",
+          signal,
+        });
+        if (signal.aborted) return;
+        if (!result.ok) {
+          if ([401, 403, 404, 409].includes(result.status))
+            setArticle(undefined);
+          throw new Error();
+        }
+        const detail: ArticleDetail = await result.json();
+        if (signal.aborted) return;
+        setArticle(detail);
+        fail(false);
+        if (active(detail))
+          timer = setTimeout(
+            load,
+            ["running", "queued", "waiting"].includes(detail.status)
+              ? 4000
+              : 60000,
+          );
+      } catch {
+        if (!signal.aborted) fail(true);
+      }
+    }
+    void load();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [id, path, version, pending]);
+  return (
+    <div
+      data-article-review
+      className="mx-auto grid max-w-[68rem] min-w-0 gap-5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Link
+          prefetch={false}
+          href={list}
+          className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft size={15} />
+          Back to articles
+        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          {article?.target && /^https?:\/\//i.test(article.target) && (
+            <a
+              href={article.target}
+              rel="noopener noreferrer"
+              target="_blank"
+              className={buttonVariants({ variant: "ghost", size: "sm" })}
+            >
+              <span className="max-sm:sr-only">View live page</span>
+              <ArrowUpRight />
+            </a>
+          )}
+          {article && <CopyLink />}
+        </div>
+      </div>
+      {failed && (
+        <p role="alert">
+          {article
+            ? "Refresh failed. Showing the last saved version."
+            : "This article is unavailable."}{" "}
+          <Button variant="link" onClick={() => refresh((v) => v + 1)}>
+            Retry
+          </Button>
+        </p>
+      )}
+      {article ? (
+        <Review data={article} editable={editable} confirm={confirm} />
+      ) : (
+        !failed && <Skeleton className="h-64" aria-label="Loading article" />
+      )}
+      {command && (
+        <Confirm
+          title={
+            command.action === "resume" ? "Resume article" : "Cancel article"
+          }
+          detail={
+            command.action === "resume"
+              ? "Continue from the last saved step. Further provider calls may use credits."
+              : "Stop this article and pause automation. Provider requests already sent may still incur charges."
+          }
+          command={command}
+          pending={pending}
+          error={error}
+          submit={(value) =>
+            run(async (send) => {
+              await send(path, "POST", value, errors);
+              confirm(null);
+              refresh((v) => v + 1);
+            })
+          }
+          close={() => {
+            clearError();
+            confirm(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
