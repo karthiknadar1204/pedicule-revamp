@@ -205,6 +205,7 @@ export default async function Start({
     current.active ||
     !steps.some((step) => step.id === query.step) ||
     query.step === "github" ||
+    query.step === "google" ||
     query.step === "activate";
   const response = await request(
     path + (recheck ? "/setup?refresh=1" : "/setup"),

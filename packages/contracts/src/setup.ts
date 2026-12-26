@@ -122,6 +122,7 @@ export type SetupStep =
   "website" | "github" | "google" | "providers" | "activate";
 export type SetupState = SetupSummary & {
   qualification: Qualification | null;
+  inspection: "pending" | "failed" | "complete" | "missing";
   step: SetupStep;
   verified: boolean;
   preferences: SetupPreferences;

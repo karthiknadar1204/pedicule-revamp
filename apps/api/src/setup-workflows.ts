@@ -44,6 +44,17 @@ export function setupWorkflows(
       triggers: [{ event: requested }],
       concurrency: { limit: 1, key: "event.data.projectId" },
       retries: 4,
+      onFailure: async ({ event }) => {
+        const parsed = workItem.safeParse(event.data.event.data);
+        if (!parsed.success) return;
+        const { ownerId, workspaceId, projectId, id } = parsed.data;
+        const actor = await setupActor(database, ownerId);
+        if (actor)
+          await setupService(database, actor, {
+            workspaceId,
+            projectId,
+          }).failed(id);
+      },
     },
     async ({ event, step }) => {
       const { id, workspaceId, projectId, ownerId } = workItem.parse(
@@ -107,8 +118,10 @@ export function setupWorkflows(
       if (events.length) await step.sendEvent("dispatch", events);
     },
   );
-  async function dispatch() {
-    const events = work(await pendingSetups(database));
+  async function dispatch(projectId: string) {
+    const events = work(
+      (await pendingSetups(database)).filter((s) => s.projectId === projectId),
+    );
     if (events.length) await client.send(events);
   }
   return { runner, recover, dispatch };

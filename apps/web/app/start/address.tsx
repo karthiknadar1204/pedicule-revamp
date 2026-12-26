@@ -50,8 +50,7 @@ export function Findings({ result }: { result: Qualification }) {
       </div>
       <div className="text-muted-foreground">
         {[
-          result.platform,
-          result.framework,
+          result.framework || result.platform,
           result.host,
           result.hasBlog && "Blog detected",
         ]

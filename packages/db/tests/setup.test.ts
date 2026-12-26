@@ -210,6 +210,35 @@ test("repository selection survives resume, blocks duplicate assignment and reje
     canPublish: true,
   });
   await first.repository(target);
+  const sibling = setupService(
+    api,
+    owner,
+    await sites.open(qualify("catalog"), { workspaceId: await workspace() }),
+  );
+  expect(await sibling.previous()).toEqual({
+    prior: target,
+    used: [target.repositoryId],
+  });
+  await expect(sibling.repository(target)).rejects.toMatchObject({
+    code: "GITHUB_IN_USE",
+  });
+  const unrelated = setupService(
+    api,
+    visitor,
+    await setupDirectory(api, visitor).open(qualify("visitor"), {}),
+  );
+  expect(await unrelated.previous()).toEqual({ prior: null, used: [] });
+  const other = { ...target, repositoryId: 457, fullName: "studio/catalog" };
+  await sibling.repository(other);
+  expect(await sibling.previous()).toEqual({
+    prior: other,
+    used: [target.repositoryId],
+  });
+  expect(await first.previous()).toEqual({
+    prior: target,
+    used: [other.repositoryId],
+  });
+  await sibling.repository(null);
   expect(await second.previous()).toEqual({
     prior: target,
     used: [target.repositoryId],
@@ -299,7 +328,13 @@ test("inspection and age evidence are bound to the site, current job and connect
   const q = qualify("lessons");
   const row = await sites.open(q, { workspaceId: await workspace() });
   const service = setupService(api, owner, row);
+  const original = (await service.inspect())!;
+  await service.failed(original);
+  expect((await service.state(unavailable)).inspection).toBe("failed");
   const id = (await service.inspect())!;
+  expect(id).not.toBe(original);
+  await service.failed(original);
+  expect((await service.state(unavailable)).inspection).toBe("pending");
   const age = { registeredAt: "2010-04-01", archivedAt: "2019-05-04" };
   await service.inspected(randomUUID(), q, age);
   await service.inspected(id, qualify("wrong"), age);
@@ -308,6 +343,8 @@ test("inspection and age evidence are bound to the site, current job and connect
   await service.inspected(id, q, age);
   await service.inspected(id, q, { registeredAt: null, archivedAt: null });
   expect(await service.inspect()).toBeUndefined();
+  await service.failed(id);
+  expect((await service.state(unavailable)).inspection).toBe("complete");
   expect(
     (await pendingSetups(api)).some((p) => p.projectId === row.projectId),
   ).toBeFalse();

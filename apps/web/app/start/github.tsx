@@ -78,10 +78,16 @@ export function Github({
   const [confirm, setConfirm] = useState(false);
   const repository = site.repository;
   const options =
-    choices?.options.map((option) => ({
-      value: key(option),
-      label: option.fullName,
-    })) ?? [];
+    choices?.options
+      .filter(
+        (option) =>
+          site.github !== "ready" ||
+          option.repositoryId !== repository?.repositoryId,
+      )
+      .map((option) => ({
+        value: key(option),
+        label: option.fullName,
+      })) ?? [];
   function key(option: SetupRepositoryOption) {
     return option.installationId + "-" + option.repositoryId;
   }

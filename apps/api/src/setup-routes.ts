@@ -57,9 +57,9 @@ export function setupRoutes(
     if (e instanceof HTTPException && e.status === 404) return c.notFound();
     throw e;
   });
-  const notify = async () =>
+  const notify = async (projectId: string) =>
     workflows
-      ?.setup?.()
+      ?.setup?.(projectId)
       .catch(() =>
         console.warn(JSON.stringify({ event: "setup_dispatch_pending" })),
       );
@@ -89,7 +89,7 @@ export function setupRoutes(
     )
       throw new WorkspaceError(409, "QUALIFICATION_REQUIRED");
     const current = await directory.open(pending, data);
-    await notify();
+    await notify(current.projectId);
     clearQualification(c);
     return c.json(current);
   });
@@ -118,18 +118,27 @@ export function setupRoutes(
       const repo = setup.repository;
       const available =
         !!workflows?.setup && (await workflows.health()) === "ready";
-      const git: SetupState["github"] = !github.configured
-        ? "disabled"
-        : !repo
-          ? "missing"
-          : repo.ownerId !== c.var.actor.id
-            ? "revoked"
-            : refresh
-              ? await github.check(repo)
-              : repo.canPublish
-                ? "ready"
-                : "read_only";
-      return service.state({ github: git, google: googleStatus, available });
+      const git: SetupState["github"] | Promise<SetupState["github"]> =
+        !github.configured
+          ? "disabled"
+          : !repo
+            ? "missing"
+            : repo.ownerId !== c.var.actor.id
+              ? "revoked"
+              : refresh
+                ? github.check(repo)
+                : repo.canPublish
+                  ? "ready"
+                  : "read_only";
+      const [githubStatus, property] = await Promise.all([
+        git,
+        refresh && google ? search(false) : googleStatus,
+      ]);
+      return service.state({
+        github: githubStatus,
+        google: property,
+        available,
+      });
     });
     await next();
   });
@@ -137,8 +146,7 @@ export function setupRoutes(
     c.json(await c.var.view(c.req.query("refresh") === "1")),
   );
   project.post("/inspect", json(empty), async (c) => {
-    await c.var.service.inspect();
-    await notify();
+    if (await c.var.service.inspect()) await notify(c.req.param("projectId"));
     return c.json({ ok: true }, 202);
   });
   project.patch("/", json(setupEdit), async (c) => {
@@ -198,13 +206,13 @@ export function setupRoutes(
       throw new WorkspaceError(409, "SETUP_CHANGED");
     if (!workflows?.setup || (await workflows.health()) !== "ready")
       throw new WorkspaceError(409, "SETUP_OFFLINE");
-    if (!state.canActivate || (await c.var.search(false)) !== "ready")
+    if (!state.canActivate || !google)
       throw new WorkspaceError(409, "SETUP_INCOMPLETE");
-    await c.var.service.activate(revision, {
+    const queued = await c.var.service.activate(revision, {
       github: state.github,
       available: true,
     });
-    await notify();
+    if (queued) await notify(c.req.param("projectId"));
     return c.json(await c.var.view(), 202);
   });
   return api;

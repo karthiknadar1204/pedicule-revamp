@@ -14,5 +14,6 @@ export type WebsiteSetup = {
   age?: { registeredAt: string | null; archivedAt: string | null };
   search?: { linkId: string; date: string };
   inspection?: string;
+  inspectionFailed?: boolean;
   launch?: SetupLaunch & { revision: string };
 };

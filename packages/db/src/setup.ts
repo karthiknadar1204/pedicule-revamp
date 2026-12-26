@@ -312,6 +312,13 @@ async function snapshot(tx: Tx, scope: ProviderScope, site: Site, live: Live) {
     url: site.url,
     verified,
     qualification: setup.qualification ?? null,
+    inspection: setup.inspection
+      ? "pending"
+      : setup.inspectionFailed
+        ? "failed"
+        : setup.qualification && setup.age
+          ? "complete"
+          : "missing",
     preferences: pref,
     age,
     github,
@@ -395,7 +402,7 @@ export function setupService(
       if (setup.inspection) return setup.inspection;
       if (setup.qualification && setup.age) return;
       const inspection = randomUUID();
-      await save(tx, { ...setup, inspection });
+      await save(tx, { ...setup, inspection, inspectionFailed: undefined });
       return inspection;
     });
   }
@@ -405,32 +412,48 @@ export function setupService(
     age: Required<WebsiteSetup>["age"],
   ) {
     return access("write", async (tx, site, setup) => {
-      if (id !== setup.inspection || site.url !== q.url) return;
+      if (
+        id !== setup.inspection ||
+        websiteIdentity(site.url) !== websiteIdentity(q.url)
+      )
+        return;
       const { inspection, ...prior } = setup;
       await save(tx, { ...prior, qualification: q, age });
     });
   }
-  function previous() {
-    return scoped(workspaceId, null, "read", async (tx, role) => {
-      requireOwner(role);
-      const items = await tx
-        .select({ project: siteProfiles.projectId, setup: siteProfiles.setup })
-        .from(siteProfiles)
-        .where(eq(siteProfiles.workspaceId, workspaceId));
-      required(items.find((i) => i.project === projectId));
-      const all = items.filter(
-        (i) => i.setup?.repository?.ownerId === actor.id,
-      );
-      return {
-        prior:
-          all.find((i) => i.project === projectId)?.setup?.repository ??
-          all[0]?.setup?.repository ??
-          null,
-        used: all
-          .filter((i) => i.project !== projectId)
-          .map((i) => i.setup!.repository!.repositoryId),
-      };
-    });
+  async function previous() {
+    const selected = await access("read", async (_tx, _site, setup) =>
+      setup.repository?.ownerId === actor.id ? setup.repository : null,
+    );
+    const spaces = await workspaceService(database, actor).listWorkspaces();
+    const groups = await Promise.all(
+      spaces
+        .filter((w) => w.role === "owner")
+        .map((w) =>
+          scoped(w.id, null, "read", async (tx, role) => {
+            requireOwner(role);
+            return tx
+              .select({
+                repository: sql<SetupRepository>`${siteProfiles.setup}->'repository'`,
+              })
+              .from(siteProfiles)
+              .where(
+                and(
+                  eq(siteProfiles.workspaceId, w.id),
+                  w.id === workspaceId
+                    ? sql`${siteProfiles.projectId} <> ${projectId}`
+                    : undefined,
+                  sql`${siteProfiles.setup}->'repository'->>'ownerId' = ${actor.id}`,
+                ),
+              );
+          }),
+        ),
+    );
+    const others = groups.flat();
+    return {
+      prior: selected ?? others[0]?.repository ?? null,
+      used: others.map((row) => row.repository.repositoryId),
+    };
   }
   function repository(value: SetupRepository | null) {
     return access("write", async (tx, _site, setup) => {
@@ -457,7 +480,7 @@ export function setupService(
       if (state.revision !== revision)
         throw new WorkspaceError(409, "SETUP_CHANGED");
       if (!state.canActivate) throw new WorkspaceError(409, "SETUP_INCOMPLETE");
-      if (state.active) return;
+      if (state.active) return false;
       await save(tx, {
         ...setup,
         launch: {
@@ -467,6 +490,23 @@ export function setupService(
           stage: "website",
           error: null,
         },
+      });
+      return true;
+    });
+  }
+  function failed(id: string) {
+    return access("write", async (tx, _site, setup) => {
+      if (setup.inspection === id)
+        return save(tx, {
+          ...setup,
+          inspection: undefined,
+          inspectionFailed: true,
+        });
+      const { launch } = setup;
+      if (launch?.id !== id || launch.status !== "queued") return;
+      await save(tx, {
+        ...setup,
+        launch: { ...launch, status: "failed", error: "SETUP_INTERRUPTED" },
       });
     });
   }
@@ -507,6 +547,7 @@ export function setupService(
     searched,
     activate,
     advance,
+    failed,
     current: () =>
       access("read", async (_tx, site) => ({
         site: site.url,

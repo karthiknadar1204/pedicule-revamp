@@ -133,6 +133,9 @@ function checks(site: SetupState) {
   };
 }
 const errors = {
+  SETUP_INTERRUPTED: "Setup was interrupted. Enable automation to retry.",
+  INVENTORY_FAILED:
+    "Retry the website scan in Brand settings before continuing.",
   SETUP_CHANGED:
     "Your connections changed. Review them again before activating.",
   SETUP_INCOMPLETE: "Finish the required connections before activation.",
@@ -346,19 +349,21 @@ export function Setup({
   const status = checks(site);
   const { launch } = site;
   const { pending, error, run } = useMutation();
-  const inspect = useEffectEvent(() => {
+  function inspect() {
     run(async (send) => {
       await send(projectAPI(site) + "/setup/inspect", "POST", {}, errors);
       router.refresh();
     });
-  });
-  const checked = !!site.qualification;
+  }
+  const startCheck = useEffectEvent(inspect);
+  const checked = site.inspection !== "missing";
   useEffect(() => {
     if (checked) return;
-    const timer = setTimeout(() => inspect(), 0);
+    const timer = setTimeout(() => startCheck(), 0);
     return () => clearTimeout(timer);
   }, [checked, site.projectId]);
   const working =
+    site.inspection === "pending" ||
     site.inventory === "scanning" ||
     site.inventory === "profile" ||
     launch?.status === "queued" ||
@@ -448,12 +453,31 @@ export function Setup({
           </div>
         </div>
         <p className="-mt-3 text-sm leading-relaxed text-muted-foreground">
-          {current.detail}
+          {step === "website" && site.verified
+            ? "Review your business profile and market. You can correct these details in preferences."
+            : step === "activate" && site.active
+              ? "Track the first article and check the connections it needs."
+              : current.detail}
         </p>
         {error && (
           <p role="alert" className="text-destructive">
             {error}
           </p>
+        )}
+        {site.inspection === "failed" && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 text-sm"
+            role="alert"
+          >
+            Website check interrupted.
+            <Button
+              variant="outline"
+              disabled={pending}
+              onClick={() => inspect()}
+            >
+              Retry check
+            </Button>
+          </div>
         )}
         <Card className="gap-5 p-4 wrap-anywhere sm:p-6">
           {step === "website" && (
