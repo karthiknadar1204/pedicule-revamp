@@ -16,6 +16,8 @@ export class SiteError extends Error {
   }
 }
 
+export class MissingAddress extends SiteError {}
+
 export const network: Network = {
   dns: new Resolver({ timeout: 1500, tries: 2 }),
   send(destination, options) {
@@ -35,12 +37,16 @@ const limits = {
   robots: 512 * 1024,
   sitemap: 512 * 1024,
   proof: 4096,
+  registry: 256 * 1024,
+  archive: 4096,
 };
 const formats = {
   page: ["text/html", "application/xhtml+xml"],
   robots: ["text/plain"],
   sitemap: ["text/xml", "application/xml"],
   proof: ["text/plain", "application/octet-stream"],
+  registry: ["application/rdap+json", "application/json"],
+  archive: ["text/plain"],
 };
 type Resource = keyof typeof limits;
 export const agent = "PediculeBot";
@@ -89,7 +95,14 @@ async function addressFor(dns: Resolver, host: string) {
   const addresses = results.flatMap((result) =>
     result.status === "fulfilled" ? result.value : [],
   );
-  if (!addresses[0]) throw new SiteError("unreadable", "network_error");
+  if (!addresses[0]) {
+    const absent = results.every(
+      (result) =>
+        result.status === "rejected" && result.reason?.code === "ENOTFOUND",
+    );
+    if (absent) throw new MissingAddress("unreadable", "network_error");
+    throw new SiteError("unreadable", "network_error");
+  }
   for (const address of addresses) ensurePublic(address);
   return addresses[0];
 }
