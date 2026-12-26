@@ -8,6 +8,7 @@
     "start": "bun dist/index.js",
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
+    "test:inventory": "bun --no-env-file test tests/inventory-cycle.test.ts",
     "test:integration": "bun test tests/lifecycle.test.ts tests/reader.test.ts tests/assessment.test.ts tests/collection.test.ts tests/direct.test.ts tests/crawl.test.ts"
   },
   "dependencies": {

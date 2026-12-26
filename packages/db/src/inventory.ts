@@ -38,7 +38,9 @@ export function newScan(
   row: Inventory | undefined,
 ): Partial<Inventory> {
   const changed = row && scopeChanged(site, row);
-  const uncertain = row?.profileStatus === "uncertain";
+  const uncertain =
+    row?.profileStatus === "uncertain" ||
+    (row?.profileStatus === "running" && !!row.profileJob);
   return {
     url: site.url,
     exclusions: site.exclusions,
@@ -62,7 +64,10 @@ export function newScan(
         }
       : {}),
     ...(uncertain
-      ? {}
+      ? {
+          profileStatus: "uncertain" as const,
+          profileError: "RECEIPT_REQUIRED",
+        }
       : {
           profileStatus: row?.profileLocked ? "completed" : "idle",
           profileJob: null,

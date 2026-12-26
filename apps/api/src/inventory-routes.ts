@@ -39,6 +39,7 @@ export function inventoryRoutes(
     );
     return next();
   });
+  const health = () => control?.inventory?.health() ?? control?.health();
   const deferred = () =>
     console.warn(JSON.stringify({ event: "inventory_delivery_deferred" }));
   function dispatch({ workspaceId, projectId }: Variables) {
@@ -48,11 +49,11 @@ export function inventoryRoutes(
     const inventory = await c.var.inventory.get();
     return c.json({
       inventory,
-      service: (await control?.health()) ?? "disabled",
+      service: (await health()) ?? "disabled",
     });
   });
   api.post("/", json(z.strictObject({})), async (c) => {
-    if ((await control?.health()) !== "ready")
+    if ((await health()) !== "ready")
       return c.json({ code: "WORKFLOW_UNAVAILABLE" }, 503);
     const queued = await c.var.inventory.start();
     dispatch(c.var);
@@ -64,7 +65,7 @@ export function inventoryRoutes(
     return c.json(result);
   });
   api.post("/profile", json(generate), async (c) => {
-    if ((await control?.health()) !== "ready")
+    if ((await health()) !== "ready")
       return c.json({ code: "WORKFLOW_UNAVAILABLE" }, 503);
     const { id, responseId } = c.req.valid("json");
     const queued = await c.var.inventory.generate(id, responseId);

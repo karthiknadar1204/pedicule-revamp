@@ -23,6 +23,7 @@ export async function captureSite(
     const browser = await chromium.launch({
       executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH,
       chromiumSandbox: true,
+      env: {},
       timeout: 6000,
       args: [
         "--disable-background-networking",

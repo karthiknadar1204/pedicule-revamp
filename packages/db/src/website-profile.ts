@@ -36,7 +36,7 @@ For evidence, start with the homepage and first-party product or service pages. 
 Offerings: identify the actual named products, services or tools separately, preserving the business's wording. Include at least one when available.
 Audience: who would use these offerings? Infer users from the tasks and outcomes described even if no customers are named. Do not invent demographics.
 Problems: interpret specific obstacles these offerings solve from the actions or results described.
-Writing style: quote a representative headline or instruction and describe the voice, sentence structure or vocabulary it illustrates. Use the actual prose even when the website never names a tone.
+Writing style: quote a representative headline or instruction and describe the voice, sentence structure or vocabulary it illustrates. Keep the exact example in quote. In value, describe how to write in that style using your own words, without repeating the example. Analyze the prose even when the site never names its tone.
 Differentiators: specific distinguishing product decisions or customer benefits from the home, product, service or feature pages only. Never use research methodology, what data a study counted or excluded, policies or comparative superlatives.
 Facts: optionally include a few other exact product excerpts that add new information. No paraphrases, combinations of quotes or invented statements.`;
 
@@ -178,6 +178,9 @@ function factsOf(answer: Record<string, unknown>, sources: Sources) {
     if (
       !value ||
       value.length > limits.offerings.length ||
+      (kind === "writingStyle" &&
+        value.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase() ===
+          quote.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase()) ||
       !supportedNumbers(value, quote) ||
       claims.some((c) => c.kind === kind && c.value === value)
     )

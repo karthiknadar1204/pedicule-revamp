@@ -141,7 +141,14 @@ const websiteFormat = {
           maxItems: rule.max,
           items: object({
             ...citation,
-            value: field(1, limits.offerings.length),
+            value:
+              rule.kind === "writingStyle"
+                ? {
+                    ...field(1, limits.offerings.length),
+                    description:
+                      "Describe voice, vocabulary and sentence structure in your own words. Explain how an editor can reproduce them. The exact example belongs in quote alone.",
+                  }
+                : field(1, limits.offerings.length),
           }),
         },
       ]),

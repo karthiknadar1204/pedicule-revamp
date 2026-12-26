@@ -31,6 +31,7 @@ export type Reading = {
   truncated: boolean;
 };
 export type SavedInventory = Omit<InventorySnapshot, "pages"> & {
+  unavailable?: { url: string; version: number; fingerprint: string }[];
   pages: (CrawlPage & {
     version: number;
     change: "new" | "changed" | "unchanged";

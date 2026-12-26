@@ -212,7 +212,12 @@ function snapshotFor(
   digest: SiteDigest,
   design: SiteDesign,
 ): SavedInventory {
-  const previous = new Map(row.snapshot?.pages.map((page) => [page.url, page]));
+  const previous = new Map(
+    [...(row.snapshot?.unavailable ?? []), ...(row.snapshot?.pages ?? [])].map(
+      (page) => [page.url, page],
+    ),
+  );
+  const skipped = new Map(row.skipped.map((item) => [item.url, item.reason]));
   const pages = reading.pages.map((page) => {
     const prior = previous.get(page.url);
     previous.delete(page.url);
@@ -224,6 +229,18 @@ function snapshotFor(
       : "new";
     return { ...page, change, version: (prior?.version ?? 0) + (same ? 0 : 1) };
   });
+  const unavailable: NonNullable<SavedInventory["unavailable"]> = [];
+  const removed: string[] = [];
+  for (const { url, version, fingerprint } of previous.values()) {
+    const reason = skipped.get(url);
+    if (
+      (reason && reason !== "http_404" && reason !== "http_410") ||
+      reading.truncated
+    ) {
+      if (unavailable.length < 150)
+        unavailable.push({ url, version, fingerprint });
+    } else removed.push(url);
+  }
   return {
     id: row.id,
     at: new Date().toISOString(),
@@ -234,7 +251,8 @@ function snapshotFor(
     truncated: reading.truncated,
     digest,
     pages,
-    removed: [...previous.keys()],
+    unavailable,
+    removed,
   };
 }
 export type InventoryReader = {
@@ -296,7 +314,7 @@ export function inventoryRunner(
             notes: [...new Set([...row.notes, ...batch.notes])],
             skipped: [...row.skipped, ...batch.skipped].slice(-500),
           };
-          if (!reading.cursor && !reading.pages.length) {
+          if (batch.denied || (!reading.cursor && !reading.pages.length)) {
             await save({ ...progress, ...failed(row, batch.denied) });
             return "done";
           }
@@ -339,6 +357,7 @@ export function inventoryRunner(
           const changed =
             !row.snapshot ||
             snapshot.removed.length > 0 ||
+            snapshot.source !== row.snapshot.source ||
             snapshot.pages.some((p) => p.change !== "unchanged") ||
             snapshot.home?.fingerprint !== row.snapshot.home?.fingerprint;
           const generate =

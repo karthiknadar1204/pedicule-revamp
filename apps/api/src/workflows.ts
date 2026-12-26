@@ -23,7 +23,7 @@ import {
 type Environment = Record<string, string | undefined>;
 type Health = WorkflowHistory["service"];
 export type WorkflowControl = {
-  inventory?: InventoryControl;
+  inventory?: InventoryControl & { health: () => Promise<Health> };
   health: () => Promise<Health>;
   dispatch: (id?: string) => Promise<void>;
   cancel: (id: string) => Promise<void>;
@@ -73,7 +73,7 @@ export function createWorkflows(
 ) {
   const config = configuration(env);
   const revision = env.BUILD_REVISION;
-  if (typeof config === "string" || !revision || !vault) {
+  if (typeof config === "string" || !revision) {
     const state: Health = typeof config === "string" ? config : "misconfigured";
     const disabled: WorkflowControl = {
       health: async () => state,
@@ -135,7 +135,7 @@ export function createWorkflows(
     },
     async ({ step, event }) => {
       await step.run("heartbeat", () => observeWorkflows(database, revision));
-      if (event.name === pulse) return;
+      if (event.name === pulse || !vault) return;
       const due = await step.run("due", () => dueWorkflows(database));
       if (due.length) await step.sendEvent("dispatch", due.map(message));
     },
@@ -169,8 +169,8 @@ export function createWorkflows(
     return active ? "outdated" : "offline";
   };
   return {
-    health,
-    inventory: inventory.control,
+    health: vault ? health : async (): Promise<Health> => "misconfigured",
+    inventory: { ...inventory.control, health },
     dispatch,
     async cancel(id: string) {
       await client.send({ name: cancelled, id: "cancel-" + id, data: { id } });
