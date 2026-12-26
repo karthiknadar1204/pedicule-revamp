@@ -5,6 +5,8 @@ import {
   defaultAutomationModel,
   jevModel,
   judgeAnswers,
+  independentJudgments,
+  judgmentHistory,
   judgmentQuestions,
   type ModelPlan,
   type ModelTask,
@@ -319,4 +321,44 @@ test("each candidate gets independent fit, intent, evergreen and pitch questions
       Array.from({ length: 11 }, () => terms[0]!),
     ),
   ).toThrow();
+});
+
+test("independent judgment history compares equivalent evidence without counting replays, failures or repeated models", () => {
+  const nativeAttempt = readModelAttempt(jev, task, 200, native, 1);
+  const openaiAttempt = readModelAttempt(
+    mini,
+    task,
+    200,
+    receipt(JSON.stringify({ answers: { ...answers, fit: { noul: 0.25 } } })),
+    1,
+  );
+  const history = judgmentHistory.parse({
+    preview: null,
+    runs: [nativeAttempt, openaiAttempt].map((attempt) => ({
+      requestKey: randomUUID(),
+      inputHash: "same inputs",
+      status: "completed",
+      createdAt: new Date().toISOString(),
+      attempts: [attempt],
+      keywords: [],
+      measurements: [],
+      questions,
+    })),
+  }).runs;
+  const [a, b] = history;
+  expect(independentJudgments(history)).toMatchObject({ agreed: 2 });
+  expect(
+    independentJudgments(history)?.questions.find((q) => q.key === "fit")
+      ?.agree,
+  ).toBe(false);
+  expect(
+    independentJudgments([a!, { ...b!, inputHash: "different" }]),
+  ).toBeNull();
+  expect(
+    independentJudgments([a!, { ...b!, requestKey: a!.requestKey }]),
+  ).toBeNull();
+  expect(independentJudgments([a!, { ...b!, status: "failed" }])).toBeNull();
+  expect(
+    independentJudgments([a!, { ...b!, attempts: [nativeAttempt] }]),
+  ).toBeNull();
 });

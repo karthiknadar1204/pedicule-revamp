@@ -4,6 +4,7 @@ import { type KeywordInput, type KeywordQuote } from "@repo/contracts";
 import {
   authSchema,
   keywordService,
+  modelExecution,
   openDatabase,
   siteService,
   workspaceService,
@@ -115,6 +116,26 @@ test("keyword agent previews reuse signed evidence and reject changed requests a
       });
       quotes.push(quote);
     }
+    await projectCredential(
+      database,
+      actor,
+      workspaceId,
+      projectId,
+      vaultKey,
+      undefined,
+      "openai",
+    );
+    const judge = modelExecution(database, actor, scope, vaultKey);
+    const before = await judge.history();
+    expect(before.preview?.measurements).toMatchObject([
+      { keyword: "learn to design", volume: 500, kd: null },
+    ]);
+    await sql`update keyword_tasks set response=jsonb_set(response,'{metrics,0,difficulty}','0') where project_id=${projectId}`;
+    const revised = await judge.history();
+    expect(revised.preview?.measurements).toMatchObject([
+      { keyword: "learn to design", volume: 500, kd: 0 },
+    ]);
+    expect(revised.preview?.proof).not.toBe(before.preview?.proof);
     const confirm = { quotes, costMicros: 0 };
     const preview = await expand(context, { seeds });
     expect(preview).toMatchObject({
@@ -122,7 +143,7 @@ test("keyword agent previews reuse signed evidence and reject changed requests a
       skipped: ["portraits"],
       cached: 5,
       costMicros: 0,
-      ideas: [{ keyword: "learn to design", volume: 500, kd: null }],
+      ideas: [{ keyword: "learn to design", volume: 500, kd: 0 }],
       status: "complete",
     });
     expect(await expand(context, { seeds, confirm })).toEqual(preview);

@@ -3,7 +3,9 @@
 import { useState } from "react";
 import { ListChecks } from "lucide-react";
 import {
+  independentJudgments,
   judgmentHistory,
+  judgmentDecision,
   type JudgmentAnswer,
   type JudgmentHistory,
   type ModelAttempt,
@@ -43,7 +45,13 @@ function model(pin: ModelPin) {
   return suppliers[pin.supplier] + " · " + pin.model + " · key v" + pin.version;
 }
 function answerText(a: JudgmentAnswer) {
-  if (a.type === "noul") return percentage.format(a.noul) + " yes";
+  if (a.type === "noul")
+    return (
+      judgmentDecision(a) +
+      " · " +
+      percentage.format(a.noul) +
+      " probability of yes"
+    );
   if (a.type === "choice")
     return a.choice + " · " + percentage.format(a.confidence);
   return (
@@ -52,6 +60,46 @@ function answerText(a: JudgmentAnswer) {
 }
 
 type Run = JudgmentHistory["runs"][number];
+
+function Measurements({ rows }: { rows: Run["measurements"] }) {
+  return rows.map((m) => (
+    <span key={m.keyword} className="block text-xs text-muted-foreground">
+      {m.keyword} · {m.volume ?? "—"} monthly searches · Difficulty{" "}
+      {m.kd ?? "—"}
+    </span>
+  ));
+}
+
+function Comparison({ runs }: { runs: Run[] }) {
+  const pair = independentJudgments(runs);
+  if (!pair) return null;
+  return (
+    <details className="mt-3 rounded-lg border p-3">
+      <summary className="cursor-pointer font-medium">
+        Independent runs agreed on {pair.agreed} of {pair.questions.length}{" "}
+        decisions
+      </summary>
+      <p className="my-2 text-xs text-muted-foreground">
+        Same project evidence and questions. Yes starts at 70%, no at 30% or
+        below.
+      </p>
+      {pair.questions.map(({ key, instruction, first, second, agree }) => (
+        <div className="grid gap-1 border-t py-2 text-xs" key={key}>
+          <strong>
+            {key} · {agree ? "Agreed" : "Disagreed"}
+          </strong>
+          <span className="text-muted-foreground">{instruction}</span>
+          <span>
+            {pair.first.model} · {answerText(first)}
+          </span>
+          <span>
+            {pair.second.model} · {answerText(second)}
+          </span>
+        </div>
+      ))}
+    </details>
+  );
+}
 
 function Evidence({ run, attempt }: { run: Run; attempt: ModelAttempt }) {
   const { answers, usage, route, failure } = attempt;
@@ -196,7 +244,8 @@ export function JudgmentDrawer({ path }: { path: string }) {
             <SheetTitle>Question judgments</SheetTitle>
             <SheetDescription>
               Review audience fit, intent, lasting demand and competitor
-              comparisons using this project’s search queries or profile.
+              comparisons using this project’s keyword data, search queries or
+              profile.
             </SheetDescription>
           </DetailHeader>
           <DetailBody className="text-sm">
@@ -225,6 +274,7 @@ export function JudgmentDrawer({ path }: { path: string }) {
                     </Badge>
                   ))}
                 </div>
+                <Measurements rows={preview.measurements} />
                 <div className="grid gap-1 text-xs text-muted-foreground">
                   <span>{model(preview.plan.primary)}</span>
                   {preview.plan.fallback && (
@@ -263,6 +313,7 @@ export function JudgmentDrawer({ path }: { path: string }) {
                 </Button>
               </section>
             )}
+            {history && <Comparison runs={history.runs} />}
             <div className="flex flex-wrap items-center justify-between gap-2 py-3">
               <strong>Recent judgments</strong>
               <Button
@@ -300,6 +351,7 @@ export function JudgmentDrawer({ path }: { path: string }) {
                     repeating this request.
                   </p>
                 )}
+                <Measurements rows={run.measurements} />
                 {run.attempts.map((attempt, j) => (
                   <Evidence key={j} run={run} attempt={attempt} />
                 ))}

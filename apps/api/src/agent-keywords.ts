@@ -3,6 +3,7 @@ import {
   keywordMarket,
   keywordQuote,
   keywordSuggest,
+  keywordTrackLimit,
   normalizeKeywords,
   type KeywordCountry,
   type KeywordQuote,
@@ -69,7 +70,7 @@ export const tracking = z.strictObject({
       }),
     )
     .min(1)
-    .max(200),
+    .max(keywordTrackLimit),
 });
 export async function track(c: AgentContext, args: z.output<typeof tracking>) {
   const keywords = service(c);
@@ -132,7 +133,8 @@ export async function ranks(c: AgentContext, args: z.output<typeof rankings>) {
   rows.sort(
     (a, b) =>
       (a.current_position ?? Infinity) - (b.current_position ?? Infinity) ||
-      (b.search_volume ?? 0) - (a.search_volume ?? 0) ||
+      (b.search_volume ?? b.reported?.volume ?? -1) -
+        (a.search_volume ?? a.reported?.volume ?? -1) ||
       a.keyword.localeCompare(b.keyword),
   );
   return { country, language, days, scheduleEnabled: schedule.enabled, rows };

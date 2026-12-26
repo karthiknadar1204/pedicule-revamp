@@ -24,6 +24,9 @@ import { openCredential } from "./provider-credentials";
 import { matches, type ProviderScope } from "./provider-targets";
 import { WorkspaceError, required, type Tx } from "./tenant";
 import { verifiedSite, scopeChanged } from "./inventory";
+import { keywordTasks } from "./keyword-schema";
+import { inMarket } from "./keyword-store";
+import { defaultMarket, measurements } from "./keyword-rules";
 import { inventories } from "./inventory-schema";
 import { preferences } from "./setup-rules";
 import { products } from "./site-schema";
@@ -32,9 +35,12 @@ import { propertyLinks, searchDaily } from "./google-schema";
 type Run = typeof runs.$inferSelect;
 type Request = { task: ModelTask; plan: ModelPlan };
 function proof({ task, plan }: Request) {
+  return digest([task, plan]);
+}
+function digest(input: unknown) {
   return createHash("sha256")
     .update(
-      JSON.stringify([task, plan], (_, v: unknown) =>
+      JSON.stringify(input, (_, v: unknown) =>
         object(v)
           ? Object.fromEntries(
               Object.keys(v)
@@ -46,11 +52,27 @@ function proof({ task, plan }: Request) {
     )
     .digest("hex");
 }
-function keywords({ state }: ModelTask) {
-  if (!object(state) || !Array.isArray(state.candidates)) return [];
-  return state.candidates.flatMap((c) =>
-    object(c) && nonblank(c.keyword) ? [c.keyword] : [],
+function evidence({ state }: ModelTask) {
+  const candidates =
+    object(state) && Array.isArray(state.candidates) ? state.candidates : [];
+  const terms = candidates.flatMap((c) =>
+    object(c) && nonblank(c.keyword)
+      ? [
+          {
+            keyword: c.keyword,
+            volume:
+              typeof c.monthly_searches === "number"
+                ? c.monthly_searches
+                : null,
+            kd: typeof c.difficulty === "number" ? c.difficulty : null,
+          },
+        ]
+      : [],
   );
+  return {
+    keywords: terms.map((t) => t.keyword),
+    measurements: terms.filter((t) => t.volume != null || t.kd != null),
+  };
 }
 async function sample(tx: Tx, scope: ProviderScope): Promise<Request | null> {
   const site = await verifiedSite(tx, scope);
@@ -86,9 +108,42 @@ async function sample(tx: Tx, scope: ProviderScope): Promise<Request | null> {
     .where(matches(scope, products))
     .orderBy(products.position);
   const categories = profile?.categories ?? offerings.map((p) => p.name);
-  const terms = rows.length
-    ? rows.map((r) => r.term)
-    : [...new Set([...(profile?.problems ?? []), ...categories])].slice(0, 3);
+  const market = defaultMarket(prefs.country, prefs.language);
+  const local =
+    market.country === prefs.country && market.language === prefs.language;
+  const receipts = local
+    ? await tx
+        .select()
+        .from(keywordTasks)
+        .where(
+          and(
+            inMarket(scope, market, site.hostname.replace(/^www\./, "")),
+            eq(keywordTasks.status, "complete"),
+            sql`${keywordTasks.response} ? 'metrics'`,
+            sql`${keywordTasks.settledAt} >= now() - interval '30 days'`,
+          ),
+        )
+        .orderBy(desc(keywordTasks.settledAt), keywordTasks.id)
+    : [];
+  const measured = new Map(
+    measurements(receipts).map((m) => [m.keyword.toLowerCase(), m]),
+  );
+  const search = rows.map((r) => r.term);
+  const ordered = [
+    ...search.filter((k) => measured.has(k.toLowerCase())),
+    ...measured.keys(),
+    ...search,
+  ];
+  const candidates = ordered.length
+    ? ordered
+    : [...(profile?.problems ?? []), ...categories];
+  const unique = new Map<string, string>();
+  for (const term of candidates) {
+    const key = term.toLowerCase();
+    if (!unique.has(key)) unique.set(key, term);
+    if (unique.size === 3) break;
+  }
+  const terms = [...unique.values()];
   if (!terms.length) return null;
   const plan = await executionPlan(tx, scope, "judge");
   if (!plan) return null;
@@ -102,7 +157,14 @@ async function sample(tx: Tx, scope: ProviderScope): Promise<Request | null> {
       market: prefs.country,
       language: prefs.language,
     },
-    terms.map((keyword) => ({ keyword, volume: null, kd: null })),
+    terms.map((keyword) => {
+      const metric = measured.get(keyword.toLowerCase());
+      return {
+        keyword,
+        volume: metric?.volume ?? null,
+        kd: metric?.difficulty ?? null,
+      };
+    }),
   );
   return { task, plan };
 }
@@ -158,7 +220,7 @@ export function modelExecution(
         .limit(20);
       return judgmentHistory.parse({
         preview: preview && {
-          keywords: keywords(preview.task),
+          ...evidence(preview.task),
           plan: preview.plan,
           proof: proof(preview),
         },
@@ -167,7 +229,8 @@ export function modelExecution(
           createdAt: run.createdAt.toISOString(),
           status:
             expired && run.status === "running" ? "uncertain" : run.status,
-          keywords: keywords(run.task),
+          ...evidence(run.task),
+          inputHash: digest(run.task),
           questions: run.task.kind === "judge" ? run.task.questions : {},
           attempts: run.attempts,
         })),

@@ -259,19 +259,77 @@ export const runJudgment = z.strictObject({
   proof: z.string().check(z.regex(/^[a-f0-9]{64}$/)),
 });
 export type RunJudgment = z.infer<typeof runJudgment>;
-export const judgmentHistory = z.object({
-  preview: z.nullable(
-    z.object({ keywords: z.array(z.string()), plan, proof: z.string() }),
+const sample = {
+  keywords: z.array(z.string()),
+  measurements: z.array(
+    z.object({
+      keyword: z.string(),
+      volume: z.nullable(count),
+      kd: z.nullable(z.number()),
+    }),
   ),
+};
+export const judgmentHistory = z.object({
+  preview: z.nullable(z.object({ ...sample, plan, proof: z.string() })),
   runs: z.array(
     z.object({
       requestKey: resourceId,
       createdAt: z.string(),
       status: z.enum(["running", "completed", "failed", "uncertain"]),
-      keywords: z.array(z.string()),
+      ...sample,
+      inputHash: z.string(),
       questions: judgmentQuestions,
       attempts: z.array(attempt),
     }),
   ),
 });
 export type JudgmentHistory = z.infer<typeof judgmentHistory>;
+
+export function judgmentDecision(answer: JudgmentAnswer) {
+  if (answer.type === "choice") return answer.choice;
+  if (answer.type === "score") return String(answer.score);
+  return answer.noul >= 0.7 ? "yes" : answer.noul <= 0.3 ? "no" : "uncertain";
+}
+
+export function independentJudgments(runs: JudgmentHistory["runs"]) {
+  const completed = runs.flatMap((run) => {
+    const result = run.attempts.at(-1);
+    if (
+      run.status !== "completed" ||
+      !result?.answers ||
+      result.failure ||
+      Object.keys(run.questions).some((key) => !result.answers?.[key])
+    )
+      return [];
+    return [{ run, result, answers: result.answers }];
+  });
+  for (const left of completed) {
+    const right = completed.find(
+      ({ run, result }) =>
+        run.requestKey !== left.run.requestKey &&
+        run.inputHash === left.run.inputHash &&
+        (result.route.supplier !== left.result.route.supplier ||
+          result.route.model !== left.result.route.model) &&
+        (!result.responseId || result.responseId !== left.result.responseId),
+    );
+    if (!right) continue;
+    const questions = Object.keys(left.run.questions).map((key) => {
+      const first = left.answers[key]!,
+        second = right.answers[key]!;
+      return {
+        key,
+        instruction: left.run.questions[key]!.instructions,
+        first,
+        second,
+        agree: judgmentDecision(first) === judgmentDecision(second),
+      };
+    });
+    return {
+      first: left.result.route,
+      second: right.result.route,
+      questions,
+      agreed: questions.filter((q) => q.agree).length,
+    };
+  }
+  return null;
+}
