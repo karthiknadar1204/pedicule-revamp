@@ -49,6 +49,20 @@ const notices: Record<string, string> = {
   connected: "GitHub account connected.",
 };
 
+function connectIntent(path: string, action: "remember" | "consume") {
+  try {
+    if (action === "remember") {
+      sessionStorage.setItem(path, "connect");
+      return true;
+    }
+    const requested = sessionStorage.getItem(path) === "connect";
+    sessionStorage.removeItem(path);
+    return requested;
+  } catch {
+    return false;
+  }
+}
+
 export function Github({
   site,
   result,
@@ -77,7 +91,7 @@ export function Github({
       const target = new URL((await response.json()).url);
       if (target.origin !== "https://github.com")
         throw new Error("Could not open GitHub.");
-      sessionStorage.setItem(path, "connect");
+      connectIntent(path, "remember");
       window.location.assign(target.href);
     });
   }
@@ -86,6 +100,7 @@ export function Github({
       await send(path, option ? "POST" : "DELETE", option ?? undefined, errors);
       setConfirm(false);
       setSelected(null);
+      if (!option) setChoices(null);
       router.refresh();
     });
   }
@@ -112,10 +127,8 @@ export function Github({
     });
   }
   const populate = useEffectEvent(() => {
-    const automatic =
-      result === "connected" && sessionStorage.getItem(path) === "connect";
-    sessionStorage.removeItem(path);
-    load(automatic);
+    const requested = connectIntent(path, "consume");
+    load(requested && result === "connected");
   });
   const disabled = site.github === "disabled";
   useEffect(() => {
@@ -128,7 +141,7 @@ export function Github({
   const existing = choices?.login;
   return (
     <div className="grid min-w-0 gap-4">
-      {result && notices[result] && (
+      {result && Object.hasOwn(notices, result) && (
         <p role="status" className="text-muted-foreground">
           {notices[result]}
         </p>

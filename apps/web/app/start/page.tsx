@@ -117,11 +117,11 @@ export default async function Start({
     : [[], null];
   if (user && !saved?.ok) return <Unavailable />;
   const sites: SetupSummary[] = saved ? (await saved.json()).projects : [];
+  const scopedSites = query.workspace
+    ? sites.filter((s) => s.workspaceId === query.workspace)
+    : sites;
   const current = query.project
-    ? sites.find(
-        (s) =>
-          s.projectId === query.project && s.workspaceId === query.workspace,
-      )
+    ? scopedSites.find((s) => s.projectId === query.project)
     : null;
   const workspace = user
     ? available.find(
@@ -132,9 +132,7 @@ export default async function Start({
     : null;
   if (user && !workspace) return <Unavailable />;
   if (user && !query.project && query.new !== "1" && !initial) {
-    const previous = sites.find(
-      (s) => !query.workspace || s.workspaceId === query.workspace,
-    );
+    const previous = scopedSites[0];
     if (previous) redirect(setupPath(previous));
   }
   const selected =
@@ -166,17 +164,17 @@ export default async function Start({
               signedIn={!!user}
               initial={initial}
               resume={query.resume === "1"}
-              workspaceId={workspace?.id}
+              workspaceId={query.workspace}
               projectId={selected?.id}
-              projects={sites}
+              projects={scopedSites}
             />
           </Card>
-          {sites.length > 0 && (
+          {scopedSites.length > 0 && (
             <section className="grid gap-1">
               <h2 className="mb-1 text-sm text-muted-foreground">
                 Your websites
               </h2>
-              {sites.map((site) => (
+              {scopedSites.map((site) => (
                 <Link
                   key={site.projectId}
                   prefetch={false}
@@ -186,6 +184,7 @@ export default async function Start({
                   <span className="min-w-0 flex-1">
                     <strong className="block truncate">{site.name}</strong>
                     <span className="block truncate text-xs text-muted-foreground">
+                      {available.find((w) => w.id === site.workspaceId)?.name} ·{" "}
                       {site.url}
                     </span>
                   </span>
@@ -203,7 +202,10 @@ export default async function Start({
   }
   const path = projectAPI(current);
   const recheck =
-    !query.step || query.step === "github" || query.step === "activate";
+    current.active ||
+    !steps.some((step) => step.id === query.step) ||
+    query.step === "github" ||
+    query.step === "activate";
   const response = await request(
     path + (recheck ? "/setup?refresh=1" : "/setup"),
   );

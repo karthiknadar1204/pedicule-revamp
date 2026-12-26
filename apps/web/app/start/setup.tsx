@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useEffectEvent, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -250,8 +250,9 @@ function Activation({ site }: { site: SetupState }) {
         <>
           {!site.canActivate && (
             <p className="text-sm text-muted-foreground">
-              Complete the remaining checks to enable automation. Monitoring is
-              available separately.
+              {site.step === "activate"
+                ? errors.SETUP_OFFLINE
+                : "Complete the remaining checks to enable automation. Monitoring is available separately."}
             </p>
           )}
           <Button
@@ -276,28 +277,40 @@ function Activation({ site }: { site: SetupState }) {
 function GoogleMatch({ site, result }: { site: SetupState; result?: string }) {
   const router = useRouter();
   const { pending, error, run } = useMutation();
+  const [attempt, setAttempt] = useState<SetupState["google"] | null>(null);
+  const status = site.google === "connected" && attempt ? attempt : site.google;
   function match() {
     run(async (send) => {
-      await send(projectAPI(site) + "/setup/google", "POST", {}, errors);
-      router.refresh();
+      const response = await send(
+        projectAPI(site) + "/setup/google",
+        "POST",
+        {},
+        errors,
+      );
+      const { google }: SetupState = await response.json();
+      if (google === "ready" || google === "revoked") {
+        setAttempt(null);
+        router.refresh();
+      } else {
+        setAttempt(google);
+      }
     });
   }
-  const check = useEffectEvent(match);
-  useEffect(() => {
+  const check = useEffectEvent(() => {
     if (
-      site.google !== "connected" &&
-      !(result === "connected" && site.google !== "ready")
+      site.google === "connected" ||
+      (result === "connected" && site.google !== "ready")
     )
-      return;
+      match();
+  });
+  useEffect(() => {
     const timer = setTimeout(() => check(), 0);
     return () => clearTimeout(timer);
-  }, [site.projectId, result, site.google]);
+  }, [site.projectId, result]);
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p role="status" className="text-muted-foreground">
-        {pending
-          ? "Looking for a matching property…"
-          : googleStatus[site.google]}
+        {pending ? "Looking for a matching property…" : googleStatus[status]}
       </p>
       {["connected", "mismatch", "unknown"].includes(site.google) && (
         <Button variant="outline" onClick={match} disabled={pending}>

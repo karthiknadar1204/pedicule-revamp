@@ -211,11 +211,22 @@ export function Preferences({ site }: { site: SetupState }) {
               const changes = edits(new FormData(e.currentTarget), initial);
               if (!Object.keys(changes).length) return setInitial(null);
               run(async (send) => {
-                if (!setupEdit.safeParse(changes).success)
+                const checked = setupEdit.safeParse(changes);
+                if (!checked.success) {
+                  const field = checked.error.issues[0]?.path[0];
+                  if (field === "ownerFacts")
+                    throw new Error(
+                      "Enter up to eight facts, one per line, 8–240 characters each.",
+                    );
+                  if (field === "disabledTypes")
+                    throw new Error("Keep at least two article types enabled.");
+                  if (field === "company")
+                    throw new Error("Enter your company name.");
                   throw new Error(
-                    "Check your market and date, keep two or more article types, and limit facts to eight lines of 240 characters each.",
+                    "Check the country, language and website launch date.",
                   );
-                await send(projectAPI(site) + "/setup", "PATCH", changes, {
+                }
+                await send(projectAPI(site) + "/setup", "PATCH", checked.data, {
                   SETUP_MARKET: "Choose a supported country and language.",
                 });
                 setInitial(null);

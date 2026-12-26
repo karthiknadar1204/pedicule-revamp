@@ -3,6 +3,7 @@
 import {
   normalizeWebsite,
   qualification,
+  websiteIdentity,
   type Qualification,
   type SetupSummary,
 } from "@repo/contracts";
@@ -93,12 +94,10 @@ export function Address({
   const [invalid, setInvalid] = useState(false);
 
   const checked = result?.canContinue;
-  const existing =
-    result &&
-    projects.find(
-      (p) =>
-        p.url === result.url && (!workspaceId || workspaceId === p.workspaceId),
-    );
+  const identity = result && websiteIdentity(result.url);
+  const matches = identity
+    ? projects.filter((p) => websiteIdentity(p.url) === identity)
+    : [];
   function check(value: string, confirmGithub: boolean) {
     const parsed = normalizeWebsite(value);
     if (!parsed) return setInvalid(true);
@@ -116,16 +115,21 @@ export function Address({
     });
   }
   function enter(value: string) {
+    if (matches.length > 1) return;
     run(async (send) => {
       const response = await send(
         "/api/v1/setup",
         "POST",
-        { url: value, workspaceId, projectId },
+        {
+          url: value,
+          workspaceId: workspaceId ?? matches[0]?.workspaceId,
+          projectId,
+        },
         {
           QUALIFICATION_REQUIRED:
             "Your website check has expired. Check the address again.",
-          DOMAIN_EXISTS:
-            "This address already belongs to another project. Reopen its setup from Projects.",
+          PRIMARY_DOMAIN_SET:
+            "This project already has a website. Reopen its setup from Projects.",
           SETUP_CHANGED:
             "The website changed. Refresh the page and check the address again.",
         },
@@ -219,7 +223,14 @@ export function Address({
             My website code is on GitHub
           </Button>
         )}
+      {checked && matches.length > 1 && (
+        <p role="status">
+          This website belongs to multiple workspaces. Choose the project to
+          resume below.
+        </p>
+      )}
       {checked &&
+        matches.length <= 1 &&
         (signedIn ? (
           <Button
             className="h-10"
@@ -227,7 +238,7 @@ export function Address({
             disabled={pending}
           >
             {pending && <LoaderCircle className="animate-spin" />}
-            {existing ? "Resume setup" : "Continue setup"}
+            {matches.length ? "Resume setup" : "Continue setup"}
             <ArrowRight />
           </Button>
         ) : (

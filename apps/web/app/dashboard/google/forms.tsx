@@ -1,5 +1,6 @@
 import {
   googleMatch,
+  setupProperty,
   googleServiceName,
   type GoogleGrant,
   type GoogleProperty,
@@ -117,6 +118,7 @@ function PropertyDetails({ property }: { property: GoogleProperty }) {
 }
 
 export function PropertyForm({
+  setup,
   accounts,
   grantId,
   properties,
@@ -126,6 +128,7 @@ export function PropertyForm({
   discover,
   link,
 }: {
+  setup: boolean;
   accounts: GoogleGrant[];
   grantId: string;
   properties: GoogleProperty[] | null;
@@ -139,12 +142,15 @@ export function PropertyForm({
   const propertyId = useId();
   const [choice, setChoice] = useState<GoogleProperty | null>(null);
   const [confirmed, setConfirmed] = useState(false);
-  const matches = (item: GoogleProperty) => googleMatch(siteUrl, item);
+  const matches = (item: GoogleProperty) =>
+    setup && service === "search"
+      ? !!siteUrl && setupProperty(siteUrl, item)
+      : googleMatch(siteUrl, item);
   const options = properties
-    ?.slice()
+    ?.filter((item) => !setup || matches(item))
     .sort((a, b) => Number(matches(b)) - Number(matches(a)));
   const mismatch = choice && siteUrl && !matches(choice);
-  const canLink = choice && (!mismatch || confirmed);
+  const canLink = choice && (!mismatch || (!setup && confirmed));
   const Icon = service === "search" ? Globe : ChartColumn;
   return (
     <form
@@ -157,7 +163,7 @@ export function PropertyForm({
       <DialogDescription className="-mt-2 text-[13px]">
         {serviceNames[service]} for{" "}
         <strong className="text-foreground">{project}</strong>
-        {siteUrl && <> · {new URL(siteUrl).hostname}</>}
+        {siteUrl && <> · {setup ? siteUrl : new URL(siteUrl).hostname}</>}
       </DialogDescription>
       <div className="grid min-w-0 grid-cols-1 gap-2">
         <Label htmlFor={accountId}>Google account</Label>
@@ -304,7 +310,7 @@ export function PropertyForm({
           </>
         ) : (
           <p role="status" className="text-sm text-muted-foreground">
-            No accessible {serviceNames[service]}{" "}
+            No {setup ? "matching" : "accessible"} {serviceNames[service]}{" "}
             {service === "analytics" ? "web streams" : "properties"} found.
             Check your access or connect another account.
           </p>

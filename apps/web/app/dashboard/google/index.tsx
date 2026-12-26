@@ -122,7 +122,7 @@ export function GoogleConnections({
   const [pending, start] = useTransition();
   const [panel, setPanel] = useState<Panel | null>(null);
   const [notice, setNotice] = useState(
-    result === "connected" ? callbackMessage(result) : "",
+    result === "connected" && !setup ? callbackMessage(result) : "",
   );
   const [error, setError] = useState(
     result === "connected" ? "" : callbackMessage(result),
@@ -334,7 +334,12 @@ export function GoogleConnections({
           <Button
             disabled={!configured}
             variant={grants.length ? "outline" : "default"}
-            onClick={() => open({ title: "Connect Google", services: [] })}
+            onClick={() =>
+              open({
+                title: "Connect Google",
+                services: setup ? ["search"] : [],
+              })
+            }
           >
             Connect Google
           </Button>
@@ -433,6 +438,7 @@ export function GoogleConnections({
             )}
             {panel.title === "Choose property" && (
               <PropertyForm
+                setup={setup}
                 key={panel.grantId}
                 accounts={accountsFor(grants, panel.service)}
                 grantId={panel.grantId}

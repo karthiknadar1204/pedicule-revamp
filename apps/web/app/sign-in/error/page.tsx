@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { Brand } from "../../brand";
 import { GoogleSignIn } from "../../google-sign-in";
 import styles from "../../auth.module.css";
@@ -13,6 +14,7 @@ export default async function SignInError({
 }: {
   searchParams: Promise<{ error?: string }>;
 }) {
+  const pending = (await cookies()).has("pedicule_setup");
   const cancelled = (await searchParams).error === "access_denied";
   return (
     <main className={styles.error}>
@@ -24,6 +26,11 @@ export default async function SignInError({
           : "Please try signing in with Google again."}
       </p>
       <GoogleSignIn />
+      {pending && (
+        <Link href="/start" prefetch={false}>
+          Resume website setup
+        </Link>
+      )}
       <Link href="/">Back to home</Link>
     </main>
   );
