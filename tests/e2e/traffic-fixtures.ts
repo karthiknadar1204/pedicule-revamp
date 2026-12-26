@@ -4,7 +4,12 @@ import { URL, URLSearchParams } from "node:url";
 import { expect, type Page } from "@playwright/test";
 
 export function fixture(
-  script: "report-data" | "google-data" | "keyword-data" | "research-data",
+  script:
+    | "report-data"
+    | "google-data"
+    | "keyword-data"
+    | "research-data"
+    | "content-data",
   ...args: string[]
 ) {
   return JSON.parse(

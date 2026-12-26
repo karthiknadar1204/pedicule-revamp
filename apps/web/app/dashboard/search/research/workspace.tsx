@@ -4,11 +4,17 @@ import {
   type ResearchCandidate,
   type ResearchReport,
 } from "@repo/contracts";
-import { ChevronRight, History, RefreshCw, Search } from "lucide-react";
+import {
+  CalendarDays,
+  ChevronRight,
+  History,
+  RefreshCw,
+  Search,
+} from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
@@ -266,6 +272,13 @@ export function Workspace({ path, base, data, refresh }: Props) {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-1">
+            <Link
+              prefetch={false}
+              href={base + "&view=content"}
+              className={buttonVariants({ variant: "ghost" })}
+            >
+              <CalendarDays /> Content queue
+            </Link>
             {data.canManage && (
               <Controls
                 path={path}

@@ -106,7 +106,6 @@ export function Evidence({
   shadow: boolean;
 }) {
   const { competition } = c;
-  const distinct = new Set(c.signals.map((signal) => signal.kind)).size;
   return (
     <Modal wide title={c.keyword} pending={false} close={close}>
       <div className="grid gap-2">
@@ -189,46 +188,59 @@ export function Evidence({
           A dash means the value was unavailable or this step was skipped.
         </p>
       </section>
-      {c.signals.length > 0 && (
-        <section className="grid gap-1 border-t pt-4">
-          <h3>Pedicule evidence</h3>
-          <p>
-            {distinct} distinct{" "}
-            {distinct === 1 ? "signal type" : "signal types"} matched. More
-            types move an idea higher. Repeated answers count once per type.
-            Ties keep the original order.
-          </p>
-          <p className="text-xs text-muted-foreground">
-            Answers cover all monitored markets in the 30 days ending on the run
-            date.
-          </p>
-          <ul className="divide-y text-sm">
-            {c.signals.map((signal, i) => (
-              <li className="grid gap-1 py-3" key={i}>
-                <span className="font-medium">{signals[signal.kind]}</span>
-                <span>{signal.text}</span>
-                {signal.insightId && (
-                  <Link
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-primary hover:underline"
-                    href={
-                      base.replace("/dashboard?", "/insights?") +
-                      "&proposal=" +
-                      encodeURIComponent(signal.insightId)
-                    }
-                  >
-                    Open insight
-                  </Link>
-                )}
-                {signal.answerId && (
-                  <SavedAnswer path={path} id={signal.answerId} />
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <SignalEvidence items={c.signals} path={path} base={base} />
     </Modal>
+  );
+}
+
+export function SignalEvidence({
+  items,
+  path,
+  base,
+}: {
+  items: ResearchSignal[];
+  path: string;
+  base: string;
+}) {
+  if (!items.length) return null;
+  const distinct = new Set(items.map((signal) => signal.kind)).size;
+  return (
+    <section className="grid gap-1 border-t pt-4">
+      <h3>Pedicule evidence</h3>
+      <p>
+        {distinct} distinct {distinct === 1 ? "signal type" : "signal types"}{" "}
+        matched. Research ranks ideas by the number of distinct signal types.
+        Ties keep the original order.
+      </p>
+      <p className="text-xs text-muted-foreground">
+        Answers cover all monitored markets in the 30 days ending on the run
+        date.
+      </p>
+      <ul className="divide-y text-sm">
+        {items.map((signal, i) => (
+          <li className="grid gap-1 py-3" key={i}>
+            <span className="font-medium">{signals[signal.kind]}</span>
+            <span>{signal.text}</span>
+            {signal.insightId && (
+              <Link
+                target="_blank"
+                rel="noreferrer"
+                className="text-primary hover:underline"
+                href={
+                  base.replace("/dashboard?", "/insights?") +
+                  "&proposal=" +
+                  encodeURIComponent(signal.insightId)
+                }
+              >
+                Open insight
+              </Link>
+            )}
+            {signal.answerId && (
+              <SavedAnswer path={path} id={signal.answerId} />
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

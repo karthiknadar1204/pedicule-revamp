@@ -30,6 +30,7 @@ import { Agents } from "./agents";
 import { OperatorDashboard } from "./operations";
 import { Checks, Details } from "./checks";
 import { SearchView } from "./search";
+import { Content } from "./content";
 import { GoogleConnections } from "./google";
 import { Library } from "./library";
 import { Providers } from "./providers";
@@ -134,6 +135,7 @@ export default async function Dashboard({
         "reports",
         "google",
         "search",
+        "content",
         "agents",
       ].includes(view) ||
       !resourceId.safeParse(query.project).success
@@ -212,6 +214,15 @@ export default async function Dashboard({
           key={selected.id}
           workspaceId={workspace.id}
           project={selected}
+        />
+      );
+    } else if (view === "content") {
+      if (!can(workspace.role, "reports.read")) notFound();
+      content = (
+        <Content
+          key={selected.id}
+          path={path + "/content"}
+          base={base + "&project=" + selected.id}
         />
       );
     } else if (view === "search") {

@@ -1,0 +1,276 @@
+import { expect, test, type Page, type Locator } from "@playwright/test";
+import { baseURL, startApi, withSession } from "./api.js";
+import { fitsPhone, project, fixture } from "./traffic-fixtures.js";
+
+const headers = { Origin: baseURL };
+const button = (parent: Page | Locator, name: string) =>
+  parent.getByRole("button", { name, exact: true });
+const queue = (page: Page) =>
+  page.getByRole("list", { name: "Topics", exact: true });
+async function filter(page: Page, label: string) {
+  await page.getByRole("combobox", { name: "Filter topics" }).click();
+  await page
+    .getByRole("option", { name: new RegExp("^" + label + " ·") })
+    .click();
+}
+let stop: () => Promise<void>;
+
+test.beforeAll(async () => {
+  stop = await startApi("e2e-content");
+});
+test.afterAll(async () => {
+  await stop();
+});
+
+test("31 · An empty inventory links to research, rejects invalid settings and persists quiet days without starting a paid job", async ({
+  page,
+  context,
+  request,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const { settings, api, workspaceId, projectId } = project(user.id);
+    fixture("content-data", workspaceId, projectId, "empty");
+    const path = api + "/content";
+    expect((await request.get(path)).status()).toBe(401);
+    await page.goto(
+      settings.replace("&view=google", "&view=search&section=research"),
+    );
+    await page
+      .getByRole("link", { name: "Content queue", exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "No topics waiting" }),
+    ).toBeVisible();
+    const drawer = page.getByRole("dialog");
+    await button(page, "Suggest topic").click();
+    await expect(drawer).toHaveAttribute("data-side", "right");
+    const topic = drawer.getByRole("textbox", { name: "Topic" });
+    await topic.fill("x");
+    await expect(button(drawer, "Check topic")).toBeDisabled();
+    await topic.fill("Small business bookkeeping");
+    await page.mouse.click(14, 90);
+    await expect(topic).toHaveValue("Small business bookkeeping");
+    await button(drawer, "Check topic").click();
+    await expect(drawer.getByRole("alert")).toContainText("worker");
+    await button(drawer, "Close").click();
+    await button(page, "Automation").click();
+    const pace = drawer.getByRole("spinbutton", { name: "Articles per week" });
+    const save = button(drawer, "Save automation");
+    await pace.fill("8");
+    await expect(save).toBeDisabled();
+    await pace.fill("3");
+    const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    for (const d of days) await button(drawer, d).click();
+    await expect(save).toBeDisabled();
+    for (const d of days.slice(0, 5)) await button(drawer, d).click();
+    await save.click();
+    await expect(drawer).toHaveCount(0);
+    await page.reload();
+    await button(page, "Automation").click();
+    await expect(pace).toHaveValue("3");
+    await expect(button(drawer, "Sat")).toHaveAttribute("aria-pressed", "true");
+    await expect(button(drawer, "Sun")).toHaveAttribute("aria-pressed", "true");
+    await button(drawer, "Close").click();
+    const response = await page.request.get(path);
+    await expect(response).toBeOK();
+    expect(await response.json()).toMatchObject({
+      counts: { target: 6, backlog: 24, total: 0 },
+      schedule: { enabled: false, refill: false, quietDays: [6, 0] },
+    });
+    expect(
+      (
+        await page.request.post(path, {
+          headers,
+          data: {
+            action: "settings",
+            enabled: false,
+            refill: false,
+            articlesPerWeek: 3,
+            quietDays: [0, 0],
+          },
+        })
+      ).status(),
+    ).toBe(400);
+    expect(
+      (
+        await page.request.post(path, {
+          headers: { Origin: "https://unrelated.invalid" },
+          data: { action: "pause" },
+        })
+      ).status(),
+    ).toBe(403);
+    await page.getByRole("link", { name: "Topic research" }).click();
+    await expect(page).toHaveURL(/section=research/);
+  });
+});
+
+test("31 · The queue preserves priority, approvals, parked topics, pauses and activity across desktop and mobile", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60_000);
+  await withSession(context, async ({ user }) => {
+    const { settings, workspaceId, projectId, api } = project(user.id);
+    const [first, second, agent, parked] = fixture(
+      "content-data",
+      workspaceId,
+      projectId,
+    );
+    await page.goto(settings.replace("&view=google", "&view=content"));
+    const topics = queue(page);
+    const rows = topics.getByRole("button");
+    const drawer = page.getByRole("dialog");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toHaveAccessibleName(first.title);
+    await expect(rows.first()).toContainText("Difficulty 0");
+    await expect(rows.last()).toContainText("Volume unknown");
+    await button(topics, second.title).click();
+    await expect(drawer).toHaveAttribute("data-side", "right");
+    await button(drawer, "Move to front").click();
+    await expect(rows.first()).toHaveAccessibleName(second.title);
+    await button(topics, second.title).click();
+    await button(drawer, "Move down").click();
+    await expect(rows.first()).toHaveAccessibleName(first.title);
+    await button(topics, second.title).click();
+    await button(drawer, "Move up").click();
+    await expect(rows.first()).toHaveAccessibleName(second.title);
+    await page.reload();
+    await expect(rows.first()).toHaveAccessibleName(second.title);
+    await button(topics, first.title).click();
+    await button(drawer, "Park topic").click();
+    await expect(button(topics, parked.title)).toBeVisible();
+    await button(topics, first.title).click();
+    await button(drawer, "Restore to queue").click();
+    await expect(rows.last()).toHaveAccessibleName(first.title);
+    await filter(page, "Reserve");
+    await button(topics, agent.title).click();
+    await button(drawer, "Approve topic").click();
+    await expect(rows).toHaveCount(3);
+    await button(topics, agent.title).click();
+    await button(drawer, "Dismiss").click();
+    await button(
+      page.getByRole("dialog", { name: "Dismiss topic" }),
+      "Dismiss topic",
+    ).click();
+    await expect(button(topics, agent.title)).toBeVisible();
+    await expect(
+      page.getByRole("combobox", { name: "Filter topics" }),
+    ).toContainText("Rejected");
+    await button(page, "Pause").click();
+    await expect(button(page, "Resume")).toBeVisible();
+    await page.reload();
+    await button(page, "Resume").click();
+    await button(drawer, "Resume scheduling").click();
+    await expect(button(page, "Pause")).toBeVisible();
+    const snapshot = await (await page.request.get(api + "/content")).json();
+    expect(snapshot.schedule.paused).toBe(false);
+    expect(snapshot.counts.approved).toBe(2);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fitsPhone(page);
+    await page.getByRole("tab", { name: "Calendar" }).click();
+    await expect(
+      page.getByRole("button", { name: "Today", exact: true }),
+    ).toBeVisible();
+    await fitsPhone(page);
+    await page.getByRole("tab", { name: "Activity" }).click();
+    await expect(
+      page.getByRole("list", { name: "Content activity" }),
+    ).toBeVisible();
+    await fitsPhone(page);
+    await page.getByRole("tab", { name: "Queue", exact: true }).click();
+    await button(topics, first.title).click();
+    await expect(drawer).toBeVisible();
+    await fitsPhone(page);
+  });
+});
+
+test("31 · A project viewer can inspect topics but cannot change content automation", async ({
+  page,
+  context,
+  browser,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const { workspace, api, settings, workspaceId, projectId, otherId } =
+      project(user.id);
+    const [first] = fixture("content-data", workspaceId, projectId);
+    const viewer = await browser.newPage({ baseURL });
+    try {
+      await withSession(viewer.context(), async ({ user: guest }) => {
+        const path = api + "/content";
+        expect((await viewer.request.get(path)).status()).toBe(404);
+        const invite = await page.request.post(workspace + "/invitations", {
+          headers,
+          data: { email: guest.email, role: "viewer", projectIds: [projectId] },
+        });
+        await expect(invite).toBeOK();
+        await expect(
+          await viewer.request.post("/api/v1/invitations/accept", {
+            headers,
+            data: await invite.json(),
+          }),
+        ).toBeOK();
+        expect(
+          (await viewer.request.get(path.replace(projectId, otherId))).status(),
+        ).toBe(404);
+        expect(
+          (
+            await viewer.request.post(path, {
+              headers,
+              data: { action: "park", id: first.id },
+            })
+          ).status(),
+        ).toBe(403);
+        await viewer.goto(settings.replace("&view=google", "&view=content"));
+        await button(queue(viewer), first.title).click();
+        await expect(viewer.getByRole("dialog")).toBeVisible();
+        await expect(button(viewer, "Park topic")).toHaveCount(0);
+        await expect(button(viewer, "Suggest topic")).toHaveCount(0);
+      });
+    } finally {
+      await viewer.close();
+    }
+  });
+});
+
+test("31 · A scheduled topic uses one calendar slot and returns to the paused queue only after confirmation", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const { workspaceId, projectId, api, settings } = project(user.id);
+    const [first] = fixture(
+      "content-data",
+      workspaceId,
+      projectId,
+      "scheduled",
+    );
+    const path = api + "/content";
+    await page.goto(settings.replace("&view=google", "&view=content"));
+    await expect(button(queue(page), first.title)).toHaveCount(0);
+    await expect(button(page, first.title)).toBeVisible();
+    const state = await (await page.request.get(path)).json();
+    expect(state.nextId).toBe(first.id);
+    expect(state.counts).toMatchObject({ available: 1, approved: 2, total: 3 });
+    expect(state.schedule.usedThisWeek).toBe(1);
+    await page.getByRole("tab", { name: "Calendar" }).click();
+    const cell = page
+      .getByRole("tabpanel", { name: "Calendar" })
+      .getByRole("button", { name: new RegExp(first.title) });
+    await expect(cell).toHaveCount(1);
+    await cell.click();
+    const details = page.getByRole("dialog", { name: first.title });
+    await button(details, "Return to queue").click();
+    const confirm = page.getByRole("dialog", { name: "Return to queue" });
+    await button(confirm, "Cancel").click();
+    await expect(details).toBeVisible();
+    await button(details, "Return to queue").click();
+    await button(confirm, "Return to queue").click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(button(page, "Resume")).toBeVisible();
+    await page.getByRole("tab", { name: "Queue", exact: true }).click();
+    await expect(button(queue(page), first.title)).toBeVisible();
+    expect(await (await page.request.get(path)).json()).toMatchObject({
+      schedule: { paused: true, usedThisWeek: 0 },
+    });
+  });
+});

@@ -4,6 +4,7 @@ import {
   Bell,
   BookOpen,
   Bot,
+  CalendarDays,
   ChartNoAxesCombined,
   ChartColumn,
   ClipboardCheck,
@@ -107,15 +108,23 @@ export function destinations({
   const visibility = dashboard("visibility", ChartNoAxesCombined);
   const prompts = dashboard("prompts", MessagesSquare);
   const sources = dashboard("sources", Globe);
+  const insights = {
+    key: "insights",
+    name: "Insights",
+    icon: Lightbulb,
+    href: insightsPath(workspace.id, project.id),
+    keywords: "actions recommendations evidence opportunities",
+  };
+  const content = {
+    key: "content",
+    name: "Content queue",
+    icon: CalendarDays,
+    href: scope + "&view=content",
+    keywords: "calendar automation topics articles pause reserve schedule",
+  };
   const primary = [
     home,
-    {
-      key: "insights",
-      name: "Insights",
-      icon: Lightbulb,
-      href: insightsPath(workspace.id, project.id),
-      keywords: "actions recommendations evidence opportunities",
-    },
+    insights,
     visibility,
     prompts,
     dashboard("competitors", Swords),
@@ -198,6 +207,7 @@ export function destinations({
   };
   const search: Destination[] = [
     ...primary,
+    ...(can(workspace.role, "reports.read") ? [content] : []),
     ...(reviewed ? [library] : []),
     checks,
     reports,
@@ -251,6 +261,12 @@ export function destinations({
         checks,
         reports,
       ],
+    },
+    {
+      parent: insights,
+      tabs: can(workspace.role, "reports.read")
+        ? [{ ...insights, name: "Overview" }, content]
+        : [],
     },
     { parent: prompts, tabs: [{ ...prompts, name: "Overview" }, library] },
   ];
