@@ -1,3 +1,8 @@
+import {
+  inventoryWorkflows,
+  websiteReader,
+  type InventoryControl,
+} from "./inventory-workflows";
 import { Inngest, NonRetriableError } from "inngest";
 import { serve } from "inngest/bun";
 import {
@@ -18,6 +23,7 @@ import {
 type Environment = Record<string, string | undefined>;
 type Health = WorkflowHistory["service"];
 export type WorkflowControl = {
+  inventory?: InventoryControl;
   health: () => Promise<Health>;
   dispatch: (id?: string) => Promise<void>;
   cancel: (id: string) => Promise<void>;
@@ -134,7 +140,11 @@ export function createWorkflows(
       if (due.length) await step.sendEvent("dispatch", due.map(message));
     },
   );
-  const handler = serve({ client, functions: [worker, recover] });
+  const inventory = inventoryWorkflows(client, database, vault, websiteReader);
+  const handler = serve({
+    client,
+    functions: [worker, recover, inventory.worker, inventory.maintain],
+  });
   let lastPulse = 0;
   const health = async (): Promise<Health> => {
     const active = await workflowRevision(database, revision);
@@ -160,6 +170,7 @@ export function createWorkflows(
   };
   return {
     health,
+    inventory: inventory.control,
     dispatch,
     async cancel(id: string) {
       await client.send({ name: cancelled, id: "cancel-" + id, data: { id } });

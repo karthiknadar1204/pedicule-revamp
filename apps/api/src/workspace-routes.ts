@@ -1,3 +1,4 @@
+import { inventoryRoutes } from "./inventory-routes";
 import type { WorkflowControl } from "./workflows";
 import {
   acceptInput,
@@ -153,6 +154,10 @@ export function workspaceRoutes(
     ),
   );
 
+  workspace.route(
+    "/projects/:projectId/inventory",
+    inventoryRoutes(database, workflows),
+  );
   function sites(variables: Variables, projectId: string) {
     return siteService(
       database,

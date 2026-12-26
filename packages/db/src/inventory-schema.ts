@@ -1,4 +1,5 @@
 import type {
+  SiteDigest,
   CrawlPage,
   InventorySnapshot,
   WebsiteInventory,
@@ -22,6 +23,7 @@ import {
 import { siteProfiles } from "./site-schema";
 
 export type Reading = {
+  digest?: SiteDigest;
   cursor: unknown;
   pages: CrawlPage[];
   home: CrawlPage | null;

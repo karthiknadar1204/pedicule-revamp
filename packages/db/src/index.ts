@@ -151,3 +151,10 @@ export {
   type WorkflowProvider,
 } from "./workflow-provider";
 export { workflowRunner, dueWorkflows } from "./workflow-runner";
+export { inventoryService } from "./inventory";
+export {
+  inventoryRunner,
+  claimInventories,
+  type InventoryReader,
+  type InventoryEvent,
+} from "./inventory-runner";
