@@ -1,6 +1,6 @@
 import type { ContentItem, ContentStatus } from "@repo/contracts";
 import { Archive, ArrowUpToLine, ChevronRight, RotateCcw } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -125,6 +125,7 @@ const confirmations = {
 
 type Props = Controls & {
   item: ContentItem;
+  article: ReactNode;
   approved: ContentItem[];
   canManage: boolean;
   path: string;
@@ -133,6 +134,7 @@ type Props = Controls & {
 
 export function Idea({
   item,
+  article,
   approved,
   canManage,
   path,
@@ -165,6 +167,7 @@ export function Idea({
         )}
         {item.blocked && <p className="text-chart-4">{item.blocked}</p>}
       </section>
+      {article}
       {canManage && (
         <div className="grid gap-3">
           <fieldset className="flex flex-wrap gap-2" disabled={pending}>

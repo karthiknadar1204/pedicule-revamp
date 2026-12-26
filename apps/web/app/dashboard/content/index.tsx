@@ -1,6 +1,8 @@
 "use client";
 
 import type {
+  ArticleDashboard,
+  ArticleCommand,
   ContentCommand,
   ContentDashboard,
   ContentItem,
@@ -10,6 +12,7 @@ import {
   CalendarCheck2,
   ChevronRight,
   History,
+  FileText,
   ListOrdered,
   Pause,
   Play,
@@ -28,10 +31,16 @@ import { useMutation } from "../mutation";
 import { time } from "../providers/format";
 import { Choice } from "../search/keywords/market";
 import { amount, dateLabel } from "../search/performance";
+import dynamic from "next/dynamic";
+import { ArticleStart, WritingSettings, active } from "./article-controls";
 import { Calendar } from "./calendar";
 import { Automation, Confirm, Suggest } from "./controls";
 import { Idea, IdeaRow, statuses } from "./idea";
 
+const Articles = dynamic(() => import("./articles").then((m) => m.Articles), {
+  loading: () => <Skeleton className="h-36" />,
+});
+const Article = dynamic(() => import("./articles").then((m) => m.Article));
 const errors = {
   WORKFLOW_UNAVAILABLE:
     "The automation worker is unavailable. Refresh before trying again.",
@@ -46,7 +55,14 @@ const errors = {
   RESEARCH_NOT_READY: "Review your research settings and provider connections.",
   INVALID_INPUT: "Check the details and try again.",
 };
-type Panel = "automation" | "suggest" | "check" | "resume" | { id: string };
+type Panel =
+  | "automation"
+  | "suggest"
+  | "check"
+  | "resume"
+  | "writing"
+  | { id: string }
+  | { article: string };
 type Props = { path: string; base: string };
 
 function Activity({
@@ -99,6 +115,8 @@ function Activity({
 }
 
 function Board({
+  writing,
+  write,
   data,
   base,
   path,
@@ -108,6 +126,11 @@ function Board({
   commit,
   refresh,
 }: Props & {
+  writing: ArticleDashboard | null;
+  write: (
+    command: ArticleCommand,
+    done: (updated: ArticleDashboard) => void,
+  ) => void;
   data: ContentDashboard;
   pending: boolean;
   error: string;
@@ -131,7 +154,13 @@ function Board({
   const selected =
     typeof panel === "object" &&
     panel &&
+    "id" in panel &&
     items.find((item) => item.id === panel.id);
+  const reading =
+    typeof panel === "object" &&
+    panel &&
+    "article" in panel &&
+    writing?.articles.find((a) => a.id === panel.article);
   const groups = [
     { value: "upcoming", label: "Queue", items: approved },
     ...Object.entries(statuses)
@@ -159,6 +188,31 @@ function Board({
     open(value);
   }
   const inspect = (item: ContentItem) => display({ id: item.id });
+  const show = (id: string) => display({ article: id });
+  const actions = {
+    pending,
+    error,
+    submit: (command: ArticleCommand) =>
+      write(command, (updated) => {
+        if (command.action === "start") {
+          const started = updated.articles.find(
+            (a) => a.ideaId === command.ideaId,
+          );
+          if (started) {
+            show(started.id);
+            return;
+          }
+        }
+        display(null);
+        notify(
+          command.action === "settings"
+            ? "Writing settings saved."
+            : command.action === "resume"
+              ? "Article resumed."
+              : "Article updated.",
+        );
+      }),
+  };
   function submit(command: ContentCommand) {
     commit(command, (updated) => {
       open(null);
@@ -326,20 +380,32 @@ function Board({
       </section>
       <Tabs defaultValue="queue" className="min-w-0 gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <TabsList aria-label="Content views">
-            <TabsTrigger value="queue">
-              <ListOrdered />
-              Queue
-            </TabsTrigger>
-            <TabsTrigger value="calendar">
-              <CalendarCheck2 />
-              Calendar
-            </TabsTrigger>
-            <TabsTrigger value="activity">
-              <History />
-              Activity
-            </TabsTrigger>
-          </TabsList>
+          <div className="max-w-full overflow-x-auto">
+            <TabsList aria-label="Content views">
+              <TabsTrigger value="queue">
+                <ListOrdered />
+                Queue
+              </TabsTrigger>
+              <TabsTrigger value="articles">
+                <FileText />
+                Articles
+                {writing?.articles.some(active) && (
+                  <span
+                    aria-label="In progress"
+                    className="size-1.5 rounded-full bg-chart-1"
+                  />
+                )}
+              </TabsTrigger>
+              <TabsTrigger value="calendar">
+                <CalendarCheck2 />
+                Calendar
+              </TabsTrigger>
+              <TabsTrigger value="activity">
+                <History />
+                Activity
+              </TabsTrigger>
+            </TabsList>
+          </div>
           <Link
             href={research}
             prefetch={false}
@@ -411,6 +477,22 @@ function Board({
             </Card>
           )}
         </TabsContent>
+        <TabsContent value="articles" className="min-w-0">
+          {writing ? (
+            <Articles
+              data={writing}
+              show={show}
+              settings={() => display("writing")}
+            />
+          ) : (
+            <p role="alert">
+              Unable to load articles.{" "}
+              <Button variant="link" onClick={refresh}>
+                Refresh
+              </Button>
+            </p>
+          )}
+        </TabsContent>
         <TabsContent value="calendar">
           <Calendar data={data} inspect={inspect} month />
         </TabsContent>
@@ -425,7 +507,7 @@ function Board({
           {...controls}
           title="Check next idea"
           command={{ action: "check" }}
-          detail="This one-time check can use your AI key to verify and reserve the next eligible topic. Weekly limits, quiet days and safety checks still apply."
+          detail="If the next idea qualifies, this check automatically researches search results and creates a draft. DataForSEO and AI charges may apply. Weekly limits and quiet days still apply."
         />
       )}
       {panel === "resume" && (
@@ -433,12 +515,40 @@ function Board({
           {...controls}
           title="Resume scheduling"
           command={{ action: "resume" }}
-          detail="Existing automation settings will apply again. Enabled checks may use your provider credits. Other scheduling limits still apply."
+          detail="Existing automation settings will apply again. Enabled checks can use DataForSEO and AI credits for research and draft generation. Other scheduling limits still apply."
+        />
+      )}
+      {reading && writing && (
+        <Article
+          key={reading.id}
+          path={path}
+          summary={reading}
+          editable={writing.editable}
+          {...actions}
+          close={controls.close}
+        />
+      )}
+      {panel === "writing" && writing && (
+        <WritingSettings
+          {...actions}
+          initial={writing.settings}
+          close={controls.close}
         />
       )}
       {selected && (
         <Idea
           {...controls}
+          key={selected.id}
+          article={
+            writing && (
+              <ArticleStart
+                item={selected}
+                dashboard={writing}
+                show={show}
+                {...actions}
+              />
+            )
+          }
           item={selected}
           path={path}
           base={base}
@@ -452,6 +562,7 @@ function Board({
 
 export function Content({ path, base }: Props) {
   const [data, setData] = useState<ContentDashboard | null>();
+  const [writing, setWriting] = useState<ArticleDashboard | null>(null);
   const [stale, markStale] = useState(false);
   const [version, update] = useState(0);
   const { run, pending, error, clearError } = useMutation();
@@ -463,11 +574,15 @@ export function Content({ path, base }: Props) {
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
       try {
-        const response = await fetch(path, {
+        const options = {
           cache: "no-store",
           redirect: "error",
           signal,
-        });
+        } as const;
+        const [response, articles] = await Promise.all([
+          fetch(path, options),
+          fetch(path + "/articles", options),
+        ]);
         if (signal.aborted) return;
         if ([401, 403, 404].includes(response.status)) {
           setData(null);
@@ -476,10 +591,17 @@ export function Content({ path, base }: Props) {
         }
         if (!response.ok) throw new Error();
         const fresh: ContentDashboard = await response.json();
+        const updated: ArticleDashboard | null = articles.ok
+          ? await articles.json()
+          : null;
         if (signal.aborted) return;
+        setWriting(updated);
         setData(fresh);
         markStale(false);
         const busy =
+          updated?.articles.some((a) =>
+            ["queued", "running", "waiting"].includes(a.status),
+          ) ||
           fresh.schedule.busy ||
           fresh.items.some((item) => item.status === "checking");
         timer = setTimeout(load, busy ? 4000 : 60_000);
@@ -517,6 +639,20 @@ export function Content({ path, base }: Props) {
       )}
       {data && (
         <Board
+          writing={writing}
+          write={(command, done) =>
+            run(async (send) => {
+              const response = await send(
+                path + "/articles",
+                "POST",
+                command,
+                errors,
+              );
+              const updated: ArticleDashboard = await response.json();
+              setWriting(updated);
+              done(updated);
+            })
+          }
           path={path}
           base={base}
           data={data}

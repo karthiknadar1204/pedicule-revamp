@@ -1,6 +1,7 @@
 import {
   contentCommand,
   type ContentCommand,
+  type ArticleCommand,
   type ContentDashboard,
 } from "@repo/contracts";
 import { useState } from "react";
@@ -21,7 +22,7 @@ export type Controls = {
   close: () => void;
 };
 
-export function Confirm({
+export function Confirm<C extends ContentCommand | ArticleCommand>({
   title,
   detail,
   command,
@@ -29,10 +30,11 @@ export function Confirm({
   error,
   pending,
   close,
-}: Controls & {
+}: Omit<Controls, "submit"> & {
+  submit: (command: C) => void;
   title: string;
   detail: string;
-  command: ContentCommand;
+  command: C;
 }) {
   return (
     <Modal title={title} pending={pending} close={close} confirmation>
@@ -44,7 +46,11 @@ export function Confirm({
         </Button>
         <Button
           disabled={pending}
-          variant={command.action === "dismiss" ? "destructive" : "default"}
+          variant={
+            ["cancel", "dismiss"].includes(command.action)
+              ? "destructive"
+              : "default"
+          }
           onClick={() => submit(command)}
         >
           {pending ? "Saving…" : title}
@@ -162,8 +168,9 @@ export function Automation({
           schedule articles
         </Label>
         <p className="-mt-2 text-sm text-muted-foreground">
-          Check the next eligible idea and reserve a start. Scheduling alone
-          does not publish your article.
+          Each eligible start automatically researches search results and
+          prepares a draft using your DataForSEO and AI credits. Drafts stay in
+          review until publication.
         </p>
         <Label className="flex items-center gap-2">
           <Checkbox checked={refill} onCheckedChange={replenish} /> Refill the
@@ -238,7 +245,7 @@ export function Automation({
           title="Confirm schedule"
           detail={[
             enabled
-              ? "Automatic scheduling uses your AI provider for topic checks."
+              ? "Automatic scheduling may charge DataForSEO for search results and your AI provider for topic checks, research, planning, writing and illustrations."
               : "Automatic scheduling will be off.",
             refill
               ? "Recurring research can incur AI and DataForSEO charges."
