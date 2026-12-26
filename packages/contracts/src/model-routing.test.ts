@@ -43,7 +43,7 @@ test("usage charges account for cache reads, separate searches and eligible batc
   ).toBe(2_457);
   const claude = { supplier: "anthropic", model: "claude-sonnet-4-6" } as const;
   expect(modelCost(claude, credits, false)).toBe(26_650);
-  expect(() => modelCost(claude, credits, true)).toThrow();
+  expect(modelCost(claude, credits, true)).toBe(18_325);
   expect(() =>
     modelCost(claude, { ...credits, cachedTokens: 1001 }, false),
   ).toThrow();
