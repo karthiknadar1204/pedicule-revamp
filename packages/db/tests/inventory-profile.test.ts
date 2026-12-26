@@ -21,6 +21,7 @@ import {
   verifiedSite,
   type Site,
 } from "../src/inventory";
+import { claimInventories } from "../src/inventory-runner";
 import { finishProfile, prepareProfile } from "../src/inventory-profile";
 import {
   inventories,
@@ -320,4 +321,39 @@ test("unavailable keys and thin answers preserve existing profile and snapshot t
   const done = await finish(accepted(updated));
   expect(done.row.profile).toEqual(updated);
   expect(done.row.snapshot).toEqual(snapshot);
+});
+
+test("uncharged rate limits preserve the job and price pin until all five attempts are exhausted", async () => {
+  const { configure, prepare, finish, snapshot } = await setup(profile);
+  await configure();
+  const start = await prepare();
+  const first = required(start.row.profileJob);
+  const { workspaceId, projectId } = start.row;
+  for (const minutes of [2, 4, 8, 16]) {
+    const { row } = await finish({ status: "retry" });
+    expect(row.profileError).toBe("PROVIDER_RETRY");
+    expect(
+      Math.round((required(row.nextAt).getTime() - Date.now()) / 60000),
+    ).toBe(minutes);
+    expect(await claimInventories(api, { workspaceId, projectId })).toEqual([]);
+    await db`update site_inventories set next_at=now(),delivery=null where project_id=${projectId}`;
+    expect(
+      await claimInventories(api, { workspaceId, projectId }),
+    ).toHaveLength(1);
+    const resumed = await prepare();
+    expect(resumed.request).toBeFunction();
+    expect(resumed.row.profileJob).toMatchObject({
+      id: first.id,
+      pin: first.pin,
+      priceId: first.priceId,
+    });
+  }
+  const { row } = await finish({ status: "retry" });
+  expect(row.profileAttempts).toBe(5);
+  expect(row.profileError).toBe("RETRIES_EXHAUSTED");
+  expect(row.nextAt?.getTime()).toBe(Date.parse(snapshot.at) + 7 * day);
+  expect(row.profile).toEqual(profile);
+  expect(
+    await db`select id from provider_verifications where id=${first.id}`,
+  ).toHaveLength(0);
 });

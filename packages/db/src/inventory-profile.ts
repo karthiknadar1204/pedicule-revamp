@@ -19,7 +19,8 @@ type Prepared = {
   request?: () => Promise<WebsiteProfileOutcome>;
 };
 
-const hour = 3_600_000;
+const minute = 60_000;
+const hour = 60 * minute;
 function nextScan(row: Inventory) {
   return new Date(
     (row.snapshot ? Date.parse(row.snapshot.at) : Date.now()) + 7 * day,
@@ -34,10 +35,12 @@ function review(row: Inventory, job: ProfileJob): Partial<Inventory> {
   };
 }
 function unavailable(row: Inventory): Prepared {
-  if (row.profileJob) return { change: review(row, row.profileJob) };
+  if (row.profileJob?.responseId)
+    return { change: review(row, row.profileJob) };
   return {
     change: {
       profileStatus: "unavailable",
+      profileJob: null,
       profileError: "CONNECTION_UNAVAILABLE",
       nextAt: new Date(Date.now() + 6 * hour),
     },
@@ -49,11 +52,21 @@ async function selectJob(
   row: Inventory,
   snapshotId: string,
 ): Promise<ProfileJob | undefined> {
-  if (row.profileJob) return row.profileJob;
+  const previous = row.profileJob;
+  if (previous?.responseId) return previous;
   const route = await onboardingRoute(tx, row);
   if (!route?.target.price) return;
+  if (
+    previous &&
+    (previous.pin.connectionId !== route.pin.connectionId ||
+      previous.pin.version !== route.pin.version ||
+      previous.pin.model !== route.pin.model ||
+      previous.priceId !== route.target.price.id ||
+      previous.snapshotId !== snapshotId)
+  )
+    return;
   return {
-    id: randomUUID(),
+    id: previous?.id ?? randomUUID(),
     pin: route.pin,
     priceId: route.target.price.id,
     snapshotId,
@@ -123,20 +136,26 @@ export async function prepareProfile(
     (row.profileStatus !== "queued" && row.profileStatus !== "running")
   )
     return { change: {} };
-  if (profileJob && !profileJob.responseId)
+  if (
+    profileJob &&
+    !profileJob.responseId &&
+    row.profileError !== "PROVIDER_RETRY"
+  )
     return { change: review(row, profileJob) };
-  if (!profileJob && row.profileLocked)
+  if (!profileJob?.responseId && row.profileLocked)
     return {
       change: {
         profileStatus: "completed",
+        profileJob: null,
         profileError: null,
         nextAt: nextScan(row),
       },
     };
-  if (!profileJob && row.profileAttempts >= maxAttempts)
+  if (!profileJob?.responseId && row.profileAttempts >= maxAttempts)
     return {
       change: {
         profileStatus: "failed",
+        profileJob: null,
         profileError: "RETRIES_EXHAUSTED",
         nextAt: nextScan(row),
       },
@@ -164,8 +183,8 @@ export async function prepareProfile(
       profileStatus: "running",
       profileError: null,
       profileJob: job,
-      profileAttempts: row.profileAttempts + (profileJob ? 0 : 1),
-      nextAt: new Date(Date.now() + claimMinutes * 60_000),
+      profileAttempts: row.profileAttempts + (job.responseId ? 0 : 1),
+      nextAt: new Date(Date.now() + claimMinutes * minute),
     },
     request: () => requestWebsiteProfile(call, input, job.responseId),
   };
@@ -182,7 +201,7 @@ export async function finishProfile(
   if (outcome.status === "uncertain") return review(row, job);
   if (outcome.status === "pending") {
     const current = { ...job, responseId: outcome.responseId };
-    if (Date.now() - Date.parse(job.submittedAt) >= claimMinutes * 60_000)
+    if (Date.now() - Date.parse(job.submittedAt) >= claimMinutes * minute)
       return review(row, current);
     return { profileJob: current, profileStatus: "running" };
   }
@@ -218,6 +237,15 @@ export async function finishProfile(
   if (outcome.status === "accepted" && outcome.valid && outcome.profile)
     return { ...finished, profile: outcome.profile };
   const exhausted = row.profileAttempts >= maxAttempts;
+  if (!exhausted && outcome.status === "retry" && !job.responseId)
+    return {
+      profileStatus: "failed",
+      profileError: "PROVIDER_RETRY",
+      profileJob: job,
+      nextAt: new Date(
+        Date.now() + Math.min(16, 2 ** row.profileAttempts) * minute,
+      ),
+    };
   return {
     profileStatus: "failed",
     profileJob: null,
