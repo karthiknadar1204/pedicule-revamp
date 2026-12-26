@@ -20,6 +20,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -304,11 +305,14 @@ export function Website({
   path,
   workspace,
   projectId,
+  verificationOnly = false,
 }: {
   path: string;
   workspace: Workspace;
   projectId: string;
+  verificationOnly?: boolean;
 }) {
+  const router = useRouter();
   const manage = can(workspace.role, "sites.manage");
   const [site, setSite] = useState<SiteState | null>();
   const [editing, setEditing] = useState(false);
@@ -419,7 +423,26 @@ export function Website({
     }
   }
 
+  useEffect(() => {
+    if (verificationOnly && primary?.status === "verified") router.refresh();
+  }, [verificationOnly, primary?.status, router]);
+
   if (!manage && !site?.profile.reviewed && !retry) return null;
+  if (verificationOnly)
+    return (
+      <fieldset className={styles.stack} disabled={saving} aria-busy={saving}>
+        {site && manage && !denied && <Verification site={site} post={post} />}
+        {retry && (
+          <Button variant="outline" onClick={() => setRetry(false)}>
+            Reload verification
+          </Button>
+        )}
+        {denied && (
+          <p role="alert">Access changed. Refresh to check your permissions.</p>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </fieldset>
+    );
   return (
     <section className={styles.site} aria-labelledby="website-title">
       <div className={styles.title}>

@@ -83,6 +83,7 @@ export function Providers({
   schedules,
   initialSection,
   history,
+  setup = false,
 }: {
   workspace: Workspace;
   project: Project;
@@ -90,6 +91,7 @@ export function Providers({
   settings: CheckSettings | null;
   schedules: Schedule[];
   history: WorkflowHistory | null;
+  setup?: boolean;
   initialSection: string | undefined;
 }) {
   const router = useRouter();
@@ -204,29 +206,33 @@ export function Providers({
 
   return (
     <>
-      <div className={styles.head}>
-        <h1>AI providers</h1>
-        {!spend && !manage && <p>Read only</p>}
-      </div>
-      <fieldset className={styles.stack} disabled={pending} aria-busy={pending}>
-        <div
-          className={styles.tabs}
-          role="group"
-          aria-label="Provider settings"
-        >
-          {tabs.map((tab) => (
-            <button
-              key={tab}
-              aria-pressed={tab === section}
-              onClick={() => {
-                open(null);
-                setSelected(tab);
-              }}
-            >
-              {tab}
-            </button>
-          ))}
+      {!setup && (
+        <div className={styles.head}>
+          <h1>AI providers</h1>
+          {!spend && !manage && <p>Read only</p>}
         </div>
+      )}
+      <fieldset className={styles.stack} disabled={pending} aria-busy={pending}>
+        {!setup && (
+          <div
+            className={styles.tabs}
+            role="group"
+            aria-label="Provider settings"
+          >
+            {tabs.map((tab) => (
+              <button
+                key={tab}
+                aria-pressed={tab === section}
+                onClick={() => {
+                  open(null);
+                  setSelected(tab);
+                }}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+        )}
         {!panel && error && <p role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
         {spend && settings && (
@@ -261,7 +267,7 @@ export function Providers({
             {history && (
               <WorkflowActivity path={path} state={state} history={history} />
             )}
-            {spend && (
+            {spend && !setup && (
               <p className="text-sm text-muted-foreground">
                 Usage for {state.usage.period} · {state.usage.spentUnits}{" "}
                 requests · {usd(state.usage.spentMicros)} estimated cost

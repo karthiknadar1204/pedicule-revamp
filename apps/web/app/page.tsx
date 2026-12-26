@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
 import { Brand } from "./brand";
 import { GoogleSignIn } from "./google-sign-in";
 import { VisibilityDemo } from "./landing-demo";
@@ -69,7 +71,19 @@ export default function Home() {
               Track what AI assistants tell buyers about your products and which
               sources they cite.
             </p>
-            <GoogleSignIn />
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <Link
+                href="/start"
+                prefetch={false}
+                className={buttonVariants({
+                  size: "lg",
+                  className: styles.start,
+                })}
+              >
+                Set up a website
+              </Link>
+              <GoogleSignIn />
+            </div>
           </section>
           <VisibilityDemo />
         </div>

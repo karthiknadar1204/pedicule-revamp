@@ -88,11 +88,13 @@ export function GoogleConnections({
   status,
   project: { name: project, id: projectId },
   result,
+  setup = false,
 }: {
   workspaceId: string;
   status: GoogleStatus;
   project: Project;
   result?: string;
+  setup?: boolean;
 }) {
   const endpoint =
     workspacePath(workspaceId) + "/projects/" + projectId + "/google/";
@@ -202,23 +204,25 @@ export function GoogleConnections({
 
   return (
     <div className="grid min-w-0 gap-6">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="grid gap-1">
-          <h1>Google connections</h1>
-          <p className="text-[13px] text-muted-foreground">
-            Read-only reporting for {project}. Google sign-in stays separate.
-          </p>
-        </div>
-        {links.length > 0 && (
-          <Link
-            href={traffic}
-            prefetch={false}
-            className={buttonVariants({ variant: "outline" })}
-          >
-            View traffic <ArrowRight />
-          </Link>
-        )}
-      </header>
+      {!setup && (
+        <header className="flex flex-wrap items-start justify-between gap-3">
+          <div className="grid gap-1">
+            <h1>Google connections</h1>
+            <p className="text-[13px] text-muted-foreground">
+              Read-only reporting for {project}. Google sign-in stays separate.
+            </p>
+          </div>
+          {links.length > 0 && (
+            <Link
+              href={traffic}
+              prefetch={false}
+              className={buttonVariants({ variant: "outline" })}
+            >
+              View traffic <ArrowRight />
+            </Link>
+          )}
+        </header>
+      )}
       {!configured && <p role="alert">{unavailable}</p>}
       {!panel && message}
       {notice && <p role="status">{notice}</p>}
@@ -405,7 +409,12 @@ export function GoogleConnections({
                 authorize={(services) =>
                   request(
                     "/api/integrations/google/authorize",
-                    { workspaceId, projectId, services },
+                    {
+                      workspaceId,
+                      projectId,
+                      services,
+                      ...(setup && { setup }),
+                    },
                     (data) => {
                       if (
                         !data ||

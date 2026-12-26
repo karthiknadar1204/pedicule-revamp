@@ -607,3 +607,12 @@
     display: none;
   }
 }
+
+.hero a.start {
+  height: 46px;
+  padding-inline: 20px;
+  border-radius: 10px;
+  color: var(--primary-foreground);
+  font-size: 15px;
+  font-weight: 530;
+}

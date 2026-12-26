@@ -141,11 +141,23 @@ export function ProjectList({
   projects: Project[];
 }) {
   const owner = can(workspace.role, "projects.create");
+  const create = owner && (
+    <div className="flex flex-wrap justify-center gap-2">
+      <Link
+        className={buttonVariants({ variant: "outline" })}
+        prefetch={false}
+        href={"/start?new=1&workspace=" + workspace.id}
+      >
+        Set up a website
+      </Link>
+      <Create parent={workspace} />
+    </div>
+  );
   return (
     <>
       <div className={ui.row}>
         <h1>Projects</h1>
-        {owner && projects.length > 0 && <Create parent={workspace} />}
+        {projects.length > 0 && create}
       </div>
       {projects.length === 0 ? (
         <div className={styles.empty}>
@@ -155,10 +167,10 @@ export function ProjectList({
           <h2>{owner ? "Start your first project" : "No projects assigned"}</h2>
           <p>
             {owner
-              ? "Start with your brand name. Then add a website to track mentions and citations in AI answers."
+              ? "Set up your website for automated content or create a project for AI monitoring."
               : "Ask the workspace owner to give you access to a project."}
           </p>
-          {owner && <Create parent={workspace} />}
+          {create}
         </div>
       ) : (
         <Card className="rounded-lg py-0">
@@ -268,7 +280,20 @@ export function ProjectDetails({
 
   return (
     <>
-      <h1>{saved.name}</h1>
+      <div className={ui.row}>
+        <h1>{saved.name}</h1>
+        {workspace.role === "owner" && (
+          <Link
+            prefetch={false}
+            className={buttonVariants({ variant: "outline" })}
+            href={
+              "/start?workspace=" + workspace.id + "&project=" + selected.id
+            }
+          >
+            Website setup <ArrowRight />
+          </Link>
+        )}
+      </div>
       <Website path={path} workspace={workspace} projectId={selected.id} />
       {can(workspace.role, "connections.manage") && (
         <section className={styles.settings}>
