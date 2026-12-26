@@ -490,13 +490,11 @@ export async function planArticle(
         contributions,
         slugScript: input.latinSlugs ? "Latin ASCII" : "article language",
         existingTitles: existing.titles.slice(0, 60),
-        recent: input.prior
-          .slice(0, 3)
-          .map((p) => ({
-            headings: p.headings,
-            opening: p.opening ?? "",
-            archetype: p.archetype ?? "",
-          })),
+        recent: input.prior.slice(0, 3).map((p) => ({
+          headings: p.headings,
+          opening: p.opening ?? "",
+          archetype: p.archetype ?? "",
+        })),
         feedback: reviews.at(-1)?.issues ?? [],
       },
     });
