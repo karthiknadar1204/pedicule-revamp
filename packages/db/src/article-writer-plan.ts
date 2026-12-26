@@ -149,7 +149,12 @@ export function outlineIssues(
       similarity(signature[0]!.split(" "), (other[0] ?? "").split(" ")) >= 0.8
     )
       issues.add("Use a distinct title specific to this site's approach.");
-    if (similarity(signature.slice(1), other.slice(1)) > 0.6)
+    if (
+      similarity(
+        signature.slice(1),
+        other.slice(1).filter((h) => !h.startsWith("final:")),
+      ) > 0.6
+    )
       issues.add(
         "Another article on this topic has a similar outline. Choose a different structure.",
       );
@@ -194,7 +199,7 @@ export function urlSegment(url: string) {
   }
 }
 const cleanUrl = (url: string) => url.split(/[?#]/)[0]!.replace(/\/+$/, "");
-function inventory(input: ArticleInput) {
+export function inventory(input: ArticleInput) {
   const prior = input.prior
     .filter((p) => !input.target || p.slug !== urlSegment(input.target))
     .slice(0, 1000);
@@ -223,7 +228,7 @@ function clipped(text: string, length: number) {
     .slice(0, last > 0 ? last : length)
     .replace(/[\s,:;|·–\-\ud800-\udbff]+$/u, "");
 }
-const stopWords = new Set(
+export const stopWords = new Set(
   "a an the and or but of in on at to for with by from as is are was were be been being it its this that these those you your we our they their he she his her them i my me us not no do does did can could will would should may might must have has had if than then so such up down out about into over under again further just also how what when where why which who whom".split(
     " ",
   ),

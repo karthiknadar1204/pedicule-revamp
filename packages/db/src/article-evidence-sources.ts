@@ -27,7 +27,7 @@ const irrelevantHeadings = new Set(
 const segmented = (language: string) =>
   /^(?:zh|ja|my|lo|th|km)(?:$|[-_])/i.test(language);
 
-function words(text: string, language: string) {
+export function words(text: string, language: string) {
   const s = text.toLowerCase();
   if (!segmented(language))
     return s.match(/[\p{L}\p{N}\p{M}]+(?:['’][\p{L}\p{N}\p{M}]+)*/gu) ?? [];
@@ -53,7 +53,7 @@ export function pageKey(url: string) {
   );
 }
 
-function candidateDepth(page: URL) {
+export function candidateDepth(page: URL) {
   const path = page.pathname.toLowerCase().split("/").filter(Boolean);
   const [section, sub] = path;
   if (!section) return 0;
@@ -276,6 +276,17 @@ export function prioritizeSubmitted(
   return [...choices.values()];
 }
 
+export function* evidenceHashes(text: string, language: string) {
+  const tokens = words(text, language);
+  for (let i = 0; i <= tokens.length - 8; i++) {
+    const phrase = tokens.slice(i, i + 8).join(" ");
+    let hash = 2166136261;
+    for (let at = 0; at < phrase.length; at++)
+      hash = Math.imul(hash ^ phrase.charCodeAt(at), 16777619);
+    yield hash >>> 0;
+  }
+}
+
 export function pageSource(
   page: EvidencePage,
   language: string,
@@ -284,15 +295,7 @@ export function pageSource(
   const { url, title, publishedAt: date, wordCount, headings } = page;
   const parsed = new URL(url);
   const host = normalize(parsed.hostname);
-  const tokens = words(page.text, language);
-  const shingles = new Set<number>();
-  for (let i = 0; i <= tokens.length - 8; i++) {
-    const phrase = tokens.slice(i, i + 8).join(" ");
-    let hash = 2166136261;
-    for (let at = 0; at < phrase.length; at++)
-      hash = Math.imul(hash ^ phrase.charCodeAt(at), 16777619);
-    shingles.add(hash >>> 0);
-  }
+  const shingles = new Set(evidenceHashes(page.text, language));
   return {
     url,
     n,
