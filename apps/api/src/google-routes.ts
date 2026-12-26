@@ -118,11 +118,11 @@ export function googleConsent(
     const back = (google: string) =>
       c.redirect(
         origin +
-          "/dashboard?" +
+          (intent.setup ? "/start?" : "/dashboard?") +
           new URLSearchParams({
             workspace: intent.workspaceId,
             project: intent.projectId,
-            view: "google",
+            ...(intent.setup ? { step: "google" } : { view: "google" }),
             google,
           }),
         303,
@@ -167,7 +167,7 @@ export function googleConsent(
   return app;
 }
 
-async function discover(
+export async function discover(
   store: Store,
   config: Reporting,
   grantId: string,

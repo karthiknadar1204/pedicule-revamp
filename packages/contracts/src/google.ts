@@ -153,6 +153,7 @@ export function googleMatch(siteUrl: string | null, property: GoogleProperty) {
 }
 
 export const googleStart = z.strictObject({
+  setup: z.optional(z.boolean()),
   workspaceId: resourceId,
   projectId: resourceId,
   services: z.array(googleServiceName).check(

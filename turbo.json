@@ -27,7 +27,7 @@
     "check-types": { "dependsOn": ["^check-types"] },
     "test": { "dependsOn": ["^test"] },
     "api#test:integration": {
-      "passThroughEnv": ["DATABASE_URL", "DATABASE_POOL_MAX"],
+      "passThroughEnv": ["DATABASE_URL", "DATABASE_POOL_MAX", "REDIS_URL"],
       "dependsOn": ["build"],
       "cache": false
     },
@@ -55,6 +55,12 @@
       "passThroughEnv": [
         "DATABASE_URL",
         "DATABASE_POOL_MAX",
+        "REDIS_URL",
+        "GITHUB_APP_ID",
+        "GITHUB_APP_PRIVATE_KEY_BASE64",
+        "GITHUB_APP_SLUG",
+        "GITHUB_APP_CLIENT_ID",
+        "GITHUB_APP_CLIENT_SECRET",
         "BETTER_AUTH_URL",
         "BETTER_AUTH_SECRET",
         "GOOGLE_CLIENT_ID",
