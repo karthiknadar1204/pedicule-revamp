@@ -3,7 +3,12 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { cleanupSandbox, previewSite, type PreviewInput } from "../src/sandbox";
+import {
+  cleanupSandbox,
+  forwardedUrls,
+  previewSite,
+  type PreviewInput,
+} from "../src/sandbox";
 import { image, localDocker, names, restrictions } from "../src/sandbox/docker";
 import { buildPreview, discardPreview } from "../src/sandbox/provider";
 import { transferServer } from "../src/sandbox/agent37";
@@ -399,3 +404,137 @@ const headers={"X-Transfer":process.env.TICKET};
     await cleanupSandbox(id);
   }
 }, 180000);
+
+test("native article verification follows real links, expands answers and rejects broken rendering on both screen sizes", async () => {
+  const article = {
+    route: "/posts/first",
+    listing: "/posts",
+    home: "/",
+    url: "https://example.org/posts/first",
+    title: "First article",
+    description: "How to choose a class.",
+    markdown:
+      "# First article\n\nChoose a [class](/classes) that fits your schedule.\n\n## Questions\n\n### Where?\n\nAttend online.\n\n[Read on](/journal/exams#dates)",
+    faq: [{ question: "Where?", answer: "Attend online." }],
+    images: 1,
+    forwarded: ["/journal"],
+    author: { name: "Ava" },
+  };
+  const schema = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BlogPosting",
+        headline: article.title,
+        description: article.description,
+        author: { "@type": "Person", name: "Ava" },
+        publisher: { "@type": "Organization", name: "College" },
+        mainEntityOfPage: { "@id": article.url },
+        datePublished: "2026-12-01",
+        dateModified: "2026-12-02",
+      },
+      {
+        "@type": "FAQPage",
+        mainEntity: [
+          {
+            "@type": "Question",
+            name: "Where?",
+            acceptedAnswer: { "@type": "Answer", text: "Attend online." },
+          },
+        ],
+      },
+    ],
+  };
+  const page =
+    '<title>First article | School</title><meta name=description content="How to choose a class."><link rel=canonical href="' +
+    article.url +
+    '"><script type="application/ld+json">' +
+    JSON.stringify(schema) +
+    '</script><main><h1>First article</h1><img src="/class.svg" alt="Class timetable"><p>Choose a <a href="/classes">class</a> that fits your schedule.</p><h2>Questions</h2><details><summary>Where?</summary>Attend online.</details><a href="/journal/exams#dates">Read on</a><a href="/posts">All articles</a></main>';
+  const listing =
+    '<main><h1>Articles</h1><a href="' +
+    article.url +
+    '">First article</a></main>';
+  await fixture(
+    {
+      "index.html":
+        '<main><h1>School</h1><a href="/posts">Read the journal</a></main>',
+      "posts/index.html": listing.replace("<a", '<a onclick="return false"'),
+      "posts/first/index.html": page
+        .replace("Choose a", "Skip a")
+        .replace("class.svg", "missing.svg")
+        .replace('"/classes"', '"/error"')
+        .replace("rel=canonical", "rel=alternate")
+        .replace("BlogPosting", "WebPage")
+        .replace(
+          "<main>",
+          '<main style="width:700px;font-family:monospace"><style>body{font-family:monospace}</style>',
+        ),
+      "classes/index.html": "<h1>Classes</h1>",
+      "class.svg":
+        '<svg width="100" height="60" xmlns="http://www.w3.org/2000/svg"><circle cx="50" cy="30" r="10"/></svg>',
+    },
+    async (input) => {
+      const request = {
+        ...input,
+        routes: [article.home, article.listing, article.route],
+        article,
+      };
+      expect(
+        forwardedUrls({
+          ...article,
+          markdown:
+            article.markdown +
+            "\n[Duplicate](https://example.org/journal/exams) [Other](https://external.example.org/journal/abc) `[Code](/journal/code)`",
+        }),
+      ).toEqual(["https://example.org/journal/exams"]);
+      const running = previewSite(request);
+      await expect(previewSite(request)).rejects.toMatchObject({
+        code: "SANDBOX_BUSY",
+      });
+      const failed = await running;
+      expect(failed[2]!.issues?.join(" ")).toContain("visible, working link");
+      const issues = failed[5]!.issues?.join(" ");
+      for (const phrase of [
+        "overflow",
+        "canonical",
+        "JSON-LD",
+        "images",
+        "missing or changed",
+        "internal page",
+        "citations",
+        "typefaces",
+      ])
+        expect(issues).toContain(phrase);
+      expect(failed[4]!.issues?.join(" ")).not.toContain("overflow");
+      await writeFile(join(input.directory, "posts/index.html"), listing);
+      await writeFile(join(input.directory, "posts/first/index.html"), page);
+      const repaired = await previewSite(request);
+      expect(repaired).toHaveLength(6);
+      for (const capture of repaired) {
+        expect(capture.issues).toEqual([]);
+        expect(capture.checks).toContain("Navigation");
+        expect(capture).not.toHaveProperty("observation");
+      }
+      expect(repaired[5]!.checks).toContain("Structured data");
+      expect(repaired[5]!.warnings?.join(" ")).toContain("Hosted links");
+    },
+  );
+}, 120000);
+
+test("a failed compile keeps actionable public file coordinates while excluding repository output and private data", async () => {
+  await fixture(
+    {
+      "package.json": pkg({ build: "node compile.cjs" }),
+      "package-lock.json": lock,
+      "compile.cjs":
+        'console.error("./app/news/[slug]/page.tsx:17:9\\nType error: Cannot find name secretValue.\\n./secret.ts:15:1\\nAPI_KEY=privateExample");process.exit(1)',
+    },
+    async (input) => {
+      await expect(previewSite(input)).rejects.toMatchObject({
+        code: "BUILD_FAILED",
+        diagnostics: "app/news/[slug]/page.tsx:17:9\nUndefined identifier",
+      });
+    },
+  );
+}, 30000);

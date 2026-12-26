@@ -1,3 +1,5 @@
+import { inspectPage } from "./browser-audit";
+import { type ArticleExpectation, verify } from "./verify";
 import { dirname } from "node:path";
 import { createRequire } from "node:module";
 import { archive, tree } from "./prepare";
@@ -16,6 +18,9 @@ export type PreviewCapture = Viewport & {
   links: string[];
   overflow: number;
   image: Buffer;
+  issues?: string[];
+  warnings?: string[];
+  checks?: string[];
 };
 
 const detect = String.raw`
@@ -116,6 +121,7 @@ export async function start(
 }
 const render = String.raw`
 const {chromium}=require('/tmp/pw');
+const inspect=${inspectPage};
 const input=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
 (async()=>{
  const browser=await chromium.launch({headless:true,args:['--disable-dev-shm-usage']});
@@ -123,9 +129,16 @@ const input=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
  try{
   for(const path of input.routes)for(const viewport of input.viewports){
    const context=await browser.newContext({viewport,deviceScaleFactor:1,reducedMotion:"reduce",serviceWorkers:"block",colorScheme:"light"});
-   await context.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+   await context.route("**/*",route=>{
+    const request=route.request(), url=new URL(request.url());
+    if(input.article&&!["GET","HEAD"].includes(request.method()))return route.abort();
+    if(url.origin===origin)return route.continue();
+    if(input.article&&request.isNavigationRequest()&&url.origin===new URL(input.article.url).origin)return route.fulfill({status:302,headers:{location:origin+url.pathname}});
+    return route.abort();
+   });
    const page=await context.newPage();
    const response=await page.goto(origin+path,{waitUntil:"domcontentloaded",timeout:15000});
+   if(input.article)await page.locator("h1,main,article").first().waitFor({state:"visible",timeout:3000}).catch(()=>{});
    await page.evaluate(()=>Promise.race([document.fonts.ready,new Promise(resolve=>setTimeout(resolve,3000))]));
    const details=await page.evaluate(()=>({
     title:document.title.slice(0,300),
@@ -135,7 +148,8 @@ const input=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
     links:[...new Set([...document.links].filter(a=>a.origin===location.origin).map(a=>a.pathname.slice(0,512)))].slice(0,80)
    }));
    const image=await page.screenshot({type:"png",animations:"disabled",timeout:15000});
-   console.log(JSON.stringify({path,...viewport,status:response.status(),...details,image:image.toString("base64")}));
+   const observation=input.article?await inspect(page,path,input.article):undefined;
+   console.log(JSON.stringify({observation,path,...viewport,status:response.status(),...details,image:image.toString("base64")}));
    await context.close();
   }
  }finally{await browser.close()}
@@ -148,6 +162,7 @@ export async function capture(
   routes: string[],
   viewports: Viewport[],
   mode: PreviewMode,
+  article: ArticleExpectation | undefined,
 ): Promise<PreviewCapture[]> {
   const { name, isolated } = box;
   const browser = name + "-browser";
@@ -191,7 +206,7 @@ export async function capture(
   );
   const data = await docker(
     ["exec", "-i", browser, "node", "-e", render],
-    JSON.stringify({ routes, viewports }),
+    JSON.stringify({ routes, viewports, article }),
     180000,
   );
   const shots = data
@@ -207,5 +222,6 @@ export async function capture(
     shots.some((row) => !row.image.length)
   )
     throw new PreviewError("CAPTURE_FAILED");
+  if (article) verify(shots, article);
   return shots;
 }

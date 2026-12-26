@@ -7,12 +7,68 @@ export type Docker = (
   timeout?: number,
 ) => Promise<Buffer>;
 
+function buildSummary(output: string) {
+  const lines = output.replace(/\p{Cc}\[[\d;]*m/gu, "").split(/\r?\n/);
+  const findings = new Set<string>();
+  const categories: [RegExp, string][] = [
+    [
+      /Module not found|Can.t resolve|Cannot find module/i,
+      "Unresolved dependency or import path",
+    ],
+    [
+      /has no exported member|is not exported from|is not a module/i,
+      "Unresolved export",
+    ],
+    [/Cannot find name/i, "Undefined identifier"],
+    [/is not assignable|Type error/i, "Type mismatch"],
+    [/Unexpected token|SyntaxError|Parsing .* failed/i, "Invalid syntax"],
+    [
+      /Error .*prerender|Failed to collect page data/i,
+      "Page rendering failed during compilation",
+    ],
+    [
+      /npm (err!|error) code EUSAGE|frozen-lockfile/i,
+      "Dependency manifest and lock file disagree",
+    ],
+    [
+      /ECONNREFUSED|ENETUNREACH|ENOTFOUND|fetch failed/i,
+      "Network access failed during isolated build",
+    ],
+    [/out of memory|heap limit/i, "Compilation exceeded memory limits"],
+  ];
+  for (const line of lines) {
+    if (findings.size >= 8) break;
+    const location = line.match(
+      /^(?:\.\/|\/site\/)?((?:[\w@()[\].-]{1,40}\/){0,14}[\w()[\].-]{1,60}\.(?:[cm]?[jt]sx?|astro|svelte|vue|mdx?|css|json))(?::(\d{1,8})(?::(\d{1,6}))?|\((\d{1,8}),(\d{1,6})\))/i,
+    );
+    if (
+      location &&
+      !/secret|password|key|token|credential|[a-z0-9]{28}/i.test(location[1]!)
+    ) {
+      const [, file, row, column, tsRow, tsColumn] = location;
+      findings.add(
+        file +
+          ":" +
+          (row ?? tsRow) +
+          (column || tsColumn ? ":" + (column ?? tsColumn) : ""),
+      );
+    }
+    const code = line.match(/\berror (TS\d{3,6})\b/i)?.[1];
+    const problem = categories.find(([re]) => re.test(line))?.[1];
+    if (code || problem)
+      findings.add([code, problem].filter(Boolean).join(" · "));
+  }
+  return [...findings].join("\n") || undefined;
+}
+
 export class PreviewError extends Error {
+  readonly diagnostics?: string;
   constructor(
     readonly code: string,
-    readonly diagnostics?: string,
+    output?: string,
   ) {
     super(code);
+    if (output) this.diagnostics = buildSummary(output);
   }
 }
 
