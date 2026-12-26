@@ -172,7 +172,6 @@ export async function Dashboard({
                   ? "history"
                   : "review"
             }
-            proposalId={query.proposal}
           />
         )}
       </AppShell>
@@ -203,13 +202,12 @@ export async function Dashboard({
   const live = route(page, workspace.id, selected.id, report.filters);
   const base = live + "&snapshotId=" + report.snapshotId;
   const canManage = status.reviewed && can(workspace.role, "prompts.manage");
-  const detail = page === "prompts" ? !!query.promptIdDetail : !!query.metric;
   const liveView = !query.snapshotId;
   const waiting = status.running > 0 || !!report.excluded.analysis_pending;
   const rate = report.metrics.mentionRate;
   const brand = status.company ?? selected.name;
   const title =
-    page === "home" && !detail && rate.denominator
+    page === "home" && rate.denominator
       ? brand +
         " appeared in " +
         percent(rate.value) +
@@ -302,8 +300,6 @@ export async function Dashboard({
           />
         ) : page === "competitors" ? (
           <Competitors {...props} />
-        ) : detail ? (
-          <Evidence {...props} page={page} />
         ) : page === "visibility" && beforeFirstCheck ? (
           <section className={ui.start}>
             <ChartLine size={27} aria-hidden />
@@ -356,6 +352,9 @@ export async function Dashboard({
                 : null
             }
           />
+        )}
+        {(page === "home" || page === "visibility") && query.metric && (
+          <Evidence {...props} page={page} />
         )}
         <footer className={ui.spread}>
           <span className={ui.muted}>

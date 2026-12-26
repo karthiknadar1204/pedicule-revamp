@@ -9,19 +9,22 @@ import type {
 } from "@repo/contracts";
 import { LoaderCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+  DetailBody,
+  DetailContent,
+  DetailHeader,
+  DetailSheet,
+} from "@/components/ui/detail-sheet";
+import {
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+  SheetClose,
+  SheetFooter,
+} from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -188,7 +191,7 @@ function Publication({ action }: { action: TrackedAction }) {
 function Details({ task, close }: { task: Task; close: () => void }) {
   const { pending, error, run } = useMutation();
   const router = useRouter();
-  const { title, submit } = labels[task.mode];
+  const { submit } = labels[task.mode];
   const proposal =
     task.mode === "accept" ? task.proposal : task.action.proposal;
   const url =
@@ -200,7 +203,7 @@ function Details({ task, close }: { task: Task; close: () => void }) {
       : proposal.destination;
   return (
     <form
-      className="grid min-w-0 gap-4"
+      className="flex min-h-0 flex-1 flex-col"
       onSubmit={(event) => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
@@ -221,104 +224,109 @@ function Details({ task, close }: { task: Task; close: () => void }) {
         });
       }}
     >
-      <DialogHeader className="pr-6">
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>
+      <DetailBody>
+        <SheetDescription>
           {task.mode === "verify" ? url : proposal.title}
-        </DialogDescription>
-      </DialogHeader>
-      {task.mode === "accept" && (
-        <>
-          {proposal.level !== "action" && (
-            <p className="text-[13px] text-chart-4">
-              Evidence is limited. Verify the finding before making changes.
-            </p>
-          )}
-          <Label className="grid gap-2">
-            Scope
-            <Textarea
-              name="scope"
-              maxLength={500}
-              required
-              placeholder="Which page will you change, and how?"
-            />
-          </Label>
-          <Label className="grid gap-2">
-            Success criteria
-            <Textarea
-              name="criteria"
-              maxLength={500}
-              required
-              placeholder="What result would count as success?"
-            />
-          </Label>
-        </>
-      )}
-      {(task.mode === "accept" || task.mode === "assign") && (
-        <Owner
-          assignment={task.assignment}
-          action={task.mode === "assign" ? task.action : null}
-        />
-      )}
-      {task.mode === "accept" && (
-        <p className="text-[13px] text-muted-foreground">
-          Acceptance saves these questions, pages and evidence. Tracking starts
-          separately after you verify publication.
-        </p>
-      )}
-      {task.mode === "inspect" && (
-        <>
-          <Label className="grid min-w-0 gap-2">
-            Page URL
-            <Input
-              name="url"
-              type="url"
-              maxLength={2048}
-              required
-              defaultValue={url ?? ""}
-              placeholder="https://example.com/page"
-            />
-          </Label>
+        </SheetDescription>
+        {task.mode === "accept" && (
+          <>
+            {proposal.level !== "action" && (
+              <p className="text-[13px] text-chart-4">
+                Evidence is limited. Verify the finding before making changes.
+              </p>
+            )}
+            <Label className="grid gap-2">
+              Scope
+              <Textarea
+                name="scope"
+                maxLength={500}
+                required
+                placeholder="Which page will you change, and how?"
+              />
+            </Label>
+            <Label className="grid gap-2">
+              Success criteria
+              <Textarea
+                name="criteria"
+                maxLength={500}
+                required
+                placeholder="What result would count as success?"
+              />
+            </Label>
+          </>
+        )}
+        {(task.mode === "accept" || task.mode === "assign") && (
+          <Owner
+            assignment={task.assignment}
+            action={task.mode === "assign" ? task.action : null}
+          />
+        )}
+        {task.mode === "accept" && (
           <p className="text-[13px] text-muted-foreground">
-            Inspect the same URL before and after publication. For a new page,
-            inspect the intended URL while it still returns a missing page.
+            Acceptance saves these questions, pages and evidence. Tracking
+            starts separately after you verify publication.
           </p>
-        </>
-      )}
-      {task.mode === "verify" && <Publication action={task.action} />}
-      {error && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      )}
-      <DialogFooter>
-        <DialogClose
+        )}
+        {task.mode === "inspect" && (
+          <>
+            <Label className="grid min-w-0 gap-2">
+              Page URL
+              <Input
+                name="url"
+                type="url"
+                maxLength={2048}
+                required
+                defaultValue={url ?? ""}
+                placeholder="https://example.com/page"
+              />
+            </Label>
+            <p className="text-[13px] text-muted-foreground">
+              Inspect the same URL before and after publication. For a new page,
+              inspect the intended URL while it still returns a missing page.
+            </p>
+          </>
+        )}
+        {task.mode === "verify" && <Publication action={task.action} />}
+      </DetailBody>
+      <SheetFooter className="shrink-0 flex-row flex-wrap justify-end border-t px-5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-7">
+        {error && (
+          <p role="alert" className="w-full text-destructive">
+            {error}
+          </p>
+        )}
+        <SheetClose
           render={<Button type="button" variant="outline" disabled={pending} />}
         >
           Cancel
-        </DialogClose>
+        </SheetClose>
         <Button type="submit" disabled={pending}>
           {pending && <LoaderCircle className="motion-safe:animate-spin" />}
           {submit}
         </Button>
-      </DialogFooter>
+      </SheetFooter>
     </form>
   );
 }
 
 export function ActionForm(task: Task) {
   const [open, setOpen] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const primary = task.mode === "accept" || task.mode === "verify";
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger
+    <DetailSheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger
         render={<Button variant={primary ? "default" : "outline"} size="sm" />}
       >
         {labels[task.mode].trigger}
-      </DialogTrigger>
-      <DialogContent className="max-h-[85dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-lg">
+      </SheetTrigger>
+      <DetailContent initialFocus={heading}>
+        <DetailHeader>
+          <SheetTitle ref={heading} tabIndex={-1}>
+            {labels[task.mode].title}
+          </SheetTitle>
+        </DetailHeader>
         <Details task={task} close={() => setOpen(false)} />
-      </DialogContent>
-    </Dialog>
+      </DetailContent>
+    </DetailSheet>
   );
 }

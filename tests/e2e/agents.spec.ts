@@ -13,99 +13,126 @@ import { baseURL, startApi, withSession } from "./api.js";
 
 test.use({ trace: "off" });
 
-test("24 · approve a read-only CLI connection, inspect activity and revoke it", async ({
-  page,
-}) => {
-  test.setTimeout(60_000);
-  const stop = await startApi("e2e-agents");
-  const directory = await mkdtemp(join(tmpdir(), "pedicule-cli-"));
-  const args = ["--no-env-file", "src/index.ts"];
-  const options = {
-    cwd: new URL("../../apps/cli/", import.meta.url),
-    env: { PATH: env.PATH, PEDICULE_CONFIG_DIR: directory },
-  };
-  const cli = (command: string) =>
-    spawnSync("bun", [...args, command], {
-      ...options,
-      encoding: "utf8",
-      timeout: 10_000,
-    });
-  const button = (name: string) =>
-    page.getByRole("button", { name, exact: true });
-  try {
-    await withSession(page.context(), async () => {
-      const name = "CLI project";
-      await page.goto("/dashboard");
-      await button("New project").click();
-      await page.getByLabel("Project name").fill(name);
-      await button("Create project").click();
-      const href = await page
-        .getByRole("link", { name, exact: true })
-        .getAttribute("href");
-      const params = new URL(href!, baseURL).searchParams;
-      const workspaceId = params.get("workspace");
-      const projectId = params.get("project");
+for (const checks of [false, true]) {
+  const scopes = checks ? ["read", "checks"] : ["read"];
+  const access = checks ? "Run checks with project keys" : "Read project";
+  test(`24 · grant CLI access to ${access}, inspect activity and revoke it`, async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const stop = await startApi("e2e-agents");
+    const directory = await mkdtemp(join(tmpdir(), "pedicule-cli-"));
+    const args = ["--no-env-file", "src/index.ts"];
+    const options = {
+      cwd: new URL("../../apps/cli/", import.meta.url),
+      env: { PATH: env.PATH, PEDICULE_CONFIG_DIR: directory },
+    };
+    const cli = (command: string) =>
+      spawnSync("bun", [...args, command], {
+        ...options,
+        encoding: "utf8",
+        timeout: 10_000,
+      });
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    try {
+      await withSession(page.context(), async () => {
+        const name = "CLI project";
+        await page.goto("/dashboard");
+        await button("New project").click();
+        await page.getByLabel("Project name").fill(name);
+        await button("Create project").click();
+        const href = await page
+          .getByRole("link", { name, exact: true })
+          .getAttribute("href");
+        const params = new URL(href!, baseURL).searchParams;
+        const workspaceId = params.get("workspace");
+        const projectId = params.get("project");
 
-      const login = spawn(
-        "bun",
-        [...args, "login", "--no-open", "--url", baseURL],
-        options,
-      );
-      const done = once(login, "close");
-      const output = text(login.stdout);
-      try {
-        const lines = createInterface({ input: login.stderr });
-        const { value } = await lines[Symbol.asyncIterator]().next();
-        if (!value?.startsWith(baseURL + "/api/oauth/authorize?"))
-          throw new Error("CLI did not start browser authorization");
-        await page.goto(value);
-        await expect(page.getByRole("combobox")).toContainText(name);
-        await expect(page.getByRole("checkbox")).toHaveCount(0);
-        await button("Allow access").click();
+        const login = spawn(
+          "bun",
+          [
+            ...args,
+            "login",
+            "--no-open",
+            "--url",
+            baseURL,
+            ...(checks ? ["--scopes", "read,prompts,checks"] : []),
+          ],
+          options,
+        );
+        const done = once(login, "close");
+        const output = text(login.stdout);
+        try {
+          const lines = createInterface({ input: login.stderr });
+          const { value } = await lines[Symbol.asyncIterator]().next();
+          if (!value?.startsWith(baseURL + "/api/oauth/authorize?"))
+            throw new Error("CLI did not start browser authorization");
+          await page.goto(value);
+          await expect(page.getByRole("combobox")).toContainText(name);
+          await expect(page.getByRole("checkbox")).toHaveCount(checks ? 2 : 0);
+          if (checks) {
+            const grant = page.getByRole("checkbox", {
+              name: /Run checks using your project keys/,
+            });
+            await expect(grant).not.toBeChecked();
+            await grant.click();
+            await expect(grant).toBeChecked();
+            await expect(
+              page.getByRole("checkbox", {
+                name: /Create draft buyer questions/,
+              }),
+            ).not.toBeChecked();
+          }
+          await button("Allow access").click();
+          await expect(
+            page.getByText(
+              "Return to the terminal to finish signing in to Pedicule.",
+            ),
+          ).toBeVisible();
+          expect((await done)[0]).toBe(0);
+          expect(JSON.parse(await output)).toMatchObject({
+            connected: true,
+            scopes,
+          });
+        } finally {
+          if (login.exitCode === null) login.kill();
+        }
+
+        expect(JSON.parse(cli("get_project").stdout)).toMatchObject({
+          workspaceId,
+          id: projectId,
+          name,
+        });
+        expect(JSON.parse(cli("list").stdout)).toMatchObject({
+          workspaceId,
+          projectId,
+          scopes,
+        });
+        await page.goto(
+          "/settings/agents?workspace=" + workspaceId + "&project=" + projectId,
+        );
         await expect(
           page.getByText(
-            "Return to the terminal to finish signing in to Pedicule.",
+            "REST API · Read project" + (checks ? " · " + access : ""),
+            { exact: true },
           ),
         ).toBeVisible();
-        expect((await done)[0]).toBe(0);
-        expect(JSON.parse(await output)).toMatchObject({
-          connected: true,
-          scopes: ["read"],
-        });
-      } finally {
-        if (login.exitCode === null) login.kill();
-      }
-
-      expect(JSON.parse(cli("get_project").stdout)).toMatchObject({
-        workspaceId,
-        id: projectId,
-        name,
+        await expect(
+          page.getByText("get_project", { exact: true }),
+        ).toBeVisible();
+        await button("Revoke").click();
+        await button("Revoke access").click();
+        await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
+        const denied = cli("get_project");
+        expect(denied.status).toBe(1);
+        expect(denied.stderr).toContain("HTTP 401 UNAUTHORIZED");
+        expect(JSON.parse(cli("logout").stdout)).toEqual({ connected: false });
+        expect(existsSync(join(directory, "session.json"))).toBe(false);
       });
-      expect(JSON.parse(cli("list").stdout)).toMatchObject({
-        workspaceId,
-        projectId,
-        scopes: ["read"],
-      });
-      await page.goto(
-        "/settings/agents?workspace=" + workspaceId + "&project=" + projectId,
-      );
-      await expect(
-        page.getByText("REST API · Read project", { exact: true }),
-      ).toBeVisible();
-      await expect(
-        page.getByText("get_project", { exact: true }),
-      ).toBeVisible();
-      await button("Revoke").click();
-      await button("Revoke access").click();
-      await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
-      const denied = cli("get_project");
-      expect(denied.status).toBe(1);
-      expect(denied.stderr).toContain("HTTP 401 UNAUTHORIZED");
-      expect(JSON.parse(cli("logout").stdout)).toEqual({ connected: false });
-      expect(existsSync(join(directory, "session.json"))).toBe(false);
-    });
-  } finally {
-    await stop();
-    await rm(directory, { recursive: true, force: true });
-  }
-});
+    } finally {
+      await stop();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}

@@ -8,7 +8,6 @@ import {
   questionSet,
   resourceId,
   type CheckSettings,
-  type BudgetBalance,
   type Project,
   type ProviderState,
   type QuoteInput,
@@ -20,7 +19,8 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Modal } from "../modal";
 import { portfolio, workspacePath } from "../paths";
-import { BudgetForm, Budgets } from "./budgets";
+import { usd } from "./format";
+import { ModelPreferences } from "./model-settings";
 import { ConnectionForm, Connections, type KeyAction } from "./connections";
 import { Plan, Review } from "./plan";
 import { Schedules } from "./schedules";
@@ -31,14 +31,12 @@ import styles from "../library/library.module.css";
 type Panel =
   | KeyAction
   | { type: "Cancel schedule"; schedule: Schedule }
-  | { type: "Edit budget"; budget: BudgetBalance }
   | {
-      type: "Review quote";
+      type: "Review check";
       quote: SpendQuote;
       requestKey: string;
       questions: string[];
-    }
-  | { type: "Reserved quote"; quote: SpendQuote };
+    };
 
 export type Actions = {
   open: (panel: Panel) => void;
@@ -53,33 +51,26 @@ export type Actions = {
 const errors: Record<string, string> = {
   MONITORING_REQUIRED:
     "Verify your website and enable Scheduled work in Brand settings.",
-  APPROVAL_CHANGED:
-    "The approved cost or funding changed. Preview the plan again.",
-  BUDGET_EXCEEDED:
-    "This reservation exceeds the remaining balance. Review your budget or reduce the plan.",
   QUOTE_EXPIRED: "This quote expired. Preview the plan again.",
-  QUOTE_CHANGED: "The plan changed. Preview a new quote before reserving.",
+  QUOTE_CHANGED: "The plan changed. Preview the latest settings.",
   CONNECTION_UNAVAILABLE:
     "Select a verified key with access to the requested models.",
   STALE_CONNECTION: "This key changed. Refresh to see its current version.",
   VALIDATION_FAILED:
-    "The supplier could not verify access. Check the key and model permissions.",
-  FUNDING_UNAVAILABLE: "This funding source is unavailable.",
+    "Verification failed. Your saved key is unchanged. Check the key and model permissions.",
   VAULT_UNAVAILABLE: "Encrypted key storage is unavailable.",
-  HOLD_IN_USE: "Work has started. This reservation cannot be released.",
-  REQUEST_CONFLICT: "The reservation changed. Review it in Budgets.",
+  REQUEST_CONFLICT:
+    "This request changed. Check your recent runs before trying again.",
   NO_ELIGIBLE_TARGETS: "No selected targets are available for this plan.",
   UNSUPPORTED_PLAN:
     "Choose approved questions and supported assistants in each selected market. Turn off judgments and rendering.",
-  PROVIDER_UNAVAILABLE: "Live checks are unavailable for this funding source.",
+  PROVIDER_UNAVAILABLE: "Verify a project key for this provider.",
   PROFILE_REQUIRED:
     "Save a website with readable content before requesting suggestions.",
   INPUT_LIMIT:
     "The request exceeds the input limit. Increase the input tokens or shorten the question.",
   INVALID_INPUT: "Check your selections and try again.",
   INVALID_MARKET: "Choose an available market for this target.",
-  CAP_BELOW_USAGE:
-    "The limit must cover all current spending and reservations.",
 };
 
 export function Providers({
@@ -107,7 +98,6 @@ export function Providers({
     ...(can(workspace.role, "schedules.manage") ? ["Schedules"] : []),
     "Targets",
     ...(manage ? ["Connections"] : []),
-    ...(spend ? ["Budgets"] : []),
   ];
   const [selected, setSelected] = useState(
     tabs.find((tab) => tab.toLowerCase() === initialSection) ?? tabs[0]!,
@@ -126,8 +116,8 @@ export function Providers({
 
   function request(
     resource: string,
-    method: "POST" | "PATCH" | "GET",
-    body: object | undefined,
+    method: "POST" | "PATCH",
+    body: object,
     notice: string,
   ) {
     setError("");
@@ -153,11 +143,6 @@ export function Providers({
           router.refresh();
           return;
         }
-        if (method === "GET")
-          return open({
-            type: "Reserved quote",
-            quote: spendQuote.parse(data),
-          });
         if (resource === "/checks") {
           router.push(back + "&view=checks&check=" + resourceId.parse(data.id));
           return;
@@ -188,7 +173,7 @@ export function Providers({
             questions = set.questions.map((question) => question.text);
           }
           return open({
-            type: "Review quote",
+            type: "Review check",
             quote,
             requestKey: crypto.randomUUID(),
             questions,
@@ -196,7 +181,6 @@ export function Providers({
         }
         open(null);
         setNotice(notice);
-        if (resource.endsWith("/reserve")) setSelected("Budgets");
         if (resource === "/schedules") setSelected("Schedules");
         router.refresh();
       } catch {
@@ -266,17 +250,26 @@ export function Providers({
         {section === "Targets" && (
           <Targets targets={state.targets} manage={spend} save={request} />
         )}
-        {section === "Connections" && <Connections state={state} open={open} />}
-        {section === "Budgets" && (
-          <Budgets
-            state={state}
-            actions={actions}
-            inspect={(id) => request("/quotes/" + id, "GET", undefined, "")}
-          />
+        {section === "Connections" && (
+          <>
+            <Connections state={state} open={open} />
+            {spend && <ModelPreferences path={path} state={state} />}
+            {spend && (
+              <p className="text-sm text-muted-foreground">
+                Usage for {state.usage.period} · {state.usage.spentUnits}{" "}
+                requests · {usd(state.usage.spentMicros)} estimated cost
+              </p>
+            )}
+          </>
         )}
       </fieldset>
       {panel && (
         <Modal
+          confirmation={
+            panel.type === "Cancel schedule" ||
+            panel.type === "Revoke key" ||
+            panel.type === "Verify key"
+          }
           title={panel.type}
           close={() => open(null)}
           pending={pending}
@@ -288,11 +281,9 @@ export function Providers({
                 key={panel.quote.id}
                 quote={panel.quote}
                 settings={settings}
-                questions={panel.type === "Review quote" ? panel.questions : []}
+                questions={panel.questions}
                 schedule={
-                  panel.type === "Review quote" &&
-                  panel.quote.setVersion !== null &&
-                  canRunQuote(panel.quote)
+                  panel.quote.setVersion !== null && canRunQuote(panel.quote)
                     ? (recurrence) =>
                         request(
                           "/schedules",
@@ -301,48 +292,26 @@ export function Providers({
                             quoteId: panel.quote.id,
                             requestKey: panel.requestKey,
                             setVersion: panel.quote.setVersion,
-                            capMicros: panel.quote.cost.total,
                             ...recurrence,
                           },
                           "Schedule created. The first run starts at the next scheduled time.",
                         )
                     : null
                 }
-                run={
-                  panel.type === "Review quote"
-                    ? () =>
-                        request(
-                          "/checks",
-                          "POST",
-                          {
-                            quoteId: panel.quote.id,
-                            requestKey: panel.requestKey,
-                            setVersion: panel.quote.setVersion,
-                            ...(panel.quote.planned !==
-                              panel.quote.eligible && {
-                              approvedEligible: panel.quote.eligible,
-                            }),
-                          },
-                          "",
-                        )
-                    : null
-                }
-                budget={state.budgets.find(
-                  (item) => item.funding === panel.quote.plan.funding,
-                )}
-                reserve={
-                  panel.type === "Review quote"
-                    ? () =>
-                        request(
-                          "/quotes/" + panel.quote.id + "/reserve",
-                          "POST",
-                          {
-                            requestKey: panel.requestKey,
-                            eligible: panel.quote.eligible,
-                          },
-                          "Budget reserved. No request was sent to a supplier.",
-                        )
-                    : null
+                run={() =>
+                  request(
+                    "/checks",
+                    "POST",
+                    {
+                      quoteId: panel.quote.id,
+                      requestKey: panel.requestKey,
+                      setVersion: panel.quote.setVersion,
+                      ...(panel.quote.planned !== panel.quote.eligible && {
+                        approvedEligible: panel.quote.eligible,
+                      }),
+                    },
+                    "",
+                  )
                 }
               />
             ) : panel.type === "Cancel schedule" ? (
@@ -367,10 +336,12 @@ export function Providers({
                   Confirm cancellation
                 </button>
               </>
-            ) : panel.type === "Edit budget" ? (
-              <BudgetForm budget={panel.budget} save={request} />
             ) : (
-              <ConnectionForm action={panel} save={request} />
+              <ConnectionForm
+                action={panel}
+                targets={state.targets}
+                save={request}
+              />
             )}
             {error && <p role="alert">{error}</p>}
           </fieldset>

@@ -107,6 +107,8 @@ function Passage({
               selected.id
             }
             prefetch={false}
+            scroll={false}
+            aria-haspopup="dialog"
           >
             View inspection
           </Link>

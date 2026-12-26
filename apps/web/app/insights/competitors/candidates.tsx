@@ -336,6 +336,7 @@ export function Candidates({
       )}
       {edit && (
         <Modal
+          confirmation={edit.action === "removeAlias"}
           title={edit.action === "add" ? "Add competitor" : labels[edit.action]}
           pending={pending}
           close={() => show(null)}

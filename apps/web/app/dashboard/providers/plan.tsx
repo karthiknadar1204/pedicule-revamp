@@ -1,25 +1,27 @@
 import {
   canRunManualQuote,
+  supportsTarget,
+  utilityTarget,
   quoteInput,
-  type BudgetBalance,
   type CheckSettings,
   type CostBreakdown,
-  type Funding,
   type ProviderState,
   type QuoteInput,
   type SpendQuote,
 } from "@repo/contracts";
 import Link from "next/link";
-import { useEffect, useState, type ReactElement } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
-  observations,
-  payers,
-  route,
-  routeSuppliers,
-  suppliers,
-  time,
-  usd,
-} from "./format";
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "@/components/ui/select";
+import { useEffect, useState, type ReactElement } from "react";
+import { route, routeSuppliers, time, usd } from "./format";
 import { ScheduleForm, type Recurrence } from "./recurrence";
 import ui from "../workspace.module.css";
 import styles from "../library/library.module.css";
@@ -31,6 +33,43 @@ type PlanProps = {
   back: string;
   preview: (input: QuoteInput) => void;
 };
+
+function PlanSelect({
+  name,
+  label,
+  options,
+}: {
+  name: string;
+  label: string;
+  options: { value: string; label: string }[];
+}) {
+  return (
+    <div className="grid gap-2 text-sm">
+      <label htmlFor={"plan-" + name}>{label}</label>
+      <Select
+        name={name}
+        items={options}
+        defaultValue={options[0]?.value}
+        required
+      >
+        <SelectTrigger
+          id={"plan-" + name}
+          aria-label={label}
+          className="w-full"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
 
 export function Plan(props: PlanProps) {
   const [setup, setSetup] = useState(false);
@@ -68,57 +107,93 @@ function Estimate({
   settings,
   setup,
 }: PlanProps & { setup: boolean }) {
-  const [funding, setFunding] = useState<Funding>("trial");
-  const [connectionId, setConnectionId] = useState("");
+  const [selected, setSelected] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
-  const budget = state.budgets.find((item) => item.funding === funding);
-  const nano = state.targets.find((target) => target.id === "nano");
-  const keys = state.connections.filter(
-    (item) =>
-      item.status === "verified" &&
-      item.verifiedModels.length > 0 &&
-      (!setup ||
-        (nano &&
-          item.supplier === nano.supplier &&
-          item.verifiedModels.includes(nano.model))),
+  const onboarding = state.automation?.onboarding;
+  const onboardingTarget = state.targets.find(
+    (target) =>
+      target.id === (state.automation ? onboarding?.targetId : "nano") &&
+      utilityTarget(target),
   );
-  const key = keys.find((item) => item.id === connectionId);
-  function unavailable(target: ProviderState["targets"][number]) {
-    if (target.unavailable) return target.unavailable;
-    if (!target.price) return "Price unavailable";
-    if (funding !== "customer")
-      return target.customerOnly ? "Choose Your API key under Funding." : null;
-    return key?.supplier === target.supplier &&
-      key.verifiedModels.includes(target.model)
-      ? null
-      : "Select a verified " +
-          routeSuppliers[target.supplier] +
-          " key for this model.";
-  }
+  const keys = state.connections.filter(
+    (item) => item.status === "verified" && item.verifiedModels.length,
+  );
+  const setupKey =
+    onboardingTarget &&
+    keys.find(
+      (item) =>
+        (!onboarding || item.id === onboarding.connectionId) &&
+        supportsTarget(item, onboardingTarget),
+    );
+  const assignments = new Map<string, string>();
   const available: ReactElement[] = [];
   const blocked: ReactElement[] = [];
   for (const target of state.targets) {
-    const reason = unavailable(target);
+    const compatible = keys.filter((key) => supportsTarget(key, target));
+    const account =
+      compatible.find((key) => key.id === selected[target.id]) ?? compatible[0];
+    const reason =
+      target.unavailable ??
+      (!target.price
+        ? "Price unavailable"
+        : !account
+          ? "Verify a " +
+            routeSuppliers[target.supplier] +
+            " key with access to this model."
+          : null);
+    if (account && !reason) assignments.set(target.id, account.id);
     const group = reason ? blocked : available;
     group.push(
-      <label key={target.id} className={styles.check}>
-        <input
-          type="checkbox"
-          name="target"
-          value={target.id}
-          aria-label={target.assistant}
-          disabled={!!reason}
-        />
-        <span>
-          {target.assistant}
-          <small>{route(target)}</small>
-          <small>{reason ?? target.model}</small>
-        </span>
-      </label>,
+      <div key={target.id} className="grid min-w-0 content-start gap-2">
+        <label className={styles.check}>
+          <Checkbox
+            name="target"
+            value={target.id}
+            aria-label={target.assistant}
+            disabled={!!reason}
+            className="mt-0.5"
+          />
+          <span className="min-w-0 wrap-anywhere">
+            {target.assistant}
+            <small>{route(target)}</small>
+            <small>{reason ?? target.model}</small>
+            {!reason && compatible.length === 1 && (
+              <small>{account?.masked}</small>
+            )}
+          </span>
+        </label>
+        {!reason && account && compatible.length > 1 && (
+          <Select
+            items={compatible.map((k) => ({
+              value: k.id,
+              label: k.masked + " · v" + k.version,
+            }))}
+            value={account.id}
+            onValueChange={(id) =>
+              id && setSelected((prev) => ({ ...prev, [target.id]: id }))
+            }
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-full"
+              aria-label={target.assistant + " key"}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {compatible.map((k) => (
+                <SelectItem key={k.id} value={k.id}>
+                  {k.masked} · v{k.version}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </div>,
     );
   }
-  const setupMarkets = nano?.markets.filter(
-    (market) => !nano.disabledMarkets.includes(market),
+  const setupMarkets = onboardingTarget?.markets.filter(
+    (market) => !onboardingTarget.disabledMarkets.includes(market),
   );
   const markets = [
     ...new Set(state.targets.flatMap((target) => target.markets)),
@@ -133,11 +208,17 @@ function Estimate({
         </Link>
       </div>
     );
-  if (setup && (nano?.unavailable || !nano?.price || !setupMarkets?.length))
+  if (
+    setup &&
+    (onboardingTarget?.unavailable ||
+      !onboardingTarget?.price ||
+      !setupMarkets?.length ||
+      !setupKey)
+  )
     return (
       <p>
-        Onboarding needs GPT-5.4 nano with an enabled market. Check Targets for
-        availability.
+        Choose a verified question suggestion model with an enabled market in
+        provider settings.
       </p>
     );
   if (!setup && !state.sets.length)
@@ -162,6 +243,17 @@ function Estimate({
         </div>
       </div>
     );
+  if (!keys.length || !settings.customerReady)
+    return (
+      <div className={styles.welcome}>
+        <h2>Connect a provider</h2>
+        <p>
+          {setup
+            ? "Verify a project key with access to the onboarding model."
+            : "Add and verify a project key in Connections to start checks."}
+        </p>
+      </div>
+    );
   return (
     <form
       className={styles.stack}
@@ -169,11 +261,19 @@ function Estimate({
       onSubmit={(event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
+        const targets = form.getAll("target").map(String);
+        const connectionId = setup
+          ? setupKey?.id
+          : assignments.get(targets[0] ?? "");
+        const overrides = targets.flatMap((target) => {
+          const key = assignments.get(target);
+          return key && key !== connectionId ? [[target, key]] : [];
+        });
         const result = quoteInput.safeParse({
           ...(setup
             ? {
                 purpose: "onboarding",
-                targetIds: ["nano"],
+                targetIds: [onboardingTarget?.id],
                 markets: [form.get("market")],
                 language: "en",
                 repeats: 1,
@@ -185,9 +285,12 @@ function Estimate({
               }
             : {
                 setId: form.get("setId"),
-                targetIds: form.getAll("target"),
+                targetIds: targets,
+                ...(overrides.length && {
+                  targetConnections: Object.fromEntries(overrides),
+                }),
                 markets: form.getAll("market"),
-                language: form.get("language"),
+                language: "en",
                 repeats: Number(form.get("repeats")),
                 inputTokens: Number(form.get("inputTokens")),
                 outputTokens: Number(form.get("outputTokens")),
@@ -195,16 +298,13 @@ function Estimate({
                 judgment: form.has("judgment"),
                 rendering: form.has("rendering"),
               }),
-          funding,
-          ...(funding === "customer" && {
-            connectionId: form.get("connectionId"),
-          }),
+          connectionId,
         });
         if (!result.success) {
           setError(
             setup
-              ? "Select an available market and funding source."
-              : "Select a question set, one to four assistants and a market. Check the funding and limits.",
+              ? "Select an available market and verified key."
+              : "Select a question set, at least one assistant and a market.",
           );
           return;
         }
@@ -221,97 +321,43 @@ function Estimate({
         )}
         <div className={styles.grid}>
           {setup ? (
-            <label>
-              Market
-              <select name="market" required>
-                {setupMarkets?.map((market) => (
-                  <option key={market} value={market}>
-                    {market}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <PlanSelect
+              name="market"
+              label="Market"
+              options={(setupMarkets ?? []).map((m) => ({
+                value: m,
+                label: m,
+              }))}
+            />
           ) : (
-            <label>
-              Question set
-              <select name="setId" required>
-                {state.sets.map((set) => (
-                  <option key={set.id} value={set.id}>
-                    Version {set.version} · {set.count}{" "}
-                    {set.count === 1 ? "question" : "questions"}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <PlanSelect
+              name="setId"
+              label="Question set"
+              options={state.sets.map((set) => ({
+                value: set.id,
+                label:
+                  "Version " +
+                  set.version +
+                  " · " +
+                  set.count +
+                  (set.count === 1 ? " question" : " questions"),
+              }))}
+            />
           )}
-          <label>
-            Funding
-            <select
-              value={funding}
-              onChange={(event) => setFunding(event.target.value as Funding)}
-            >
-              {state.budgets.map((item) => (
-                <option
-                  key={item.funding}
-                  value={item.funding}
-                  disabled={!item.enabled}
-                >
-                  {payers[item.funding]}
-                  {!item.enabled && " · Unavailable"}
-                </option>
-              ))}
-            </select>
-          </label>
         </div>
-        {funding !== "customer" &&
-          !settings.platformReady &&
-          settings.customerReady && (
-            <p>
-              Live requests need your own provider key. Verify it in
-              Connections, set a limit in Budgets, then choose Your API key
-              under Funding.
-            </p>
-          )}
-        {funding === "customer" &&
-          (keys.length ? (
-            <label>
-              Verified connection
-              <select
-                name="connectionId"
-                required
-                value={connectionId}
-                onChange={(event) => setConnectionId(event.target.value)}
-              >
-                <option value="">Choose a key</option>
-                {keys.map((key) => (
-                  <option key={key.id} value={key.id}>
-                    {suppliers[key.supplier]} · {key.masked} · Version{" "}
-                    {key.version}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <p>
-              {setup
-                ? "Verify an OpenAI key with GPT-5.4 nano access in Connections."
-                : "Add and verify a key in Connections to use your own account."}
-            </p>
-          ))}
-        {budget && (
-          <p>
-            {usd(budget.availableMicros)} and{" "}
-            {observations(budget.availableUnits)} available this month.
-          </p>
-        )}
         {setup ? (
-          <p>GPT-5.4 nano · English · Search off · One request</p>
+          <p>
+            {onboardingTarget?.assistant} · {setupKey?.masked} · English ·
+            Search off · One request
+          </p>
         ) : (
           <>
-            <div className={styles.stack} key={funding + connectionId}>
+            <div className={styles.stack}>
               {available.length > 0 && (
                 <fieldset className={css.choices + " " + css.assistants}>
-                  <legend>Assistants · Choose up to four</legend>
+                  <legend>
+                    Assistants · One comparison across verified keys
+                  </legend>
                   {available}
                 </fieldset>
               )}
@@ -328,7 +374,7 @@ function Estimate({
               <legend>Markets</legend>
               {markets.map((market) => (
                 <label key={market} className={styles.check}>
-                  <input type="checkbox" name="market" value={market} />
+                  <Checkbox name="market" value={market} />
                   {market}
                 </label>
               ))}
@@ -336,13 +382,11 @@ function Estimate({
             <div className={styles.grid}>
               <label>
                 Language
-                <select name="language">
-                  <option value="en">English</option>
-                </select>
+                <Input value="English" readOnly />
               </label>
               <label>
                 Repeats
-                <input
+                <Input
                   type="number"
                   name="repeats"
                   min={1}
@@ -358,7 +402,7 @@ function Estimate({
           </>
         )}
         <details>
-          <summary>Usage limits</summary>
+          <summary>Request settings</summary>
           {setup ? (
             <div>
               <p>8,192 input tokens · 1,800 output tokens · No retries</p>
@@ -368,7 +412,7 @@ function Estimate({
               <div className={styles.grid}>
                 <label>
                   Input tokens
-                  <input
+                  <Input
                     type="number"
                     name="inputTokens"
                     min={1024}
@@ -379,7 +423,7 @@ function Estimate({
                 </label>
                 <label>
                   Output tokens
-                  <input
+                  <Input
                     type="number"
                     name="outputTokens"
                     min={128}
@@ -390,7 +434,7 @@ function Estimate({
                 </label>
                 <label>
                   Retries
-                  <input
+                  <Input
                     type="number"
                     name="retries"
                     min={0}
@@ -402,16 +446,16 @@ function Estimate({
               </div>
               <div className={styles.grid}>
                 <label className={styles.check}>
-                  <input type="checkbox" name="judgment" />
+                  <Checkbox name="judgment" />
                   Estimate judgment costs
                 </label>
                 <label className={styles.check}>
-                  <input type="checkbox" name="rendering" />
+                  <Checkbox name="rendering" />
                   Include page rendering
                 </label>
               </div>
               <p>
-                Judgment estimates are for planning only. Approve an assessment
+                Judgment estimates are for planning only. Start an assessment
                 separately after opening a saved answer.
               </p>
             </div>
@@ -419,17 +463,12 @@ function Estimate({
         </details>
         {error && <p role="alert">{error}</p>}
         <div className={ui.row}>
-          <p>Previewing a quote is free. Paid requests need approval.</p>
-          <button
-            className={ui.primary}
-            disabled={
-              !budget?.enabled ||
-              (!setup && !available.length) ||
-              (funding === "customer" && !keys.length)
-            }
-          >
-            Preview quote
-          </button>
+          <p>
+            Checks use your verified project keys. Providers bill you directly.
+          </p>
+          <Button type="submit" disabled={!setup && !available.length}>
+            Preview check
+          </Button>
         </div>
       </section>
     </form>
@@ -448,22 +487,17 @@ const costs = {
 
 export function Review({
   quote,
-  budget,
-  reserve,
   run,
   schedule,
   settings,
   questions,
 }: {
   settings: CheckSettings | null;
-  run: (() => void) | null;
+  run: () => void;
   schedule: ((input: Recurrence) => void) | null;
   questions: string[];
   quote: SpendQuote;
-  budget: BudgetBalance | undefined;
-  reserve: (() => void) | null;
 }) {
-  const [approved, setApproved] = useState(false);
   const [recurring, setRecurring] = useState(false);
   const [expired, setExpired] = useState(false);
   useEffect(() => {
@@ -475,27 +509,17 @@ export function Review({
   }, [quote.expiresAt]);
   const { plan, cost, eligible, planned } = quote;
   const setup = plan.purpose === "onboarding";
-  const missing = quote.targets.filter((target) =>
-    plan.funding === "customer"
-      ? !settings?.customerReady
-      : !settings?.platformTargets.includes(target.id),
-  );
-  const ready = !missing.length;
-  const live =
-    run && (setup || questions.length > 0) && canRunManualQuote(quote);
+  const ready = settings?.customerReady;
+  const live = (setup || questions.length > 0) && canRunManualQuote(quote);
   const recipients = new Set(
     quote.targets.map((target) => routeSuppliers[target.supplier]),
   );
-  const affordable =
-    budget?.enabled &&
-    budget.availableMicros >= cost.total &&
-    budget.availableUnits >= eligible;
   const targets = new Map(quote.targets.map((target) => [target.id, target]));
   return (
     <>
       <div className={styles.inset}>
         <div className={ui.row}>
-          <strong>Maximum spend · USD</strong>
+          <strong>Estimated provider cost · USD</strong>
           <strong className={css.total}>{usd(cost.total)}</strong>
         </div>
         <div className={ui.buttons}>
@@ -519,14 +543,24 @@ export function Review({
           · {plan.language} · {plan.repeats}{" "}
           {plan.repeats === 1 ? "repeat" : "repeats"}
         </p>
-        <p>
-          {payers[plan.funding]}
-          {quote.connectionMask &&
-            " · " +
-              quote.connectionMask +
-              " · Version " +
-              quote.connectionVersion}
-        </p>
+        {quote.targetConnections ? (
+          <p>
+            {
+              new Set(Object.values(quote.targetConnections).map((k) => k.id))
+                .size
+            }{" "}
+            project keys · One comparison
+          </p>
+        ) : (
+          <p>
+            Project key
+            {quote.connectionMask &&
+              " · " +
+                quote.connectionMask +
+                " · Version " +
+                quote.connectionVersion}
+          </p>
+        )}
         <p>
           {plan.inputTokens} input tokens · {plan.outputTokens} output tokens ·{" "}
           {plan.retries} {plan.retries === 1 ? "retry" : "retries"}
@@ -535,9 +569,8 @@ export function Review({
       {setup && quote.website && (
         <details className={styles.stack}>
           <summary>
-            {plan.variation
-              ? "Topic details for OpenAI"
-              : "Website excerpt for OpenAI"}
+            {plan.variation ? "Topic details for " : "Website excerpt for "}
+            {Array.from(recipients).join(", ")}
           </summary>
           <div className={css.prompt}>{quote.website}</div>
         </details>
@@ -555,6 +588,13 @@ export function Review({
             <tr key={row.targetId + row.market}>
               <td>
                 {targets.get(row.targetId)?.assistant} · {row.market}
+                {quote.targetConnections && (
+                  <p className="text-xs text-muted-foreground">
+                    {targets.get(row.targetId)?.model} ·{" "}
+                    {quote.targetConnections[row.targetId]?.masked} · v
+                    {quote.targetConnections[row.targetId]?.version}
+                  </p>
+                )}
                 {row.reason && <p className={css.reason}>{row.reason}</p>}
               </td>
               <td>{row.count}</td>
@@ -576,8 +616,8 @@ export function Review({
       </details>
       {(plan.judgment || plan.rendering) && (
         <p>
-          Judgment and rendering amounts are internal allowances per attempt.
-          Supplier token costs are listed separately.
+          Judgment and rendering estimates are shown separately from provider
+          token costs.
         </p>
       )}
       {quote.targets.map((target) => (
@@ -588,176 +628,107 @@ export function Review({
           {target.price && " · Price version " + target.price.id}
         </p>
       ))}
-      {reserve && (
-        <>
-          <p>
-            {expired
-              ? "Quote expired. Preview the plan again."
-              : "Quote expires " + time(quote.expiresAt) + "."}
-          </p>
-          {!affordable && budget && (
-            <p role="alert">
-              This plan exceeds your available budget of{" "}
-              {usd(budget.availableMicros)} and{" "}
-              {observations(budget.availableUnits)}. Reduce the plan or review
-              your limits in Budgets.
-            </p>
-          )}
-          {live && (
-            <div className={styles.inset + " " + styles.stack}>
-              {schedule && (
-                <div
-                  role="group"
-                  aria-label="Run timing"
-                  className={ui.buttons}
-                >
-                  <button
-                    type="button"
-                    aria-pressed={!recurring}
-                    className={recurring ? ui.secondary : ui.primary}
-                    onClick={() => setRecurring(false)}
-                  >
-                    Run now
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={recurring}
-                    className={recurring ? ui.primary : ui.secondary}
-                    onClick={() => {
-                      setApproved(false);
-                      setRecurring(true);
-                    }}
-                  >
-                    Schedule
-                  </button>
-                </div>
-              )}
-              <strong>
-                {setup
-                  ? "Generate onboarding suggestions"
-                  : recurring
-                    ? planned +
-                      (planned === 1
-                        ? " paid request per run"
-                        : " paid requests per run")
-                    : eligible === 1
-                      ? "Run one paid check"
-                      : "Approve " + eligible + " paid requests"}
-              </strong>
-              {eligible !== planned && (
-                <p>
-                  Only the {eligible} eligible requests will run. The{" "}
-                  {planned - eligible} excluded requests will be skipped.
-                  Scheduling requires complete coverage.
-                </p>
-              )}
-              {questions.length === 1 && (
-                <div className={css.prompt}>{questions[0]}</div>
-              )}
-              {questions.length > 1 && (
-                <details>
-                  <summary>
-                    Review {questions.length} approved questions
-                  </summary>
-                  <ol className={styles.preview}>
-                    {questions.map((text, index) => (
-                      <li key={index} className={css.prompt}>
-                        {index + 1}. {text}
-                      </li>
-                    ))}
-                  </ol>
-                </details>
-              )}
-              <p>
-                {setup
-                  ? "This sends the website excerpt above"
-                  : questions.length === 1
-                    ? "This sends the question above"
-                    : "This sends all " +
-                      questions.length +
-                      " approved questions"}{" "}
-                to {Array.from(recipients).join(", ")}.
-                {recipients.has("OpenRouter") &&
-                  " OpenRouter forwards these requests to OpenAI only."}
-                {recipients.has("OpenAI") &&
-                  " OpenAI stores the request and response for background processing and retrieval."}
-                {plan.repeats > 1 &&
-                  " Each repeat makes a separate request and may incur a charge."}
-                {cost.search > 0 &&
-                  " The maximum includes " +
-                    usd(cost.search) +
-                    " for search tools and context."}
-              </p>
-              {!ready && (
-                <p>
-                  This funding source cannot run{" "}
-                  {missing.map((target) => target.assistant).join(", ")}. Select
-                  an available assistant or change the funding source.
-                </p>
-              )}
-              {recurring && schedule && settings ? (
-                <ScheduleForm
-                  quote={quote}
-                  settings={settings}
-                  disabled={!ready || !affordable || expired}
-                  create={schedule}
-                />
-              ) : (
-                <>
-                  <label className={styles.check}>
-                    <input
-                      type="checkbox"
-                      aria-label="Approve paid request"
-                      aria-describedby="payment-terms"
-                      checked={approved}
-                      onChange={(event) => setApproved(event.target.checked)}
-                      disabled={!ready || !affordable || expired}
-                    />
-                    <span id="payment-terms">
-                      I approve spending up to {usd(cost.total)}
-                      {eligible !== planned &&
-                        " for " +
-                          eligible +
-                          " of " +
-                          planned +
-                          " requests"}{" "}
-                      · {payers[plan.funding]}
-                    </span>
-                  </label>
-                  <button
-                    type="button"
-                    className={ui.primary}
-                    onClick={run}
-                    disabled={!approved || !ready || !affordable || expired}
-                  >
-                    {setup ? "Generate paid suggestions" : "Run paid check"}
-                  </button>
-                </>
-              )}
+      <p>
+        {expired
+          ? "Quote expired. Preview the plan again."
+          : "Quote expires " + time(quote.expiresAt) + "."}
+      </p>
+      {live && (
+        <div className={styles.inset + " " + styles.stack}>
+          {schedule && (
+            <div role="group" aria-label="Run timing" className={ui.buttons}>
+              <button
+                type="button"
+                aria-pressed={!recurring}
+                className={recurring ? ui.secondary : ui.primary}
+                onClick={() => setRecurring(false)}
+              >
+                Run now
+              </button>
+              <button
+                type="button"
+                aria-pressed={recurring}
+                className={recurring ? ui.primary : ui.secondary}
+                onClick={() => {
+                  setRecurring(true);
+                }}
+              >
+                Schedule
+              </button>
             </div>
           )}
-          {!live && (
+          <strong>
+            {setup
+              ? "Generate onboarding suggestions"
+              : recurring
+                ? planned +
+                  (planned === 1 ? " request per run" : " requests per run")
+                : eligible === 1
+                  ? "Run one check"
+                  : "Run " + eligible + " requests"}
+          </strong>
+          {eligible !== planned && (
             <p>
-              This plan is available for reservation only. Review excluded
-              targets and usage limits before running checks.
+              Only the {eligible} eligible requests will run. The{" "}
+              {planned - eligible} excluded requests will be skipped. Scheduling
+              requires complete coverage.
             </p>
           )}
-          {!recurring && (
-            <>
-              <p>
-                Reserving only holds the budget for eligible observations. No
-                request is sent and no charge is made.
-              </p>
-              <button
-                className={live ? ui.secondary : ui.primary}
-                onClick={reserve}
-                disabled={expired || !eligible || !affordable}
-              >
-                Reserve {observations(eligible)}
-              </button>
-            </>
+          {questions.length === 1 && (
+            <div className={css.prompt}>{questions[0]}</div>
           )}
-        </>
+          {questions.length > 1 && (
+            <details>
+              <summary>Review {questions.length} approved questions</summary>
+              <ol className={styles.preview}>
+                {questions.map((text, index) => (
+                  <li key={index} className={css.prompt}>
+                    {index + 1}. {text}
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
+          <p>
+            {setup
+              ? "This sends the website excerpt above"
+              : questions.length === 1
+                ? "This sends the question above"
+                : "This sends all " +
+                  questions.length +
+                  " approved questions"}{" "}
+            to {Array.from(recipients).join(", ")}.
+            {quote.targets.some((target) => target.channel === "router") &&
+              " Routers forward requests to the selected model providers."}
+            {recipients.has("OpenAI") &&
+              " OpenAI stores the request and response for background processing and retrieval."}
+            {plan.repeats > 1 &&
+              " Each repeat makes a separate request and may incur a charge."}
+            {cost.search > 0 &&
+              " The estimate includes " +
+                usd(cost.search) +
+                " for search tools and context."}
+          </p>
+          {!ready && <p>Verify a project key for the selected assistants.</p>}
+          {recurring && schedule && settings ? (
+            <ScheduleForm
+              quote={quote}
+              settings={settings}
+              disabled={!ready || expired}
+              create={schedule}
+            />
+          ) : (
+            <Button type="button" onClick={run} disabled={!ready || expired}>
+              {setup ? "Generate suggestions" : "Run check"}
+            </Button>
+          )}
+        </div>
+      )}
+      {!live && (
+        <p>
+          This estimate is for planning only. Choose supported targets and turn
+          off retries, judgment and rendering to run checks.
+        </p>
       )}
     </>
   );

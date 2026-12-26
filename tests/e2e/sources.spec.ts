@@ -207,6 +207,22 @@ test("Sources ties each citation and review to project evidence, retains version
         expect(csv).toContain(guide);
         expect(csv).not.toContain(tools);
         await pages.getByRole("link").click();
+        const sheet = page.getByRole("dialog");
+        await expect(sheet).toHaveCSS("right", "0px");
+        await expect(sheet).toBeInViewport({ ratio: 1 });
+        expect((await sheet.boundingBox())!.x).toBeGreaterThan(12);
+        await page.mouse.click(12, 135);
+        await expect(
+          sheet.getByRole("heading", { name: "Citing answers" }),
+        ).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(sheet).toBeHidden();
+        await expect(page).not.toHaveURL(/article=/);
+        await expect(
+          page.getByRole("searchbox", { name: "Search sources" }),
+        ).toHaveValue("guide");
+        await expect(pages.getByRole("rowheader")).toHaveCount(1);
+        await pages.getByRole("link").click();
         await expect(link("Original citation")).toHaveAttribute(
           "href",
           guide + "?utm_source=chatgpt#top",
@@ -262,11 +278,14 @@ test("Sources ties each citation and review to project evidence, retains version
           },
           400,
         );
+        await page.setViewportSize({ width: 390, height: 844 });
         await page.goto(
           url + "&view=pages&article=" + encodeURIComponent(guide),
         );
+        const sheet = page.getByRole("dialog");
+        await expect(sheet).toHaveCSS("width", "390px");
         await expect(
-          page.getByText("Correction needed", { exact: true }).first(),
+          sheet.getByText("Correction needed", { exact: true }).first(),
         ).toBeVisible();
         await page.getByText("Review article", { exact: true }).click();
         await page
@@ -277,6 +296,12 @@ test("Sources ties each citation and review to project evidence, retains version
         );
         await button("Save review").click();
         expect((await response).status()).toBe(201);
+        await expect(sheet.getByText("Review saved.")).toBeVisible();
+        const close = sheet.getByRole("button", { name: "Close" });
+        await expect(close).toBeInViewport();
+        await close.click();
+        await expect(sheet).toBeHidden();
+        await expect(table("Cited pages")).toBeVisible();
         expect((await inventory(guide)).reviews).toMatchObject([
           { versionId: id, decision: "correction", actorName: user.name },
         ]);
@@ -318,6 +343,7 @@ test("Sources ties each citation and review to project evidence, retains version
         expect(
           (await inventory("https://reports.invalid/help")).origins,
         ).toContain("Sitemap");
+        await page.setViewportSize({ width: 1280, height: 720 });
         await page.goto(url + "&view=compare");
         await expect(page.getByLabel("Comparison market")).toHaveValue("India");
         await expect(page.getByLabel("Competitor page version")).toHaveValue(

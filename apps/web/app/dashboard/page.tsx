@@ -136,6 +136,7 @@ export default async function Dashboard({
     if (view === "reports") {
       content = <Reports {...details} query={query} />;
     } else if (view === "checks") {
+      let detail;
       if (query.check) {
         const checkPath = path + "/checks/" + query.check;
         const [check, progress] = await Promise.all([
@@ -171,7 +172,7 @@ export default async function Dashboard({
                 value !== null && siteState.parse(value).profile.reviewed,
             })
           : false;
-        content = (
+        detail = (
           <Details
             key={check.id + "-" + revision}
             revision={revision}
@@ -183,15 +184,18 @@ export default async function Dashboard({
             reviewed={reviewed}
           />
         );
-      } else {
-        content = (
+      }
+      content = (
+        <>
           <Checks
             key={selected.id}
             {...details}
+            detailOpen={!!detail}
             initial={await read(path + "/checks", checkList)}
           />
-        );
-      }
+          {detail}
+        </>
+      );
     } else if (view === "agents") {
       if (!can(workspace.role, "agents.manage")) notFound();
       content = (

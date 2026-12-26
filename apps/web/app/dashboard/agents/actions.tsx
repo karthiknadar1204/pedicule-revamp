@@ -132,8 +132,8 @@ export function Setup() {
           <Skeleton className="h-11" />
         )}
         <p className="text-[13px] text-muted-foreground">
-          Choose the project in your browser. Read access is included. Each paid
-          check needs separate approval.
+          Choose the project in your browser. Read access is included. Grant
+          check access only to clients you trust to use your project keys.
         </p>
       </CardContent>
     </Card>
@@ -173,6 +173,7 @@ export function Revoke({
       </Button>
       {open && (
         <Modal
+          confirmation
           title="Revoke access?"
           pending={pending}
           close={() => setOpen(false)}

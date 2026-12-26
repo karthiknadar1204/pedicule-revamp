@@ -1,18 +1,15 @@
 "use client";
 
 import {
-  assessmentMicros,
   assessmentOverview,
   type AssessmentApprovalInput,
   type AssessmentOverview,
-  type Funding,
 } from "@repo/contracts";
 import { useEffect, useState } from "react";
 import { Sparkles, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Checkbox } from "@/components/ui/checkbox";
 import { payers, time, usd } from "../providers/format";
 import { Modal } from "../modal";
 import styles from "../library/library.module.css";
@@ -42,10 +39,9 @@ function Confirmation({
   const { mode, option, requestKey } = draft;
   const saved = mode === "saved";
   const [limit, setLimit] = useState("25");
-  const [approved, setApproved] = useState(false);
   const quantity = saved ? option.eligible : Number(limit);
   const valid = Number.isInteger(quantity) && quantity > 0 && quantity <= 1000;
-  const maximumMicros = quantity * assessmentMicros;
+  const maximumMicros = quantity * option.quote.unitMicros;
   return (
     <Modal
       title={saved ? "Assess saved answers" : "Automatic assessment"}
@@ -62,11 +58,11 @@ function Confirmation({
         ) : (
           <>
             <p>
-              Include new manual and scheduled checks in this project. Approving
-              this setting does not run any checks. The limit never renews.
+              Assess the next group of answers from manual and scheduled checks.
+              No new checks are started.
             </p>
             <label className="grid gap-1 text-sm">
-              Maximum answers
+              Answers to assess
               <Input
                 type="number"
                 min="1"
@@ -76,55 +72,43 @@ function Confirmation({
                 disabled={busy}
                 onChange={(e) => {
                   setLimit(e.target.value);
-                  setApproved(false);
                 }}
               />
             </label>
           </>
         )}
         <p>
-          Send excerpts for up to eight confirmed names per answer to OpenAI
-          GPT-5.4 nano for sentiment and recommendations. Skip previously
-          assessed answers and answers without confirmed mentions.
+          Send excerpts for up to eight confirmed names per answer to{" "}
+          {option.quote.model} for sentiment and recommendations. Skip
+          previously assessed answers and answers without confirmed mentions.
         </p>
         <div className={styles.inset}>
           <div className={ui.row}>
             <span>{payers[option.funding]}</span>
-            <strong>{usd(assessmentMicros)} per answer</strong>
+            <strong>{usd(option.quote.unitMicros)} per answer</strong>
           </div>
           <div className={ui.row}>
-            <span>Maximum total</span>
+            <span>Estimated cost</span>
             <strong>
               {valid ? usd(maximumMicros) : "Enter 1–1,000 answers"}
             </strong>
           </div>
         </div>
         <p>
-          OpenAI stores the request and response for background processing. Each
-          answer uses one request within your existing budget. Stopping cancels
-          queued requests. Requests already in progress can still incur charges.
+          Each answer uses one request with the selected project key. Stopping
+          cancels queued requests. Requests already in progress can still incur
+          charges.
         </p>
-        <label className="flex items-center gap-2 text-sm">
-          <Checkbox
-            checked={approved}
-            disabled={busy || !valid}
-            onCheckedChange={setApproved}
-          />
-          {saved
-            ? "I approve this one-time assessment"
-            : "I approve automatic assessment"}
-          {valid ? " up to " + usd(maximumMicros) : ""}.
-        </label>
         <div className={ui.buttons}>
           <Button
-            disabled={!approved || busy || !valid}
+            disabled={busy || !valid}
             onClick={() =>
               submit({
                 mode,
-                funding: option.funding,
+                funding: "customer",
+                proof: option.quote.proof,
                 selection: saved ? option.selection : null,
                 quantity,
-                maximumMicros,
                 requestKey,
               })
             }
@@ -167,7 +151,7 @@ function Activity({
           active(row) && (
             <Button size="sm" variant="outline" disabled={busy} onClick={stop}>
               {row.mode === "future" && used === row.quantity && !row.pending
-                ? "Close approval"
+                ? "Finish"
                 : "Stop"}
             </Button>
           )
@@ -184,11 +168,11 @@ function Activity({
             " · " + (row.quantity - used) + " remaining"}
         </span>
         <span className="tabular-nums">
-          {usd(row.spentMicros)} spent · {usd(row.maximumMicros)} limit
+          {usd(row.spentMicros)} provider usage
         </span>
       </div>
       <p>
-        Approved by {row.actorName} · {time(row.createdAt)}
+        Started by {row.actorName} · {time(row.createdAt)}
       </p>
       {row.errors.some((e) => e !== "STOPPED") && (
         <p role="status">
@@ -196,7 +180,7 @@ function Activity({
             .filter((e) => e !== "STOPPED")
             .map((e) =>
               e === "SUBMISSION_UNCERTAIN"
-                ? "OpenAI did not confirm a submission. The request was not retried. Its maximum cost remains reserved."
+                ? "The provider did not confirm a submission. The request was not retried."
                 : e.toLowerCase().replaceAll("_", " "),
             )
             .join(", ")}
@@ -216,7 +200,6 @@ export function AutomaticAssessments({
   answered: number;
 }) {
   const [data, setData] = useState<AssessmentOverview | null>(null);
-  const [payer, setPayer] = useState<Funding | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -269,7 +252,7 @@ export function AutomaticAssessments({
       if (!result.ok)
         setError(
           result.status === 409
-            ? "The selection or budget changed. Review the updated details."
+            ? "The selection or project connection changed. Review the updated details."
             : "Check your project access and try again.",
         );
     } catch {
@@ -282,10 +265,7 @@ export function AutomaticAssessments({
       setBusy(false);
     }
   }
-  const option =
-    data?.options.find((o) => o.funding === payer) ??
-    data?.options.find((o) => o.eligible > 0) ??
-    data?.options[0];
+  const option = data?.options.find((entry) => entry.funding === "customer");
   const approvals = data?.approvals ?? [];
   const automatic = approvals.find(
     (r) => r.mode === "future" && active(r) && r.funding === option?.funding,
@@ -315,12 +295,12 @@ export function AutomaticAssessments({
             <span>
               {option.eligible === 100 ? "100 most recent" : option.eligible}{" "}
               saved {option.eligible === 1 ? "answer" : "answers"} eligible ·{" "}
-              {usd(assessmentMicros)} maximum per answer
+              {usd(option.quote.unitMicros)} estimated per answer
             </span>
           ) : (
             <span>
               {data
-                ? "Enable OpenAI access in Providers to assess mentions."
+                ? "Verify a model connection in Providers to assess mentions."
                 : error
                   ? "Assessment status unavailable"
                   : "Loading assessments…"}
@@ -329,25 +309,6 @@ export function AutomaticAssessments({
         </div>
         {option && (
           <div className={ui.buttons}>
-            {data && data.options.length > 1 && (
-              <select
-                aria-label="Assessment funding"
-                className="rounded-md border bg-background p-1.5 text-sm"
-                value={option.funding}
-                onChange={(e) =>
-                  setPayer(
-                    data.options.find((o) => o.funding === e.target.value)
-                      ?.funding ?? null,
-                  )
-                }
-              >
-                {data.options.map((o) => (
-                  <option key={o.funding} value={o.funding}>
-                    {payers[o.funding]}
-                  </option>
-                ))}
-              </select>
-            )}
             {!automatic && (
               <Button
                 size="sm"
@@ -426,7 +387,7 @@ export function AutomaticAssessments({
       )}
       {earlier.length > 0 && (
         <details>
-          <summary>Earlier approvals ({earlier.length})</summary>
+          <summary>Earlier assessments ({earlier.length})</summary>
           <div className={styles.stack}>{earlier.map(activity)}</div>
         </details>
       )}

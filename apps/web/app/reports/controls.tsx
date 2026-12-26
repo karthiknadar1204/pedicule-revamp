@@ -90,6 +90,7 @@ export function SendReport({
       </Button>
       {confirm && (
         <Modal
+          confirmation
           title="Send this report?"
           pending={pending}
           close={() => setConfirm(false)}
@@ -122,10 +123,15 @@ export function SendReport({
               disabled={pending}
               onClick={() =>
                 run(async (send) => {
-                  await send(endpoint, "POST", {}, {
-                    CHANNEL_UNAVAILABLE:
-                      "No delivery channel is available. Check your preferences.",
-                  });
+                  await send(
+                    endpoint,
+                    "POST",
+                    {},
+                    {
+                      CHANNEL_UNAVAILABLE:
+                        "No delivery channel is available. Check your preferences.",
+                    },
+                  );
                   router.push(base + "&tab=history");
                   setConfirm(false);
                 })

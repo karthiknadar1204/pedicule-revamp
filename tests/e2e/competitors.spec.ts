@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { env } from "node:process";
 import { URL, URLSearchParams } from "node:url";
 import { expect, test } from "@playwright/test";
-import { baseURL, startApi, withSession } from "./api.js";
+import { baseURL, connectOpenAI, startApi, withSession } from "./api.js";
 
 const headers = { Origin: baseURL };
 const named = (name: string) => (row: { name: string }) => row.name === name;
@@ -85,7 +85,7 @@ test("competitors and dated claims use saved answers without changing the origin
         page.getByRole("button", { name, exact: true });
       const initial = await original();
       const checks = await get(api + "/checks");
-      const budgets = await get(api + "/budgets");
+      const usage = (await get(api + "/providers")).usage;
       const beacon = initial.candidates.find(named("Beacon"));
       expect(beacon).toMatchObject({ state: "pending", count: 2 });
 
@@ -411,18 +411,18 @@ test("competitors and dated claims use saved answers without changing the origin
       });
       expect((await original()).answers).toEqual(initial.answers);
       expect(await get(api + "/checks")).toEqual(checks);
-      expect(await get(api + "/budgets")).toEqual(budgets);
+      expect((await get(api + "/providers")).usage).toEqual(usage);
     });
   } finally {
     await stop();
   }
 });
 
-test("assessment previews require explicit consent and owners can stop automatic assessment", async ({
+test("project keys enable saved assessments and owners can stop automatic assessment", async ({
   page,
   context,
 }) => {
-  const stop = await startApi("e2e-automatic-assessments", undefined, true);
+  const stop = await startApi("e2e-automatic-assessments");
   try {
     await withSession(context, async ({ user }) => {
       const { workspaceId, projectId } = seed(user.id);
@@ -437,10 +437,11 @@ test("assessment previews require explicit consent and owners can stop automatic
         await expect(response).toBeOK();
         return response.json();
       };
+      await connectOpenAI(page.request, api.replace("/assessments", ""), false);
       const initial = await overview();
       expect(initial.approvals).toEqual([]);
       expect(initial.options).toContainEqual(
-        expect.objectContaining({ funding: "trial", eligible: 5 }),
+        expect.objectContaining({ funding: "customer", eligible: 5 }),
       );
       await page.goto(
         "/dashboard?workspace=" +
@@ -459,18 +460,17 @@ test("assessment previews require explicit consent and owners can stop automatic
       ).toBeVisible();
       await expect(
         dialog.getByRole("button", { name: "Start assessment" }),
-      ).toBeDisabled();
+      ).toBeEnabled();
       await dialog.getByRole("button", { name: "Cancel" }).click();
       expect((await overview()).approvals).toEqual([]);
       await card.getByRole("button", { name: "Set up automation" }).click();
       const cap = dialog.getByRole("spinbutton");
       await cap.fill("1001");
-      await expect(dialog.getByRole("checkbox")).toBeDisabled();
-      await cap.fill("2");
-      await dialog.getByRole("checkbox").check();
+      await expect(
+        dialog.getByRole("button", { name: "Enable automatic assessment" }),
+      ).toBeDisabled();
       await cap.fill("3");
-      await expect(dialog.getByRole("checkbox")).not.toBeChecked();
-      await dialog.getByRole("checkbox").check();
+      await expect(dialog.getByRole("checkbox")).toHaveCount(0);
       await dialog
         .getByRole("button", { name: "Enable automatic assessment" })
         .click();

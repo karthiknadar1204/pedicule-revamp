@@ -63,6 +63,7 @@ export function SlackConnection({
       )}
       {team && confirm && (
         <Modal
+          confirmation
           pending={pending}
           title="Disconnect Slack?"
           close={() => setConfirm(false)}

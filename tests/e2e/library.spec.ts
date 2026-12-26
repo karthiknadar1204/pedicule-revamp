@@ -5,7 +5,7 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
-import { baseURL, startApi, withSession } from "./api.js";
+import { baseURL, connectOpenAI, startApi, withSession } from "./api.js";
 
 const headers = { Origin: baseURL };
 const website = "https://northstar.invalid/";
@@ -60,12 +60,13 @@ async function setup(page: Page) {
       },
     }),
   ).toBeOK();
+  await connectOpenAI(page.request, api, false);
   return { api, path, projectId: project.id as string, dashboard };
 }
 
 const test = base.extend<{ project: Awaited<ReturnType<typeof setup>> }>({
   project: async ({ page }, use) => {
-    const stop = await startApi("e2e-library", undefined, true);
+    const stop = await startApi("e2e-library");
     try {
       await withSession(page.context(), async () => use(await setup(page)));
     } finally {
@@ -171,8 +172,8 @@ test("reviewed products support CSV preview, variants, saved filters and bulk ap
   await dialog.getByRole("spinbutton").fill("20");
   await select(dialog, "Product", "Ledger");
   await button(dialog, "Preview cost").click();
-  await expect(dialog).toContainText("Maximum cost $0.005479");
-  await expect(button(dialog, "Generate paid suggestions")).toBeDisabled();
+  await expect(dialog).toContainText("Estimated cost $0.005479");
+  await expect(button(dialog, "Generate suggestions")).toBeEnabled();
   await button(dialog, "Edit selection").click();
   await expect(dialog.getByRole("spinbutton")).toHaveValue("20");
   await button(dialog, "Close").click();

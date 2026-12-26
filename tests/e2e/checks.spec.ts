@@ -12,7 +12,14 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
-import { baseURL, startApi, startWorker, withSession } from "./api.js";
+import {
+  baseURL,
+  connectOpenAI,
+  connectProvider,
+  startApi,
+  startWorker,
+  withSession,
+} from "./api.js";
 
 const headers = { Origin: baseURL };
 const revision = "e2e-checks";
@@ -39,13 +46,14 @@ async function post(client: APIRequestContext, path: string, data: object) {
 
 async function setup(
   client: APIRequestContext,
-  live: boolean,
+  source: "local" | "live-provider" | "live-site",
   questions: string | string[],
   analysis?: boolean,
 ) {
-  const targetUrl = live
-    ? "https://justanothershittyidea.in/"
-    : "https://checks.invalid/";
+  const targetUrl =
+    source === "live-site"
+      ? "https://justanothershittyidea.in/"
+      : "https://checks.invalid/";
   const space = await post(client, "/api/v1/workspaces", { name: "Checks" });
   const workspace = "/api/v1/workspaces/" + space.id;
   const project = await post(client, workspace + "/projects", {
@@ -127,7 +135,15 @@ async function setup(
   }
   const set = await post(client, api + "/prompt-sets", {});
   expect(set.count).toBe(texts.length);
-  return { workspace, projectId: project.id, api, dashboard, setId: set.id };
+  const connectionId = await connectOpenAI(client, api, source !== "local");
+  return {
+    workspace,
+    projectId: project.id,
+    api,
+    dashboard,
+    setId: set.id,
+    connectionId,
+  };
 }
 
 async function preview(
@@ -141,22 +157,21 @@ async function preview(
   await page.goto(dashboard + "&view=providers");
   if (onboarding) {
     await button(page, "Onboarding suggestions").click();
-    await page
-      .getByRole("combobox", { name: "Market", exact: true })
-      .selectOption({ label: "India" });
+    await page.getByRole("combobox", { name: "Market", exact: true }).click();
+    await page.getByRole("option", { name: "India", exact: true }).click();
   } else {
     if (comparison) {
       await checkBox(page, "GPT-5.4 nano").check();
       await checkBox(page, "GPT-5.4 mini").check();
       await page.getByRole("spinbutton", { name: "Repeats" }).fill("2");
     } else {
-      await page.locator('input[name="target"][value="nano-search"]').check();
+      await checkBox(page, "GPT-5.4 nano + web").check();
     }
     await checkBox(page, "India").check();
   }
   const [response] = await Promise.all([
     page.waitForResponse(baseURL + api + "/quotes"),
-    button(page, "Preview quote").click(),
+    button(page, "Preview check").click(),
   ]);
   expect(response.ok()).toBe(true);
   const quote = await response.json();
@@ -171,7 +186,7 @@ async function preview(
       markets: ["India"],
       repeats: comparison ? 2 : 1,
       retries: 0,
-      funding: "trial",
+      funding: "customer",
       judgment: false,
       rendering: false,
     },
@@ -179,15 +194,11 @@ async function preview(
   expect(quote.cost.total).toBeGreaterThan(0);
   expect(quote.cost.total).toBeLessThanOrEqual(comparison ? 40_000 : 100_000);
   expect(quote.setVersion).toBe(onboarding ? null : 1);
-  const dialog = page.getByRole("dialog", { name: "Review quote" });
+  const dialog = page.getByRole("dialog", { name: "Review check" });
   await expect(dialog).toBeVisible();
   return {
     quote,
-    approval: checkBox(dialog, "Approve paid request"),
-    run: button(
-      dialog,
-      onboarding ? "Generate paid suggestions" : "Run paid check",
-    ),
+    run: button(dialog, onboarding ? "Generate suggestions" : "Run check"),
   };
 }
 
@@ -196,10 +207,8 @@ async function submit(
   api: string,
   selection: Awaited<ReturnType<typeof preview>>,
 ) {
-  const { quote, approval, run } = selection;
-  await expect(approval).not.toBeChecked();
-  await expect(run).toBeDisabled();
-  await approval.check();
+  const { quote, run } = selection;
+  await expect(run).toBeEnabled();
   const [response] = await Promise.all([
     page.waitForResponse(
       (r) =>
@@ -226,21 +235,23 @@ async function submit(
   return { id, input, path: api + "/checks/" + id, url: page.url() };
 }
 
-test("the paid action is unavailable until a supplier is enabled", async ({
+test("revoking a project key blocks new runs and removes the available models", async ({
   page,
 }) => {
   const stop = await startApi(revision);
   try {
     await withSession(page.context(), async () => {
-      const { api, dashboard } = await setup(page.request, false, question);
-      const { quote, approval, run } = await preview(
-        page,
-        api,
-        dashboard,
-        "search",
+      const { api, dashboard, connectionId } = await setup(
+        page.request,
+        "local",
+        question,
       );
-      await expect(approval).toBeDisabled();
-      await expect(run).toBeDisabled();
+      const { quote } = await preview(page, api, dashboard, "search");
+      await post(
+        page.request,
+        api + "/connections/" + connectionId + "/revoke",
+        { version: 1 },
+      );
       const response = await page.request.post(api + "/checks", {
         headers,
         data: {
@@ -251,8 +262,13 @@ test("the paid action is unavailable until a supplier is enabled", async ({
       });
       expect(response.status()).toBe(409);
       expect(await response.json()).toMatchObject({
-        code: "PROVIDER_UNAVAILABLE",
+        code: "CONNECTION_UNAVAILABLE",
       });
+      await page.reload();
+      await expect(
+        page.getByRole("heading", { name: "Connect a provider" }),
+      ).toBeVisible();
+      await expect(button(page, "Run check")).toHaveCount(0);
       expect(await read(page.request, api + "/checks")).toEqual([]);
       expect((await read(page.request, api + "/providers")).holds).toEqual([]);
     });
@@ -267,13 +283,13 @@ test("a queued check survives a closed tab, is idempotent and enforces project a
   browser,
 }) => {
   test.setTimeout(60000);
-  const stop = await startApi(revision, undefined, true);
+  const stop = await startApi(revision);
   try {
     await withSession(context, async () => {
       const client = context.request;
       const { api, dashboard, workspace, projectId } = await setup(
         client,
-        false,
+        "local",
         question,
       );
       const selection = await preview(page, api, dashboard, "search");
@@ -308,7 +324,9 @@ test("a queued check survives a closed tab, is idempotent and enforces project a
       await expect(
         reopened.getByRole("heading", { name: "Check details" }),
       ).toBeVisible();
-      await expect(reopened.getByText(question, { exact: true })).toBeVisible();
+      const details = reopened.getByRole("dialog", { name: "Check details" });
+      await expect(details).toHaveAttribute("data-side", "right");
+      await expect(details.getByText(question, { exact: true })).toBeVisible();
       expect(await read(client, check.path)).toMatchObject({
         status: "queued",
         question,
@@ -404,40 +422,20 @@ async function evidence(directory: string | undefined) {
 type Save = Awaited<ReturnType<typeof evidence>>;
 type Check = Awaited<ReturnType<typeof submit>>;
 
-async function limitTrial(
-  client: APIRequestContext,
-  api: string,
-  limitUnits: 1 | 2 | 4 | 14,
-  limitMicros: number,
-) {
-  await expect(
-    await client.patch(api + "/budgets", {
-      headers,
-      data: { funding: "trial", limitMicros, limitUnits },
-    }),
-  ).toBeOK();
-}
-
 async function queueComparison(page: Page, api: string, dashboard: string) {
   const client = page.request;
-  await limitTrial(client, api, 4, 40_000);
   const selection = await preview(page, api, dashboard, "comparison");
-  const dialog = page.getByRole("dialog", { name: "Review quote" });
+  const dialog = page.getByRole("dialog", { name: "Review check" });
   await expect(dialog).toContainText(comparisonQuestion);
   expect(selection.quote.cost.total).toBe(19_560);
-  await expect(dialog).toContainText("I approve spending up to $0.01956");
+  await expect(dialog).toContainText("$0.01956");
   const check = await submit(page, api, selection);
   const rows = await read(client, check.path + "/comparison");
   expect(rows).toHaveLength(4);
   expect(await read(client, api + "/checks")).toHaveLength(4);
-  expect(await read(client, api + "/budgets")).toContainEqual(
-    expect.objectContaining({
-      funding: "trial",
-      heldUnits: 4,
-      heldMicros: selection.quote.cost.total,
-      spentUnits: 0,
-    }),
-  );
+  expect((await read(client, api + "/providers")).holds).toMatchObject([
+    { units: 4, amountMicros: selection.quote.cost.total },
+  ]);
   const ids = new Set<string>();
   const positions = new Set<string>();
   for (const row of rows) {
@@ -472,17 +470,99 @@ async function queueComparison(page: Page, api: string, dashboard: string) {
   return check;
 }
 
-test("a queued comparison keeps four independent checks and one project budget hold", async ({
+test("grouped monitoring compares five providers under one approval and preserves independent slots", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const stop = await startApi(revision);
+  try {
+    await withSession(page.context(), async () => {
+      const { api, dashboard, connectionId } = await setup(
+        page.request,
+        "local",
+        comparisonQuestion,
+      );
+      const ids = [connectionId];
+      for (const supplier of [
+        "anthropic",
+        "google",
+        "perplexity",
+        "dataforseo",
+      ] as const)
+        ids.push(await connectProvider(page.request, api, supplier, false));
+      await page.goto(dashboard + "&view=providers");
+      for (const name of [
+        "GPT-5.4 nano",
+        "Claude Haiku 4.5",
+        "Gemini 3.1 Flash-Lite",
+        "Perplexity Sonar",
+        "Google AI Overviews",
+        "United States",
+      ])
+        await checkBox(page, name).check();
+      const [response] = await Promise.all([
+        page.waitForResponse(baseURL + api + "/quotes"),
+        button(page, "Preview check").click(),
+      ]);
+      expect(response.ok()).toBe(true);
+      const quote = await response.json();
+      expect(quote).toMatchObject({ planned: 5, eligible: 5 });
+      expect(
+        new Set(
+          Object.values<{ id: string }>(quote.targetConnections).map(
+            (k) => k.id,
+          ),
+        ),
+      ).toEqual(new Set(ids));
+      const dialog = page.getByRole("dialog", { name: "Review check" });
+      await expect(dialog).toContainText("5 project keys");
+      const check = await submit(page, api, {
+        quote,
+        run: button(dialog, "Run check"),
+      });
+      await expect(page.getByRole("article")).toHaveCount(5);
+      const rows = await read(page.request, check.path + "/comparison");
+      expect(rows).toHaveLength(5);
+      expect(
+        new Set(rows.map((r: { comparisonId: string }) => r.comparisonId)).size,
+      ).toBe(1);
+      const stopped = await post(
+        page.request,
+        api + "/checks/" + rows[1].id + "/cancel?scope=slot",
+        {},
+      );
+      expect(stopped).toMatchObject({
+        planned: 5,
+        partial: true,
+        canceled: 1,
+        pending: 4,
+      });
+      await page.reload();
+      await expect(page.getByRole("article")).toHaveCount(5);
+      await expect(
+        page.getByRole("article").filter({ hasText: "Canceled" }),
+      ).toHaveCount(1);
+      expect((await read(page.request, api + "/providers")).holds).toHaveLength(
+        1,
+      );
+      await post(page.request, check.path + "/cancel", {});
+    });
+  } finally {
+    await stop();
+  }
+});
+
+test("a queued comparison keeps four independent checks and one project usage record", async ({
   page,
   browser,
 }) => {
   test.setTimeout(60_000);
-  const stop = await startApi(revision, undefined, true);
+  const stop = await startApi(revision);
   try {
     await withSession(page.context(), async () => {
       const { api, dashboard } = await setup(
         page.request,
-        false,
+        "local",
         comparisonQuestion,
       );
       const check = await queueComparison(page, api, dashboard);
@@ -537,15 +617,14 @@ async function waitForCheck(
           costMicros: 0,
           answer: null,
         });
-        const budget = await read(
+        const state = await read(
           client,
-          check.path.split("/checks/")[0] + "/budgets",
+          check.path.split("/checks/")[0] + "/providers",
         );
-        expect(budget).toContainEqual(
+        expect(state.holds).toContainEqual(
           expect.objectContaining({
-            funding: "trial",
-            heldMicros: 0,
-            heldUnits: 0,
+            quoteId: check.input.quoteId,
+            status: "released",
           }),
         );
         throw new Error(
@@ -789,15 +868,10 @@ async function verifyComparison(
     id: check.id,
   });
   expect(await read(client, api + "/checks")).toHaveLength(4);
-  expect(await read(client, api + "/budgets")).toContainEqual(
-    expect.objectContaining({
-      funding: "trial",
-      spentMicros,
-      spentUnits: 4,
-      heldMicros: 0,
-      heldUnits: 0,
-    }),
-  );
+  expect((await read(client, api + "/providers")).usage).toMatchObject({
+    spentMicros,
+    spentUnits: 4,
+  });
   await page.reload();
   for (const row of rows) {
     const link = page.getByRole("link", {
@@ -821,7 +895,7 @@ if (env.PEDICULE_LIVE_TEST === "1") {
   test.describe("paid provider", () => {
     test.describe.configure({ retries: 0 });
     if (env.PEDICULE_ANALYSIS_TEST === "1") {
-      test("live analysis preserves original versions and budgets", async ({
+      test("live analysis preserves original versions and records customer usage", async ({
         page,
         context,
       }, info) => {
@@ -837,7 +911,7 @@ if (env.PEDICULE_LIVE_TEST === "1") {
             "Run once with a provider key and fresh evidence directory",
           );
         const save = await evidence(directory);
-        const stop = await startApi(revision, undefined, true);
+        const stop = await startApi(revision);
         const client = context.request;
         try {
           await read(client, "/api/health/ready");
@@ -849,22 +923,26 @@ if (env.PEDICULE_LIVE_TEST === "1") {
                 "Rank GitHub Pages first, Vercel second and Netlify third for a portfolio website. Begin with 'Top 3:' then number 1. to 3. with the exact product names and one short reason each. After the list add only this reference link https://www.cloudflare.com/ . Never spell out the domain name elsewhere.";
               const prose =
                 "What is GitHub Pages? Explain in one short unranked sentence using the word website.";
-              const project = await setup(client, false, [rank, prose], true);
+              const project = await setup(
+                client,
+                "live-provider",
+                [rank, prose],
+                true,
+              );
               await save("project", project);
               const { api, dashboard } = project;
               const web = await setup(
                 client,
-                false,
+                "live-provider",
                 "Search the web for GitHub Pages vs Netlify hosting. Tell me two facts about GitHub Pages using https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages only. Include an inline citation to this same article after EACH sentence. Link that article twice.",
                 true,
               );
               await save("web", web);
-              await limitTrial(client, api, 2, 10000);
-              await limitTrial(client, web.api, 1, 93000);
               async function collect(target: typeof project, search: boolean) {
                 const path = target.api;
                 const quote = await post(client, path + "/quotes", {
                   setId: target.setId,
+                  connectionId: target.connectionId,
                   targetIds: [search ? "nano-search" : "nano"],
                   markets: ["India"],
                   language: "en",
@@ -874,7 +952,7 @@ if (env.PEDICULE_LIVE_TEST === "1") {
                   retries: 0,
                   judgment: false,
                   rendering: false,
-                  funding: "trial",
+                  funding: "customer",
                 });
                 expect(quote.planned).toBe(search ? 1 : 2);
                 expect(quote.cost.total).toBeLessThanOrEqual(
@@ -1035,47 +1113,10 @@ if (env.PEDICULE_LIVE_TEST === "1") {
                 expect((await read(client, api + "/providers")).holds).toEqual(
                   before,
                 );
-                const approve = checkBox(page, "Approve assessment charge");
-                const submit = button(page, "Assess mentions");
-                await expect(submit).toBeDisabled();
-                await approve.check();
-                const firstAttempt = page.waitForResponse(
-                  baseURL + answerPath + "/assess",
-                );
-                await submit.click();
-                const blocked = (await firstAttempt).request().postDataJSON();
-                await expect(page.getByText(/Assessment denied/)).toBeVisible();
-                const denied = await version(answerPath, "denied", 2);
-                expect(denied).toMatchObject({
-                  assessment: "denied",
-                  error: "BUDGET_EXCEEDED",
-                  mentions: revised.mentions,
-                  costMicros: null,
+                const submit = page.getByRole("button", {
+                  name: /^Assess mentions/,
                 });
-                expect(denied.judgments).toHaveLength(3);
-                for (const item of denied.judgments)
-                  expect(item).toMatchObject({
-                    tone: "unknown",
-                    recommended: null,
-                  });
-                expect((await read(client, api + "/providers")).holds).toEqual(
-                  before,
-                );
-                await post(client, answerPath + "/assess", {
-                  ...blocked,
-                  requestKey: randomUUID(),
-                });
-                await limitTrial(client, api, 4, 10000);
-                const replay = await post(
-                  client,
-                  answerPath + "/assess",
-                  blocked,
-                );
-                expect(replay.versions[0].assessment).toBe("denied");
-                expect((await read(client, api + "/providers")).holds).toEqual(
-                  before,
-                );
-                await approve.check();
+                await expect(submit).toBeEnabled();
                 const [response] = await Promise.all([
                   page.waitForResponse(baseURL + answerPath + "/assess"),
                   submit.click(),
@@ -1171,7 +1212,7 @@ if (env.PEDICULE_LIVE_TEST === "1") {
           );
         const directory = env.PEDICULE_EVIDENCE_DIR;
         const save = await evidence(directory);
-        const stop = await startApi(revision, undefined, true);
+        const stop = await startApi(revision);
         const client = context.request;
         try {
           await read(client, "/api/health/ready");
@@ -1181,7 +1222,7 @@ if (env.PEDICULE_LIVE_TEST === "1") {
               await save("account", user);
               const question2 =
                 "What is a static website? Answer in one short sentence.";
-              const project = await setup(client, false, [
+              const project = await setup(client, "live-provider", [
                 comparisonQuestion,
                 question2,
               ]);
@@ -1202,11 +1243,10 @@ if (env.PEDICULE_LIVE_TEST === "1") {
               await expect(
                 await client.patch(api, { headers, data: { scheduled: true } }),
               ).toBeOK();
-              await limitTrial(client, api, 14, 20000);
               await page.goto(dashboard + "&view=providers");
               for (const label of ["GPT-5.4 nano", "GPT-5.4 mini", "India"])
                 await checkBox(page, label).check();
-              await page.getByText("Usage limits", { exact: true }).click();
+              await page.getByText("Request settings", { exact: true }).click();
               for (const [name, value] of [
                 ["Repeats", "2"],
                 ["Input tokens", "2048"],
@@ -1217,7 +1257,7 @@ if (env.PEDICULE_LIVE_TEST === "1") {
                   .fill(value);
               const [previewed] = await Promise.all([
                 page.waitForResponse(baseURL + api + "/quotes"),
-                button(page, "Preview quote").click(),
+                button(page, "Preview check").click(),
               ]);
               const quote = await previewed.json();
               expect(quote).toMatchObject({
@@ -1225,12 +1265,12 @@ if (env.PEDICULE_LIVE_TEST === "1") {
                 planned: 8,
                 plan: {
                   repeats: 2,
-                  funding: "trial",
+                  funding: "customer",
                   targetIds: ["nano", "mini"],
                 },
               });
               expect(quote.cost.total).toBe(10728);
-              const dialog = page.getByRole("dialog", { name: "Review quote" });
+              const dialog = page.getByRole("dialog", { name: "Review check" });
               await button(dialog, "Schedule").click();
               const due = new Date(Date.now() + 85000);
               due.setUTCSeconds(0, 0);
@@ -1238,8 +1278,7 @@ if (env.PEDICULE_LIVE_TEST === "1") {
               await dialog
                 .getByLabel("Local time")
                 .fill(due.toISOString().slice(11, 16));
-              await expect(button(dialog, "Create schedule")).toBeDisabled();
-              await checkBox(dialog, "Approve recurring charges").check();
+              await expect(button(dialog, "Create schedule")).toBeEnabled();
               const [created] = await Promise.all([
                 page.waitForResponse(
                   (r) =>
@@ -1417,15 +1456,12 @@ if (env.PEDICULE_LIVE_TEST === "1") {
                 const [history] = await read(client, api + "/schedules");
                 expect(history.occurrences).toHaveLength(1);
                 expect(history.occurrences[0].progress).toEqual(progress);
-                expect(await read(client, api + "/budgets")).toContainEqual(
-                  expect.objectContaining({
-                    funding: "trial",
-                    heldMicros: 0,
-                    heldUnits: 0,
-                    spentMicros: cost + partial.spentMicros,
-                    spentUnits: 8 + partial.answered,
-                  }),
-                );
+                expect(
+                  (await read(client, api + "/providers")).usage,
+                ).toMatchObject({
+                  spentMicros: cost + partial.spentMicros,
+                  spentUnits: 8 + partial.answered,
+                });
               } finally {
                 await worker();
               }
@@ -1452,7 +1488,7 @@ if (env.PEDICULE_LIVE_TEST === "1") {
             "Run the comparison once with a provider key and a fresh evidence directory",
           );
         const save = await evidence(directory);
-        const stop = await startApi(revision, undefined, true);
+        const stop = await startApi(revision);
         try {
           await read(context.request, "/api/health/ready");
           await withSession(
@@ -1461,7 +1497,7 @@ if (env.PEDICULE_LIVE_TEST === "1") {
               await save("account", user);
               const project = await setup(
                 context.request,
-                true,
+                "live-site",
                 comparisonQuestion,
               );
               await save("project", project);
@@ -1509,7 +1545,7 @@ if (env.PEDICULE_LIVE_TEST === "1") {
         throw new Error("Run the paid test once with a provider key");
       }
       const save = await evidence(env.PEDICULE_EVIDENCE_DIR);
-      const stopApi = await startApi(revision, undefined, true);
+      const stopApi = await startApi(revision);
       const queue = "e2e-" + randomUUID();
       let worker: Awaited<ReturnType<typeof startWorker>> | undefined;
       async function interrupt() {
@@ -1525,10 +1561,9 @@ if (env.PEDICULE_LIVE_TEST === "1") {
           context,
           async ({ user }) => {
             await save("account", user);
-            const project = await setup(client, true, question);
+            const project = await setup(client, "live-site", question);
             await save("project", project);
             const { api, dashboard, setId } = project;
-            await limitTrial(client, api, 1, 100_000);
             await expect
               .poll(
                 async () =>
@@ -1596,7 +1631,6 @@ if (env.PEDICULE_LIVE_TEST === "1") {
             ).toEqual({ id: measurement.id });
             expect(await read(client, api + "/checks")).toHaveLength(1);
 
-            await limitTrial(client, api, 2, 100_000);
             const onboarding = await submit(
               reopened,
               api,
@@ -1618,15 +1652,12 @@ if (env.PEDICULE_LIVE_TEST === "1") {
               suggestions.proposals.items,
             );
             expect(await read(client, api + "/checks")).toHaveLength(2);
-            expect(await read(client, api + "/budgets")).toContainEqual(
-              expect.objectContaining({
-                funding: "trial",
-                spentMicros: result.costMicros + suggestions.costMicros,
-                heldMicros: 0,
-                spentUnits: 2,
-                heldUnits: 0,
-              }),
-            );
+            expect(
+              (await read(client, api + "/providers")).usage,
+            ).toMatchObject({
+              spentMicros: result.costMicros + suggestions.costMicros,
+              spentUnits: 2,
+            });
             await reopened.goto(dashboard + "&view=checks");
             for (const name of ["Measurements (1)", "Onboarding (1)"]) {
               await expect(

@@ -6,7 +6,13 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
-import { baseURL, startApi, withSession } from "./api.js";
+import {
+  baseURL,
+  connectOpenAI,
+  connectProvider,
+  startApi,
+  withSession,
+} from "./api.js";
 
 const headers = { Origin: baseURL };
 const button = (root: Page | Locator, name: string) =>
@@ -108,7 +114,7 @@ function plan(setId: string) {
     retries: 1,
     judgment: true,
     rendering: true,
-    funding: "trial",
+    funding: "customer",
   };
 }
 
@@ -129,14 +135,15 @@ const test = base.extend<{
 });
 
 base(
-  "a manual run requires approval for the exact eligible subset",
+  "a manual run uses only the eligible subset on a verified project key",
   async ({ page }) => {
     base.setTimeout(60_000);
-    const stop = await startApi("e2e-partial", undefined, true);
+    const stop = await startApi("e2e-partial");
     try {
       await withSession(page.context(), async () => {
         const { api, dashboard } = await projectFor(page);
         await approvedSet(page, api);
+        await connectOpenAI(page.request, api, false);
         await expect(
           await page.request.patch(api + "/targets/mini", {
             headers,
@@ -148,15 +155,17 @@ base(
           await checkbox(page, name).check();
         await page.getByRole("spinbutton", { name: "Repeats" }).fill("3");
         const preview = page.waitForResponse(baseURL + api + "/quotes");
-        await button(page, "Preview quote").click();
+        await button(page, "Preview check").click();
         const quote = await (await preview).json();
         expect(quote).toMatchObject({ planned: 24, eligible: 18 });
-        const dialog = page.getByRole("dialog", { name: "Review quote" });
-        await expect(dialog).toContainText("Approve 18 paid requests");
-        await expect(dialog).toContainText("for 18 of 24 requests");
+        const dialog = page.getByRole("dialog", { name: "Review check" });
+        await expect(dialog).toContainText("Run 18 requests");
+        await expect(dialog).toContainText(
+          "6 excluded requests will be skipped",
+        );
         await expect(button(dialog, "Schedule")).toHaveCount(0);
-        const run = button(dialog, "Run paid check");
-        await expect(run).toBeDisabled();
+        const run = button(dialog, "Run check");
+        await expect(run).toBeEnabled();
         const input = {
           quoteId: quote.id,
           setVersion: quote.setVersion,
@@ -168,7 +177,7 @@ base(
           expect(denied.status()).toBe(409);
         }
         expect((await read(page, api + "/providers")).holds).toEqual([]);
-        await checkbox(page, "Approve paid request").check();
+        await expect(checkbox(page, "Approve paid request")).toHaveCount(0);
         const sent = page.waitForResponse(
           (r) =>
             r.url() === baseURL + checks && r.request().method() === "POST",
@@ -207,15 +216,10 @@ base(
         expect((await read(page, api + "/providers")).holds).toMatchObject([
           { status: "released", quoteId: quote.id },
         ]);
-        expect(await read(page, api + "/budgets")).toContainEqual(
-          expect.objectContaining({
-            funding: "trial",
-            heldUnits: 0,
-            heldMicros: 0,
-            spentUnits: 0,
-            spentMicros: 0,
-          }),
-        );
+        expect((await read(page, api + "/providers")).usage).toMatchObject({
+          spentMicros: 0,
+          spentUnits: 0,
+        });
       });
     } finally {
       await stop();
@@ -229,6 +233,7 @@ test("a disabled target-market pair removes six observations without substitutin
 }) => {
   test.setTimeout(60_000);
   await approvedSet(page, api);
+  await connectOpenAI(page.request, api, false);
   const suppliers: string[] = [];
   page.on("request", (request) => {
     const { hostname } = new URL(request.url());
@@ -239,6 +244,8 @@ test("a disabled target-market pair removes six observations without substitutin
         "api.perplexity.ai",
         "generativelanguage.googleapis.com",
         "openrouter.ai",
+        "api.concentrate.ai",
+        "api-gateway.merge.dev",
         "api.dataforseo.com",
       ].includes(hostname)
     )
@@ -261,10 +268,10 @@ test("a disabled target-market pair removes six observations without substitutin
   for (const name of ["GPT-5.4 nano", "GPT-5.4 mini", "India", "Canada"])
     await checkbox(page, name).check();
   await page.getByRole("spinbutton", { name: "Repeats" }).fill("3");
-  const dialog = page.getByRole("dialog", { name: "Review quote" });
+  const dialog = page.getByRole("dialog", { name: "Review check" });
   async function preview() {
     const result = page.waitForResponse(baseURL + api + "/quotes");
-    await button(page, "Preview quote").click();
+    await button(page, "Preview check").click();
     const response = await result;
     expect(response.ok()).toBe(true);
     await expect(dialog).toContainText("24 planned");
@@ -275,15 +282,15 @@ test("a disabled target-market pair removes six observations without substitutin
     planned: 24,
     eligible: 24,
     currency: "USD",
-    plan: { funding: "trial", repeats: 3 },
+    plan: { funding: "customer", repeats: 3 },
     products: expect.arrayContaining(["Reports", "Insights"]),
   });
   for (const label of [
     "24 eligible",
-    "Trial credits",
+    "Project key",
     "Reports",
     "Insights",
-    "Maximum spend",
+    "Estimated provider cost",
     "USD",
   ])
     await expect(dialog).toContainText(label);
@@ -295,13 +302,14 @@ test("a disabled target-market pair removes six observations without substitutin
   await canada.click();
   expect((await saved).ok()).toBe(true);
   await expect(canada).not.toBeChecked();
-  const stale = await page.request.post(
-    api + "/quotes/" + full.id + "/reserve",
-    {
-      headers,
-      data: { requestKey: randomUUID(), eligible: 24 },
+  const stale = await page.request.post(api + "/checks", {
+    headers,
+    data: {
+      requestKey: randomUUID(),
+      quoteId: full.id,
+      setVersion: full.setVersion,
     },
-  );
+  });
   expect(stale.status()).toBe(409);
   expect(await stale.json()).toMatchObject({ code: "QUOTE_CHANGED" });
   await button(page, "Plan").click();
@@ -329,13 +337,15 @@ test("a disabled target-market pair removes six observations without substitutin
   expect(suppliers).toEqual([]);
   await expect(dialog).toContainText("18 eligible");
   await expect(dialog).toContainText("6 excluded");
-  const wrong = await page.request.post(
-    api + "/quotes/" + reduced.id + "/reserve",
-    {
-      headers,
-      data: { requestKey: randomUUID(), eligible: 24 },
+  const wrong = await page.request.post(api + "/checks", {
+    headers,
+    data: {
+      requestKey: randomUUID(),
+      quoteId: reduced.id,
+      setVersion: reduced.setVersion,
+      approvedEligible: 24,
     },
-  );
+  });
   expect(wrong.status()).toBe(409);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect
@@ -346,62 +356,42 @@ test("a disabled target-market pair removes six observations without substitutin
       dialog.evaluate((element) => element.scrollWidth - element.clientWidth),
     )
     .toBeLessThanOrEqual(1);
-  await button(dialog, "Reserve 18 observations").click();
-  await expect(dialog).toBeHidden();
-  const state = await read(page, api + "/providers");
-  expect(state.holds).toMatchObject([
-    {
-      status: "reserved",
-      quoteId: reduced.id,
-      funding: "trial",
-      units: 18,
-      amountMicros: reduced.cost.total,
-    },
-  ]);
-  await page.reload();
-  await button(page, "Budgets").click();
-  await button(page, "View quote").click();
-  const previous = page.getByRole("dialog", { name: "Reserved quote" });
-  await expect(previous).toContainText("18 eligible");
-  await expect(previous).toContainText("6 excluded");
-  await expect(button(previous, "Reserve 18 observations")).toHaveCount(0);
-  await button(previous, "Close").click();
-  const released = page.waitForResponse(
-    baseURL + api + "/holds/" + state.holds[0].id + "/release",
-  );
-  await button(page, "Release").click();
-  expect((await released).ok()).toBe(true);
-  await expect(button(page, "Release")).toHaveCount(0);
-  await button(page, "Edit trial budget").click();
-  const limits = page.getByRole("dialog");
-  await limits.getByLabel("Monthly amount (USD)").fill("0.25");
-  await limits.getByLabel("Monthly observations").fill("40");
-  await button(limits, "Save limits").click();
-  await expect(limits).toBeHidden();
-  expect(await read(page, api + "/budgets")).toContainEqual(
-    expect.objectContaining({
-      funding: "trial",
-      limitMicros: 250000,
-      limitUnits: 40,
-      heldMicros: 0,
-      heldUnits: 0,
-    }),
-  );
-  await button(page, "Plan").click();
-  for (const name of ["GPT-5.4 nano", "GPT-5.4 mini", "India", "Canada"])
-    await checkbox(page, name).check();
+  await button(dialog, "Close").click();
+  await expect(button(page, "Budgets")).toHaveCount(0);
+  expect((await page.request.get(api + "/budgets")).status()).toBe(404);
+  expect(
+    (
+      await page.request.post(api + "/quotes/" + reduced.id + "/reserve", {
+        headers,
+        data: {},
+      })
+    ).status(),
+  ).toBe(404);
   await page.getByRole("spinbutton", { name: "Repeats" }).fill("8");
-  await button(page, "Preview quote").click();
+  await button(page, "Preview check").click();
   await expect(dialog).toContainText("48 eligible");
-  await expect(dialog.getByRole("alert")).toContainText("40 observations");
-  await expect(button(dialog, "Reserve 48 observations")).toBeDisabled();
+  await expect(button(dialog, "Run check")).toBeEnabled();
 });
 
-test("two concurrent approvals consume the last budget once and replay without charging again", async ({
+test("cost estimates are informational and concurrent checks use project keys without trial limits", async ({
   page,
   project: { api },
 }) => {
-  const input = plan(await approvedSet(page, api));
+  const input = {
+    ...plan(await approvedSet(page, api)),
+    connectionId: await connectOpenAI(page.request, api, false),
+  };
+  for (const invalid of [
+    { funding: "trial" },
+    { funding: "managed" },
+    { connectionId: undefined },
+  ]) {
+    const denied = await page.request.post(api + "/quotes", {
+      headers,
+      data: { ...input, ...invalid },
+    });
+    expect(denied.status()).toBe(400);
+  }
   const price = await post(page, api + "/quotes", input);
   const cost = price.cost;
   expect(cost.search).toBe(0);
@@ -417,61 +407,38 @@ test("two concurrent approvals consume the last budget once and replay without c
       cost.rendering +
       cost.retries,
   );
-  const budget = { funding: "trial", limitMicros: cost.total, limitUnits: 100 };
-  await expect(
-    await page.request.patch(api + "/budgets", { headers, data: budget }),
-  ).toBeOK();
-  const quotes = await Promise.all([
-    post(page, api + "/quotes", input),
-    post(page, api + "/quotes", input),
+  const largePlan = {
+    ...input,
+    targetIds: ["nano", "mini", "nano-search"],
+    repeats: 13,
+    retries: 0,
+    judgment: false,
+    rendering: false,
+  };
+  const quote = await post(page, api + "/quotes", largePlan);
+  expect(quote.eligible).toBeGreaterThan(100);
+  const request = {
+    requestKey: randomUUID(),
+    quoteId: quote.id,
+    setVersion: quote.setVersion,
+  };
+  const [first, second] = await Promise.all([
+    post(page, api + "/checks", request),
+    post(page, api + "/checks", request),
   ]);
-  const keys = [randomUUID(), randomUUID()];
-  function reserve(index: number, requestKey: string) {
-    return page.request.post(api + "/quotes/" + quotes[index].id + "/reserve", {
-      headers,
-      data: { requestKey, eligible: 24 },
-    });
-  }
-  const results = await Promise.all(keys.map((key, i) => reserve(i, key)));
-  expect(results.filter((r) => r.ok())).toHaveLength(1);
-  const i = results.findIndex((r) => r.ok());
-  const winner = await results[i]!.json();
-  expect(winner).toMatchObject({
-    requestKey: keys[i],
-    status: "reserved",
-    amountMicros: cost.total,
-    units: 24,
-  });
-  const loss = results[1 - i]!;
-  expect(loss.status()).toBe(409);
-  expect(await loss.json()).toMatchObject({ code: "BUDGET_EXCEEDED" });
-  const replay = await reserve(i, keys[i]!);
-  await expect(replay).toBeOK();
-  expect(await replay.json()).toEqual(winner);
-  const conflict = await reserve(1 - i, keys[i]!);
-  expect(conflict.status()).toBe(409);
-  expect(await conflict.json()).toMatchObject({ code: "REQUEST_CONFLICT" });
-  const remaining = await read(page, api + "/providers");
-  expect(remaining.holds).toHaveLength(1);
-  expect(remaining.budgets).toContainEqual(
-    expect.objectContaining({
-      ...budget,
-      availableMicros: 0,
-      heldMicros: cost.total,
-      spentMicros: 0,
-      heldUnits: 24,
-    }),
-  );
-  await post(page, api + "/holds/" + winner.id + "/release", {});
-  expect(await read(page, api + "/budgets")).toContainEqual(
-    expect.objectContaining({
-      ...budget,
-      availableMicros: cost.total,
-      heldMicros: 0,
-      spentMicros: 0,
-      heldUnits: 0,
-    }),
-  );
+  expect(first.id).toBe(second.id);
+  const state = await read(page, api + "/providers");
+  expect(state).not.toHaveProperty("budgets");
+  expect(state.holds).toMatchObject([
+    {
+      units: quote.eligible,
+      requestKey: request.requestKey,
+      funding: "customer",
+    },
+  ]);
+  expect(
+    (await post(page, api + "/checks/" + first.id + "/cancel", {})).canceled,
+  ).toBe(quote.eligible);
 });
 
 test("rotation and revocation hide credentials and cannot silently change the payer", async ({
@@ -480,7 +447,7 @@ test("rotation and revocation hide credentials and cannot silently change the pa
 }) => {
   const setId = await approvedSet(page, api);
   const firstKey = randomBytes(32).toString("base64url");
-  const nextKey = randomBytes(32).toString("base64url");
+  const nextKey = "invalid-" + randomUUID();
   const collectorPassword = randomBytes(20).toString("base64url");
   const collectorLogin = randomUUID() + "@example.org";
   function checkRedaction(value: string) {
@@ -510,6 +477,8 @@ test("rotation and revocation hide credentials and cannot silently change the pa
     "Google",
     "Perplexity",
     "OpenRouter",
+    "Concentrate",
+    "Merge Gateway",
     "DataForSEO",
   ]);
   await page.getByRole("option", { name: "DataForSEO" }).click();
@@ -550,16 +519,24 @@ test("rotation and revocation hide credentials and cannot silently change the pa
   await button(page, "Rotate").click();
   await expect(secret).toHaveValue("");
   await secret.fill(nextKey);
-  const updated = await submit("Rotate key", endpoint);
-  expect(updated).toMatchObject({
-    id: first.id,
-    status: "unverified",
-    version: 2,
-  });
-  expect(updated.masked.endsWith(nextKey.slice(-4))).toBe(true);
+  const rotating = page.waitForResponse(baseURL + endpoint);
+  await button(dialog, "Rotate key").click();
+  const rejected = await rotating;
+  expect(rejected.status()).toBe(409);
+  expect(await rejected.json()).toMatchObject({ code: "VALIDATION_FAILED" });
+  checkRedaction(await rejected.text());
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Your saved key is unchanged",
+  );
+  await expect(secret).toHaveValue("");
+  await button(dialog, "Close").click();
+  const updated = (await read(page, path)).find(
+    (key: { id: string }) => key.id === first.id,
+  );
+  expect(updated).toEqual(first);
   const stale = await page.request.post(endpoint + "/revoke", {
     headers,
-    data: { version: first.version },
+    data: { version: first.version + 1 },
   });
   expect(stale.status()).toBe(409);
   expect(await stale.json()).toMatchObject({ code: "STALE_CONNECTION" });
@@ -587,17 +564,30 @@ test("rotation and revocation hide credentials and cannot silently change the pa
   const revoked = await submit("Revoke key", endpoint + "/revoke");
   expect(revoked).toMatchObject({ id: first.id, status: "revoked" });
   await blocked();
+  await button(page, "Add connection").click();
+  await supplier.click();
+  await page.getByRole("option", { name: "Merge Gateway" }).click();
+  await secret.fill(firstKey);
+  const router = await submit("Save key", path);
+  await button(page, "Verify").click();
+  const picker = dialog.getByRole("combobox", { name: "Model to verify" });
+  await expect(picker).toContainText("GPT-5.4 mini via Merge");
+  await picker.click();
+  await page
+    .getByRole("option", { name: "Claude Haiku 4.5 via Merge + web" })
+    .click();
+  await expect(dialog).toContainText("The response must include a source.");
+  await button(dialog, "Close").click();
+  await button(page, "Rotate").click();
+  await expect(dialog).toContainText(
+    "Rotating clears previous model permissions",
+  );
+  await button(dialog, "Close").click();
+  await button(page, "Revoke").click();
+  await submit("Revoke key", path + "/" + router.id + "/revoke");
   const summary = await read(page, api + "/providers");
   expect(summary.holds).toEqual([]);
-  expect(summary.budgets).toContainEqual(
-    expect.objectContaining({
-      funding: "trial",
-      heldMicros: 0,
-      spentMicros: 0,
-      heldUnits: 0,
-      spentUnits: 0,
-    }),
-  );
+  expect(summary.usage).toMatchObject({ spentMicros: 0, spentUnits: 0 });
   checkRedaction(JSON.stringify(summary));
   checkRedaction(JSON.stringify(await read(page, path)));
   checkRedaction(await page.content());
@@ -614,7 +604,10 @@ test("provider settings respect project grants and separate administrator access
   browser,
   project: { api, workspace, projectId },
 }) => {
-  const input = plan(await approvedSet(page, api));
+  const input = {
+    ...plan(await approvedSet(page, api)),
+    connectionId: await connectOpenAI(page.request, api, false),
+  };
   const quote = await post(page, api + "/quotes", input);
   const other = await post(page, workspace + "/projects", { name: "Private" });
   const admin = await browser.newPage({ baseURL });
@@ -643,20 +636,20 @@ test("provider settings respect project grants and separate administrator access
         expect.objectContaining({ id: connection.id }),
       );
       expect(state.holds).toEqual([]);
-      expect(state.budgets).toEqual([]);
+      expect(state).not.toHaveProperty("budgets");
       const attempts = [
-        await admin.request.patch(api + "/budgets", {
-          headers,
-          data: { funding: "trial", limitUnits: 10, limitMicros: 10000 },
-        }),
         await admin.request.patch(api + "/targets/mini", {
           headers,
           data: { market: "India", enabled: false },
         }),
         await admin.request.post(api + "/quotes", { headers, data: input }),
-        await admin.request.post(api + "/quotes/" + quote.id + "/reserve", {
+        await admin.request.post(api + "/checks", {
           headers,
-          data: { requestKey: randomUUID(), eligible: 24 },
+          data: {
+            requestKey: randomUUID(),
+            quoteId: quote.id,
+            setVersion: quote.setVersion,
+          },
         }),
       ];
       for (const response of attempts) expect(response.status()).toBe(403);
@@ -665,4 +658,74 @@ test("provider settings respect project grants and separate administrator access
   } finally {
     await admin.close();
   }
+});
+
+test("the model settings drawer saves distinct suggestion and analysis keys without running a model", async ({
+  page,
+  project: { api, dashboard },
+}) => {
+  const openai = await connectOpenAI(page.request, api, false);
+  const google = await connectProvider(page.request, api, "google", false);
+  const path = api + "/models";
+  expect(await read(page, path)).toEqual({ version: 0, roles: {} });
+  const drawer = page.getByRole("dialog", { name: "Automation models" });
+  const field = (name: string) =>
+    drawer.getByRole("combobox", { name, exact: true });
+  const option = (name: RegExp) => page.getByRole("option", { name });
+  const calls: string[] = [];
+  page.on("request", (r) => {
+    const url = new URL(r.url());
+    if (
+      url.origin !== baseURL ||
+      (url.pathname.startsWith(api + "/") && r.method() !== "GET")
+    )
+      calls.push(r.method() + " " + url.origin + url.pathname);
+  });
+  async function openSettings() {
+    await button(page, "Connections").click();
+    await button(page, "Model settings").click();
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toHaveAttribute("data-side", "right");
+    await expect(field("Question suggestions")).toBeEnabled();
+  }
+  await page.goto(dashboard + "&view=providers");
+  await openSettings();
+  await expect(drawer.getByRole("combobox")).toHaveCount(2);
+  await field("Question suggestions").click();
+  await option(/^GPT-5\.4 mini · OpenAI/).click();
+  await field("Sentiment and recommendations").click();
+  await option(/^Gemini 3\.1 Flash-Lite · Google/).click();
+  await expect(field("Sentiment and recommendations backup")).toHaveCount(0);
+  const roles = {
+    onboarding: {
+      primary: { connectionId: openai, model: "gpt-5.4-mini-2026-03-17" },
+    },
+    assessment: {
+      primary: { connectionId: google, model: "gemini-3.1-flash-lite" },
+    },
+  };
+  const submitted = page.waitForResponse(
+    (r) => r.url() === baseURL + path && r.request().method() === "PATCH",
+  );
+  await button(drawer, "Save models").click();
+  const saved = await submitted;
+  expect(saved.request().postDataJSON()).toEqual({ version: 0, roles });
+  expect(await saved.json()).toEqual({ version: 1, roles });
+  await expect(drawer).toBeHidden();
+  await page.reload();
+  await openSettings();
+  await expect(field("Question suggestions")).toContainText("GPT-5.4 mini");
+  await expect(field("Sentiment and recommendations")).toContainText(
+    "Gemini 3.1 Flash-Lite",
+  );
+  await field("Question suggestions").click();
+  await option(/^Default · /).click();
+  await button(drawer, "Cancel").click();
+  await expect(drawer).toBeHidden();
+  expect(await read(page, path)).toEqual({ version: 1, roles });
+  expect(calls).toEqual(["PATCH " + baseURL + path]);
+  expect((await read(page, api + "/providers")).usage).toMatchObject({
+    spentMicros: 0,
+    spentUnits: 0,
+  });
 });

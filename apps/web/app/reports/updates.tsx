@@ -79,7 +79,7 @@ function Alerts({
               <p className="text-muted-foreground">
                 {performance
                   ? "No declines flagged. Comparisons require enough matching answers and a drop larger than normal variation."
-                  : "No collection failures, access issues or budget pauses reported."}
+                  : "No collection failures or access issues reported."}
               </p>
             )}
           </section>

@@ -155,7 +155,7 @@ export function destinations({
     name: "AI providers",
     href: scope + "&view=providers",
     icon: Wallet,
-    keywords: "providers and budgets connections spending",
+    keywords: "providers keys usage connections models",
   };
   const library = {
     key: "library",

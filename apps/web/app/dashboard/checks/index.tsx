@@ -14,6 +14,7 @@ import {
 import { ArrowUpRight, Plus } from "lucide-react";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
+import { ReportSheet } from "@/components/ui/detail-sheet";
 import { Input } from "@/components/ui/input";
 import { useState } from "react";
 import { useRefresh } from "../refresh";
@@ -31,13 +32,13 @@ import css from "./checks.module.css";
 type Scope = { workspace: Workspace; project: Project };
 const messages = {
   queued: "Waiting to start.",
-  submitting: "Sending the approved request to the provider.",
+  submitting: "Sending the request to the provider.",
   waiting: "Waiting for the provider to return the result.",
   analyzing: "Reading the saved response and collecting evidence.",
   failed:
     "The request failed. Check the cost before deciding whether to try again.",
   unresolved:
-    "We could not confirm the provider outcome. The budget stays on hold. Starting a new check may charge you twice.",
+    "We could not confirm the provider outcome. Starting a new check may charge you twice.",
   completed: "",
   canceled: "Canceled before submission.",
 } satisfies Record<CheckStatus, string>;
@@ -58,9 +59,7 @@ function message(check: CheckDetail) {
   if (check.error === "DATAFORSEO_40101")
     return "The search engine returned an internal error. This check is excluded from visibility metrics.";
   if (check.error === "OPENAI_QUOTA_EXHAUSTED")
-    return "The OpenAI account is out of API credits. There was no charge for this request. Add credits before approving another request.";
-  if (check.error === "BUDGET_EXCEEDED")
-    return "Another request in this comparison exceeded its quoted maximum. This request was stopped before submission.";
+    return "The OpenAI account is out of API credits. There was no charge for this request. Add credits before trying again.";
   if (check.outcome === "no_overview")
     return "The provider confirmed the Google results page had no AI Overview.";
   if (check.outcome === "refused")
@@ -124,6 +123,7 @@ function History({
           <li className={css.history} key={check.id}>
             <Link
               prefetch={false}
+              scroll={false}
               href={back + "&view=checks&check=" + check.id}
             >
               <div className={styles.info}>
@@ -162,7 +162,8 @@ export function Checks({
   workspace,
   project,
   initial,
-}: Scope & { initial: CheckSummary[] }) {
+  detailOpen,
+}: Scope & { initial: CheckSummary[]; detailOpen: boolean }) {
   const back = portfolio(workspace.id) + "&project=" + project.id;
   const spend = can(workspace.role, "spend");
   const [query, setQuery] = useState("");
@@ -178,7 +179,7 @@ export function Checks({
         ].some((value) => value.toLowerCase().includes(term)),
       )
     : initial;
-  useRefresh(initial.some(active), 2500);
+  useRefresh(!detailOpen && initial.some(active), 2500);
   return (
     <div className={styles.stack}>
       <div className={ui.row}>
@@ -291,7 +292,7 @@ function Comparison({
         <h2>Compare answers</h2>
         <p>
           {checks.length} requests · {usd(recorded)} recorded · {usd(maximum)}{" "}
-          maximum
+          estimated
         </p>
       </div>
       <div className={css.groups}>
@@ -446,38 +447,42 @@ export function Details({
       analysis?.versions[0]?.assessment === "pending",
     2500,
   );
+  const list = back + "&view=checks";
   return (
-    <>
-      <Link
-        aria-label="Back to checks"
-        className={ui.back}
-        prefetch={false}
-        href={back + "&view=checks"}
-      >
-        ← Checks
-      </Link>
+    <ReportSheet
+      closeHref={list}
+      title={
+        check.variation
+          ? "Topic variations"
+          : setup
+            ? "Onboarding suggestions"
+            : "Check details"
+      }
+      navigation={
+        <Link
+          aria-label="Back to checks"
+          className={ui.back}
+          scroll={false}
+          prefetch={false}
+          href={list}
+        >
+          ← Checks
+        </Link>
+      }
+    >
       <div className={styles.stack}>
-        <div className={ui.row}>
-          <h1>
-            {check.variation
-              ? "Topic variations"
-              : setup
-                ? "Onboarding suggestions"
-                : "Check details"}
-          </h1>
-          <div className={ui.buttons}>
-            {comparison.length > 1 && (
-              <a className={ui.secondary} href="#comparison">
-                Compare answers
-              </a>
-            )}
-            {answer && analysis && (
-              <a className={ui.secondary} href="#answer">
-                View answer
-              </a>
-            )}
-            <CopyLink />
-          </div>
+        <div className={ui.buttons}>
+          {comparison.length > 1 && (
+            <a className={ui.secondary} href="#comparison">
+              Compare answers
+            </a>
+          )}
+          {answer && analysis && (
+            <a className={ui.secondary} href="#answer">
+              View answer
+            </a>
+          )}
+          <CopyLink />
         </div>
         {!setup && (
           <section className={styles.card}>
@@ -532,7 +537,7 @@ export function Details({
             </div>
           )}
           <p>
-            {payers[check.funding]} · {usd(check.maximumMicros)} maximum ·{" "}
+            {payers[check.funding]} · {usd(check.maximumMicros)} estimated ·{" "}
             {check.search ? "Search on" : "Search off"}
             {setup && " · " + check.market + " · " + check.language}
           </p>
@@ -602,7 +607,6 @@ export function Details({
             comparison={comparison.filter((item) => item.answer).length > 1}
             manage={can(workspace.role, "prompts.manage")}
             owner={owner}
-            funding={check.funding}
           />
         )}
         {comparison.length > 1 && (
@@ -639,6 +643,6 @@ export function Details({
           </section>
         )}
       </div>
-    </>
+    </ReportSheet>
   );
 }

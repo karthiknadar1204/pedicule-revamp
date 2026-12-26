@@ -1,3 +1,4 @@
+import { ReportSheet } from "@/components/ui/detail-sheet";
 import {
   dashboardRecords,
   dashboardRecordsQuery,
@@ -349,21 +350,28 @@ export async function Evidence({
           data.sample.total +
           ")",
       };
+  const back = carry(base, query, position);
   return (
-    <div className={ui.stack}>
-      <div>
-        <Link prefetch={false} href={carry(base, query, position)}>
+    <ReportSheet
+      title={(mentions ? "Mention" : metricNames[metric.data]) + " evidence"}
+      closeHref={back}
+      navigation={
+        <Link
+          prefetch={false}
+          href={back}
+          className="inline-flex w-fit items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground"
+        >
           <Icon name="back" /> Back to {page}
         </Link>
-      </div>
+      }
+      description={
+        <>
+          {args.data.channel && channels[args.data.channel] + " · "}
+          {data.total} {data.total === 1 ? "record" : "records"}
+        </>
+      }
+    >
       <section className={ui.card}>
-        <header className={ui.bar}>
-          <h2>{mentions ? "Mention" : metricNames[metric.data]} evidence</h2>
-          <span className={ui.muted}>
-            {args.data.channel && channels[args.data.channel] + " · "}
-            {data.total} {data.total === 1 ? "record" : "records"}
-          </span>
-        </header>
         {tabs && (
           <nav className={ui.tabs} aria-label="Answers">
             {Object.entries(tabs).map(([key, label]) => (
@@ -386,6 +394,7 @@ export async function Evidence({
             <div>
               <Link
                 prefetch={false}
+                className="text-chart-1 hover:underline"
                 href={
                   prompt +
                   "&origin=" +
@@ -420,6 +429,6 @@ export async function Evidence({
           query={query}
         />
       </section>
-    </div>
+    </ReportSheet>
   );
 }

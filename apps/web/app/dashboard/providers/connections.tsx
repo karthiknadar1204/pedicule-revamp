@@ -1,4 +1,9 @@
-import type { ProviderConnection, ProviderState } from "@repo/contracts";
+import {
+  isRouter,
+  routerModel,
+  type ProviderConnection,
+  type ProviderState,
+} from "@repo/contracts";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +19,42 @@ import type { Actions } from ".";
 import { suppliers, time } from "./format";
 import ui from "../workspace.module.css";
 import styles from "../library/library.module.css";
+
+export function ConnectionPicker({
+  connections,
+  value,
+  onChange,
+}: {
+  connections: ProviderConnection[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const options = connections.map((key) => ({
+    value: key.id,
+    label: suppliers[key.supplier] + " · " + key.masked,
+  }));
+  return (
+    <div className="grid min-w-0 gap-2">
+      <Label htmlFor="project-connection">Verified connection</Label>
+      <Select
+        items={options}
+        value={value || null}
+        onValueChange={(id) => id && onChange(id)}
+      >
+        <SelectTrigger id="project-connection" className="w-full">
+          <SelectValue placeholder="Choose a key" />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
 
 export type KeyAction =
   | { type: "Add connection" }
@@ -44,17 +85,16 @@ export function Connections({
     <>
       <div className={ui.row}>
         <h2>Project keys</h2>
-        <button
-          className={ui.primary}
+        <Button
           disabled={!state.vaultReady}
           onClick={() => open({ type: "Add connection" })}
         >
           Add connection
-        </button>
+        </Button>
       </div>
       <p>
-        Keys apply only to this project. Verify a saved key before selecting it
-        as a funding source.
+        Keys are encrypted and scoped to this project. Verify access before
+        using a key. For routers, verify each model you want to use.
       </p>
       {!state.vaultReady && (
         <p role="alert">Encrypted key storage is unavailable.</p>
@@ -63,8 +103,8 @@ export function Connections({
         <div className={styles.welcome}>
           <h2>No connections yet</h2>
           <p>
-            Trial credits use the platform account. Connect your own provider
-            account to pay with your key.
+            Connect your provider account to get started. Your provider handles
+            billing directly.
           </p>
         </div>
       )}
@@ -90,33 +130,40 @@ export function Connections({
             {connection.verifiedModels.length > 0 && (
               <p>
                 {connection.supplier === "dataforseo"
-                  ? "Account verified. Choose Your API key under Funding for US English checks."
-                  : connection.verifiedModels.join(", ")}
+                  ? "Account verified for US English checks."
+                  : connection.verifiedModels
+                      .filter((model) => !model.startsWith("search:"))
+                      .map((model) =>
+                        connection.verifiedModels.includes("search:" + model)
+                          ? model + " + web"
+                          : model,
+                      )
+                      .join(", ")}
               </p>
             )}
           </div>
           {connection.status !== "revoked" && (
             <div className={ui.buttons}>
-              <button
-                className={ui.secondary}
+              <Button
+                variant="outline"
                 disabled={!state.vaultReady}
                 onClick={() => open({ type: "Verify key", connection })}
               >
                 Verify
-              </button>
-              <button
-                className={ui.secondary}
+              </Button>
+              <Button
+                variant="outline"
                 disabled={!state.vaultReady}
                 onClick={() => open({ type: "Rotate key", connection })}
               >
                 Rotate
-              </button>
-              <button
-                className={ui.remove}
+              </Button>
+              <Button
+                variant="destructive"
                 onClick={() => open({ type: "Revoke key", connection })}
               >
                 Revoke
-              </button>
+              </Button>
             </div>
           )}
         </section>
@@ -127,9 +174,11 @@ export function Connections({
 
 export function ConnectionForm({
   action,
+  targets,
   save,
 }: {
   action: KeyAction;
+  targets: ProviderState["targets"];
   save: Actions["save"];
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -139,36 +188,68 @@ export function ConnectionForm({
     connection?.supplier ?? "openai",
   );
   const collector = supplier === "dataforseo";
+  const routed = connection && isRouter(supplier);
+  const choices = targets.filter(
+    (t) => t.supplier === supplier && t.channel === "router",
+  );
+  const [selected, setSelected] = useState<string>();
+  const target =
+    choices.find((t) => t.id === selected) ??
+    choices.find((t) => !t.search && t.model === routerModel) ??
+    choices.find((t) => !t.search);
+  const proof = routed && target ? { targetId: target.id } : {};
+  const items = choices.map((t) => ({ value: t.id, label: t.assistant }));
+  const validation = collector ? (
+    <p>Verify your DataForSEO login with a free account lookup.</p>
+  ) : (
+    <>
+      {routed && (
+        <div className="grid gap-2">
+          <Label htmlFor="verification-target">Model to verify</Label>
+          <Select
+            items={items}
+            value={target?.id ?? null}
+            onValueChange={(id) => id && setSelected(id)}
+          >
+            <SelectTrigger id="verification-target" className="w-full">
+              <SelectValue placeholder="Choose a model" />
+            </SelectTrigger>
+            <SelectContent>
+              {items.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+      <p>
+        {connection && suppliers[connection.supplier]} may charge for one short
+        test request.
+        {target?.search &&
+          " This includes web search. The response must include a source."}
+      </p>
+    </>
+  );
 
   if (connection && action.type === "Verify key")
     return (
       <>
-        {collector ? (
-          <p>
-            Verify your DataForSEO login with a free account lookup. Paid checks
-            require a separate spending approval.
-          </p>
-        ) : (
-          <p>
-            Check {connection.masked} with {suppliers[connection.supplier]} for
-            access. Verification reads account and model information. The
-            supplier may charge for validation. A live check needs separate
-            approval and available credit.
-          </p>
-        )}
-        <button
-          className={ui.primary}
+        {validation}
+        <Button
+          disabled={Boolean(routed && !target)}
           onClick={() =>
             save(
               path + "/verify",
               "POST",
-              { version: connection.version },
+              { version: connection.version, ...proof },
               "Key verified.",
             )
           }
         >
           Verify key
-        </button>
+        </Button>
       </>
     );
   if (connection && action.type === "Revoke key")
@@ -178,8 +259,8 @@ export function ConnectionForm({
           Stop this project from using {connection.masked}. To disable the key
           elsewhere, revoke it at {suppliers[connection.supplier]}.
         </p>
-        <button
-          className={ui.danger}
+        <Button
+          variant="destructive"
           onClick={() =>
             save(
               path + "/revoke",
@@ -190,7 +271,7 @@ export function ConnectionForm({
           }
         >
           Revoke key
-        </button>
+        </Button>
       </>
     );
   return (
@@ -207,8 +288,8 @@ export function ConnectionForm({
           return save(
             path,
             "PATCH",
-            { key, version: connection.version },
-            "Key rotated. Verify the new version before use.",
+            { key, version: connection.version, ...proof },
+            "Key verified and rotated.",
           );
         save(
           "/connections",
@@ -219,10 +300,15 @@ export function ConnectionForm({
       }}
     >
       {connection ? (
-        <p>
-          Replacing {connection.masked} stops this project from using the old
-          version. Verify the new key separately.
-        </p>
+        <>
+          <p>
+            The current key {connection.masked} stays in use until the
+            replacement passes verification.
+            {routed &&
+              " Rotating clears previous model permissions. Verify any other models again before use."}
+          </p>
+          {validation}
+        </>
       ) : (
         <div className="grid gap-2">
           <Label htmlFor="provider-supplier">Supplier</Label>
@@ -289,9 +375,11 @@ export function ConnectionForm({
         ) : (
           "Use the supplier’s API key."
         )}{" "}
-        Saving a key makes no request to the supplier.
+        {!connection && "Saving a key makes no request to the supplier."}
       </p>
-      <Button type="submit">{connection ? "Rotate key" : "Save key"}</Button>
+      <Button type="submit" disabled={Boolean(routed && !target)}>
+        {connection ? "Rotate key" : "Save key"}
+      </Button>
     </form>
   );
 }

@@ -76,7 +76,9 @@ export async function Agents({
               ...(grant.scopes.includes("prompts")
                 ? ["Create draft prompts"]
                 : []),
-              ...(grant.scopes.includes("checks") ? ["Request checks"] : []),
+              ...(grant.scopes.includes("checks")
+                ? ["Run checks with project keys"]
+                : []),
             ];
             return (
               <div

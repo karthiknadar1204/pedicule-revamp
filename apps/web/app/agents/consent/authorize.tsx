@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Check, CircleCheck, LoaderCircle } from "lucide-react";
-import type { SpendQuote } from "@repo/contracts";
+import { useState } from "react";
+import { Check, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -17,7 +16,6 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { useMutation } from "../../dashboard/mutation";
 import { distinguishNames } from "../../dashboard/paths";
-import { payers, time, usd } from "../../dashboard/providers/format";
 
 type ProjectChoice = {
   workspaceId: string;
@@ -26,7 +24,7 @@ type ProjectChoice = {
   workspaceName: string;
 };
 
-type Access = {
+export type Consent = {
   kind: "access";
   clientName: string;
   resource: string;
@@ -34,10 +32,6 @@ type Access = {
   scopes: string[];
   projects: ProjectChoice[];
 };
-
-export type Consent =
-  | Access
-  | ({ kind: "check"; clientName: string; quote: SpendQuote } & ProjectChoice);
 
 function projectLabel(project: ProjectChoice) {
   return project.workspaceName + " / " + project.projectName;
@@ -47,7 +41,8 @@ const extraScopes = [
   { name: "prompts", label: "Create draft buyer questions" },
   {
     name: "checks",
-    label: "Request paid checks with your approval for each quote",
+    label:
+      "Run checks using your project keys. Your providers charge you directly.",
   },
 ];
 
@@ -58,7 +53,7 @@ function AccessDetails({
   scopes,
   setScopes,
 }: {
-  consent: Access;
+  consent: Consent;
   selected: ProjectChoice | undefined;
   select: (item: ProjectChoice) => void;
   scopes: string[];
@@ -158,63 +153,6 @@ function AccessDetails({
   );
 }
 
-function CheckDetails({ quote }: { quote: SpendQuote }) {
-  return (
-    <div className="grid gap-3 text-[13px]">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-4 py-3">
-        <div>
-          <p className="font-medium">Maximum spend · USD</p>
-          <p className="text-muted-foreground">
-            {payers[quote.plan.funding]} {quote.connectionMask}
-          </p>
-        </div>
-        <strong className="text-xl">{usd(quote.cost.total)}</strong>
-      </div>
-      <div className="grid gap-1">
-        <strong>{quote.products.join(", ")}</strong>
-        <p>
-          {quote.eligible} eligible of {quote.planned} planned ·{" "}
-          {quote.plan.repeats}× · {quote.plan.retries}{" "}
-          {quote.plan.retries === 1 ? "retry" : "retries"}
-        </p>
-        <p>
-          {quote.plan.inputTokens} input tokens · {quote.plan.outputTokens}{" "}
-          output tokens
-        </p>
-      </div>
-      <ul className="grid gap-2">
-        {quote.coverage.map((row) => {
-          const target = quote.targets.find((item) => item.id === row.targetId);
-          return (
-            <li
-              key={row.targetId + row.market}
-              className="flex justify-between gap-3"
-            >
-              <div>
-                <strong>
-                  {target?.assistant} · {row.market}
-                </strong>
-                <p className="text-muted-foreground">
-                  {target?.model} · Search {target?.search ? "on" : "off"} ·{" "}
-                  {row.count}×
-                </p>
-                {row.reason && (
-                  <p className="text-muted-foreground">{row.reason}</p>
-                )}
-              </div>
-              <span>{row.reason ? "Excluded" : usd(row.cost.total)}</span>
-            </li>
-          );
-        })}
-      </ul>
-      <p className="text-muted-foreground">
-        This approval applies to one run only and expires{" "}
-        {time(quote.expiresAt)}. It grants no recurring access.
-      </p>
-    </div>
-  );
-}
-
 export function Authorize({
   request,
   consent,
@@ -224,113 +162,62 @@ export function Authorize({
   consent: Consent;
   email: string;
 }) {
-  const quote = consent.kind === "check" ? consent.quote : null;
   const [selected, select] = useState<ProjectChoice | undefined>(
-    consent.kind === "check"
-      ? consent
-      : consent.projects.length === 1
-        ? consent.projects[0]
-        : undefined,
+    consent.projects.length === 1 ? consent.projects[0] : undefined,
   );
   const [scopes, setScopes] = useState(["read"]);
-  const [decision, setDecision] = useState<boolean | null>(null);
-  const [expired, setExpired] = useState(false);
   const { run, pending, error } = useMutation();
-  useEffect(() => {
-    if (!quote) return;
-    const timer = setTimeout(
-      () => setExpired(true),
-      Date.parse(quote.expiresAt) - Date.now(),
-    );
-    return () => clearTimeout(timer);
-  }, [quote]);
-
   function resolve(allow: boolean) {
     run(async (send) => {
-      const response = await send(
-        "/api/v1/agents/consent",
-        "POST",
-        {
-          request,
-          workspaceId: selected?.workspaceId ?? null,
-          projectId: selected?.projectId ?? null,
-          allow,
-          scopes: allow && !quote ? scopes : [],
-        },
-        {
-          QUOTE_EXPIRED:
-            "This quote expired. Request a new quote in your client.",
-          BUDGET_EXCEEDED: "This run exceeds the available budget.",
-        },
-      );
+      const response = await send("/api/v1/agents/consent", "POST", {
+        request,
+        workspaceId: selected?.workspaceId ?? null,
+        projectId: selected?.projectId ?? null,
+        allow,
+        scopes: allow ? scopes : [],
+      });
       const result = await response.json();
-      if (consent.kind === "access") {
-        const redirect = new URL(result.redirect);
-        const expected = new URL(consent.redirectUri);
-        if (
-          redirect.origin !== expected.origin ||
-          redirect.pathname !== expected.pathname
-        )
-          throw new Error("This request has an unexpected callback address.");
-        return window.location.replace(redirect.href);
-      }
-      if (!result.done) throw new Error("Could not confirm the decision.");
-      setDecision(allow);
+      const redirect = new URL(result.redirect);
+      const expected = new URL(consent.redirectUri);
+      if (
+        redirect.origin !== expected.origin ||
+        redirect.pathname !== expected.pathname
+      )
+        throw new Error("This request has an unexpected callback address.");
+      return window.location.replace(redirect.href);
     });
   }
-
-  if (decision !== null)
-    return (
-      <>
-        <CircleCheck className="text-chart-3" />
-        <h1>{decision ? "Quote approved" : "Quote declined"}</h1>
-        <p className="text-muted-foreground">
-          You can close this tab and return to <bdi>{consent.clientName}</bdi>.
-        </p>
-      </>
-    );
-
   return (
     <>
       <header className="grid gap-1">
         <p className="text-[13px] text-muted-foreground">
           Signed in as {email}
         </p>
-        <h1>{quote ? "Approve a one-time check?" : "Connect this client?"}</h1>
+        <h1>Connect this client?</h1>
         <p className="text-muted-foreground">
           <strong className="text-foreground">
             <bdi>{consent.clientName}</bdi>
           </strong>
-          {consent.kind === "check"
-            ? " requested a check for " + projectLabel(consent) + "."
-            : " wants access through " +
-              (consent.resource.endsWith("/api/mcp")
-                ? "MCP."
-                : "the REST API.")}
+          {" wants access through " +
+            (consent.resource.endsWith("/api/mcp") ? "MCP." : "the REST API.")}
         </p>
       </header>
-      {consent.kind === "access" ? (
-        <fieldset disabled={pending} className="grid min-w-0 grid-cols-1 gap-5">
-          <AccessDetails
-            consent={consent}
-            selected={selected}
-            select={(item) => {
-              select(item);
-              setScopes(["read"]);
-            }}
-            scopes={scopes}
-            setScopes={setScopes}
-          />
-        </fieldset>
-      ) : (
-        <CheckDetails quote={consent.quote} />
-      )}
+      <fieldset disabled={pending} className="grid min-w-0 grid-cols-1 gap-5">
+        <AccessDetails
+          consent={consent}
+          selected={selected}
+          select={(item) => {
+            select(item);
+            setScopes(["read"]);
+          }}
+          scopes={scopes}
+          setScopes={setScopes}
+        />
+      </fieldset>
       <Separator />
-      {(error || expired) && (
+      {error && (
         <p role="alert" className="text-destructive">
-          {expired
-            ? "This quote expired. Request a new quote in your client."
-            : error}
+          {error}
         </p>
       )}
       <div className="flex flex-wrap justify-end gap-2">
@@ -341,12 +228,9 @@ export function Authorize({
         >
           Deny
         </Button>
-        <Button
-          disabled={pending || !selected || expired}
-          onClick={() => resolve(true)}
-        >
+        <Button disabled={pending || !selected} onClick={() => resolve(true)}>
           {pending && <LoaderCircle className="motion-safe:animate-spin" />}
-          {quote ? "Approve up to " + usd(quote.cost.total) : "Allow access"}
+          Allow access
         </Button>
       </div>
     </>

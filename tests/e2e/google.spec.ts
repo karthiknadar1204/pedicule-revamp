@@ -13,7 +13,7 @@ const scopes = {
 
 let stop: () => Promise<void>;
 test.beforeAll(async () => {
-  stop = await startApi("e2e-google", undefined, false, true);
+  stop = await startApi("e2e-google", undefined, true);
 });
 test.afterAll(async () => {
   await stop();
@@ -48,6 +48,7 @@ test("17A · Reporting consent requests only selected scopes and rejects invalid
     });
     await connect.click();
     const dialog = page.getByRole("dialog");
+    await expect(dialog).toHaveAttribute("data-side", "right");
     const submit = dialog.getByRole("button", { name: "Continue to Google" });
     await expect(submit).toBeDisabled();
     const search = dialog.getByRole("checkbox", { name: "Search Console" });
@@ -232,6 +233,7 @@ test("17B–C · A resumed import keeps page, search and session totals separate
     await fitsPhone(page);
     const dialog = page.getByRole("dialog");
     await page.getByRole("button", { name: "Revoke access" }).click();
+    await expect(dialog).toHaveAttribute("data-slot", "dialog-content");
     await expect(dialog.getByRole("listitem")).toHaveCount(2);
     await expect(dialog).toContainText("Search Console");
     await expect(dialog).toContainText("Google Analytics 4");

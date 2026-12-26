@@ -79,6 +79,7 @@ function AccessForm({
     const remove = mode === "remove";
     return (
       <Modal
+        confirmation
         title={remove ? "Remove member?" : "Transfer ownership?"}
         close={close}
         pending={pending}
@@ -87,7 +88,7 @@ function AccessForm({
           <p>
             {remove
               ? `${member.email} will lose access to all projects in ${workspace.name}.`
-              : `${member.email} will control membership and billing for ${workspace.name}. You’ll become an admin with access to all current projects.`}
+              : `${member.email} will manage members and project access for ${workspace.name}. You’ll become an admin with access to all current projects.`}
           </p>
           {error && <p role="alert">{error}</p>}
           <div className={styles.buttons}>

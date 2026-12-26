@@ -107,6 +107,7 @@ function Prompt({ row, base }: { row: Row; base: string }) {
         {result ? (
           <Link
             prefetch={false}
+            scroll={false}
             className={css.title}
             title={label}
             aria-describedby={id + "-" + result.channel}

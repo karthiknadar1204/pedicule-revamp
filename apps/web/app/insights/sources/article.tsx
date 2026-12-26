@@ -1,6 +1,8 @@
 import type { PageAudit, SourceCitation, SourcePage } from "@repo/contracts";
 import { ArrowLeft, ArrowRight, History } from "lucide-react";
 import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
+import { ReportSheet } from "@/components/ui/detail-sheet";
 import { channels } from "../links";
 import {
   external,
@@ -38,18 +40,36 @@ export function Article({
     ? versions.find((v) => v.id === versionId)
     : versions[0];
   const citation = citations[0];
+  const title =
+    selected?.audit.title ??
+    citation?.title ??
+    citation?.domain ??
+    (page && external(page.url)?.hostname) ??
+    "Page details";
   const prompt =
     href.replace("/sources?", "/prompts?") +
     "&origin=sources" +
     (selected ? "&versionId=" + selected.id : "");
   return (
-    <>
-      <div className={ui.row}>
-        <Link className={ui.button} href={back} prefetch={false}>
-          <ArrowLeft size={14} />
+    <ReportSheet
+      closeHref={back}
+      title={
+        <span className="line-clamp-2" title={title}>
+          {title}
+        </span>
+      }
+      navigation={
+        <Link
+          className={buttonVariants({ variant: "ghost", size: "sm" })}
+          href={back}
+          scroll={false}
+          prefetch={false}
+        >
+          <ArrowLeft />
           Back to sources
         </Link>
-      </div>
+      }
+    >
       {page ? (
         <PageOverview
           page={page}
@@ -64,7 +84,6 @@ export function Article({
         <section className={ui.panel}>
           {citation ? (
             <>
-              <h2>{citation.title ?? citation.domain}</h2>
               <Outside href={citation.page} />
               <p className={ui.muted}>
                 This URL falls outside the inspection inventory.
@@ -98,6 +117,7 @@ export function Article({
                 </span>
               </div>
               <Link
+                className="text-chart-1 hover:underline"
                 href={
                   prompt +
                   "&promptIdDetail=" +
@@ -121,7 +141,7 @@ export function Article({
           ))}
         </section>
       )}
-    </>
+    </ReportSheet>
   );
 }
 
@@ -139,8 +159,6 @@ function PageOverview({
 }) {
   const { url, versions, markets } = page;
   const citation = citations[0];
-  const title =
-    selected?.audit.title ?? citation?.title ?? external(url)?.hostname;
   return (
     <>
       <section className={ui.panel}>
@@ -168,7 +186,6 @@ function PageOverview({
           )}
         </div>
         <div className={css.summary}>
-          <h2>{title}</h2>
           <Outside href={url} />
           <p className={ui.muted}>
             Found via {page.origins.join(", ")} · First seen{" "}
@@ -212,6 +229,7 @@ function PageOverview({
                 <Link
                   key={v.id}
                   prefetch={false}
+                  scroll={false}
                   href={i === 0 ? href : href + "&versionId=" + v.id}
                   aria-current={v.id === selected?.id ? "page" : undefined}
                 >
@@ -233,7 +251,11 @@ function PageOverview({
           ) : (
             <div className={ui.panel}>
               This version is unavailable.{" "}
-              <Link href={href} prefetch={false}>
+              <Link
+                className="text-chart-1 hover:underline"
+                href={href}
+                prefetch={false}
+              >
                 View latest inspection
               </Link>
             </div>

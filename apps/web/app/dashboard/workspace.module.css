@@ -186,16 +186,13 @@
   cursor: pointer;
   padding-block: 7px;
 }
-.modal {
+.confirmation {
   max-width: min(92vw, 450px);
   max-height: 88dvh;
   overflow-y: auto;
   padding: 22px;
   overflow-wrap: anywhere;
   grid-template-columns: minmax(0, 1fr);
-}
-.modal[data-wide="true"] {
-  max-width: min(92vw, 720px);
 }
 .modal .form {
   margin-top: 0;
@@ -211,7 +208,7 @@
     align-items: flex-start;
     flex-direction: column;
   }
-  .modal {
+  .confirmation {
     padding: 17px;
   }
 }
