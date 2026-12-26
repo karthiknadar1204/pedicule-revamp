@@ -7,7 +7,7 @@ import { accessToken, login, logout } from "./oauth";
 import { CliError, origin, store } from "./session";
 
 const help = `Pedicule CLI
-  pedicule login [--url http://localhost:3100] [--scopes read,prompts,checks,keywords] [--no-open]
+  pedicule login [--url http://localhost:3100] [--scopes read,prompts,checks,keywords,research] [--no-open]
   pedicule list
   pedicule get_project
   pedicule get_report --out report.json
@@ -64,11 +64,12 @@ async function run() {
     ]);
     if (
       [...scopes].some(
-        (s) => !["read", "checks", "prompts", "keywords"].includes(s),
+        (s) =>
+          !["read", "checks", "prompts", "keywords", "research"].includes(s),
       )
     )
       throw new CliError(
-        "Supported scopes are read, prompts, checks and keywords.",
+        "Supported scopes are read, prompts, checks, keywords and research.",
       );
     const result = await login(
       origin(url ?? local),

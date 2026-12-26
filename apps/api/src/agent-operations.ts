@@ -6,6 +6,7 @@ import {
   dashboardPeriod,
   dashboardRecordsQuery,
   metricName,
+  researchRun,
   questionInput,
   questionStatus,
   quoteInput,
@@ -27,6 +28,7 @@ import {
   investigationService,
   libraryService,
   reportService,
+  researchService,
   siteService,
   spendingService,
   workspaceService,
@@ -69,6 +71,14 @@ function operation<T extends z.ZodObject>(
 
 function scope(c: AgentContext) {
   return [c.database, c.actor, c.workspaceId, c.projectId] as const;
+}
+function research(c: AgentContext) {
+  return researchService(
+    c.database,
+    c.actor,
+    { workspaceId: c.workspaceId, projectId: c.projectId },
+    c.vaultKey,
+  );
 }
 function checks(c: AgentContext) {
   return checkService(...scope(c), c.vaultKey);
@@ -434,6 +444,68 @@ export const operations = [
         projectId: c.projectId,
         page: String(page ?? 1),
       }),
+  ),
+  operation(
+    "get_research",
+    "Read research readiness and recent runs. Supply a run id to page through candidate decisions, ranking changes, supporting evidence and provider receipts.",
+    z.strictObject({ id: z.uuid().optional(), ...pagination }),
+    "read",
+    async (c, args) => {
+      const { readiness, schedule, runs } = await research(c).dashboard();
+      if (!args.id)
+        return {
+          readiness,
+          schedule,
+          runs: runs.map(
+            ({
+              id,
+              createdAt,
+              policy,
+              status,
+              shadow,
+              scheduled,
+              step,
+              reason,
+              measured,
+              passed,
+              candidates,
+            }) => ({
+              id,
+              createdAt,
+              policy,
+              status,
+              shadow,
+              scheduled,
+              step,
+              reason,
+              measured,
+              passed,
+              count: candidates.length,
+            }),
+          ),
+        };
+      const selected = runs.find((r) => r.id === args.id);
+      if (!selected) throw new WorkspaceError(404, "NOT_FOUND");
+      const { candidates, ...run } = selected;
+      return { run, ...slice(candidates, args) };
+    },
+  ),
+  operation(
+    "run_research",
+    "Start one paid research run using the project's AI and DataForSEO keys. Reuse the same UUID to retry. Set shadow to compare without saving ideas. Set ignoreDead only for a shadow comparison. Poll get_research using the same id.",
+    z.strictObject({ ...researchRun.shape, confirm: z.literal(true) }),
+    "research",
+    async (c, args) => {
+      const { id, policy, shadow, ignoreDead } = args;
+      if (ignoreDead && !shadow) throw new WorkspaceError(400, "INVALID_INPUT");
+      const service = research(c);
+      await service.requireOwner();
+      if (!c.workflows?.research || (await c.workflows.health()) !== "ready")
+        throw new WorkspaceError(409, "WORKFLOW_UNAVAILABLE");
+      await service.run({ id, policy, shadow, ignoreDead });
+      await c.workflows.research(c.projectId).catch(() => undefined);
+      return { id };
+    },
   ),
   operation(
     "get_rankings",

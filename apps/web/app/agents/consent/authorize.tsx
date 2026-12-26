@@ -39,6 +39,11 @@ function projectLabel(project: ProjectChoice) {
 
 const extraScopes = [
   {
+    name: "research",
+    label:
+      "Start individual research runs that can save ideas and charge your AI and DataForSEO keys. Scheduling stays under your control.",
+  },
+  {
     name: "keywords",
     label:
       "Track keywords, request Google suggestions and run paid DataForSEO research with your key. New tracked terms join any active schedule.",

@@ -96,7 +96,7 @@ test("discover both resources, require an audience-bound bearer and reject off-d
   ).toMatchObject({
     registration_endpoint: oauth + "/register",
     code_challenge_methods_supported: ["S256"],
-    scopes_supported: ["read", "prompts", "checks", "keywords"],
+    scopes_supported: ["read", "prompts", "checks", "keywords", "research"],
   });
   expect((await register("http://example.org:42715/callback")).status).toBe(
     400,
@@ -123,7 +123,9 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
   const { client_id } = (await registered.json()) as { client_id: string };
 
   async function connect(resource: string, requested: string) {
-    const accepted = requested === "keywords" ? ["read", "keywords"] : ["read"];
+    const accepted = ["keywords", "research"].includes(requested)
+      ? ["read", requested]
+      : ["read"];
     const state = randomUUID();
     const verifier = randomBytes(32).toString("base64url");
     const params = new URLSearchParams({
@@ -255,6 +257,8 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     const tools = (await client.listTools()).tools.map((tool) => tool.name);
     expect(tools).toContain("get_report");
     expect(tools).toContain("get_rankings");
+    expect(tools).toContain("get_research");
+    expect(tools).not.toContain("run_research");
     expect(tools).not.toContain("track_keywords");
     expect(tools).not.toContain("suggest_keywords");
     expect(tools).not.toContain("keyword_ideas");
@@ -278,6 +282,31 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
 
   const keywordsMcp = await connect(mcp, "keywords");
   const keywordsRest = await connect(rest, "keywords");
+  const researchRest = await connect(rest, "research");
+  expect((await get(keywordsRest, "run_research")).status).toBe(403);
+  expect((await get(researchRest, "run_research")).status).toBe(405);
+  const data = await (await get(apiToken, "get_research")).json();
+  expect(data).toMatchObject({ schedule: { enabled: false }, runs: [] });
+  expect((await get(apiToken, "get_research?id=" + randomUUID())).status).toBe(
+    404,
+  );
+  const start = (args: unknown) =>
+    app.request(rest + "/agent/run_research", {
+      method: "POST",
+      headers: { ...bearer(researchRest), "Content-Type": "application/json" },
+      body: JSON.stringify(args),
+    });
+  const request = {
+    id: randomUUID(),
+    policy: "default",
+    shadow: false,
+    ignoreDead: false,
+  };
+  expect((await start(request)).status).toBe(400);
+  expect(
+    (await start({ ...request, confirm: true, ignoreDead: true })).status,
+  ).toBe(400);
+  expect((await start({ ...request, confirm: true })).status).toBe(409);
   const keywordClient = new Client({ name: "Keyword tests", version: "1.0.0" });
   const listener = Bun.serve({
     hostname: "127.0.0.1",
@@ -304,6 +333,33 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
       expect((await get(keywordsRest, name)).status).toBe(405);
     }
     const request = { country: "IN", language: "en" };
+    const researchResult = await keywordClient.callTool({
+      name: "get_research",
+      arguments: {},
+    });
+    const researchBlock = CallToolResultSchema.parse(researchResult).content[0];
+    if (researchBlock?.type !== "text") throw Error("Missing MCP research");
+    expect(JSON.parse(researchBlock.text)).toEqual(data);
+    const researchCli = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        import.meta.dir + "/../../cli/src/index.ts",
+        "get_research",
+      ],
+      {
+        env: {
+          PEDICULE_URL: listener.url.origin,
+          PEDICULE_TOKEN: researchRest.access_token,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(await researchCli.exited).toBe(0);
+    expect(JSON.parse(await new Response(researchCli.stdout).text())).toEqual(
+      data,
+    );
     const tracked = await keywordClient.callTool({
       name: "track_keywords",
       arguments: {
