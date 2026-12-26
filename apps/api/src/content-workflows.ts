@@ -1,6 +1,8 @@
 import { readGoogleConfig } from "@repo/config";
 import { resourceId } from "@repo/contracts";
 import {
+  dueArticleProjects,
+  runArticleJob,
   dueContentProjects,
   runContentJob,
   googleService,
@@ -9,6 +11,7 @@ import {
 } from "@repo/db";
 import { confirmZeroImpressions } from "@repo/google";
 import type { Inngest } from "inngest";
+import { readEvidencePage } from "worker/article-evidence-fetch";
 import * as provider from "worker/keywords";
 import { setupGithub } from "./setup-github";
 import { googleAccess } from "./setup-google";
@@ -54,6 +57,35 @@ export function contentWorkflows(
     name: eventName,
     data: { projectId },
   });
+  const articleName = "pedicule/article.requested";
+  const articleEvent = (projectId: string) => ({
+    name: articleName,
+    data: { projectId },
+  });
+  const article = client.createFunction(
+    {
+      id: "content-article",
+      triggers: [{ event: articleName }],
+      concurrency: { limit: 1, key: "event.data.projectId" },
+      retries: 2,
+    },
+    async ({ step, event: request }) => {
+      if (!vault) return;
+      const projectId = resourceId.parse(request.data.projectId);
+      const more = await step.run("advance", () =>
+        runArticleJob(
+          database,
+          vault,
+          projectId,
+          provider,
+          readEvidencePage,
+          source,
+        ),
+      );
+      if (more)
+        await step.sendEvent("continue-article", articleEvent(projectId));
+    },
+  );
   const recover = client.createFunction(
     {
       id: "content-maintenance",
@@ -65,6 +97,11 @@ export function contentWorkflows(
       const projects = await step.run("due", () =>
         dueContentProjects(database),
       );
+      const articles = await step.run("articles", () =>
+        dueArticleProjects(database),
+      );
+      if (articles.length)
+        await step.sendEvent("write", articles.map(articleEvent));
       if (projects.length) await step.sendEvent("wake", projects.map(event));
     },
   );
@@ -81,6 +118,7 @@ export function contentWorkflows(
       const more = await step.run("select", () =>
         runContentJob(database, vault, projectId, provider, source),
       );
+      if (!more) await step.sendEvent("start-article", articleEvent(projectId));
       if (more) {
         await step.sleep("yield", "10s");
         await step.sendEvent("continue", event(projectId));
@@ -89,6 +127,10 @@ export function contentWorkflows(
   );
   return {
     worker,
+    article,
+    async dispatchArticle(projectId: string) {
+      await client.send(articleEvent(projectId));
+    },
     recover,
     async dispatch(projectId: string) {
       await client.send(event(projectId));

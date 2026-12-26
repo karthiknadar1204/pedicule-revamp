@@ -1,6 +1,16 @@
 import { Hono } from "hono";
-import { contentCommand, resourceId, type CurrentUser } from "@repo/contracts";
-import { contentService, WorkspaceError, type Database } from "@repo/db";
+import {
+  articleCommand,
+  contentCommand,
+  resourceId,
+  type CurrentUser,
+} from "@repo/contracts";
+import {
+  articleService,
+  contentService,
+  WorkspaceError,
+  type Database,
+} from "@repo/db";
 import { id, json } from "./validation";
 import type { WorkflowControl } from "./workflows";
 
@@ -14,6 +24,7 @@ export function contentRoutes(
       actor: CurrentUser;
       workspaceId: string;
       projectId: string;
+      articles: ReturnType<typeof articleService>;
       content: ReturnType<typeof contentService>;
     };
   }>();
@@ -30,6 +41,22 @@ export function contentRoutes(
       ),
     );
     return next();
+  });
+  api.get("/articles", async (c) => c.json(await c.var.articles.dashboard()));
+  api.get("/articles/:id", async (c) =>
+    c.json(await c.var.articles.detail(id(c.req.param("id"), resourceId))),
+  );
+  api.post("/articles", json(articleCommand), async (c) => {
+    const input = c.req.valid("json");
+    if (
+      ["start", "resume"].includes(input.action) &&
+      (!control?.article || (await control.health()) !== "ready")
+    )
+      throw new WorkspaceError(409, "WORKFLOW_UNAVAILABLE");
+    const state = await c.var.articles.change(input);
+    if (["start", "resume"].includes(input.action))
+      await control?.article?.(c.var.projectId).catch(() => undefined);
+    return c.json(state);
   });
   api.get("/", async (c) => c.json(await c.var.content.dashboard()));
   api.post("/", json(contentCommand), async (c) => {

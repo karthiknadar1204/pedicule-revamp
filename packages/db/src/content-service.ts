@@ -1,3 +1,5 @@
+import { ongoing } from "./article-input";
+import { articleRuns } from "./article-schema";
 import { keywordMarkets } from "./keyword-schema";
 import { auditEvents } from "./workspace-schema";
 import { randomUUID } from "node:crypto";
@@ -361,6 +363,11 @@ export function contentService(
         return log(tx, message("Moved to front"));
       }
       if (action === "release" && row.status === "scheduled") {
+        const [writing] = await tx
+          .select({ id: articleRuns.id })
+          .from(articleRuns)
+          .where(ongoing(scope));
+        if (writing) throw new WorkspaceError(409, "ARTICLE_ACTIVE");
         await changeIdea(tx, state, row, {
           status: "approved",
           startedAt: null,
