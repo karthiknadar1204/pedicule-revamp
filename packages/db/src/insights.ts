@@ -161,8 +161,9 @@ export async function currentInsights(
           ),'[]')) order by f.position) from findings f
           where f.proposal_id=p.id and f.pass_id=p.evidence_pass_id
         ),'[]')
-      ) order by p.position) from proposals p
-      where p.workspace_id=${workspaceId} and p.project_id=${projectId} and p.pass_id=l.id
+      ) order by p.position,p.id) from proposals p
+      where p.workspace_id=${workspaceId} and p.project_id=${projectId}
+        and case when p.key like 'content:%' then p.status='accepted' else p.pass_id=l.id end
     ) as groups from latest l full join pending on true
   `);
   const row = rows[0];

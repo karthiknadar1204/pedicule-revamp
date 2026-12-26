@@ -265,3 +265,24 @@ test("a completed answer reaches the same saved proposal through automatic and m
     (await service.report()).proposals.some((p) => p.level === "warning"),
   ).toBe(true);
 }, 30_000);
+
+test("accepted content findings and their evidence remain readable after a new monitoring pass", async () => {
+  const { p, reader, service, gap } = await setup();
+  await gap("example.org");
+  const [original] = (await service.refresh()).proposals;
+  const id = original!.id;
+  await db`update proposals set key='content:'||id::text,status='accepted' where project_id=${p} and id=${id}`;
+  await db`update findings set data=jsonb_set(data, '{rule}', '"seo_content"') where proposal_id=${id}`;
+  await db`update finding_evidence set data=jsonb_set(data, '{kind}', '"keyword"') where finding_id in (select id from findings where proposal_id=${id})`;
+  const saved = (await reader.report()).proposals.find(
+    (item) => item.id === id,
+  );
+  expect(saved).toMatchObject({
+    status: "accepted",
+    findings: [{ rule: "seo_content", evidence: [{ kind: "keyword" }] }],
+  });
+  await service.refresh();
+  expect(
+    (await reader.report()).proposals.filter((item) => item.id === id),
+  ).toEqual([saved!]);
+});

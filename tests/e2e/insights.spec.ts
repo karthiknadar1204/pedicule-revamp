@@ -656,7 +656,6 @@ test("16.5 · Project navigation keeps report dates and opens workspace tools an
     await expect(primary.getByRole("link")).toHaveText([
       "Home",
       "Insights",
-      "Content",
       "Visibility",
       "Prompts",
       "Competitors",

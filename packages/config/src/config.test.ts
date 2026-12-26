@@ -25,6 +25,14 @@ test("each process receives only its own settings", () => {
     DATABASE_URL_UNPOOLED: "private",
     BUILD_REVISION: "a13b",
     API_PORT: "4100",
+    CHECK_PLATFORM_ENABLED: "1",
+    CHECK_PLATFORM_SUPPLIERS: "openai,anthropic,google,perplexity,dataforseo",
+    CHECK_OPENAI_KEY: "ignored-legacy-openai",
+    CHECK_ANTHROPIC_KEY: "ignored-legacy-anthropic",
+    CHECK_GEMINI_KEY: "ignored-legacy-gemini",
+    CHECK_PERPLEXITY_KEY: "ignored-legacy-perplexity",
+    CHECK_DATAFORSEO_KEY: "ignored:legacy-dataforseo",
+    OPENAI_API_KEY: "ignored-legacy-openai",
     TOKEN: "private",
   };
   expect(readWorkerConfig(env)).toEqual({
