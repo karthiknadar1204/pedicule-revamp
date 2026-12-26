@@ -78,6 +78,7 @@ const input: WebsiteProfileInput = {
   }),
 };
 const offering = {
+  category: "service",
   subject: "site",
   page: 1,
   value: "Reparación de bicicletas",
@@ -420,4 +421,23 @@ test("provider length boundaries keep complete sentences and retain the citation
   expect(result.audience).toBe("Personas que reparan bicicletas.");
   expect(currentClaims(result, input)).toEqual(result.claims);
   expect(result.claims).toHaveLength(3);
+});
+
+test("first-party buttons and workflow steps cannot become standalone products", () => {
+  const quote = "Trae tu bicicleta al taller.";
+  const result = readWebsiteProfile(
+    JSON.stringify({
+      ...answer,
+      offerings: [
+        { ...offering, category: "action", quote, value: quote },
+        { ...offering, category: "workflow", quote, value: "Entrega" },
+        { ...offering, category: "unknown", quote, value: "Servicio" },
+        offering,
+      ],
+    }),
+    input.name,
+    profileSources(input),
+  );
+  expect(result?.offerings).toEqual([offering.value]);
+  expect(result?.claims).toHaveLength(1);
 });

@@ -19,6 +19,7 @@ export const websiteProfileLimits = {
   claims: { count: 18, length: 600 },
 } as const;
 
+export const offeringKinds = ["product", "service", "tool", "plan"] as const;
 export const profileEvidence = {
   offerings: { kind: "offering", max: 10 },
   audience: { kind: "audience", max: 1 },

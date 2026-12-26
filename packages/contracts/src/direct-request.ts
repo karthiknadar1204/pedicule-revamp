@@ -5,6 +5,7 @@ import { portableSchema } from "./model-routing";
 import { judgment } from "./analysis";
 import {
   profileEvidence,
+  offeringKinds,
   secondaryKinds,
   websiteProfileLimits as limits,
 } from "./website-profile";
@@ -147,6 +148,14 @@ const websiteFormat = {
                 })
               : object({
                   ...citation,
+                  ...(rule.kind === "offering" && {
+                    category: {
+                      type: "string",
+                      enum: [...offeringKinds, "action", "workflow", "other"],
+                      description:
+                        "Classify the quoted item itself. Calls to action, trial buttons, contact and quote requests are actions. Steps in using a product are workflows.",
+                    },
+                  }),
                   value:
                     rule.kind === "writingStyle"
                       ? {
