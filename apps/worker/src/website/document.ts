@@ -81,7 +81,11 @@ export function pageRequest(
     const policies = crawl?.policies ?? new Map<string, Rules>();
     let page = websiteUrl(originalUrl);
     for (let hop = 0; ; hop++) {
-      if (crawl) page = crawl.prepare(page, "page");
+      if (crawl) {
+        const slash = page.pathname.endsWith("/");
+        page = crawl.prepare(page, "page");
+        if (slash && !page.pathname.endsWith("/")) page.pathname += "/";
+      }
       trace.finalUrl = page.href;
       trace.httpStatus = null;
       trace.allowed = null;

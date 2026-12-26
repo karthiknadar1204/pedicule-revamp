@@ -60,9 +60,9 @@ export function siteScope(
         (url.hostname === host || url.hostname === "www." + host))
     );
   }
-  const blocked = exclusions.map((raw) => {
+  const blocked = exclusions.flatMap((raw) => {
     const url = websiteUrl(raw.replace(/\*$/, ""), root);
-    return pathOf(url).toLowerCase();
+    return permitted(url) ? [pathOf(url).toLowerCase()] : [];
   });
   let origin = served ? websiteUrl(served).origin : null;
   const policies: Policy["policies"] = new Map();

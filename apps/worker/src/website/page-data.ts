@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { CrawlPage } from "@repo/contracts";
 import { clean, visible, type PageDocument } from "./document";
+import { identity } from "./scope";
 
 type Markup = PageDocument["$"];
 type Fields = Record<string, unknown>;
@@ -217,7 +218,7 @@ export function extractPage(
     [title, full].filter(Boolean).join(" ").match(/\S+/g)?.length ?? 0;
   const fields = {
     ...data,
-    url: page.href,
+    url: identity(page).href,
     exact,
     title,
     h1,
