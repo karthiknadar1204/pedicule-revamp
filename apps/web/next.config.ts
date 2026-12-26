@@ -9,6 +9,8 @@ const config: NextConfig = {
     incomingRequests: {
       ignore: [
         /^\/api\/auth\//,
+        /^\/api\/v1\/github\/(callback|installed)/,
+        /^\/start\?.*handoff=/,
         /^\/api\/oauth\//,
         /^\/agents\/consent/,
         /^\/api\/integrations\/(google|slack)\/callback/,

@@ -21,12 +21,14 @@ import { GoogleConnections } from "../dashboard/google";
 import { Providers } from "../dashboard/providers";
 import { Website } from "../dashboard/website";
 import { Address } from "./address";
+import { GithubProjects } from "./github";
 import { projectAPI, setupPath, steps } from "./paths";
 import { Setup } from "./setup";
 
 export const metadata = {
   title: "Website setup | Pedicule",
   robots: { index: false },
+  referrer: "no-referrer",
 };
 
 type Query = {
@@ -36,6 +38,7 @@ type Query = {
   resume?: string;
   new?: string;
   github?: string;
+  handoff?: string;
   google?: string;
 };
 async function savedAddress() {
@@ -131,7 +134,13 @@ export default async function Start({
       )
     : null;
   if (user && !workspace) return <Unavailable />;
-  if (user && !query.project && query.new !== "1" && !initial) {
+  if (
+    user &&
+    !query.project &&
+    query.new !== "1" &&
+    !initial &&
+    !query.github
+  ) {
     const previous = scopedSites[0];
     if (previous) redirect(setupPath(previous));
   }
@@ -143,6 +152,14 @@ export default async function Start({
       : null;
   if (query.project && user && !selected) return <Unavailable />;
   if (!current || !workspace || !selected) {
+    const returned = query.github === "install" || query.github === "updated";
+    const handoff =
+      workspace &&
+      returned &&
+      typeof query.handoff === "string" &&
+      /^[\w-]{43}$/.test(query.handoff)
+        ? query.handoff
+        : undefined;
     return (
       <Frame back={workspace ? portfolio(workspace.id) : "/"}>
         <div className="mx-auto grid max-w-[480px] gap-6">
@@ -151,14 +168,47 @@ export default async function Start({
               <Globe size={15} /> Website setup · 1 of 5
             </span>
             <h1 className="text-[clamp(28px,4vw,36px)]">
-              Which website do you want to grow?
+              {handoff
+                ? "Connect GitHub to a website"
+                : "Which website do you want to grow?"}
             </h1>
             <p className="leading-relaxed text-muted-foreground">
-              {selected ? "Add a website to " + selected.name + ". " : ""}
-              Pedicule learns what you offer, finds search opportunities and
-              prepares articles for your GitHub site.
+              {handoff ? (
+                scopedSites.length ? (
+                  "Choose a website or add a new one. GitHub will verify your access."
+                ) : (
+                  "Add your website to continue with GitHub."
+                )
+              ) : (
+                <>
+                  {selected ? "Add a website to " + selected.name + ". " : ""}
+                  Pedicule learns what you offer, finds search opportunities and
+                  prepares articles for your GitHub site.
+                </>
+              )}
             </p>
           </div>
+          {query.github === "pending" && (
+            <p role="status">
+              Your organization needs to approve the request. Return to website
+              setup and connect GitHub after approval.
+            </p>
+          )}
+          {(query.github === "error" || (returned && !handoff)) && (
+            <p role="alert" className="text-destructive">
+              The GitHub link expired or authorization was interrupted. Connect
+              GitHub again from website setup.
+            </p>
+          )}
+          {handoff && scopedSites.length > 0 && (
+            <GithubProjects
+              handoff={handoff}
+              sites={scopedSites.map((s) => ({
+                ...s,
+                workspace: available.find((w) => w.id === s.workspaceId)?.name,
+              }))}
+            />
+          )}
           <Card className="gap-5 p-5 sm:p-6">
             <Address
               signedIn={!!user}
@@ -167,9 +217,10 @@ export default async function Start({
               workspaceId={query.workspace}
               projectId={selected?.id}
               projects={scopedSites}
+              handoff={handoff}
             />
           </Card>
-          {scopedSites.length > 0 && (
+          {!handoff && scopedSites.length > 0 && (
             <section className="grid gap-1">
               <h2 className="mb-1 text-sm text-muted-foreground">
                 Your websites
@@ -213,10 +264,7 @@ export default async function Start({
   if (!response?.ok) return <Unavailable />;
   const site: SetupState = await response.json();
   const chosen = steps.find((step) => step.id === query.step)?.id;
-  const step =
-    site.github === "revoked" || site.github === "changed"
-      ? "github"
-      : (chosen ?? site.step);
+  const step = chosen ?? site.step;
   const settings = portfolio(workspace.id) + "&project=" + selected.id;
   return (
     <Frame back={settings}>

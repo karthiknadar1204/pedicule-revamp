@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { GoogleSignIn } from "../google-sign-in";
 import { useMutation } from "../dashboard/mutation";
 import { setupPath } from "./paths";
+import { markSelection, openGithub } from "./github";
 
 const diagnoses = {
   ready: "Website found",
@@ -78,6 +79,7 @@ export function Address({
   workspaceId,
   projectId,
   projects,
+  handoff,
 }: {
   initial: Qualification | null;
   signedIn: boolean;
@@ -85,6 +87,7 @@ export function Address({
   workspaceId?: string;
   projectId?: string;
   projects: SetupSummary[];
+  handoff?: string;
 }) {
   const router = useRouter();
   const { pending, run, error, clearError } = useMutation();
@@ -134,6 +137,11 @@ export function Address({
         },
       );
       const project: SetupSummary = await response.json();
+      if (handoff) {
+        await openGithub(project, send, false, handoff);
+        return;
+      }
+      if (!matches.length) markSelection(project, "created");
       router.replace(setupPath(project));
     });
   }
@@ -225,7 +233,7 @@ export function Address({
       {checked && matches.length > 1 && (
         <p role="status">
           This website belongs to multiple workspaces. Choose the project to
-          resume below.
+          resume {handoff ? "above" : "below"}.
         </p>
       )}
       {checked &&
@@ -237,7 +245,11 @@ export function Address({
             disabled={pending}
           >
             {pending && <LoaderCircle className="animate-spin" />}
-            {matches.length ? "Resume setup" : "Continue setup"}
+            {handoff
+              ? "Continue to GitHub"
+              : matches.length
+                ? "Resume setup"
+                : "Continue setup"}
             <ArrowRight />
           </Button>
         ) : (

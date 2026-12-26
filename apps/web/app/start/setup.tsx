@@ -363,6 +363,7 @@ export function Setup({
     return () => clearTimeout(timer);
   }, [checked, site.projectId]);
   const working =
+    site.github === "checking" ||
     site.inspection === "pending" ||
     site.inventory === "scanning" ||
     site.inventory === "profile" ||
