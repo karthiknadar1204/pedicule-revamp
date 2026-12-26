@@ -73,8 +73,8 @@ function researchReport(row: ReportRow): ResearchReport {
   };
 }
 
-async function history(tx: Tx, scope: ProviderScope) {
-  const rows = await tx
+function reports(tx: Tx, scope: ProviderScope, runId: string | undefined) {
+  return tx
     .select({
       request: runs.request,
       status: runs.status,
@@ -97,9 +97,19 @@ async function history(tx: Tx, scope: ProviderScope) {
       report: sql<ReportRow["report"]>`${runs.result} - 'engine'`,
     })
     .from(runs)
-    .where(matches(scope, runs))
+    .where(and(matches(scope, runs), runId ? eq(runs.id, runId) : undefined));
+}
+
+async function history(
+  tx: Tx,
+  scope: ProviderScope,
+  selected: string | undefined,
+) {
+  const rows = await reports(tx, scope, undefined)
     .orderBy(desc(runs.createdAt), desc(runs.id))
     .limit(10);
+  if (selected && !rows.some((row) => row.request.id === selected))
+    rows.push(...(await reports(tx, scope, selected)));
   return rows.map(researchReport);
 }
 
@@ -133,7 +143,7 @@ export function researchService(
   const state = (tx: Tx, now: Date) =>
     researchInput(tx, scope, actor.id, vault, now);
   const active = and(matches(scope, runs), isNotNull(runs.nextAt));
-  async function dashboard(): Promise<ResearchDashboard> {
+  async function dashboard(selected?: string): Promise<ResearchDashboard> {
     return access("reports.read", async (tx, role) => {
       const { readiness, settings, stored } = await state(tx, new Date());
       const canManage = role === "owner";
@@ -149,7 +159,7 @@ export function researchService(
           nextAt: stored?.researchAt?.toISOString() ?? null,
           ...(canManage && { blockedTopics: settings.blockedTopics ?? [] }),
         },
-        runs: await history(tx, scope),
+        runs: await history(tx, scope, selected),
       };
     });
   }

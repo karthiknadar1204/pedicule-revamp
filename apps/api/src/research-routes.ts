@@ -42,7 +42,11 @@ export function researchRoutes(
       throw new WorkspaceError(409, "WORKFLOW_UNAVAILABLE");
     return control.research;
   }
-  api.get("/", async (c) => c.json(await c.var.research.dashboard()));
+  api.get("/", async (c) => {
+    const selected = c.req.query("run");
+    const runId = selected === undefined ? undefined : id(selected, resourceId);
+    return c.json(await c.var.research.dashboard(runId));
+  });
   api.post("/run", json(researchRun), async (c) => {
     const dispatch = await worker(c.var.research);
     await c.var.research.run(c.req.valid("json"));

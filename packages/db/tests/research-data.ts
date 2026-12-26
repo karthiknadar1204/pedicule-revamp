@@ -58,10 +58,9 @@ const snapshot = randomUUID();
 
 try {
   await owner.db.transaction(async (tx) => {
-    if (!run) {
+    if (!run || run === "archive") {
       const now = Date.now();
       const id = randomUUID(),
-        skipped = randomUUID(),
         prior = randomUUID();
       const input: ResearchInput = {
         authorization: randomUUID(),
@@ -97,22 +96,26 @@ try {
         indexedCount: 0,
       };
       await tx.insert(researchRuns).values([
-        {
-          ...scope,
-          id: skipped,
-          input,
-          request: {
+        ...Array.from({ length: run === "archive" ? 9 : 1 }, (_, i) => {
+          const skipped = randomUUID();
+          const at = now - 86400000 - i * 3600000;
+          return {
+            ...scope,
             id: skipped,
-            scheduled: true,
-            policy: "default",
-            shadow: false,
-            ignoreDead: false,
-          },
-          createdAt: new Date(now - 86400000),
-          finishedAt: new Date(now - 86300000),
-          status: "skipped",
-          reason: "Existing ideas meet the inventory target.",
-        },
+            input,
+            request: {
+              id: skipped,
+              scheduled: true,
+              policy: "default" as const,
+              shadow: false,
+              ignoreDead: false,
+            },
+            createdAt: new Date(at),
+            finishedAt: new Date(at + 100000),
+            status: "skipped" as const,
+            reason: "Existing ideas meet the inventory target.",
+          };
+        }),
         {
           ...scope,
           id: prior,
@@ -172,7 +175,7 @@ try {
           step: "Reading search results",
         },
       ]);
-      console.log(JSON.stringify({ id }));
+      console.log(JSON.stringify({ id, prior }));
       return;
     }
     const [completed] = await tx

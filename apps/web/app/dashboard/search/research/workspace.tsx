@@ -12,6 +12,7 @@ import {
   Search,
 } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -29,6 +30,7 @@ import { Choice, marketName } from "../keywords/market";
 import { amount } from "../performance";
 import css from "../readings.module.css";
 import { Controls } from "./controls";
+import { clearResearch, selectRun } from "./location";
 import { Evidence, statuses } from "./evidence";
 import {
   active,
@@ -58,9 +60,12 @@ function Candidates({
   base,
   path,
 }: Pick<Props, "base" | "path"> & { run: ResearchReport }) {
-  const [filter, find] = useState("");
-  const [ranking, order] = useState<Ranking>("priority");
-  const [decision, choose] = useState("all");
+  const params = useSearchParams();
+  const [filter, find] = useState(params.get("researchQuery") ?? "");
+  const ranking =
+    (Object.keys(rankings) as Ranking[]).find(
+      (key) => params.get("ranking") === key,
+    ) ?? "priority";
   const [limit, show] = useState(50);
   const [selected, inspect] = useState<ResearchCandidate | null>(null);
   const candidates = run.candidates;
@@ -76,6 +81,19 @@ function Candidates({
         label: label + " · " + counts.get(status),
       })),
   ];
+  const decision =
+    options.find((o) => o.value === params.get("decision"))?.value ?? "all";
+  function update(
+    key: "ranking" | "decision" | "researchQuery",
+    value: string,
+  ) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("run", run.id);
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
+    window.history.replaceState(null, "", url);
+    show(50);
+  }
   const needle = filter.trim().toLowerCase();
   const rows = candidates.filter(
     (c) =>
@@ -102,7 +120,7 @@ function Candidates({
             className="pl-9"
             onChange={(e) => {
               find(e.target.value);
-              show(50);
+              update("researchQuery", e.target.value);
             }}
           />
         </div>
@@ -113,19 +131,15 @@ function Candidates({
             value,
             label: rankings[value],
           }))}
-          choose={(value) => {
-            order(value);
-            show(50);
-          }}
+          choose={(value) =>
+            update("ranking", value === "priority" ? "" : value)
+          }
         />
         <Choice
           value={decision}
           title="Decision"
           options={options}
-          choose={(v) => {
-            choose(v);
-            show(50);
-          }}
+          choose={(value) => update("decision", value === "all" ? "" : value)}
         />
       </div>
       {rows.length === 0 ? (
@@ -236,18 +250,46 @@ function Totals({ run }: { run: ResearchReport }) {
 }
 
 export function Workspace({ path, base, data, refresh }: Props) {
-  const [selected, select] = useState<string>();
-  const [drawer, open] = useState<"readiness" | "run" | null>(null);
+  const params = useSearchParams();
+  const selected = params.get("run");
+  const details = params.get("report") === "details";
+  const [readinessOpen, open] = useState(false);
   const [notice, notify] = useState("");
   const { readiness, schedule, runs } = data;
-  const run = runs.find((row) => row.id === selected) ?? runs[0];
+  const run =
+    selected === null && !details
+      ? runs[0]
+      : runs.find((row) => row.id === selected);
+  const query = new URLSearchParams(params);
+  if (!run && (details || selected !== null)) {
+    clearResearch(query);
+    return (
+      <div className="grid justify-items-start gap-4">
+        <p role="alert">This research run is unavailable in this project.</p>
+        <Link
+          href={"/dashboard?" + query}
+          className={buttonVariants({ variant: "outline" })}
+        >
+          Back to research
+        </Link>
+      </div>
+    );
+  }
+  if (details && run) {
+    query.delete("report");
+    return <RunDetails run={run} back={"/dashboard?" + query} />;
+  }
+  if (run) {
+    query.set("run", run.id);
+    query.set("report", "details");
+  }
   const busy = runs.find(active);
   const ready = !readiness.blockers.length;
   const country = keywordCountry.safeParse(readiness.country);
   const market = country.success
     ? marketName({ country: country.data, language: readiness.language })
     : readiness.country + " · " + readiness.language;
-  const close = () => open(null);
+
   return (
     <>
       <div className="grid gap-3">
@@ -263,7 +305,7 @@ export function Workspace({ path, base, data, refresh }: Props) {
                 <Button
                   variant="link"
                   className="h-auto px-0 text-[13px]"
-                  onClick={() => open("readiness")}
+                  onClick={() => open(true)}
                 >
                   {ready ? "Ready for research" : "Check setup"}{" "}
                   <ChevronRight />
@@ -287,7 +329,7 @@ export function Workspace({ path, base, data, refresh }: Props) {
                 canCompare={!readiness.comparisonBlockers.length && !busy}
                 saved={(message) => {
                   notify(message);
-                  select(undefined);
+                  selectRun(null);
                   refresh();
                 }}
               />
@@ -325,7 +367,7 @@ export function Workspace({ path, base, data, refresh }: Props) {
             <RunStatus run={busy} />
             {busy.step ?? "Preparing research"}
             {busy.id !== run?.id && (
-              <Button variant="link" onClick={() => select(busy.id)}>
+              <Button variant="link" onClick={() => selectRun(busy.id)}>
                 View progress
               </Button>
             )}
@@ -344,15 +386,19 @@ export function Workspace({ path, base, data, refresh }: Props) {
                     value: row.id,
                     label: description(row),
                   }))}
-                  choose={select}
+                  choose={selectRun}
                 />
                 {!active(run) && <RunStatus run={run} />}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Charge run={run} />
-                <Button size="sm" variant="outline" onClick={() => open("run")}>
+                <Link
+                  prefetch={false}
+                  href={"/dashboard?" + query}
+                  className={buttonVariants({ size: "sm", variant: "outline" })}
+                >
                   <History /> Run details
-                </Button>
+                </Link>
               </div>
             </div>
             {run.shadow && (
@@ -381,8 +427,7 @@ export function Workspace({ path, base, data, refresh }: Props) {
           </p>
         </Card>
       )}
-      {drawer === "readiness" && <Readiness data={data} close={close} />}
-      {drawer === "run" && run && <RunDetails run={run} close={close} />}
+      {readinessOpen && <Readiness data={data} close={() => open(false)} />}
     </>
   );
 }

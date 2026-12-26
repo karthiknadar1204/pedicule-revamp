@@ -32,6 +32,7 @@ import { SyncStatus, failureText, importing } from "../google/status";
 import { useMutation } from "../mutation";
 import { Refresh } from "../../insights/sources/controls";
 import { Records } from "./records";
+import { clearResearch } from "./research/location";
 import { Performance, dateLabel } from "./performance";
 
 const Keywords = dynamic(() => import("./keywords"));
@@ -249,6 +250,13 @@ export function SearchView({ data, filters, path, base }: Props) {
   const settings = base + "&view=google";
   const { report: r, manage } = data;
   const { link } = r;
+  const research = section === "research" && (
+    <Research
+      path={path.replace(/\/google\/search$/, "/research")}
+      base={base}
+    />
+  );
+  if (research && params.get("report") === "details") return research;
   return (
     <div className="grid min-w-0 grid-cols-1 gap-6 wrap-anywhere">
       <header className="flex flex-wrap items-start justify-between gap-3">
@@ -304,6 +312,7 @@ export function SearchView({ data, filters, path, base }: Props) {
         {sections.map(([key, label]) => {
           const selected = key === section;
           const query = new URLSearchParams(params);
+          if (key !== "research") clearResearch(query);
           if (key) query.set("section", key);
           else query.delete("section");
           return (
@@ -325,11 +334,8 @@ export function SearchView({ data, filters, path, base }: Props) {
           );
         })}
       </nav>
-      {section === "research" ? (
-        <Research
-          path={path.replace(/\/google\/search$/, "/research")}
-          base={base}
-        />
+      {research ? (
+        research
       ) : section === "keywords" ? (
         <Keywords
           path={path.replace(/\/google\/search$/, "/keywords")}

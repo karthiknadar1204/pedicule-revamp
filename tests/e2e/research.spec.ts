@@ -223,15 +223,48 @@ test("30B–H · A running comparison resolves into ordered decisions, traceable
     await fitsPhone(page);
     await close.click();
 
-    await page.getByRole("button", { name: "Run details" }).click();
-    await expect(drawer.getByText(keyword, { exact: true })).toBeVisible();
-    await expect(drawer.getByText(/expense ledger/)).toBeVisible();
+    await filter.fill("tax");
+    await order.click();
+    await page.getByRole("option", { name: "After competition" }).click();
+    const details = page.getByRole("link", { name: "Run details" });
+    await expect(details).toHaveAttribute("href", /ranking=rank/);
+    await details.click();
+    const report = page.getByRole("article");
     await expect(
-      drawer.getByText(/complete · /).filter({ hasText: snapshot }),
+      report.getByRole("heading", { level: 1, name: "Research comparison" }),
     ).toBeVisible();
-    await expect(drawer.getByText("Cached", { exact: true })).toBeVisible();
+    await expect(drawer).toHaveCount(0);
+    await expect(decisions).toHaveCount(0);
+    await expect(page).toHaveURL(/report=details/);
+    expect(new URL(page.url()).searchParams.get("run")).toBe(id);
+    const reportUrl = page.url();
+    await page.reload();
+    await expect(report.getByText(keyword, { exact: true })).toBeVisible();
+    await expect(report.getByText(/expense ledger/)).toBeVisible();
+    const requests = report.getByRole("table", { name: "Provider requests" });
+    await expect(
+      requests.getByText(/complete · /).filter({ hasText: snapshot }),
+    ).toBeVisible();
+    await expect(requests.getByText("Cached", { exact: true })).toBeVisible();
     await fitsPhone(page);
-    await close.click();
+    const search = report.getByRole("searchbox", {
+      name: "Filter provider activity",
+    });
+    await search.fill(snapshot);
+    await expect(requests.locator("tbody tr")).toHaveCount(1);
+    await search.fill("absent request");
+    await expect(report.getByText("No matching requests.")).toBeVisible();
+    await search.clear();
+    await expect(requests.locator("tbody tr")).toHaveCount(3);
+    const back = page.getByRole("link", { name: "Back to research" });
+    await back.click();
+    await expect(filter).toHaveValue("tax");
+    await expect(page.getByLabel("Decision", { exact: true })).toContainText(
+      "Deferred",
+    );
+    await expect(order).toContainText("After competition");
+    await expect(decisions.locator("tbody button")).toHaveCount(1);
+    await expect(page).not.toHaveURL(/report=details/);
     await page.getByLabel("Research run", { exact: true }).click();
     await page.getByRole("option", { name: /Scheduled/ }).click();
     await expect(
@@ -269,6 +302,18 @@ test("30B–H · A running comparison resolves into ordered decisions, traceable
     );
     await expect(isolated).toBeOK();
     expect(await isolated.json()).toMatchObject({ runs: [] });
+
+    await page.goto(reportUrl.replace(id, randomUUID()));
+    await expect(
+      page.getByText("This research run is unavailable in this project."),
+    ).toBeVisible();
+    await expect(requests).toHaveCount(0);
+    await back.click();
+    await expect(decisions.locator("tbody button")).toHaveCount(3);
+    await details.click();
+    await expect(report).toBeVisible();
+    await page.goBack();
+    await expect(decisions).toBeVisible();
   });
 });
 
@@ -344,9 +389,72 @@ test("30A · A viewer can read assigned research but cannot start or schedule it
         await expect(
           viewer.getByRole("button", { name: "Schedule off" }),
         ).toHaveCount(0);
+        await viewer.getByRole("link", { name: "Run details" }).click();
+        await expect(
+          viewer.getByRole("heading", {
+            name: "Research comparison",
+            level: 1,
+          }),
+        ).toBeVisible();
+        await expect(
+          viewer.getByRole("table", { name: "Provider requests" }),
+        ).toBeVisible();
       });
     } finally {
       await viewer.close();
     }
+  });
+});
+
+test("Older research links resolve within their own project and preserve the search context", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const { workspaceId, projectId, otherId, settings, api } = project(user.id);
+    const { prior } = fixture(
+      "research-data",
+      user.id,
+      workspaceId,
+      projectId,
+      "archive",
+    );
+    const endpoint = api + "/research";
+    const recent = await page.request.get(endpoint);
+    await expect(recent).toBeOK();
+    const { runs } = await recent.json();
+    expect(runs).toHaveLength(10);
+    expect(runs).not.toContainEqual(expect.objectContaining({ id: prior }));
+    expect((await page.request.get(endpoint + "?run=invalid")).status()).toBe(
+      404,
+    );
+    const other = await page.request.get(
+      endpoint.replace(projectId, otherId) + "?run=" + prior,
+    );
+    await expect(other).toBeOK();
+    expect(await other.json()).toMatchObject({ runs: [] });
+
+    const list = settings.replace(
+      "&view=google",
+      "&view=search&section=research&device=MOBILE&run=" + prior,
+    );
+    await page.goto(list + "&report=details");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "One-time research" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Search Console days").locator(".."),
+    ).toContainText("28");
+    await page.getByRole("link", { name: "Back to research" }).click();
+    await expect(
+      page.getByRole("button", { name: "small business payroll" }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(list);
+    await page
+      .getByRole("navigation", { name: "Search views" })
+      .getByRole("link", { name: "Search Console" })
+      .click();
+    await expect(page).not.toHaveURL(/run=/);
+    await expect(page).toHaveURL(/device=MOBILE/);
   });
 });
