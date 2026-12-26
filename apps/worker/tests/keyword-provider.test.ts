@@ -6,6 +6,7 @@ import {
 } from "@repo/contracts";
 import {
   keywordPlan,
+  keywordRates,
   keywordReceipt,
   rankPlan,
   retryDepths,
@@ -46,6 +47,41 @@ function response(plan: Plan, status: number, cost: number, result: unknown[]) {
     ],
   };
 }
+
+test("project rates apply to matching operations and fall back separately when missing or incomplete", () => {
+  const page = (cost: number) => ({
+    priority_normal: [{ cost_type: "per_request", cost }],
+  });
+  const rates = keywordRates({
+    serp: {
+      task_post: page(0.001),
+      live: { advanced: page(0.003), regular: page(0.0015) },
+    },
+    dataforseo_labs: {
+      keyword_overview: {
+        live: {
+          priority_normal: [
+            ...page(0.01).priority_normal,
+            { cost_type: "per_result", cost: 0.0001 },
+          ],
+        },
+      },
+      related_keywords: { live: page(0.003) },
+    },
+    backlinks: { summary: { live: page(-1) } },
+  });
+  const quote = (operation: KeywordInput["operation"]) =>
+    keywordQuoteMicros({ ...input, operation }, rates);
+  expect(quote("volume")).toBe(10100);
+  expect(quote("overview")).toBe(10100);
+  expect(quote("related")).toBe(24000);
+  expect(quote("domain")).toBe(24036);
+  expect(quote("rank")).toBe(2000);
+  expect(quote("live")).toBe(3000);
+  expect(quote("snapshot")).toBe(9000);
+  expect(keywordRates(null)).toEqual({});
+  expect(keywordQuoteMicros(input, {})).toBe(keywordQuoteMicros(input));
+});
 
 test("overview and volume share a request and retain zero, missing and foreign-language evidence correctly", () => {
   const plan = keywordPlan({
@@ -224,6 +260,9 @@ test("an empty successful backlink lookup has zero authority, a failed task has 
   const failed = keywordReceipt(plan, response(plan, 40210, 0, []));
   expect(failed.failure).toBe("balance");
   expect(failed.strength).toBeUndefined();
+  expect(
+    keywordReceipt(plan, response(plan, 20000, 0.024, [{ rank: 1001 }])),
+  ).toMatchObject({ status: "failed", failure: "invalid", costMicros: 24000 });
 });
 
 test("snapshot features include dated redirects, questions, related searches and unique AI sources", () => {
@@ -307,6 +346,7 @@ test("posted and collected tasks settle one charge even after pending or repeate
     costMicros: keywordQuoteMicros(req),
   });
   const plan = rankPlan(id, stored.costMicros, true, input.tag);
+  expect(() => rankPlan(id, 1000, false, "")).toThrow();
   expect(plan.path).toContain("/task_get/advanced/");
   for (const code of [40601, 40602])
     expect(keywordReceipt(plan, response(plan, code, 0, []))).toMatchObject({
@@ -329,6 +369,14 @@ test("posted and collected tasks settle one charge even after pending or repeate
   expect(keywordReceipt(plan, settled)).toEqual(row);
   const echo = keywordReceipt(plan, response(plan, 20000, 0, [{ items: [] }]));
   expect(echo.costMicros).toBe(7200);
+  expect(
+    keywordReceipt(plan, response(plan, 20000, 0.008, [{ items: [] }])),
+  ).toMatchObject({ id, status: "pending", costMicros: 7200 });
+  expect(keywordReceipt(plan, response(plan, 40601, 0.001, []))).toMatchObject({
+    id,
+    status: "pending",
+    costMicros: 7200,
+  });
   const regular = rankPlan(id, 6600, false, input.tag);
   expect(regular.path).toContain("/task_get/regular/");
   expect(
@@ -361,6 +409,7 @@ test("only confirmed free rejections retry, ambiguous POSTs never auto-replay", 
   expect(retryableRejection(failed(40101, 0))).toBeTrue();
   expect(retryableRejection(failed(50000, 0))).toBeTrue();
   expect(retryableRejection(failed(40101, 0.001))).toBeFalse();
+  expect(retryableRejection(failed(40101, 0.0000001))).toBeFalse();
   expect(retryableRejection(failed(40210, 0))).toBeFalse();
   expect(interrupted(plan, 503).status).toBe("uncertain");
   expect(interrupted(plan, 0).status).toBe("uncertain");

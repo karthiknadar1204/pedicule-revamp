@@ -115,19 +115,30 @@ async function freeLookup(key: string, path: string) {
 
 export function keywordRates(price: unknown): KeywordRates {
   const rates: KeywordRates = {};
-  const read = (operation: keyof KeywordRates, path: string, perRow: boolean) => {
-    const table = (path + ".priority_normal").split(".").reduce<unknown>(
-      (node, part) => object(node) ? node[part] : null, price,
-    );
+  const read = (
+    operation: keyof KeywordRates,
+    path: string,
+    perRow: boolean,
+  ) => {
+    const table = (path + ".priority_normal")
+      .split(".")
+      .reduce<unknown>(
+        (node, part) => (object(node) ? node[part] : null),
+        price,
+      );
     if (!Array.isArray(table)) return;
     const rate = (type: string) => {
-      const cost = table.find(item => object(item) && item.cost_type === type)?.cost;
-      return typeof cost === "number" && Number.isFinite(cost) && cost > 0 && cost <= 1_000
-        ? Math.ceil(cost * 1_000_000) : null;
+      const cost = table.find(
+        (item) => object(item) && item.cost_type === type,
+      )?.cost;
+      if (typeof cost !== "number" || !(cost > 0)) return null;
+      const micros = Math.ceil(cost * 1_000_000);
+      return Number.isSafeInteger(micros * 1001) ? micros : null;
     };
     const requestMicros = rate("per_request");
     const rowMicros = perRow ? rate("per_result") : 0;
-    if (requestMicros && rowMicros !== null) rates[operation] = {requestMicros, rowMicros};
+    if (requestMicros && rowMicros !== null)
+      rates[operation] = { requestMicros, rowMicros };
   };
   read("domain", "backlinks.summary.live", true);
   read("overview", "dataforseo_labs.keyword_overview.live", true);
@@ -150,7 +161,9 @@ export async function keywordPricing(key: string) {
   )
     return null;
   const amount = row.money.balance;
-  return typeof amount === "number" && Number.isFinite(amount) ? { balance: amount, rates: keywordRates(row.price) } : null;
+  return typeof amount === "number" && Number.isFinite(amount)
+    ? { balance: amount, rates: keywordRates(row.price) }
+    : null;
 }
 
 export async function keywordBalance(key: string) {

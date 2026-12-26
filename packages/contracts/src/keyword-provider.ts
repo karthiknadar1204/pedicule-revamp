@@ -188,21 +188,29 @@ export function keywordReadiness(
 }
 
 export type KeywordRates = Partial<
-  Record<Exclude<KeywordOperation, "volume">, { requestMicros: number; rowMicros: number }>
+  Record<
+    Exclude<KeywordOperation, "volume">,
+    { requestMicros: number; rowMicros: number }
+  >
 >;
 
 export function keywordQuoteMicros(input: KeywordInput, rates?: KeywordRates) {
   const { operation, keywords, depth, limit, sweep } = input;
   const rate = rates?.[operation === "volume" ? "overview" : operation];
-  if (operation === "domain") return rate ? rate.requestMicros + rate.rowMicros : 24_036;
-  if (operation === "rank") return (rate?.requestMicros ?? 600) * (depth / 10 + 1 + Number(sweep));
-  if (operation === "live") return (rate?.requestMicros ?? 2_000) * (depth / 10 + 1);
+  if (operation === "domain")
+    return rate ? rate.requestMicros + rate.rowMicros : 24_036;
+  if (operation === "rank")
+    return (rate?.requestMicros ?? 600) * (depth / 10 + 1 + Number(sweep));
+  if (operation === "live")
+    return (rate?.requestMicros ?? 2_000) * (depth / 10 + 1);
   if (operation === "snapshot") return (rate?.requestMicros ?? 2_000) * 3;
   const rows =
     operation === "suggestions" || operation === "related"
       ? limit
       : normalizeKeywords(keywords).length;
-  return rows ? (rate?.requestMicros ?? 12_000) + rows * (rate?.rowMicros ?? 120) : 0;
+  return rows
+    ? (rate?.requestMicros ?? 12_000) + rows * (rate?.rowMicros ?? 120)
+    : 0;
 }
 
 export function bestRank(results: readonly OrganicResult[], domain: string) {

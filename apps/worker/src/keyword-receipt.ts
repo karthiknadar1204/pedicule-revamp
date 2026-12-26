@@ -15,8 +15,11 @@ import {
 
 function micros(value: unknown) {
   if (typeof value !== "number" || value < 0) return null;
-  const scaled = Math.round(value * 1_000_000);
-  return count(scaled) ? scaled : null;
+  const scaled = value * 1_000_000;
+  const rounded = Math.round(scaled);
+  return count(rounded) && Math.abs(scaled - rounded) < 0.000001
+    ? rounded
+    : null;
 }
 
 type Failure = NonNullable<KeywordResponse["failure"]>;
@@ -134,7 +137,8 @@ export function keywordReceipt(
     if (plan.id || !same || !tagMatches) return ambiguous;
     return { ...ambiguous, id, costMicros: billed ?? total ?? 0 };
   }
-  const costMicros = plan.id && !billed ? plan.postedMicros : billed;
+  const costMicros =
+    plan.id && (code !== 20000 || !billed) ? plan.postedMicros : billed;
   const receipt = { id, code, costMicros };
   if (plan.operation === "rank" && [20100, 40601, 40602].includes(code))
     return { ...receipt, status: "pending" };

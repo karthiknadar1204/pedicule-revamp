@@ -21,7 +21,9 @@ export type KeywordPlan = {
 export const taskId = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 export const organic = "serp/google/organic";
 const labs = "dataforseo_labs/google/";
-const taskTag = /^[\w.:/-]{1,255}$/;
+function taskTag(value: string) {
+  return typeof value === "string" && /^[\w.:/-]{1,255}$/.test(value);
+}
 
 export function keywordPlan(input: KeywordInput): KeywordPlan {
   const { operation, country, language, domain, tag, depth, limit, sweep } =
@@ -29,7 +31,7 @@ export function keywordPlan(input: KeywordInput): KeywordPlan {
   if (
     !keywordOperation.safeParse(operation).success ||
     !keywordLanguage(country, language) ||
-    !taskTag.test(tag)
+    !taskTag(tag)
   )
     throw new Error("Invalid research request");
   if (sweep && (operation !== "rank" || depth !== 100))
@@ -131,7 +133,7 @@ export function rankPlan(
 ): KeywordPlan {
   if (
     !taskId.test(id) ||
-    !taskTag.test(tag) ||
+    !taskTag(tag) ||
     !Number.isSafeInteger(postedMicros) ||
     postedMicros < 0
   )
