@@ -26,7 +26,7 @@ import {
 type Environment = Record<string, string | undefined>;
 type Health = WorkflowHistory["service"];
 export type WorkflowControl = {
-  keywords?: (projectId: string) => Promise<void>;
+  keywords?: (projectId: string, receiptId?: string) => Promise<void>;
   setup?: (projectId: string) => Promise<void>;
   inventory?: InventoryControl & { health: () => Promise<Health> };
   health: () => Promise<Health>;

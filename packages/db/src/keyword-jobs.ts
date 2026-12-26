@@ -19,6 +19,7 @@ import {
   checkBalance,
   assertBalance,
   recordCharge,
+  invalidateBalance,
   inMarket,
   marketFor,
   type KeywordProvider,
@@ -340,6 +341,7 @@ export async function runKeywordJobs(
   vault: string | undefined,
   projectId: string,
   provider: KeywordProvider,
+  receiptId: string | null,
 ) {
   const { rows } = await database.db.execute<Scope>(
     sql`select * from pedicule.keyword_due(${projectId})`,
@@ -354,7 +356,7 @@ export async function runKeywordJobs(
       .select({ id: tasks.id })
       .from(tasks)
       .where(and(matches(scope, tasks), lte(tasks.nextAt, new Date())))
-      .orderBy(tasks.nextAt)
+      .orderBy(desc(eq(tasks.id, receiptId ?? sql`null`)), tasks.nextAt)
       .limit(25);
   });
   const ready = new Map<string, string[] | null>();
@@ -363,23 +365,30 @@ export async function runKeywordJobs(
     if (!work) continue;
     const { task, key, lease } = work;
     let response: KeywordResponse;
+    let delay = minute;
     if (task.status === "pending" && task.response?.id) {
+      const age = task.postedAt ? Date.now() - task.postedAt.getTime() : 0;
+      const direct = receiptId === task.id || age >= 15 * minute;
       const pin = key.id + ":" + key.version;
-      if (!ready.has(pin)) ready.set(pin, await provider.readyRanks(key.key));
+      if (!direct && !ready.has(pin))
+        ready.set(pin, await provider.readyRanks(key.key));
       const ids = ready.get(pin);
-      response =
-        !ids ||
-        ids.includes(task.response.id) ||
-        task.response.status === "complete" ||
-        (!!task.postedAt && Date.now() - task.postedAt.getTime() > 23 * 3600000)
-          ? await provider.pollRank(
-              key.key,
-              task.response.id,
-              task.response.costMicros,
-              task.input.sweep,
-              task.input.tag,
-            )
-          : task.response;
+      response = task.response;
+      if (
+        response.status !== "complete" &&
+        (direct || !ids || ids.includes(task.response.id))
+      ) {
+        response = await provider.pollRank(
+          key.key,
+          task.response.id,
+          task.response.costMicros,
+          task.input.sweep,
+          task.input.tag,
+        );
+        if (response.costMicros !== task.response.costMicros)
+          invalidateBalance(key);
+        if (age >= 15 * minute) delay = 5 * minute;
+      }
     } else {
       let pricing;
       try {
@@ -426,7 +435,7 @@ export async function runKeywordJobs(
           status: response.status,
           reason: response.failure ?? null,
           settledAt: pending ? null : now,
-          nextAt: pending ? new Date(now.getTime() + minute) : null,
+          nextAt: pending ? new Date(now.getTime() + delay) : null,
         })
         .where(
           and(

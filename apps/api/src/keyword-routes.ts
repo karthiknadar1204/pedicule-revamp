@@ -48,8 +48,8 @@ export function keywordRoutes(
     if (!control?.keywords || (await control.health()) !== "ready")
       throw new WorkspaceError(409, "WORKFLOW_UNAVAILABLE");
   };
-  const notify = (projectId: string) =>
-    control?.keywords?.(projectId).catch(() => undefined);
+  const notify = (projectId: string, receiptId?: string) =>
+    control?.keywords?.(projectId, receiptId).catch(() => undefined);
   api.get("/", async (c) => {
     const query = c.req.query();
     if (!Object.keys(query).length)
@@ -80,8 +80,9 @@ export function keywordRoutes(
   });
   api.post("/collect", json(z.strictObject({ id: resourceId })), async (c) => {
     await requireWorker();
-    await c.var.keywords.collect(c.req.valid("json").id);
-    await notify(c.var.projectId);
+    const { id } = c.req.valid("json");
+    await c.var.keywords.collect(id);
+    await notify(c.var.projectId, id);
     return c.json({ ok: true });
   });
   api.post("/resolve", json(keywordResolve), async (c) => {

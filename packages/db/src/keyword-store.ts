@@ -119,6 +119,9 @@ export async function checkBalance(
   balances.set(id, read);
   return read;
 }
+export function invalidateBalance(account: Account) {
+  balances.delete(account.id + "." + account.version);
+}
 export function recordCharge(
   account: Account,
   pricing: Awaited<ReturnType<typeof checkBalance>>,

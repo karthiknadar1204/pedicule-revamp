@@ -237,7 +237,7 @@ test("29B · Confirmed rankings distinguish zero, missing data and first-page po
     await expect(column("Difficulty")).toHaveText(["0", "—", "—", "—"]);
     await expect(column("Position")).toHaveText(["10", "11", "32", ">100"]);
     await expect(column("7 days").first()).toContainText("Improved by 12");
-    await expect(page.getByText(/\$0\.006 in provider charges/)).toBeVisible();
+    await expect(page.getByText(/\$0\.006 project total/)).toBeVisible();
     await table
       .getByRole("button", { name: "accounting software", exact: true })
       .click();

@@ -186,7 +186,7 @@ async function project(keywords: string[]) {
     plan,
     schedule,
     confirm,
-    run: () => runKeywordJobs(api, vault, projectId, provider),
+    run: () => runKeywordJobs(api, vault, projectId, provider, null),
     read: () => service.recorded(market),
   };
 }
@@ -585,4 +585,27 @@ test("a wider expansion requires coverage or exhaustion and a snapshot expires a
     true,
   );
   expect(cacheMatch(page, snapshot, new Date(at.getTime() + day))).toBe(false);
+});
+
+test("a recovered result settles by its original task after a restart and repeated collection is free", async () => {
+  const p = await project(["print design"]);
+  const posted = new Date(Date.now() - 23 * 3600000);
+  const receipt = p.settled("print design", posted, 100, 32);
+  await p.insert({
+    ...receipt,
+    status: "pending",
+    settledAt: null,
+    createdAt: earlier(posted, 1),
+    nextAt: new Date(Date.now() + 60000),
+  });
+  await p.service.collect(receipt.id);
+  expect(await p.run()).toBe(1);
+  await p.service.collect(receipt.id);
+  expect(await p.run()).toBe(0);
+  const data = await p.read();
+  expect(data.tracked[0]?.history).toHaveLength(1);
+  expect(data.tracked[0]?.position).toBe(32);
+  expect(data.receipts).toHaveLength(1);
+  expect(data.receipts[0]?.response?.id).toBe(receipt.response.id);
+  expect(data.projectCostMicros).toBe(receipt.response.costMicros);
 });
