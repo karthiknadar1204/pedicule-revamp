@@ -1,4 +1,5 @@
 import { z } from "zod/mini";
+import { articleTypes } from "./setup";
 import { item, bounded } from "./text";
 
 export type ArticleReview = {
@@ -61,13 +62,7 @@ export type ArticleDraft = {
   warnings: string[];
 };
 
-export const articleArchetypes = [
-  "tutorial",
-  "comparison",
-  "reference",
-  "data-study",
-  "opinion",
-] as const;
+export const articleArchetypes = articleTypes;
 const evidenceIds = z.array(item(32)).check(z.maxLength(100));
 const heading = item(300).check(z.regex(/^[^\r\n]+$/));
 export const articleOutline = z.object({

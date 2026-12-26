@@ -173,10 +173,9 @@ export function articleSlug(text: string, latin: boolean) {
   const glyphs = new Intl.Segmenter(undefined, {
     granularity: "grapheme",
   }).segment(slug.replace(/^-+/, ""));
-  let count = 0,
-    result = "";
+  let result = "";
   for (const part of glyphs) {
-    if (++count > 80) break;
+    if (part.segment.length + result.length > 80) break;
     result += part.segment;
   }
   return result.replace(/-+$/, "");

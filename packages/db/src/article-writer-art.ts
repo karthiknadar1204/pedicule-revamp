@@ -375,7 +375,7 @@ export async function illustrateArticle(
     });
     cover = renderCover(svg, plan.title, palette);
   }
-  if (input.disabledBlocks.includes("figures")) return { cover, figures: [] };
+  if (input.disabledBlocks.includes("visuals")) return { cover, figures: [] };
   const result = await illustrate(runtime, "figures", {
     kind: "generate",
     format: "json",
