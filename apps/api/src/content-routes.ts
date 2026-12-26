@@ -40,6 +40,15 @@ export function contentRoutes(
         vault,
       ),
     );
+    c.set(
+      "articles",
+      articleService(
+        database,
+        c.var.actor,
+        { workspaceId: c.var.workspaceId, projectId },
+        vault,
+      ),
+    );
     return next();
   });
   api.get("/articles", async (c) => c.json(await c.var.articles.dashboard()));

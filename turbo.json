@@ -1,6 +1,7 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "ui": "stream",
+  "globalPassThroughEnv": ["WRITER_MIN_FACTS"],
   "tasks": {
     "build": {
       "dependsOn": ["^build", "check-types"],
@@ -75,7 +76,6 @@
         "GOOGLE_REPORTING_CLIENT_SECRET",
         "GOOGLE_SETUP_SCOPES",
         "PROVIDER_VAULT_KEY",
-        "WRITER_MIN_FACTS",
         "OPENAI_WEBHOOK_SECRET",
         "SLACK_CLIENT_ID",
         "SLACK_CLIENT_SECRET",

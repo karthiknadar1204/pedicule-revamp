@@ -229,17 +229,12 @@ export function articleService(
       );
       const memo = run.memo;
       for (const [key, value] of Object.entries(memo)) {
-        if (value.batch || value.answer) continue;
+        if (key.startsWith("previous-") || value.batch || value.answer)
+          continue;
+        const status = value.receipts?.at(-1)?.status;
         if (
-          value.receipts?.some((r) =>
-            [
-              "rejected",
-              "unavailable",
-              "refused",
-              "failed",
-              "expired",
-            ].includes(r.status),
-          )
+          (status && status !== "complete" && status !== "uncertain") ||
+          (run.status === "failed" && run.stage === "plan" && key === "plan-2")
         ) {
           memo["previous-" + key + "-" + (value.retry ?? 0)] = {
             receipts: value.receipts,

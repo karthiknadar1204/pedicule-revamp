@@ -26,6 +26,7 @@ import { keywordTasks as tasks } from "./keyword-schema";
 import { keywordService } from "./keyword-service";
 import { runKeywordJobs } from "./keyword-jobs";
 import type { KeywordProvider } from "./keyword-store";
+import { modelExecutions } from "./model-schema";
 import { modelExecution } from "./model-execution";
 import { spendingAccess } from "./provider-access";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -134,9 +135,46 @@ export function articleProvider(
   }
   async function model(key: string, role: ExecutionRole, task: ModelTask) {
     const saved = memo[key] ?? {};
-    if (saved.answer) return saved.answer;
     const id = requestId(run.id, key + (saved.retry ? "." + saved.retry : ""));
-    if (!saved.receipts) yieldIfNeeded();
+    const validate = (answer: ModelAttempt) => {
+      if (answer.failure === "uncertain")
+        throw new ArticleUncertain(
+          "The provider did not confirm this request.",
+        );
+      if (
+        answer.failure &&
+        (role !== "planner" ||
+          ["rejected", "unavailable", "refused"].includes(answer.failure))
+      )
+        throw new ArticleModelError(
+          "The " +
+            role +
+            " response failed (" +
+            answer.failure +
+            "). Check the provider before resuming.",
+        );
+      return answer;
+    };
+    if (saved.answer) return validate(saved.answer);
+    if (saved.receipts) {
+      const [prior] = await access("spend.read", (tx) =>
+        tx
+          .select({ attempts: modelExecutions.attempts })
+          .from(modelExecutions)
+          .where(
+            and(
+              matches(scope, modelExecutions),
+              eq(modelExecutions.role, role),
+              eq(modelExecutions.requestKey, id),
+            ),
+          ),
+      );
+      const last = prior?.attempts.at(-1);
+      if (!last)
+        throw new ArticleUncertain("The original model response is missing.");
+      return validate(last);
+    }
+    yieldIfNeeded();
     const delegated = role === "extractor" ? "researcher" : role;
     if (
       settings.mode === "agent" &&
@@ -214,7 +252,7 @@ export function articleProvider(
           "Model usage could not be confirmed. Check provider history before restarting.",
         );
     }
-    if (!saved.receipts) {
+    {
       const receipts = attempts.map((a) => ({
         step: key,
         id: a.responseId ?? id,
@@ -226,20 +264,11 @@ export function articleProvider(
         save(tx, key, {
           ...memo[key],
           receipts,
-          ...(settings.mode === "batch" ? { answer } : {}),
+          ...(memo[key]?.batch ? { answer } : {}),
         }),
       );
     }
-    if (answer.failure === "uncertain")
-      throw new ArticleUncertain("The model did not confirm this request.");
-    if (
-      answer.failure &&
-      ["rejected", "unavailable", "refused"].includes(answer.failure)
-    )
-      throw new ArticleModelError(
-        "The provider " + answer.failure + " the " + role + " request.",
-      );
-    return answer;
+    return validate(answer);
   }
   return {
     model,

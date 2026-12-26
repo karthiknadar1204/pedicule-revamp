@@ -254,7 +254,7 @@ export function Article({
           detail={
             command.action === "resume"
               ? "Continue from the last saved step. Further provider calls may use credits."
-              : "Stop this article. Provider requests already sent may still incur charges."
+              : "Stop this article and pause automation. Provider requests already sent may still incur charges."
           }
           command={command}
           pending={pending}
