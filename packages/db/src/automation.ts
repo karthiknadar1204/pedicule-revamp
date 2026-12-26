@@ -17,15 +17,15 @@ import {
 import type { Database } from "./index";
 import { connections, automationSettings } from "./provider-schema";
 import { matches, targets, type ProviderScope } from "./provider-targets";
-import { projects } from "./workspace-schema";
-import { required, tenant, authorize, WorkspaceError, type Tx } from "./tenant";
+import { spendingAccess } from "./provider-access";
+import { WorkspaceError, type Tx } from "./tenant";
 
 async function settings(tx: Tx, scope: ProviderScope): Promise<ModelSettings> {
   const [current] = await tx
     .select()
     .from(automationSettings)
     .where(matches(scope, automationSettings));
-  if (!current) return { version: 0, roles: {} } satisfies ModelSettings;
+  if (!current) return { version: 0, roles: {} };
   const roles = Object.fromEntries(
     Object.entries(current.roles).filter(([role]) =>
       Object.hasOwn(roleLabels, role),
@@ -49,7 +49,7 @@ async function choices(tx: Tx, scope: ProviderScope) {
         sql`pedicule.connection_granted(${scope.workspaceId},${scope.projectId},${connections.ownerId})`,
       ),
     )
-    .orderBy(desc(connections.updatedAt), desc(connections.id));
+    .orderBy(desc(connections.updatedAt), connections.id);
 }
 type Choices = Awaited<ReturnType<typeof choices>>;
 function resolve(
@@ -146,63 +146,49 @@ export function projectModels(
   actor: CurrentUser,
   scope: ProviderScope,
 ) {
-  const project = tenant(database, actor);
-  function access(update?: ModelSettings) {
-    return project.scoped(
-      scope.workspaceId,
-      scope.projectId,
-      update ? "write" : "read",
-      async (tx, role) => {
-        authorize(role, "spend");
-        required(
-          (
-            await tx
-              .select({ id: projects.id })
-              .from(projects)
-              .where(
-                and(
-                  eq(projects.workspaceId, scope.workspaceId),
-                  eq(projects.id, scope.projectId),
-                ),
-              )
-          )[0],
-        );
-        if (update && !modelSettings.safeParse(update).success)
+  const access = spendingAccess(
+    database,
+    actor,
+    scope.workspaceId,
+    scope.projectId,
+  );
+
+  function save(update: ModelSettings) {
+    return access("spend.write", async (tx) => {
+      if (!modelSettings.safeParse(update).success)
+        throw new WorkspaceError(400, "INVALID_INPUT");
+      const current = await settings(tx, scope);
+      if (current.version !== update.version)
+        throw new WorkspaceError(409, "QUEUE_CHANGED");
+      const pool = await choices(tx, scope);
+      const catalog = await targets(tx, scope);
+      for (const role of modelRoles) {
+        const selected = update.roles[role];
+        if (!selected) continue;
+        const primary = resolve(pool, selected.primary);
+        if (!primary) throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
+        if (!targetFor(primary, catalog))
           throw new WorkspaceError(400, "INVALID_INPUT");
-        const current = await settings(tx, scope);
-        if (update) {
-          const pool = await choices(tx, scope);
-          if (current.version !== update.version)
-            throw new WorkspaceError(409, "QUEUE_CHANGED");
-          const catalog = await targets(tx, scope);
-          for (const role of modelRoles) {
-            const selected = update.roles[role];
-            if (!selected) continue;
-            const primary = resolve(pool, selected.primary);
-            if (!primary)
-              throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
-            if (!targetFor(primary, catalog))
-              throw new WorkspaceError(400, "INVALID_INPUT");
-          }
-          const next = { roles: update.roles, version: current.version + 1 };
-          await tx
-            .insert(automationSettings)
-            .values({ ...scope, ...next })
-            .onConflictDoUpdate({
-              target: [
-                automationSettings.workspaceId,
-                automationSettings.projectId,
-              ],
-              set: {
-                version: next.version,
-                roles: sql`(${automationSettings.roles} - ARRAY['onboarding','assessment']) || ${JSON.stringify(update.roles)}::jsonb`,
-              },
-            });
-          return next;
-        }
-        return current;
-      },
-    );
+      }
+      const next = { roles: update.roles, version: current.version + 1 };
+      await tx
+        .insert(automationSettings)
+        .values({ ...scope, ...next })
+        .onConflictDoUpdate({
+          target: [
+            automationSettings.workspaceId,
+            automationSettings.projectId,
+          ],
+          set: {
+            version: next.version,
+            roles: sql`(${automationSettings.roles} - ${sql.param(modelRoles)}::text[]) || excluded.roles`,
+          },
+        });
+      return next;
+    });
   }
-  return { get: () => access(), save: (value: ModelSettings) => access(value) };
+  return {
+    get: () => access("spend.read", (tx) => settings(tx, scope)),
+    save,
+  };
 }

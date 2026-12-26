@@ -31,7 +31,8 @@ import {
   websiteInput,
   type ProviderScope,
 } from "./provider-targets";
-import { spendingService, spendingAccess } from "./spending";
+import { spendingService } from "./spending";
+import { spendingAccess } from "./provider-access";
 import { libraryService } from "./library";
 
 type Check = typeof checks.$inferSelect;

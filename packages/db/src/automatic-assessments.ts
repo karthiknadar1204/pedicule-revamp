@@ -20,7 +20,7 @@ import {
 import { assessmentRoute } from "./automation";
 import { matches, type ProviderScope } from "./provider-targets";
 import { required, WorkspaceError, type Tx } from "./tenant";
-import { spendingAccess } from "./spending";
+import { spendingAccess } from "./provider-access";
 import type { Database } from "./index";
 
 type Candidate = {

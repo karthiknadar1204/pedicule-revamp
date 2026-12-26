@@ -1,10 +1,12 @@
 import {
+  automationModels,
   isRouter,
   routerModel,
   type ProviderConnection,
   type ProviderState,
 } from "@repo/contracts";
 import { useRef, useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -127,20 +129,35 @@ export function Connections({
               Version {connection.version} · Updated{" "}
               {time(connection.updatedAt)}
             </p>
-            {connection.verifiedModels.length > 0 && (
-              <p>
-                {connection.supplier === "dataforseo"
-                  ? "Account verified for US English checks."
-                  : connection.verifiedModels
-                      .filter((model) => !model.startsWith("search:"))
-                      .map((model) =>
-                        connection.verifiedModels.includes("search:" + model)
-                          ? model + " + web"
-                          : model,
-                      )
-                      .join(", ")}
-              </p>
-            )}
+            {connection.verifiedModels.length > 0 &&
+              (connection.supplier === "dataforseo" ? (
+                <p>Account verified for US English checks.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {connection.verifiedModels
+                    .filter((model) => !model.startsWith("search:"))
+                    .map((model) => {
+                      const details = automationModels.find(
+                        (item) =>
+                          item.model === model &&
+                          item.supplier === connection.supplier,
+                      );
+                      return (
+                        <Badge
+                          key={model}
+                          title={model}
+                          variant="secondary"
+                          className="h-auto max-w-full wrap-anywhere whitespace-normal"
+                        >
+                          {details?.label ?? model}
+                          {connection.verifiedModels.includes(
+                            "search:" + model,
+                          ) && " + web"}
+                        </Badge>
+                      );
+                    })}
+                </div>
+              ))}
           </div>
           {connection.status !== "revoked" && (
             <div className={ui.buttons}>

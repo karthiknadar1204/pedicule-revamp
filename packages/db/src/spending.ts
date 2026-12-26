@@ -11,7 +11,6 @@ import {
   type ReserveInput,
   type MarketInput,
   type ProviderState,
-  type WorkspaceRole,
 } from "@repo/contracts";
 import { and, count, desc, eq, inArray, lte } from "drizzle-orm";
 import type { Database } from "./index";
@@ -23,7 +22,7 @@ import {
   providerWork,
   quotes,
 } from "./provider-schema";
-import { projects } from "./workspace-schema";
+import { spendingAccess } from "./provider-access";
 import { promptSets, setMembers } from "./library-schema";
 import {
   estimate,
@@ -32,7 +31,7 @@ import {
   type ProviderScope,
 } from "./provider-targets";
 import { credentialService, usableConnection } from "./provider-credentials";
-import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
+import { required, WorkspaceError, type Tx } from "./tenant";
 import { ledger } from "./usage";
 
 type Hold = typeof holds.$inferSelect;
@@ -80,39 +79,6 @@ export async function clearOutbox(tx: Tx, scope: ProviderScope, ids: string[]) {
     .where(
       and(matches(scope, providerOutbox), inArray(providerOutbox.workId, work)),
     );
-}
-
-export function spendingAccess(
-  database: Database,
-  actor: CurrentUser,
-  workspaceId: string,
-  projectId: string,
-) {
-  const { scoped } = tenant(database, actor);
-  return function access<T>(
-    mode: "reports.read" | "spend.read" | "spend.write",
-    action: (tx: Tx, role: WorkspaceRole) => Promise<T>,
-  ) {
-    return scoped(
-      workspaceId,
-      projectId,
-      mode === "spend.write" ? "write" : "read",
-      async (tx, role) => {
-        const [project] = await tx
-          .select({ id: projects.id })
-          .from(projects)
-          .where(
-            and(
-              eq(projects.workspaceId, workspaceId),
-              eq(projects.id, projectId),
-            ),
-          );
-        required(project);
-        authorize(role, mode === "reports.read" ? "reports.read" : "spend");
-        return action(tx, role);
-      },
-    );
-  };
 }
 
 export function spendingService(
