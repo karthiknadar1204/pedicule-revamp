@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { designContext } from "../src/native/design";
 import { analyzeImplementation } from "../src/native";
 import { fileRoute, publicPath } from "../src/native/routes";
 
@@ -445,4 +446,43 @@ test("public page imports select shared nested components without including unre
   ]);
   expect(report.metadata).toEqual(["src/app/page.tsx"]);
   expect(report.internalLinks).toEqual(["/docs"]);
+});
+
+test("site design receives only public examples and keeps shared styles and unrelated routes read-only", () => {
+  const data = {
+    "apps/web/app/page.tsx": "<main>Home</main>",
+    "apps/web/app/layout.tsx": 'import { Footer } from "@product/theme";',
+    "apps/web/app/articles/page.tsx": "<main>Articles</main>",
+    "apps/web/app/(app)/create/page.tsx": "Personal workspace",
+    "apps/web/app/api/page.tsx": "Internal",
+    "apps/web/app/internal/page.tsx": "Internal",
+    "apps/web/app/unlisted/page.tsx": "Sensitive draft",
+    "apps/web/app/terms/page.tsx": "Terms",
+    "apps/web/components/marketing-footer.tsx": "<footer>Links</footer>",
+    "apps/web/components/marketing-header.tsx":
+      "const u = process.env.SERVICE_URL",
+    "packages/theme/package.json": '{"name":"@product/theme"}',
+    "packages/theme/theme.css": ":root {--brand: purple;}",
+    "packages/theme/components/footer.tsx": "<footer>Shared</footer>",
+    "apps/other/app/page.tsx": "A different product",
+  };
+  const native = inspect(data, ["/", "/articles", "/terms"], "apps/web");
+  const result = designContext(native, "/articles", {
+    files: new Map(Object.entries(data)),
+    paths: Object.keys(data),
+    excluded: 0,
+  });
+  expect(result.selected.get("apps/web/app/page.tsx")).toContain("Home");
+  expect(result.selected.has("packages/theme/theme.css")).toBe(true);
+  expect(result.selected.has("packages/theme/components/footer.tsx")).toBe(
+    true,
+  );
+  expect(result.editable.has("packages/theme/components/footer.tsx")).toBe(
+    false,
+  );
+  expect(result.editable.has("apps/web/app/terms/page.tsx")).toBe(false);
+  expect(result.editable.has("apps/web/app/articles/page.tsx")).toBe(true);
+  expect([...result.selected.values()].join(" ")).not.toMatch(
+    /personal workspace|internal|sensitive draft|process\.env|different product/i,
+  );
 });
