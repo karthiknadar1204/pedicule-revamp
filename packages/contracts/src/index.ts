@@ -89,3 +89,4 @@ export * from "./search-monitor";
 export * from "./keyword-provider";
 export * from "./keywords";
 export * from "./model-judgments";
+export * from "./research";
