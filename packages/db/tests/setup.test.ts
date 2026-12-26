@@ -929,4 +929,24 @@ test("30A · a new activation queues one research run after the profile, with fr
   expect(
     await service.activate((await service.state(live)).revision, live, vault),
   ).toBeFalse();
+
+  const schedule = { enabled: true, articlesPerWeek: 1, policy: "v2" } as const;
+  await research.schedule(schedule);
+  await Promise.all([research.due(), research.due()]);
+  const delayed = await research.dashboard();
+  expect(delayed.runs).toHaveLength(1);
+  expect(Date.parse(delayed.schedule.nextAt!)).toBeGreaterThan(Date.now());
+  await admin`update research_runs set status='failed',result=null where id=${current}`;
+  await research.schedule(schedule);
+  await Promise.all([research.due(), research.due()]);
+  const resumed = await research.dashboard();
+  expect(resumed.runs).toHaveLength(2);
+  expect(resumed.runs[0]).toMatchObject({
+    scheduled: true,
+    status: "queued",
+    policy: "v2",
+    receipts: [],
+  });
+  await research.schedule({ ...schedule, enabled: false });
+  expect((await research.dashboard()).schedule.nextAt).toBeNull();
 });

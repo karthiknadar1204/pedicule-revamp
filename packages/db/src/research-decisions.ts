@@ -134,11 +134,11 @@ function summarize(
     candidates.set(row.keyword, {
       ...discovery(row.keyword),
       status: skipped ? "skipped" : "unresolved",
-      reason:
-        row.reason ??
-        (skipped
-          ? "Outside the qualification batch"
-          : "Qualification unavailable"),
+      reason: skipped
+        ? (row.reason ?? "Outside the qualification batch")
+        : row.reason === "Missing judgment"
+          ? "Missing qualification result"
+          : "Qualification unavailable",
       volume: raw?.volume ?? null,
       difficulty: raw?.kd ?? null,
     });
@@ -263,7 +263,9 @@ export async function decideResearch(
         : "Domain strength was unavailable. The most conservative difficulty limit was used."),
     metrics.modelFirst.error &&
       "The initial model suggestions could not be evaluated in full.",
-    metrics.failures.length > 0 && "Some keyword searches were unavailable.",
+    (metrics.failures.length > 0 || metrics.wider.failures.length > 0) &&
+      "Some keyword searches were unavailable.",
+    metrics.proposeError && "Wider research could not finish.",
     metrics.judgeError && "Some qualification results were unavailable.",
     metrics.kdRecovery.error && "Some difficulty scores remain unknown.",
     metrics.serp.failures.length > 0 &&
