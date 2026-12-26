@@ -33,6 +33,7 @@ export function ledger(sql: SQL, name: string) {
   async function create() {
     await sql`create table ${table} (
       operation uuid primary key, proof text not null, response text unique,
+      probed_at timestamptz not null default clock_timestamp(),
       probes int not null default 0, submissions int not null default 0,
       recoveries int not null default 0, cost int
     )`;

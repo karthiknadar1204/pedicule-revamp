@@ -143,6 +143,22 @@ test("Inngest resumes a killed worker on either side of provider acceptance and 
         await sql`select count(*)::int as n from provider_verifications where id=${id}`;
       expect(receipt.n).toBe(pause === "finish" ? 1 : 0);
       await runtime.start();
+      if (pause === "submit") {
+        const other = await first.service.start({
+          ...first.input(),
+          mode: "access",
+        });
+        await workflows.dispatch(other.id);
+        await first.state(other.id, "completed");
+        const [order] =
+          await sql`select l.probed_at >= v.created_at as serialized from ${sql(table)} l
+          join provider_verifications v on v.id=${id} where l.operation=${other.id}`;
+        expect(order.serialized).toBe(true);
+        expect(await ledgerStore.read(other.id)).toMatchObject({
+          probes: 1,
+          submissions: 0,
+        });
+      }
       if (pause === "accepted") {
         const pending = await first.state(id, "uncertain");
         expect(pending.canReconcile).toBe(true);
