@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { searchSetupScopes } from "@repo/contracts";
 import type {
   GoogleRefresh,
   GoogleService,
@@ -32,8 +33,14 @@ export async function beginGoogle(
   config: GoogleConfig,
   services: GoogleService[],
   state: string,
+  setupAccess?: boolean,
 ) {
-  if (!state || !services.length) throw new GoogleError("invalid");
+  if (
+    !state ||
+    !services.length ||
+    (setupAccess && !services.includes("search"))
+  )
+    throw new GoogleError("invalid");
   const client = new OAuth2Client(config);
   const { codeVerifier, codeChallenge } =
     await client.generateCodeVerifierAsync();
@@ -41,7 +48,15 @@ export async function beginGoogle(
   const url = client.generateAuthUrl({
     access_type: "offline",
     include_granted_scopes: true,
-    scope: ["openid", "email", ...new Set(services.map((s) => scopes[s]))],
+    scope: [
+      "openid",
+      "email",
+      ...new Set(
+        services.flatMap((s) =>
+          setupAccess && s === "search" ? [...searchSetupScopes] : [scopes[s]],
+        ),
+      ),
+    ],
     prompt: "consent select_account",
     state,
     nonce: nonce(codeVerifier),
@@ -90,8 +105,10 @@ export function exchangeGoogle(
     )
       throw new GoogleError("invalid");
     const granted = tokens.scope.split(/\s+/);
-    const services = (Object.keys(scopes) as GoogleService[]).filter((s) =>
-      granted.includes(scopes[s]),
+    const services = (Object.keys(scopes) as GoogleService[]).filter(
+      (s) =>
+        granted.includes(scopes[s]) ||
+        (s === "search" && granted.includes(searchSetupScopes[0])),
     );
     if (!services.length) throw new GoogleError("forbidden");
     return {
@@ -147,9 +164,9 @@ export async function withGoogleAccess<T>(
 export async function revokeGoogle(refreshToken: string): Promise<void> {
   try {
     await request(() =>
-      new OAuth2Client({ transporterOptions: transport }).revokeToken(
-        refreshToken,
-      ),
+      new OAuth2Client({
+        transporterOptions: { ...transport, timeout: 5000 },
+      }).revokeToken(refreshToken),
     );
   } catch (error) {
     if (!(error instanceof InvalidGoogleToken)) throw error;

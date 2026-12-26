@@ -1,5 +1,6 @@
 import type { RepositoryInspection } from "./inspection";
-import { googleMatch, type GoogleProperty } from "./google";
+import type { GoogleProperty } from "./google";
+import { searchCandidates } from "./search-setup";
 import { normalizeWebsite } from "./sites";
 import { z } from "zod/mini";
 import type { Qualification } from "./qualification";
@@ -162,16 +163,10 @@ export type SetupState = SetupSummary & {
 };
 
 export function setupProperty(address: string, property: GoogleProperty) {
-  if (property.service !== "search") return false;
-  const root = new URL(address);
-  const folder = root.pathname.replace(/\/$/, "");
-  if (folder) return property.id === root.origin + folder + "/";
-  if (googleMatch(address, property)) return true;
-  if (property.id.startsWith("sc-domain:")) return false;
-  root.hostname = root.hostname.startsWith("www.")
-    ? root.hostname.slice(4)
-    : "www." + root.hostname;
-  return googleMatch(root.href, property);
+  return (
+    property.service === "search" &&
+    searchCandidates(address).includes(property.id)
+  );
 }
 export function websiteIdentity(address: string) {
   const u = normalizeWebsite(address);

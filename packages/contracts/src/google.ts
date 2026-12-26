@@ -36,18 +36,24 @@ export type GoogleRefresh = Pick<
   "accessToken" | "refreshToken" | "expiresAt"
 >;
 export type GoogleReportKind =
-  "totals" | "pages" | "queries" | "sessions" | "events";
+  "totals" | "pages" | "queries" | "pairs" | "hours" | "sessions" | "events";
 export type GoogleRequest = {
   property: GoogleProperty;
   report: GoogleReportKind;
   from: string;
   to: string;
   offset: number;
+  firstSync?: boolean;
+  fresh?: boolean;
+  siteUrl?: string | null;
 };
 export type GoogleRow = {
   date: string;
   key: string;
   source: string;
+  country?: string;
+  device?: string;
+  provisional?: boolean;
   clicks: number;
   impressions: number;
   position: number | null;
@@ -58,11 +64,18 @@ export type GoogleRow = {
 };
 export type GoogleBatch = {
   rows: GoogleRow[];
+  hours?: {
+    at: string;
+    clicks: number;
+    impressions: number;
+    provisional: boolean;
+  }[];
   next: number | null;
   limited: boolean;
 };
 
 export const googleGrant = z.object({
+  setupAccess: z.optional(z.boolean()),
   id: resourceId,
   email: z.string(),
   services: z.array(googleServiceName),
@@ -91,6 +104,7 @@ export const googleLink = z.object({
 });
 export type GoogleLink = z.infer<typeof googleLink>;
 export const googleStatus = z.object({
+  setupEnabled: z.optional(z.boolean()),
   configured: z.boolean(),
   siteUrl: z.nullable(z.string()),
   grants: z.array(googleGrant),
@@ -153,6 +167,7 @@ export function googleMatch(siteUrl: string | null, property: GoogleProperty) {
 }
 
 export const googleStart = z.strictObject({
+  setupAccess: z.optional(z.boolean()),
   setup: z.optional(z.boolean()),
   workspaceId: resourceId,
   projectId: resourceId,

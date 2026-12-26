@@ -7,6 +7,7 @@ import {
   type searchconsole_v1,
 } from "@googleapis/searchconsole";
 import type { GoogleBatch, GoogleRequest, GoogleRow } from "@repo/contracts";
+import { searchHours } from "./hourly";
 import { authorized, GoogleError, request } from "./request";
 
 const batchSize = 1000;
@@ -51,6 +52,7 @@ export function searchQuery(
   const { report, property } = query;
   if (
     property.service !== "search" ||
+    report === "hours" ||
     report === "sessions" ||
     report === "events"
   )
@@ -59,13 +61,15 @@ export function searchQuery(
     startDate: query.from,
     endDate: query.to,
     type: "web",
-    dataState: "final",
+    dataState: query.fresh ? "all" : "final",
     dimensions: {
       totals: ["date"],
       pages: ["date", "page"],
       queries: ["date", "query"],
+      pairs: ["date", "query", "page", "country", "device"],
     }[report],
-    aggregationType: report === "pages" ? "auto" : "byProperty",
+    aggregationType:
+      report === "pages" || report === "pairs" ? "auto" : "byProperty",
     rowLimit: batchSize,
     startRow: query.offset,
   };
@@ -75,17 +79,41 @@ export function searchBatch(
   query: GoogleRequest,
   data: searchconsole_v1.Schema$SearchAnalyticsQueryResponse,
 ): GoogleBatch {
+  const pairs = query.report === "pairs";
+  const metadata = data.metadata as
+    | (searchconsole_v1.Schema$Metadata & {
+        first_incomplete_date?: string;
+      })
+    | undefined;
+  const incomplete =
+    metadata?.firstIncompleteDate ?? metadata?.first_incomplete_date;
+  if (pairs && data.responseAggregationType === "byProperty")
+    throw new GoogleError("invalid");
   const rows = (data.rows ?? []).map(
     ({ keys, clicks, impressions, position }) => {
-      const [date, key = ""] = keys ?? [];
+      const [date, key = "", page, country, device] = keys ?? [];
       if (!date || (query.report === "totals") !== (key === ""))
         throw new GoogleError("invalid");
-      return {
-        ...row(date, key, "", query),
-        clicks: count(clicks),
-        impressions: count(impressions),
-        position: position == null ? null : number(position),
-      };
+      const item = row(date, key, "", query);
+      if (pairs) {
+        if (
+          !page ||
+          !/^https?:\/\//i.test(page) ||
+          !country ||
+          !/^[a-z]{3}$/i.test(country) ||
+          !device ||
+          !/^(desktop|mobile|tablet)$/i.test(device)
+        )
+          throw new GoogleError("invalid");
+        item.source = page;
+        item.country = country.toLowerCase();
+        item.device = device.toUpperCase();
+      }
+      item.provisional = !!incomplete && date >= incomplete;
+      item.clicks = count(clicks);
+      item.impressions = count(impressions);
+      item.position = position == null ? null : number(position);
+      return item;
     },
   );
   const offset = query.offset + rows.length;
@@ -239,7 +267,16 @@ export function googleBatch(
         siteUrl: query.property.id,
         requestBody: searchQuery(query),
       });
-      return searchBatch(query, data);
+      const batch = searchBatch(query, data);
+      if (query.report === "totals" && query.offset === 0 && query.fresh) {
+        try {
+          batch.hours = await searchHours(accessToken, query.property);
+        } catch (error) {
+          if (!(error instanceof GoogleError)) throw error;
+          console.warn("Hourly Search Console import skipped", error.kind);
+        }
+      }
+      return batch;
     }
     const { data } = await analyticsdata({
       version: "v1beta",

@@ -83,3 +83,6 @@ export * from "./setup";
 export * from "./native";
 export * from "./identity";
 export * from "./inspection";
+export * from "./search-intelligence";
+export * from "./search-setup";
+export * from "./search-monitor";
