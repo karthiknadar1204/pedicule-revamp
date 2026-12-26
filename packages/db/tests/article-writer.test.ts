@@ -223,6 +223,21 @@ test("coverage, FAQ overlap and article-specific layout follow the measured inpu
 test("a contribution needs exact supporting evidence in its own section", () => {
   const outline = articleOutline.parse(plan);
   expect(outlineSupport(outline, sheet).issues).toEqual([]);
+  expect(
+    outlineSupport(
+      { ...outline, gain: { ...outline.gain, backedBy: ["f1"] } },
+      sheet,
+    ),
+  ).toMatchObject({
+    unsupported: false,
+    issues: ["A comparison table needs evidence from two different sources."],
+  });
+  expect(
+    outlineSupport(
+      { ...outline, gain: { ...outline.gain, backedBy: ["absent"] } },
+      sheet,
+    ).unsupported,
+  ).toBe(true);
   const elsewhere = {
     ...outline,
     sections: plan.sections.map((s) => ({ ...s, factIds: ["f1"] })),

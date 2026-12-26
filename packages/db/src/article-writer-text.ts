@@ -42,10 +42,12 @@ export function articleRequest(
     kind: "generate",
     format: "text",
     search: false,
-    maxOutputTokens: 10000,
+    maxOutputTokens: 16000,
     instructions: [
       authorRules,
       modes[archetype],
+      "Treat outline review notes as corrections to make when writing. Only use supplied verified IDs. Never invent a second source to make a comparison. If only one source supports the decision, explain its own options without comparing it with others.",
+
       "Write only the article in Markdown. Use a single H1 equal to the approved title. Deliver the answer immediately. Use the exact keyword naturally in the first 120 words. Respect targetWords without padding. Cover the intent, carry out the promised example or decision and keep H2 text identical to the planned headings. Deliver the result of each section in a form the reader can apply. Use meaningful short paragraphs, lists and concrete examples. No HTML, byline, references list or frontmatter.",
       layout.summary
         ? "Immediately after H1 open a block quote with > **TL;DR:** and two or three brief sentences stating the answer and the deciding rule."
@@ -63,6 +65,7 @@ export function articleRequest(
     ].join("\n"),
     state: {
       ...articleContext(input, sheet),
+      outlineCorrections: plan.reviews.at(-1)?.issues ?? [],
       targetWords,
       plan: {
         title,

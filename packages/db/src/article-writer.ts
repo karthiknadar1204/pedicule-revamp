@@ -35,8 +35,8 @@ export async function writeArticle(
     throw new ArticlePark(
       "Replan this article for the selected destination before writing.",
     );
-  const { issues } = outlineSupport(plan, sheet);
-  if (issues.length) throw new ArticlePark(issues.join(" "));
+  const { issues, unsupported } = outlineSupport(plan, sheet);
+  if (unsupported) throw new ArticlePark(issues.join(" "));
   const text = input.submission
     ? submittedBody(input.submission, sheet)
     : ((

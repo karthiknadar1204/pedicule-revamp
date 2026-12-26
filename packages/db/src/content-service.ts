@@ -388,6 +388,7 @@ export function contentService(
           reason: null,
           position: null,
         });
+        config.message = null;
         return save(message(action === "restore" ? "Restored" : "Approved"));
       }
       const park = action === "park" && row.status === "approved";
