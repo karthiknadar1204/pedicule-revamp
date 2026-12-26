@@ -359,6 +359,23 @@ const sourceNames = {
   refresh: "Domain refresh",
 };
 
+const receiptMessages: Record<string, string> = {
+  INSUFFICIENT_BALANCE: errors.INSUFFICIENT_BALANCE,
+  BALANCE_UNAVAILABLE: errors.BALANCE_UNAVAILABLE,
+  balance: errors.INSUFFICIENT_BALANCE,
+  credentials: "Check website verification and your DataForSEO connection.",
+  untracked: "Tracking stopped before this check started.",
+  disabled: "Scheduled checks were turned off.",
+  interrupted: "The worker stopped before recording a receipt.",
+  expired: "The task expired without a confirmed result.",
+  invalid:
+    "DataForSEO could not process this request. Review the terms and market.",
+  transient: "DataForSEO reported a temporary error.",
+  unavailable:
+    "Check whether your DataForSEO account has access to this service.",
+  reviewed: "Closed after checking the provider history.",
+};
+
 export function Receipt({
   data,
   path,
@@ -368,6 +385,7 @@ export function Receipt({
   select,
 }: Actions & { receipt: KeywordReceipt; select: (keyword: string) => void }) {
   const { input, response, source, id, status, reason } = receipt;
+  const issue = reason ?? response?.failure;
   const { run, pending, error, clearError } = useMutation();
   const [providerId, setProviderId] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -436,8 +454,10 @@ export function Receipt({
           </div>
         )}
       </dl>
-      {(reason || response?.failure) && (
-        <p role="alert">{reason ?? response?.failure}</p>
+      {issue && (
+        <p role={status === "closed" ? "status" : "alert"}>
+          {receiptMessages[issue] ?? issue}
+        </p>
       )}
       {data.canManage && status === "pending" && (
         <Button
@@ -447,7 +467,7 @@ export function Receipt({
             run(async (send) => {
               await send(path + "/collect", "POST", { id }, errors);
               updated(
-                "Checked the existing task without purchasing a new one.",
+                "Requested an update for the existing task. No new charge.",
                 "Activity",
               );
             })

@@ -18,6 +18,7 @@ import {
   keywordAccount,
   checkBalance,
   assertBalance,
+  recordCharge,
   inMarket,
   marketFor,
   type KeywordProvider,
@@ -81,7 +82,7 @@ function sameKey(
     account.version === row.version
   );
 }
-async function schedule(
+export async function scheduleKeywordTasks(
   tx: Tx,
   scope: Scope,
   vault: string | undefined,
@@ -216,7 +217,7 @@ async function schedule(
       .where(where);
   }
 }
-async function confirm(
+export async function confirmShallowMiss(
   tx: Tx,
   scope: Scope,
   key: Account,
@@ -255,7 +256,17 @@ async function confirm(
       tx,
       scope,
       key,
-      { ...input, depth: 100, sweep: false, tag: randomUUID() },
+      {
+        ...input,
+        depth: 100,
+        sweep: false,
+        tag: randomUUID(),
+        scheduled: task.source === "daily",
+        maxCostMicros:
+          input.maxCostMicros === undefined
+            ? undefined
+            : input.maxCostMicros - response.costMicros,
+      },
       "confirm",
     );
 }
@@ -307,7 +318,8 @@ async function claim(
     )
       return close("failed", "untracked");
     if (
-      ["sweep", "refresh", "daily"].includes(task.source) &&
+      (["sweep", "refresh", "daily"].includes(task.source) ||
+        (task.source === "confirm" && task.input.scheduled)) &&
       (!market?.enabled || !sameKey(key, market))
     )
       return close("failed", "disabled");
@@ -337,7 +349,7 @@ export async function runKeywordJobs(
   const access = scoped(database, scope);
   const due = await access(async (tx) => {
     const now = new Date();
-    await schedule(tx, scope, vault, now);
+    await scheduleKeywordTasks(tx, scope, vault, now);
     return tx
       .select({ id: tasks.id })
       .from(tasks)
@@ -369,13 +381,18 @@ export async function runKeywordJobs(
             )
           : task.response;
     } else {
+      let pricing;
       try {
         provider.keywordPlan(task.input);
-        assertBalance(
-          (await checkBalance(provider, key, false)).balance,
-          key.prior,
-          estimate(task.input),
-        );
+        pricing = await checkBalance(provider, key, false);
+        const { balance, rates } = pricing;
+        const cost = estimate(task.input, rates);
+        if (
+          task.input.maxCostMicros !== undefined &&
+          cost > task.input.maxCostMicros
+        )
+          throw new WorkspaceError(409, "QUOTE_CHANGED");
+        assertBalance(balance, key.prior, cost);
       } catch (error) {
         await access((tx) =>
           tx
@@ -397,6 +414,7 @@ export async function runKeywordJobs(
         continue;
       }
       response = await provider.runKeyword(key.key, task.input);
+      recordCharge(key, pricing, response.costMicros);
     }
     await access(async (tx) => {
       const now = new Date();
@@ -420,7 +438,7 @@ export async function runKeywordJobs(
         )
         .returning({ id: tasks.id });
       if (saved && response.status === "complete")
-        await confirm(tx, scope, key, task, response, now);
+        await confirmShallowMiss(tx, scope, key, task, response, now);
     });
   }
   return due.length;

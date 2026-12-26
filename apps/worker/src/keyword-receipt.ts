@@ -1,11 +1,12 @@
 import {
   count,
+  dataForSeoTaskId,
   object,
   records,
   type KeywordResponse,
   type ObjectFields,
 } from "@repo/contracts";
-import { type KeywordPlan, taskId } from "./keyword-plan";
+import type { KeywordPlan } from "./keyword-plan";
 import {
   domainStrength,
   keywordMetrics,
@@ -114,7 +115,8 @@ export function keywordReceipt(
   const row = Array.isArray(tasks) && tasks.length === 1 ? tasks[0] : null;
   if (!object(row)) return interrupted(plan, data.status_code);
   const code = count(row.status_code) ? row.status_code : 0;
-  const id = typeof row.id === "string" && taskId.test(row.id) ? row.id : null;
+  const id =
+    typeof row.id === "string" && dataForSeoTaskId.test(row.id) ? row.id : null;
   const billed = micros(row.cost);
   const same =
     id &&

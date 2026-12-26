@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   keywordReadiness,
   type KeywordInput,
+  type KeywordRates,
   type KeywordResponse,
   type KeywordDashboard,
 } from "@repo/contracts";
@@ -18,7 +19,9 @@ import { type Tx, WorkspaceError } from "./tenant";
 import { type Market, validateMarket } from "./keyword-rules";
 
 export type KeywordProvider = {
-  keywordBalance: (key: string) => Promise<number | null>;
+  keywordPricing: (
+    key: string,
+  ) => Promise<{ balance: number; rates: KeywordRates } | null>;
   keywordPlan: (input: KeywordInput) => unknown;
   runKeyword: (key: string, input: KeywordInput) => Promise<KeywordResponse>;
   readyRanks: (key: string) => Promise<string[] | null>;
@@ -90,7 +93,7 @@ export async function keywordAccount(
 export type Account = NonNullable<Awaited<ReturnType<typeof keywordAccount>>>;
 const balances = new Map<
   string,
-  { balance: number | null; checkedAt: string }
+  { balance: number | null; checkedAt: string; rates: KeywordRates }
 >();
 export async function checkBalance(
   provider: KeywordProvider,
@@ -105,12 +108,31 @@ export async function checkBalance(
     Date.parse(previous.checkedAt) > Date.now() - 300000
   )
     return previous;
-  const balance = await provider.keywordBalance(account.key);
-  const read = { balance, checkedAt: new Date().toISOString() };
+  const pricing = await provider.keywordPricing(account.key);
+  const read = {
+    balance: pricing?.balance ?? null,
+    rates: pricing?.rates ?? {},
+    checkedAt: new Date().toISOString(),
+  };
   for (const [key, row] of balances)
     if (Date.parse(row.checkedAt) <= Date.now() - 300000) balances.delete(key);
   balances.set(id, read);
   return read;
+}
+export function recordCharge(
+  account: Account,
+  pricing: Awaited<ReturnType<typeof checkBalance>>,
+  costMicros: number,
+) {
+  if (!costMicros) return;
+  const id = account.id + "." + account.version;
+  const cached = balances.get(id);
+  if (cached !== pricing) {
+    balances.delete(id);
+    return;
+  }
+  if (cached.balance !== null)
+    cached.balance = (Math.round(cached.balance * 1e6) - costMicros) / 1e6;
 }
 export function assertBalance(
   balance: number | null,

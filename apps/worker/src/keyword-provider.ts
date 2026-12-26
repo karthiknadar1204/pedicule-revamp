@@ -1,4 +1,5 @@
 import {
+  dataForSeoTaskId,
   object,
   rankDepthLadder,
   records,
@@ -11,7 +12,6 @@ import {
 import {
   keywordPlan,
   rankPlan,
-  taskId,
   organic,
   type KeywordPlan,
 } from "./keyword-plan";
@@ -166,14 +166,10 @@ export async function keywordPricing(key: string) {
     : null;
 }
 
-export async function keywordBalance(key: string) {
-  return (await keywordPricing(key))?.balance ?? null;
-}
-
 export async function readyRanks(key: string) {
   const rows = await freeLookup(key, organic + "/tasks_ready");
   if (!rows) return null;
   return rows.flatMap((row) =>
-    typeof row.id === "string" && taskId.test(row.id) ? [row.id] : [],
+    typeof row.id === "string" && dataForSeoTaskId.test(row.id) ? [row.id] : [],
   );
 }

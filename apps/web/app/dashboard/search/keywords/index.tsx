@@ -408,6 +408,11 @@ export default function Keywords(props: Props) {
           redirect: "error",
           signal: controller.signal,
         });
+        if (controller.signal.aborted) return;
+        if ([401, 403, 404].includes(response.status)) {
+          setResult({ path: endpoint, data: null, stale: false });
+          return;
+        }
         if (!response.ok) throw new Error();
         const data: KeywordDashboard = await response.json();
         if (controller.signal.aborted) return;

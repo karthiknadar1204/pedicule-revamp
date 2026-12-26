@@ -8,6 +8,7 @@ import {
   normalizeKeywords,
   type KeywordRequest,
   type KeywordInput,
+  type KeywordRates,
   type KeywordCountry,
   type KeywordHistory,
   type TrackedKeyword,
@@ -98,10 +99,10 @@ export function cacheMatch(row: KeywordTask, input: KeywordInput, at: Date) {
       row.input.limit
   );
 }
-export function estimate(input: KeywordInput) {
-  const posted = keywordQuoteMicros(input);
+export function estimate(input: KeywordInput, rates: KeywordRates) {
+  const posted = keywordQuoteMicros(input, rates);
   return input.operation === "rank" && input.depth === 30
-    ? posted + keywordQuoteMicros({ ...input, depth: 100 })
+    ? posted + keywordQuoteMicros({ ...input, depth: 100 }, rates)
     : posted;
 }
 export function receipt(row: KeywordTask): KeywordReceipt {
@@ -175,9 +176,7 @@ export function trackedRanks(
     });
     records.set(keyword, history);
   }
-  const volumes = new Map(
-    measurements(rows).map((m) => [m.keyword, m.volume ?? 0]),
-  );
+  const volumes = new Map(measurements(rows).map((m) => [m.keyword, m.volume]));
   return terms
     .map((term) => {
       const history = (records.get(term.keyword) ?? []).sort((a, b) =>
@@ -208,7 +207,8 @@ export function trackedRanks(
     .sort(
       (a, b) =>
         (a.position ?? Infinity) - (b.position ?? Infinity) ||
-        (volumes.get(b.keyword) ?? 0) - (volumes.get(a.keyword) ?? 0) ||
+        (volumes.get(b.keyword) ?? b.reported?.volume ?? -1) -
+          (volumes.get(a.keyword) ?? a.reported?.volume ?? -1) ||
         a.keyword.localeCompare(b.keyword),
     );
 }

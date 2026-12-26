@@ -1,4 +1,5 @@
 import {
+  dataForSeoTaskId,
   keywordLanguage,
   keywordLocations,
   keywordOperation,
@@ -18,7 +19,6 @@ export type KeywordPlan = {
   postedMicros: number;
   advanced: boolean;
 };
-export const taskId = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 export const organic = "serp/google/organic";
 const labs = "dataforseo_labs/google/";
 function taskTag(value: string) {
@@ -132,7 +132,7 @@ export function rankPlan(
   tag: string,
 ): KeywordPlan {
   if (
-    !taskId.test(id) ||
+    !dataForSeoTaskId.test(id) ||
     !taskTag(tag) ||
     !Number.isSafeInteger(postedMicros) ||
     postedMicros < 0

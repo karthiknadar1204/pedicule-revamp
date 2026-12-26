@@ -1,5 +1,6 @@
 import {
   keywordQuote,
+  keywordTrackLimit,
   normalizeKeywords,
   type KeywordQuote,
   type RankDepth,
@@ -45,7 +46,7 @@ const researchOptions = Object.entries(names)
   .filter(([key]) => key !== "track")
   .map(([value, label]) => ({ value: value as RequestKind, label }));
 const termLimit = (kind: RequestKind) => {
-  if (kind === "track") return 200;
+  if (kind === "track") return keywordTrackLimit;
   if (kind === "rank") return 100;
   if (kind === "overview" || kind === "volume") return 700;
   if (kind === "difficulty") return 1000;

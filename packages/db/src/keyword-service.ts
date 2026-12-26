@@ -3,6 +3,7 @@ import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import {
   normalizeKeywords,
   keywordQuote,
+  keywordTrackLimit,
   keywordLocations,
   type KeywordInput,
   type KeywordQuote,
@@ -167,7 +168,7 @@ export function keywordService(
   ) {
     const market = validateMarket(input),
       keywords = normalizeKeywords(input.keywords);
-    if (!keywords.length || keywords.length > 200) invalid();
+    if (!keywords.length || keywords.length > keywordTrackLimit) invalid();
     return write(async (tx) => {
       const prior = await marketFor(tx, scope, market);
       const tracked = input.tracked
@@ -315,15 +316,11 @@ export function keywordService(
         return { ...plan, hit };
       },
     );
-    const costMicros = hit
-      ? 0
-      : inputs.reduce((n, input) => n + estimate(input), 0);
-    if (!hit)
-      assertBalance(
-        (await checkBalance(provider, key, false)).balance,
-        key.prior,
-        costMicros,
-      );
+    const pricing = hit ? null : await checkBalance(provider, key, false);
+    const costMicros = pricing
+      ? inputs.reduce((n, input) => n + estimate(input, pricing.rates), 0)
+      : 0;
+    if (pricing) assertBalance(pricing.balance, key.prior, costMicros);
     const payload = {
       id: randomUUID(),
       receiptIds: hit ? [hit.id] : inputs.map((i) => i.tag),
@@ -353,11 +350,7 @@ export function keywordService(
       throw new WorkspaceError(409, "QUOTE_EXPIRED");
     const hit = await cached(tx, inputs, fresh);
     if (quote.cached && hit?.id === quote.receiptIds[0]) return;
-    if (
-      hit ||
-      quote.cached ||
-      quote.costMicros !== inputs.reduce((n, input) => n + estimate(input), 0)
-    )
+    if (hit || quote.cached || inputs.length !== quote.count)
       throw new WorkspaceError(409, "QUOTE_CHANGED");
     await collision(tx, scope, inputs.map(fingerprint));
     await tx.insert(tasks).values(
@@ -366,7 +359,11 @@ export function keywordService(
         return {
           ...scope,
           id,
-          input: { ...input, tag: id },
+          input: {
+            ...input,
+            tag: id,
+            maxCostMicros: quote.costMicros / inputs.length,
+          },
           fingerprint: fingerprint(input),
           requesterId: actor.id,
           connectionId: key.id,

@@ -1,6 +1,8 @@
 import { z } from "zod/mini";
 import { count } from "./receipt-values";
 
+export const dataForSeoTaskId = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+export const keywordTrackLimit = 200;
 export const keywordLocations = {
   US: {
     country: "usa",
@@ -117,6 +119,8 @@ export type KeywordInput = {
   language: string;
   depth: RankDepth;
   limit: number;
+  scheduled?: boolean;
+  maxCostMicros?: number;
   sweep: boolean;
   tag: string;
 };

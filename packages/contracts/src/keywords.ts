@@ -1,5 +1,6 @@
 import { z } from "zod/mini";
 import {
+  dataForSeoTaskId,
   keywordCountry,
   keywordOperation,
   type KeywordCountry,
@@ -52,7 +53,7 @@ export const keywordSchedule = z.strictObject({
 });
 export const keywordResolve = z.strictObject({
   id: resourceId,
-  providerId: z.nullable(resourceId),
+  providerId: z.nullable(z.string().check(z.regex(dataForSeoTaskId))),
 });
 export const keywordSuggest = z.strictObject({
   seed: z.string().check(z.minLength(1), z.maxLength(80)),
