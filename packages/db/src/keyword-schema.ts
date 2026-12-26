@@ -2,6 +2,7 @@ import type {
   KeywordCountry,
   KeywordInput,
   KeywordReceipt,
+  ReportedKeyword,
   KeywordResponse,
 } from "@repo/contracts";
 import { sql } from "drizzle-orm";
@@ -27,7 +28,12 @@ const scope = () => ({
   workspaceId: uuid("workspace_id").notNull(),
   projectId: uuid("project_id").notNull(),
 });
-export type TrackedTerm = { id: string; keyword: string; createdAt: string };
+export type TrackedTerm = {
+  id: string;
+  keyword: string;
+  createdAt: string;
+  reported?: ReportedKeyword;
+};
 export const keywordMarkets = pgTable(
   "keyword_markets",
   {

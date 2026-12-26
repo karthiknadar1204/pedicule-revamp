@@ -38,6 +38,11 @@ function projectLabel(project: ProjectChoice) {
 }
 
 const extraScopes = [
+  {
+    name: "keywords",
+    label:
+      "Track keywords, request Google suggestions and run paid DataForSEO research with your key. New tracked terms join any active schedule.",
+  },
   { name: "prompts", label: "Create draft buyer questions" },
   {
     name: "checks",

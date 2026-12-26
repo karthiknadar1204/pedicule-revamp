@@ -34,6 +34,8 @@ import {
   type Database,
 } from "@repo/db";
 import { z } from "zod";
+import * as keywords from "./agent-keywords";
+import type { WorkflowControl } from "./workflows";
 import type { agentScopes } from "./agent-oauth";
 
 export type AgentContext = {
@@ -42,6 +44,7 @@ export type AgentContext = {
   workspaceId: string;
   projectId: string;
   vaultKey: string | undefined;
+  workflows: WorkflowControl | undefined;
 };
 
 function operation<T extends z.ZodObject>(
@@ -431,6 +434,48 @@ export const operations = [
         projectId: c.projectId,
         page: String(page ?? 1),
       }),
+  ),
+  operation(
+    "get_rankings",
+    "Read a tracked keyword or all project rankings for the last 30 days or a custom window. Set both country and language for another market. checked=false means no completed observation.",
+    keywords.rankings,
+    "read",
+    keywords.ranks,
+  ),
+  operation(
+    "get_keyword_results",
+    "Poll previous keyword_ideas or check_serp receipts with receiptIds, country, language and limit. Returns saved results and recorded DataForSEO charges in microdollars without repeating a request.",
+    keywords.results,
+    "read",
+    keywords.lookup,
+  ),
+  operation(
+    "track_keywords",
+    "Track terms in the project market or specify country and language. Existing schedules include added terms. Optional supplied metrics are recorded separately from provider measurements.",
+    keywords.tracking,
+    "keywords",
+    keywords.track,
+  ),
+  operation(
+    "suggest_keywords",
+    "Find unmetered Google Autocomplete suggestions for one seed with up to eight modifiers in the project language or an explicit language.",
+    keywords.suggestions,
+    "keywords",
+    keywords.suggest,
+  ),
+  operation(
+    "keyword_ideas",
+    "Expand up to five seeds using DataForSEO. Provide country and language together for another market. Returns cached results or a signed cost preview in microdollars. To submit, repeat the same request with the approved confirm object. Poll get_keyword_results for results.",
+    keywords.ideas,
+    "keywords",
+    keywords.expand,
+  ),
+  operation(
+    "check_serp",
+    "Preview a live Google results check for one term. Provide country and language together for another market. To spend project DataForSEO credits, repeat the request with the approved confirm object in microdollars. Poll get_keyword_results for saved results.",
+    keywords.serp,
+    "keywords",
+    keywords.live,
   ),
   operation(
     "get_check_options",

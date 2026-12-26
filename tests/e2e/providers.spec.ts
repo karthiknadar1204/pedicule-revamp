@@ -480,6 +480,7 @@ test("rotation and revocation hide credentials and cannot silently change the pa
     "Concentrate",
     "Merge Gateway",
     "DataForSEO",
+    "TypeSafe Jev",
   ]);
   await page.getByRole("option", { name: "DataForSEO" }).click();
   await expect(dialog.getByLabel("API login")).toBeVisible();
@@ -704,7 +705,17 @@ test("the model settings drawer saves distinct suggestion and analysis keys with
   await field("Sentiment and recommendations").click();
   await option(/^Gemini 3\.1 Flash-Lite · Google/).click();
   await expect(field("Sentiment and recommendations backup")).toHaveCount(0);
+  await drawer.getByRole("tab", { name: "Research & writing" }).click();
+  await expect(drawer.getByRole("combobox")).toHaveCount(7);
+  await field("Question judgments").click();
+  await option(/^GPT-5\.4 mini · OpenAI/).click();
+  await field("Question judgments backup").click();
+  await option(/^Gemini 3\.1 Flash-Lite · Google/).click();
   const roles = {
+    judge: {
+      primary: { connectionId: openai, model: "gpt-5.4-mini-2026-03-17" },
+      fallback: { connectionId: google, model: "gemini-3.1-flash-lite" },
+    },
     onboarding: {
       primary: { connectionId: openai, model: "gpt-5.4-mini-2026-03-17" },
     },

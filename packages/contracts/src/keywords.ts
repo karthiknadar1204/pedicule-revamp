@@ -72,7 +72,16 @@ export type KeywordHistory = {
   aiOverview: boolean | null;
   aiReferences: NonNullable<KeywordResponse["aiReferences"]>;
 };
+export type ReportedKeyword = {
+  source: "agent";
+  recordedAt: string;
+  volume?: number;
+  kd?: number;
+  cpc?: number;
+  intent?: string;
+};
 export type TrackedKeyword = {
+  reported?: ReportedKeyword;
   id: string;
   keyword: string;
   createdAt: string;

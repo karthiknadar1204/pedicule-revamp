@@ -96,7 +96,7 @@ test("discover both resources, require an audience-bound bearer and reject off-d
   ).toMatchObject({
     registration_endpoint: oauth + "/register",
     code_challenge_methods_supported: ["S256"],
-    scopes_supported: ["read", "prompts", "checks"],
+    scopes_supported: ["read", "prompts", "checks", "keywords"],
   });
   expect((await register("http://example.org:42715/callback")).status).toBe(
     400,
@@ -122,7 +122,8 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
   expect(registered.status).toBe(201);
   const { client_id } = (await registered.json()) as { client_id: string };
 
-  async function connect(resource: string) {
+  async function connect(resource: string, requested: string) {
+    const accepted = requested === "keywords" ? ["read", "keywords"] : ["read"];
     const state = randomUUID();
     const verifier = randomBytes(32).toString("base64url");
     const params = new URLSearchParams({
@@ -133,7 +134,7 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
       response_type: "code",
       code_challenge_method: "S256",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-      scope: "read prompts",
+      scope: "read " + requested,
     });
     const response = await app.request(oauth + "/authorize?" + params);
     expect(response.status).toBe(302);
@@ -146,7 +147,7 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
       kind: "access",
       clientName: "Agent test",
       resource,
-      scopes: ["read", "prompts"],
+      scopes: ["read", requested],
       redirectUri: redirect,
     });
     const decide = (scopes: string[]) =>
@@ -162,7 +163,7 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
         }),
       });
     expect((await decide(["read", "checks"])).status).toBe(400);
-    const result = await decide(["read"]);
+    const result = await decide(accepted);
     expect(result.status).toBe(200);
     expect((await decide(["read"])).status).toBe(404);
     const callback = new URL(
@@ -190,11 +191,11 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     expect(issued.status).toBe(200);
     expect((await form("/token", exchange)).status).toBe(400);
     const token = (await issued.json()) as Token;
-    expect(token.scope).toBe("read");
+    expect(token.scope).toBe(accepted.join(" "));
     return token;
   }
-  const apiToken = await connect(rest);
-  const mcpToken = await connect(mcp);
+  const apiToken = await connect(rest, "prompts");
+  const mcpToken = await connect(mcp, "prompts");
   const get = (token: Token, method: string) =>
     app.request(rest + "/agent/" + method, { headers: bearer(token) });
   expect((await get(mcpToken, "get_project")).status).toBe(401);
@@ -253,6 +254,11 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     await client.connect(transport);
     const tools = (await client.listTools()).tools.map((tool) => tool.name);
     expect(tools).toContain("get_report");
+    expect(tools).toContain("get_rankings");
+    expect(tools).not.toContain("track_keywords");
+    expect(tools).not.toContain("suggest_keywords");
+    expect(tools).not.toContain("keyword_ideas");
+    expect(tools).not.toContain("check_serp");
     expect(tools).not.toContain("create_prompt");
     expect(tools).not.toContain("start_check");
     const snapshot = await client.callTool({
@@ -268,6 +274,100 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
   } finally {
     await client.close();
     await server.stop(true);
+  }
+
+  const keywordsMcp = await connect(mcp, "keywords");
+  const keywordsRest = await connect(rest, "keywords");
+  const keywordClient = new Client({ name: "Keyword tests", version: "1.0.0" });
+  const listener = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: app.fetch,
+  });
+  try {
+    await keywordClient.connect(
+      new StreamableHTTPClientTransport(new URL("/api/mcp", listener.url), {
+        requestInit: { headers: bearer(keywordsMcp) },
+      }),
+    );
+    const { tools } = await keywordClient.listTools();
+    for (const name of [
+      "suggest_keywords",
+      "track_keywords",
+      "check_serp",
+      "keyword_ideas",
+    ]) {
+      expect(
+        tools.find((t) => t.name === name)?.annotations?.readOnlyHint,
+      ).toBe(false);
+      expect((await get(apiToken, name)).status).toBe(403);
+      expect((await get(keywordsRest, name)).status).toBe(405);
+    }
+    const request = { country: "IN", language: "en" };
+    const tracked = await keywordClient.callTool({
+      name: "track_keywords",
+      arguments: {
+        ...request,
+        keywords: [{ keyword: "Design tools", volume: 480, kd: 0 }],
+      },
+    });
+    expect(tracked.isError).toBe(false);
+    const cli = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        import.meta.dir + "/../../cli/src/index.ts",
+        "get_rankings",
+        "--json",
+        JSON.stringify(request),
+      ],
+      {
+        env: {
+          PEDICULE_URL: listener.url.origin,
+          PEDICULE_TOKEN: keywordsRest.access_token,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(await cli.exited).toBe(0);
+    const body = JSON.parse(await new Response(cli.stdout).text());
+    expect(body).toMatchObject({
+      ...request,
+      rows: [
+        {
+          keyword: "design tools",
+          checked: false,
+          current_position: null,
+          search_volume: null,
+          keyword_difficulty: null,
+          reported: { source: "agent", volume: 480, kd: 0 },
+        },
+      ],
+    });
+    const response = await keywordClient.callTool({
+      name: "get_rankings",
+      arguments: request,
+    });
+    const [block] = CallToolResultSchema.parse(response).content;
+    if (block?.type !== "text") throw new Error("Missing keyword response");
+    expect(JSON.parse(block.text)).toEqual(body);
+    expect(
+      await (await get(apiToken, "get_rankings?country=IN&language=en")).json(),
+    ).toEqual(body);
+    for (const [name, input] of [
+      ["keyword_ideas", { seeds: ["product photography"] }],
+      ["check_serp", { keyword: "product photography" }],
+    ] as const) {
+      const denied = await keywordClient.callTool({ name, arguments: input });
+      expect(denied.isError).toBe(true);
+      const [error] = CallToolResultSchema.parse(denied).content;
+      if (error?.type !== "text") throw new Error("Missing permission error");
+      expect(JSON.parse(error.text)).toEqual({ code: "SITE_UNVERIFIED" });
+    }
+  } finally {
+    await keywordClient.close();
+    await listener.stop(true);
   }
 
   const settings =

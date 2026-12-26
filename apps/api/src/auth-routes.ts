@@ -94,7 +94,10 @@ export function authRoutes(
     return next();
   };
   routes.route("/", agentOAuth(database, auth.options.baseURL));
-  routes.route("/", agentAPI(database, auth.options.baseURL, vaultKey));
+  routes.route(
+    "/",
+    agentAPI(database, auth.options.baseURL, vaultKey, workflows),
+  );
   const github =
     githubAdapter ??
     setupGithub(

@@ -393,3 +393,171 @@ test("project model assignments require verified keys from the same project and 
     expect(response.status).toBe(400);
   }
 }, 30_000);
+
+test("keyword grants expose provider evidence and exact ranking windows only within the selected market", async () => {
+  const { owner } = await signIn("Researcher");
+  const { workspaceId, projectId, grant } = await setup(owner);
+  const domain = projectId + ".invalid";
+  const connection = await projectCredential(
+    database,
+    owner,
+    workspaceId,
+    projectId,
+    vault,
+    undefined,
+    "dataforseo",
+  );
+  const read = await grant(["read"]);
+  const checks = await grant(["read", "checks"]);
+  const researcher = await grant(["read", "keywords"]);
+  const access = { country: "IN", language: "en" };
+  const terms = ["income reports", "claims", "invoices"];
+  const tracked = { keywords: terms.map((keyword) => ({ keyword })) };
+  expect((await checks("track_keywords", tracked)).status).toBe(403);
+  expect((await researcher("get_check_options", {})).status).toBe(403);
+  expect(
+    await (await researcher("track_keywords", tracked)).json(),
+  ).toMatchObject({ ...access, tracked: terms, scheduleEnabled: false });
+  expect((await researcher("get_rankings", { country: "IN" })).status).toBe(
+    400,
+  );
+  const client = await database.db.$client.connect();
+  const ids: string[] = [];
+  try {
+    await client.query("begin");
+    await client.query(
+      "select set_config('pedicule.actor',$1,true),set_config('pedicule.workspace',$2,true),set_config('pedicule.project',$3,true)",
+      [owner.id, workspaceId, projectId],
+    );
+    async function record(
+      operation: string,
+      keyword: string,
+      age: number,
+      data: object,
+    ) {
+      const id = randomUUID();
+      const input = {
+        ...access,
+        domain,
+        tag: id,
+        keywords: [keyword],
+        depth: 100,
+        limit: 100,
+        sweep: operation === "rank",
+        operation,
+      };
+      const response = {
+        id: randomUUID(),
+        code: 20000,
+        costMicros: 250,
+        status: "complete",
+        ...data,
+      };
+      await client.query(
+        `insert into keyword_tasks (workspace_id,project_id,id,requester_id,connection_id,version,fingerprint,input,source,status,response,settled_at)
+        values ($1,$2,$3,$4,$5,1,$6,$7,'manual','complete',$8,now()-$9::int*interval '1 day')`,
+        [
+          workspaceId,
+          projectId,
+          id,
+          owner.id,
+          connection,
+          randomUUID(),
+          input,
+          response,
+          age,
+        ],
+      );
+      return id;
+    }
+    const position = (position: number) => ({
+      position,
+      domain,
+      url: "https://" + domain + "/income",
+      title: "Report",
+      publishedAt: null,
+    });
+    await record("rank", terms[0]!, 14, { results: [position(32)] });
+    await record("rank", terms[0]!, 1, { results: [position(10)] });
+    await record("rank", terms[1]!, 1, { results: [] });
+    const metric = {
+      keyword: terms[0],
+      volume: 500,
+      difficulty: null,
+      cpc: 0.35,
+      detectedLanguage: "en",
+      otherLanguage: false,
+    };
+    ids.push(
+      await record("suggestions", "income", 1, {
+        metrics: [metric, { ...metric, keyword: "overview", volume: 0 }],
+      }),
+    );
+    ids.push(
+      await record("suggestions", "reports", 1, {
+        metrics: [
+          { ...metric, volume: 700, difficulty: 0 },
+          { ...metric, keyword: "inventar", detectedLanguage: "de" },
+        ],
+      }),
+    );
+    ids.push(
+      await record("live", "claims", 1, {
+        results: [position(1), position(2)],
+      }),
+    );
+    await client.query("commit");
+  } catch (e) {
+    await client.query("rollback");
+    throw e;
+  } finally {
+    client.release();
+  }
+  const request = { ...access, receiptIds: ids, limit: 1 };
+  const result = await (await read("get_keyword_results", request)).json();
+  expect(result).toMatchObject({
+    ...access,
+    ideas: [{ keyword: "income reports", volume: 700, kd: 0, cpc: 0.35 }],
+    receipts: [
+      { id: ids[0], costMicros: 250 },
+      { id: ids[1], costMicros: 250 },
+      { id: ids[2], results: [{ position: 1 }] },
+    ],
+  });
+  expect(JSON.stringify(result)).not.toContain(connection);
+  expect(
+    (await read("get_keyword_results", { ...request, country: "GB" })).status,
+  ).toBe(404);
+  const short = await (
+    await read("get_rankings", { days: 7, keyword: "income reports" })
+  ).json();
+  expect(short).toMatchObject({
+    rows: [
+      {
+        checked: true,
+        current_position: 10,
+        window_start_position: 10,
+        change: 0,
+      },
+    ],
+  });
+  const history = await (await read("get_rankings", {})).json();
+  expect(history).toMatchObject({
+    rows: [
+      {
+        keyword: "income reports",
+        checked: true,
+        current_position: 10,
+        window_start_position: 32,
+        change: 22,
+      },
+      { keyword: "claims", checked: true, current_position: null },
+      { keyword: "invoices", checked: false, current_position: null },
+    ],
+  });
+  expect(
+    await (
+      await read("get_rankings", { country: "GB", language: "en" })
+    ).json(),
+  ).toMatchObject({ rows: [] });
+});

@@ -7,6 +7,7 @@ import {
   type KeywordInput,
   type KeywordQuote,
   type KeywordRequest,
+  type ReportedKeyword,
   type KeywordDashboard,
   type CurrentUser,
 } from "@repo/contracts";
@@ -158,11 +159,15 @@ export function keywordService(
     };
   }
   async function track(
-    input: Market & { tracked: boolean; keywords: string[] },
+    input: Market & {
+      tracked: boolean;
+      keywords: string[];
+      reported?: Map<string, Omit<ReportedKeyword, "source" | "recordedAt">>;
+    },
   ) {
     const market = validateMarket(input),
       keywords = normalizeKeywords(input.keywords);
-    if (!keywords.length || keywords.length > 100) invalid();
+    if (!keywords.length || keywords.length > 200) invalid();
     return write(async (tx) => {
       const prior = await marketFor(tx, scope, market);
       const tracked = input.tracked
@@ -170,6 +175,16 @@ export function keywordService(
         : (prior?.tracked ?? []).filter(
             (item) => !keywords.includes(item.keyword),
           );
+      for (const term of tracked) {
+        const info = input.reported?.get(term.keyword);
+        if (info)
+          term.reported = {
+            ...term.reported,
+            ...info,
+            source: "agent",
+            recordedAt: new Date().toISOString(),
+          };
+      }
       await tx
         .insert(markets)
         .values({ ...scope, ...market, tracked })
