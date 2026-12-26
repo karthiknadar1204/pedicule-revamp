@@ -39,6 +39,11 @@ function projectLabel(project: ProjectChoice) {
 
 const extraScopes = [
   {
+    name: "suggestions",
+    label:
+      "Propose article ideas for your approval. Only you can approve or reorder them.",
+  },
+  {
     name: "research",
     label:
       "Start individual research runs that can save ideas and charge your AI and DataForSEO keys. Scheduling stays under your control.",
@@ -133,7 +138,7 @@ function AccessDetails({
             className="mt-0.5 shrink-0 text-chart-3"
             aria-hidden
           />
-          Read project data, questions, answers and reports
+          Read project data, questions, answers, reports and the content queue
         </p>
         {extraScopes
           .filter(({ name }) => consent.scopes.includes(name))

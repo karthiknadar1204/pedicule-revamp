@@ -2,6 +2,8 @@ import {
   activitySearch,
   checkInput,
   competitorMode,
+  contentKeyword,
+  contentStatus,
   dashboardCursor,
   dashboardPeriod,
   dashboardRecordsQuery,
@@ -23,6 +25,7 @@ import {
   actionService,
   checkService,
   competitorService,
+  contentService,
   googleReport,
   insightService,
   investigationService,
@@ -71,6 +74,14 @@ function operation<T extends z.ZodObject>(
 
 function scope(c: AgentContext) {
   return [c.database, c.actor, c.workspaceId, c.projectId] as const;
+}
+function content(c: AgentContext) {
+  return contentService(
+    c.database,
+    c.actor,
+    { workspaceId: c.workspaceId, projectId: c.projectId },
+    c.vaultKey,
+  );
 }
 function research(c: AgentContext) {
   return researchService(
@@ -443,6 +454,62 @@ export const operations = [
         ...filters,
         projectId: c.projectId,
         page: String(page ?? 1),
+      }),
+  ),
+  operation(
+    "get_content",
+    "Read the project’s next eligible article, schedule, inventory counts and activity. Page through ideas in dashboard order by status. Defaults to approved.",
+    z.strictObject({ status: z.optional(contentStatus), ...pagination }),
+    "read",
+    async (c, { status = "approved", ...page }) => {
+      const { counts, schedule, nextId, items, activity } =
+        await content(c).dashboard();
+      return {
+        counts,
+        schedule,
+        nextId,
+        next: items.find((row) => row.id === nextId) ?? null,
+        activity,
+        status,
+        ...slice(
+          items.filter((row) => row.status === status),
+          page,
+        ),
+      };
+    },
+  ),
+  operation(
+    "propose_suggestion",
+    "Propose one guide for the project owner to review. Reuse the same UUID on retries. New proposals are pending even if approved is true. Existing active keywords return their original ID. Supply metrics only when known.",
+    z.strictObject({
+      id: z.uuid(),
+      type: z.literal("guide").optional(),
+      title: z
+        .string()
+        .trim()
+        .min(1)
+        .max(300)
+        .refine((v) => !v.includes("\0")),
+      primary_keyword: contentKeyword,
+      rationale: z
+        .string()
+        .trim()
+        .min(1)
+        .max(2000)
+        .refine((v) => !v.includes("\0"))
+        .optional(),
+      volume: z.int32().nonnegative().optional(),
+      kd: z.number().min(0).max(100).optional(),
+      source: z.literal("research").optional(),
+      approved: z.boolean().optional(),
+    }),
+    "suggestions",
+    (c, args) =>
+      content(c).suggest(args.primary_keyword, args.id, {
+        title: args.title,
+        rationale: args.rationale ?? null,
+        volume: args.volume ?? null,
+        difficulty: args.kd ?? null,
       }),
   ),
   operation(

@@ -20,6 +20,7 @@ const catalog = operations.map((operation) => {
     "create_quote",
     "start_check",
     "run_research",
+    "propose_suggestion",
     "keyword_ideas",
     "track_keywords",
     "check_serp",
@@ -252,7 +253,7 @@ export function agentAPI(
                 "429": "Wait for Retry-After seconds.",
               },
               retries:
-                "Reuse requestKey for start_check and id for run_research. Do not automatically retry other writes.",
+                "Reuse requestKey for start_check and id for run_research or propose_suggestion. Do not automatically retry other writes.",
             },
           });
         }

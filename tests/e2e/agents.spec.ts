@@ -13,9 +13,21 @@ import { baseURL, startApi, withSession } from "./api.js";
 
 test.use({ trace: "off" });
 
-for (const checks of [false, true]) {
-  const scopes = checks ? ["read", "checks"] : ["read"];
-  const access = checks ? "Run checks with project keys" : "Read project";
+for (const permission of [
+  null,
+  {
+    scope: "checks",
+    label: /Run checks using your project keys/,
+    access: "Run checks with project keys",
+  },
+  {
+    scope: "suggestions",
+    label: /Propose article ideas for your approval/,
+    access: "Propose article ideas",
+  },
+]) {
+  const scopes = permission ? ["read", permission.scope] : ["read"];
+  const access = permission?.access ?? "Read project";
   test(`24 · grant CLI access to ${access}, inspect activity and revoke it`, async ({
     page,
   }) => {
@@ -57,7 +69,9 @@ for (const checks of [false, true]) {
             "--no-open",
             "--url",
             baseURL,
-            ...(checks ? ["--scopes", "read,prompts,checks"] : []),
+            ...(permission
+              ? ["--scopes", "read,prompts," + permission.scope]
+              : []),
           ],
           options,
         );
@@ -70,10 +84,12 @@ for (const checks of [false, true]) {
             throw new Error("CLI did not start browser authorization");
           await page.goto(value);
           await expect(page.getByRole("combobox")).toContainText(name);
-          await expect(page.getByRole("checkbox")).toHaveCount(checks ? 2 : 0);
-          if (checks) {
+          await expect(page.getByRole("checkbox")).toHaveCount(
+            permission ? 2 : 0,
+          );
+          if (permission) {
             const grant = page.getByRole("checkbox", {
-              name: /Run checks using your project keys/,
+              name: permission.label,
             });
             await expect(grant).not.toBeChecked();
             await grant.click();
@@ -104,17 +120,23 @@ for (const checks of [false, true]) {
           id: projectId,
           name,
         });
-        expect(JSON.parse(cli("list").stdout)).toMatchObject({
-          workspaceId,
-          projectId,
-          scopes,
+        const catalog = JSON.parse(cli("list").stdout);
+        expect(catalog).toMatchObject({ workspaceId, projectId, scopes });
+        expect(
+          catalog.operations.some(
+            (op: { name: string }) => op.name === "propose_suggestion",
+          ),
+        ).toBe(permission?.scope === "suggestions");
+        expect(JSON.parse(cli("get_content").stdout)).toMatchObject({
+          nextId: null,
+          rows: [],
         });
         await page.goto(
           "/settings/agents?workspace=" + workspaceId + "&project=" + projectId,
         );
         await expect(
           page.getByText(
-            "REST API · Read project" + (checks ? " · " + access : ""),
+            "REST API · Read project" + (permission ? " · " + access : ""),
             { exact: true },
           ),
         ).toBeVisible();

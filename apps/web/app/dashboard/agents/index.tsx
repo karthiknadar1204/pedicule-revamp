@@ -82,6 +82,9 @@ export async function Agents({
               ...(grant.scopes.includes("research")
                 ? ["Run one-time AI and keyword research"]
                 : []),
+              ...(grant.scopes.includes("suggestions")
+                ? ["Propose article ideas"]
+                : []),
               ...(grant.scopes.includes("keywords")
                 ? ["Track keywords and run DataForSEO research"]
                 : []),

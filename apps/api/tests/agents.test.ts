@@ -4,7 +4,14 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { readDatabaseConfig } from "@repo/config";
-import { openDatabase, reportService, workspaceService } from "@repo/db";
+import {
+  contentService,
+  openDatabase,
+  reportService,
+  siteService,
+  workspaceService,
+} from "@repo/db";
+import { localDatabase } from "./workflow-recovery/local";
 import { betterAuth } from "better-auth";
 import { testUtils } from "better-auth/plugins";
 import { createApp } from "../src/app";
@@ -73,6 +80,38 @@ const bearer = (token: Token) => ({
   Authorization: "Bearer " + token.access_token,
 });
 
+async function cli(
+  url: URL,
+  token: Token,
+  operation: string,
+  args: Record<string, unknown>,
+) {
+  const command = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      import.meta.dir + "/../../cli/src/index.ts",
+      operation,
+      "--json",
+      JSON.stringify(args),
+    ],
+    {
+      env: {
+        PEDICULE_URL: url.origin,
+        PEDICULE_TOKEN: token.access_token,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const [status, result] = await Promise.all([
+    command.exited,
+    new Response(command.stdout).text(),
+  ]);
+  expect(status).toBe(0);
+  return JSON.parse(result);
+}
+
 test("discover both resources, require an audience-bound bearer and reject off-device redirects", async () => {
   for (const resource of [mcp, rest]) {
     const path =
@@ -96,34 +135,30 @@ test("discover both resources, require an audience-bound bearer and reject off-d
   ).toMatchObject({
     registration_endpoint: oauth + "/register",
     code_challenge_methods_supported: ["S256"],
-    scopes_supported: ["read", "prompts", "checks", "keywords", "research"],
+    scopes_supported: [
+      "read",
+      "prompts",
+      "checks",
+      "keywords",
+      "research",
+      "suggestions",
+    ],
   });
   expect((await register("http://example.org:42715/callback")).status).toBe(
     400,
   );
 });
 
-test("PKCE, single-use consent, project isolation, REST and MCP parity, token rotation and revocation", async () => {
+async function authorize(workspaceId: string, projectId: string) {
   const headers = await accounts.getAuthHeaders({ userId: owner.id });
   headers.set("Origin", origin);
   headers.set("Content-Type", "application/json");
-  const service = workspaceService(database, owner);
-  const { id: workspaceId } =
-    await service.createWorkspace("Agent integration");
-  const project = await service.createProject(workspaceId, "Connected");
-  const other = await service.createProject(workspaceId, "Other");
-  const unshared = await reportService(
-    database,
-    owner,
-    workspaceId,
-    other.id,
-  ).report({});
   const registered = await register(redirect);
   expect(registered.status).toBe(201);
   const { client_id } = (await registered.json()) as { client_id: string };
 
   async function connect(resource: string, requested: string) {
-    const accepted = ["keywords", "research"].includes(requested)
+    const accepted = ["keywords", "research", "suggestions"].includes(requested)
       ? ["read", requested]
       : ["read"];
     const state = randomUUID();
@@ -159,7 +194,7 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
         body: JSON.stringify({
           request,
           workspaceId,
-          projectId: project.id,
+          projectId,
           scopes,
           allow: true,
         }),
@@ -196,6 +231,25 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     expect(token.scope).toBe(accepted.join(" "));
     return token;
   }
+  return { client_id, connect, headers };
+}
+
+test("PKCE, single-use consent, project isolation, REST and MCP parity, token rotation and revocation", async () => {
+  const service = workspaceService(database, owner);
+  const { id: workspaceId } =
+    await service.createWorkspace("Agent integration");
+  const project = await service.createProject(workspaceId, "Connected");
+  const other = await service.createProject(workspaceId, "Other");
+  const unshared = await reportService(
+    database,
+    owner,
+    workspaceId,
+    other.id,
+  ).report({});
+  const { client_id, connect, headers } = await authorize(
+    workspaceId,
+    project.id,
+  );
   const apiToken = await connect(rest, "prompts");
   const mcpToken = await connect(mcp, "prompts");
   const get = (token: Token, method: string) =>
@@ -258,6 +312,8 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     expect(tools).toContain("get_report");
     expect(tools).toContain("get_rankings");
     expect(tools).toContain("get_research");
+    expect(tools).toContain("get_content");
+    expect(tools).not.toContain("propose_suggestion");
     expect(tools).not.toContain("run_research");
     expect(tools).not.toContain("track_keywords");
     expect(tools).not.toContain("suggest_keywords");
@@ -340,24 +396,7 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     const researchBlock = CallToolResultSchema.parse(researchResult).content[0];
     if (researchBlock?.type !== "text") throw Error("Missing MCP research");
     expect(JSON.parse(researchBlock.text)).toEqual(data);
-    const researchCli = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        import.meta.dir + "/../../cli/src/index.ts",
-        "get_research",
-      ],
-      {
-        env: {
-          PEDICULE_URL: listener.url.origin,
-          PEDICULE_TOKEN: researchRest.access_token,
-        },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    expect(await researchCli.exited).toBe(0);
-    expect(JSON.parse(await new Response(researchCli.stdout).text())).toEqual(
+    expect(await cli(listener.url, researchRest, "get_research", {})).toEqual(
       data,
     );
     const tracked = await keywordClient.callTool({
@@ -368,26 +407,7 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
       },
     });
     expect(tracked.isError).toBe(false);
-    const cli = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        import.meta.dir + "/../../cli/src/index.ts",
-        "get_rankings",
-        "--json",
-        JSON.stringify(request),
-      ],
-      {
-        env: {
-          PEDICULE_URL: listener.url.origin,
-          PEDICULE_TOKEN: keywordsRest.access_token,
-        },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    expect(await cli.exited).toBe(0);
-    const body = JSON.parse(await new Response(cli.stdout).text());
+    const body = await cli(listener.url, keywordsRest, "get_rankings", request);
     expect(body).toMatchObject({
       ...request,
       rows: [
@@ -497,5 +517,186 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     expect(await status()).toBe(401);
   } finally {
     await accounts.deleteUser(successor.id);
+  }
+}, 30_000);
+
+test("31 · scoped proposals stay pending across REST, MCP and CLI retries", async () => {
+  const service = workspaceService(database, owner);
+  const { id: workspaceId } = await service.createWorkspace("Editorial desk");
+  const { id: projectId } = await service.createProject(workspaceId, "Studio");
+  const { connect } = await authorize(workspaceId, projectId);
+  const read = await connect(rest, "prompts");
+  const proposals = await connect(rest, "suggestions");
+  const tools = await connect(mcp, "suggestions");
+  const propose = async (token: Token, data: unknown) =>
+    app.request(rest + "/agent/propose_suggestion", {
+      method: "POST",
+      headers: { ...bearer(token), "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+  const queue = (params: string) =>
+    app.request(rest + "/agent/get_content" + params, {
+      headers: bearer(read),
+    });
+  const topic = {
+    id: randomUUID(),
+    type: "guide",
+    title: "How to choose colors for your logo",
+    primary_keyword: "Logo color schemes",
+    rationale: "Learn how contrast affects a small business logo.",
+    volume: 90,
+    kd: 0,
+    source: "research",
+    approved: true,
+  };
+  expect(await (await queue("")).json()).toMatchObject({
+    nextId: null,
+    rows: [],
+  });
+  expect((await queue("?projectId=" + randomUUID())).status).toBe(400);
+  expect((await propose(read, topic)).status).toBe(403);
+  expect(
+    (
+      await app.request(rest + "/agent/propose_suggestion", {
+        headers: bearer(proposals),
+      })
+    ).status,
+  ).toBe(405);
+  for (const extra of [
+    { source: "manual" },
+    { status: "approved" },
+    { position: "front" },
+    { projectId: randomUUID() },
+    { kd: 101 },
+    { volume: 2 ** 31 },
+  ])
+    expect((await propose(proposals, { ...topic, ...extra })).status).toBe(400);
+  const site = siteService(database, owner, workspaceId, projectId);
+  const hostname = "studio-" + projectId + ".example.org";
+  await site.add({ url: "https://" + hostname + "/" });
+  const { domains } = await site.issue({ hostname, method: "dns" });
+  expect((await propose(proposals, topic)).status).toBe(409);
+  const { sql } = localDatabase();
+  const client = new Client({ name: "Content tests", version: "1.0.0" });
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: app.fetch,
+  });
+  try {
+    await sql`update verification_challenges set verified_at=now(),checked_at=now(),last_error=null where id=${domains[0]!.challenge!.id}`;
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("/api/mcp", server.url), {
+        requestInit: { headers: bearer(tools) },
+      }),
+    );
+    const catalog = (await client.listTools()).tools;
+    expect(
+      catalog.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name),
+    ).toEqual(["propose_suggestion"]);
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const response = await client.callTool({ name, arguments: args });
+      expect(response.isError).toBeFalse();
+      const [block] = CallToolResultSchema.parse(response).content;
+      if (block?.type !== "text") throw new Error("Missing MCP content");
+      return JSON.parse(block.text);
+    };
+    const result = await call("propose_suggestion", topic);
+    expect(result).toMatchObject({ status: "pending", duplicate: false });
+    const existing = await propose(proposals, {
+      ...topic,
+      id: randomUUID(),
+      primary_keyword: " logo  COLOR   schemes ",
+    });
+    expect(await existing.json()).toMatchObject({
+      id: result.id,
+      status: "pending",
+      duplicate: true,
+    });
+    expect(
+      await cli(server.url, proposals, "propose_suggestion", topic),
+    ).toMatchObject({
+      id: result.id,
+      status: "pending",
+    });
+    const pending = await call("get_content", { status: "pending" });
+    expect(pending).toMatchObject({
+      rows: [
+        {
+          id: result.id,
+          title: topic.title,
+          source: "agent",
+          rationale: topic.rationale,
+          status: "pending",
+          volume: 90,
+          difficulty: 0,
+        },
+      ],
+      total: 1,
+    });
+    expect(await (await queue("?status=pending")).json()).toMatchObject({
+      rows: pending.rows,
+      counts: pending.counts,
+      activity: pending.activity,
+      nextId: null,
+    });
+    expect(
+      await (await queue("?status=pending&offset=1")).json(),
+    ).toMatchObject({ rows: [], total: 1 });
+    const editorial = contentService(
+      database,
+      owner,
+      { workspaceId, projectId },
+      undefined,
+    );
+    const accepted = await editorial.change({
+      action: "approve",
+      id: result.id,
+    });
+    expect(accepted.nextId).toBe(result.id);
+    expect(await call("get_content", {})).toMatchObject({
+      rows: [{ id: result.id, status: "approved" }],
+      nextId: accepted.nextId,
+      next: { id: result.id },
+      counts: accepted.counts,
+      schedule: { quota: accepted.schedule.quota, enabled: false },
+    });
+    await editorial.change({ action: "park", id: result.id });
+    expect(await (await queue("")).json()).toMatchObject({
+      rows: [],
+      nextId: null,
+    });
+    expect(
+      await call("propose_suggestion", { ...topic, id: randomUUID() }),
+    ).toMatchObject({ id: result.id, status: "parked", duplicate: true });
+    const add = () =>
+      propose(proposals, {
+        ...topic,
+        id: randomUUID(),
+        primary_keyword: "Brand font pairings",
+        title: "Choosing type",
+      }).then((r) => r.json());
+    const raced = await Promise.all([add(), add()]);
+    expect(raced.map((r) => r.duplicate).sort()).toEqual([false, true]);
+    expect(raced[0].id).toBe(raced[1].id);
+    await sql`insert into content_ideas (workspace_id,project_id,site,keyword,title,source,status)
+      select ${workspaceId},${projectId},${"https://" + hostname + "/"},'typography '||i,'Title '||i,'agent','pending' from generate_series(1,499) as i`;
+    expect(await add()).toMatchObject({ id: raced[0].id, duplicate: true });
+    expect(
+      (
+        await propose(proposals, {
+          ...topic,
+          id: randomUUID(),
+          primary_keyword: "letter spacing",
+        })
+      ).status,
+    ).toBe(429);
+    const [charges] =
+      await sql`select exists(select from keyword_tasks where project_id=${projectId}) or exists(select from model_executions where project_id=${projectId}) as started`;
+    expect(charges.started).toBeFalse();
+  } finally {
+    await client.close();
+    await server.stop(true);
+    await sql.close();
   }
 }, 30_000);

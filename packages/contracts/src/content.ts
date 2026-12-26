@@ -7,11 +7,12 @@ const weekdays = z.array(z.int().check(z.minimum(0), z.maximum(6))).check(
   z.maxLength(6),
   z.refine((days) => new Set(days).size === days.length),
 );
+export const contentKeyword = item(120).check(z.minLength(3));
 export const contentCommand = z.union([
   z.strictObject({
     action: z.literal("suggest"),
     id: resourceId,
-    keyword: item(120).check(z.minLength(3)),
+    keyword: contentKeyword,
   }),
   z.strictObject({
     action: z.enum([
@@ -49,16 +50,18 @@ export type ContentSuggestion = {
   volume: number | null;
   difficulty: number | null;
 };
-export type ContentStatus =
-  | "checking"
-  | "failed"
-  | "approved"
-  | "pending"
-  | "scheduled"
-  | "parked"
-  | "rejected"
-  | "review"
-  | "published";
+export const contentStatus = z.enum([
+  "checking",
+  "failed",
+  "approved",
+  "pending",
+  "scheduled",
+  "parked",
+  "rejected",
+  "review",
+  "published",
+]);
+export type ContentStatus = z.infer<typeof contentStatus>;
 export type ContentItem = {
   id: string;
   title: string;
