@@ -8,16 +8,21 @@ const articleExtension = /\.(mdx?|markdown)$/i;
 const skipName =
   /^(?:readme|licen[cs]e|changelog|contributing|code_of_conduct|security|agents\.|claude\.|_?index\.|privacy\.|terms\.)/i;
 
-function details(path: string, text: string) {
+const folderEntry = /\/(?:index|page)\.(?:mdx?|markdown)$/i;
+
+export function articleStem(path: string) {
+  return posix
+    .basename(folderEntry.test(path) ? posix.dirname(path) : path)
+    .replace(articleExtension, "");
+}
+
+export function details(path: string, text: string) {
   const header =
     /^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(
       text.trimStart(),
     );
   const fields: string[] = [];
-  let slug = posix
-    .basename(path)
-    .replace(articleExtension, "")
-    .replace(dated, "");
+  let slug = articleStem(path).replace(dated, "");
   if (header) {
     for (const pair of header[1]!.matchAll(
       /^([a-zA-Z_][\w-]{0,49})[ \t]*:[ \t]*(.*)$/gm,
@@ -44,20 +49,24 @@ function bonus(folder: string) {
 }
 
 function rank(paths: string[], prefix: string) {
-  const groups = new Map<string, string[]>();
+  const groups = new Map<string, { folder: string; files: string[] }>();
   for (const path of paths) {
-    if (!articleExtension.test(path) || skipName.test(posix.basename(path)))
-      continue;
-    const folder = posix.dirname(path.slice(prefix.length));
+    if (!articleExtension.test(path)) continue;
+    const nested = folderEntry.test(path);
+    if (!nested && skipName.test(posix.basename(path))) continue;
+    const file = path.slice(prefix.length);
+    const folder = posix.dirname(nested ? posix.dirname(file) : file);
+    if (nested && !qualifies.test(folder)) continue;
     if (
       folder === "." ||
       /(^|\/)(?:docs|legal|policies|licenses)(\/|$)/i.test(folder)
     )
       continue;
-    if (!groups.has(folder)) groups.set(folder, []);
-    groups.get(folder)!.push(path);
+    const key = nested ? folder + "/" + posix.basename(path) : folder;
+    if (!groups.has(key)) groups.set(key, { folder, files: [] });
+    groups.get(key)!.files.push(path);
   }
-  const candidates = Array.from(groups, ([folder, files]) => ({
+  const candidates = Array.from(groups.values(), ({ folder, files }) => ({
     folder,
     files,
     points: bonus(folder),
@@ -122,12 +131,13 @@ export function markdown(
       }))
       .filter((p) => p.matches.length >= Math.min(p.pattern.records.size, 3));
     const selected = evidence.length === 1 ? evidence[0] : undefined;
+    if (folderEntry.test(template) && !selected) continue;
     results.push({
       kind: mdx ? ("mdx" as const) : ("markdown" as const),
       directory: prefix + folder,
       template,
       dated:
-        items.filter((path) => dated.test(posix.basename(path))).length * 2 >
+        items.filter((path) => dated.test(articleStem(path))).length * 2 >
         items.length,
       frontmatter: [...new Set(sample.fields)].slice(0, 40),
       bodyHeading: sample.heading,

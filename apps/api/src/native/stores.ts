@@ -1,4 +1,4 @@
-import { parse } from "@babel/parser";
+import { parse, parseExpression } from "@babel/parser";
 import type { Expression } from "@babel/types";
 import type { ArticleStore } from "@repo/contracts";
 import { posix } from "node:path";
@@ -17,7 +17,7 @@ const name = /^[\p{L}_][\p{L}\p{N}_-]{0,63}$/u;
 const row = (value: unknown): value is Row =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
-function literal(node: Expression, depth: number): unknown {
+export function literal(node: Expression, depth: number): unknown {
   if (depth > 12) return undefined;
   switch (node.type) {
     case "TSAsExpression":
@@ -63,6 +63,50 @@ function literal(node: Expression, depth: number): unknown {
   }
 }
 
+export function unwrap(node: Expression): Expression {
+  if (
+    node.type === "TSAsExpression" ||
+    node.type === "TSSatisfiesExpression" ||
+    node.type === "TSTypeAssertion"
+  )
+    return unwrap(node.expression);
+  return node;
+}
+export function roots(path: string, text: string) {
+  const roots = new Map<string, Expression>();
+  if (path.endsWith(".json")) {
+    JSON.parse(text);
+    roots.set("", parseExpression(text));
+  } else {
+    const program = parse(text, {
+      sourceType: "unambiguous",
+      plugins: /x$/.test(path) ? ["typescript", "jsx"] : ["typescript"],
+    }).program;
+    for (const statement of program.body) {
+      if (statement.type === "ExportDefaultDeclaration") {
+        const expr = statement.declaration;
+        if (
+          expr.type === "ObjectExpression" ||
+          expr.type === "ArrayExpression" ||
+          expr.type === "TSAsExpression" ||
+          expr.type === "TSSatisfiesExpression"
+        )
+          roots.set("default", unwrap(expr));
+      }
+      const decl =
+        statement.type === "ExportNamedDeclaration"
+          ? statement.declaration
+          : statement;
+      if (decl?.type === "VariableDeclaration")
+        for (const d of decl.declarations) {
+          if (d.id.type === "Identifier" && d.init && name.test(d.id.name))
+            roots.set(d.id.name, unwrap(d.init));
+        }
+    }
+  }
+  return roots;
+}
+
 function sources(
   path: string,
   text: string,
@@ -96,31 +140,7 @@ function sources(
     }
     scan(value, []);
   } else {
-    const program = parse(text, {
-      sourceType: "unambiguous",
-      plugins: /x$/.test(path) ? ["typescript", "jsx"] : ["typescript"],
-    }).program;
-    for (const stmt of program.body) {
-      const node =
-        stmt.type === "ExportNamedDeclaration" ||
-        stmt.type === "ExportDefaultDeclaration"
-          ? stmt.declaration
-          : stmt;
-      if (node?.type === "VariableDeclaration") {
-        for (const d of node.declarations) {
-          if (d.init && d.id.type === "Identifier" && name.test(d.id.name))
-            scan(literal(d.init, 0), [d.id.name]);
-        }
-      } else if (
-        stmt.type === "ExportDefaultDeclaration" &&
-        node &&
-        (node.type === "ArrayExpression" ||
-          node.type === "ObjectExpression" ||
-          node.type === "TSAsExpression" ||
-          node.type === "TSSatisfiesExpression")
-      )
-        scan(literal(node, 0), ["default"]);
-    }
+    for (const [key, node] of roots(path, text)) scan(literal(node, 0), [key]);
   }
   return sources;
 }
