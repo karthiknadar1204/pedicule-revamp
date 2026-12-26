@@ -81,8 +81,6 @@ const statuses = {
 };
 
 function profileMessage(report: WebsiteInventory) {
-  if (report.profileLocked)
-    return "Your business profile is protected from automatic changes.";
   if (report.profileStatus === "running" || report.profileStatus === "queued")
     return "Preparing the business profile…";
   if (report.profileError && errors[report.profileError])
@@ -92,6 +90,8 @@ function profileMessage(report: WebsiteInventory) {
     return errors.CONNECTION_UNAVAILABLE;
   if (report.profileStatus === "failed")
     return "Could not update the business profile.";
+  if (report.profileLocked)
+    return "Your business profile is protected from automatic changes.";
   if (!report.profile && !report.snapshot)
     return "The business profile needs a successful website scan or an owner’s description.";
   return null;
@@ -292,14 +292,13 @@ export function Inventory({
       )}
       {owner && report.canReconcile && (
         <Recovery
-          disabled={pending || !ready}
+          disabled={pending || !ready || scanning}
           recover={(id) => submit("profile", id)}
         />
       )}
       {owner &&
         snapshot &&
         !report.profileLocked &&
-        !report.profile &&
         !generating &&
         report.profileStatus !== "uncertain" && (
           <Button
@@ -308,7 +307,9 @@ export function Inventory({
             className="justify-self-start"
             onClick={() => setConfirm("profile")}
           >
-            Generate business profile
+            {report.profile
+              ? "Regenerate business profile"
+              : "Generate business profile"}
           </Button>
         )}
     </>

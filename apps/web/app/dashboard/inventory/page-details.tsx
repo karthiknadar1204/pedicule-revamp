@@ -9,6 +9,20 @@ import { Skeleton } from "@/components/ui/skeleton";
 type Snapshot = InventorySnapshot;
 export type Page = Snapshot["pages"][number];
 
+const day = new Intl.DateTimeFormat("en", {
+  dateStyle: "medium",
+  timeZone: "UTC",
+});
+export function publicationDate(value: string | null) {
+  if (!value) return null;
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? (
+    <time dateTime={value}>{day.format(date)}</time>
+  ) : (
+    value
+  );
+}
+
 export function Source({ url, label }: { url: string; label?: string }) {
   if (!safeUrl(url)) return <span>{label ?? url}</span>;
   return (
@@ -45,7 +59,7 @@ export function Facts({ rows }: { rows: Record<string, ReactNode> }) {
   );
 }
 
-export function Preview({ src, url }: { src: string; url: string }) {
+function Preview({ src, url }: { src: string; url: string }) {
   const [status, setStatus] = useState<"loading" | "ready" | "failed">(
     "loading",
   );
@@ -92,7 +106,7 @@ export function Preview({ src, url }: { src: string; url: string }) {
   );
 }
 
-export function screenshot(path: string, snapshot: Snapshot, url: string) {
+function screenshot(path: string, snapshot: Snapshot, url: string) {
   return path + "/preview?" + new URLSearchParams({ id: snapshot.id, url });
 }
 
@@ -135,8 +149,8 @@ export function PageDetails({
           Canonical: page.canonical && <Source url={page.canonical} />,
           Language: page.language,
           Brand: page.brand,
-          Published: page.published,
-          Modified: page.modified,
+          Published: publicationDate(page.published),
+          Modified: publicationDate(page.modified),
           Categories: page.categories.join(" · "),
           "Schema types": page.structuredTypes.join(" · "),
         }}

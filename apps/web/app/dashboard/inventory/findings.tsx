@@ -14,7 +14,13 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { time } from "../providers/format";
 import { Business } from "./profile";
-import { Facts, PageDetails, SiteDesign, Source } from "./page-details";
+import {
+  Facts,
+  PageDetails,
+  SiteDesign,
+  Source,
+  publicationDate,
+} from "./page-details";
 
 const sources = {
   sitemap: "Sitemap",
@@ -145,8 +151,8 @@ function Summary({ snapshot }: { snapshot: InventorySnapshot }) {
             )
             .join(" · "),
           "Average words": digest.averageWordCount.toLocaleString(),
-          "Oldest date": digest.oldestDate,
-          "Newest date": digest.newestDate,
+          "Oldest date": publicationDate(digest.oldestDate),
+          "Newest date": publicationDate(digest.newestDate),
           Sections: digest.topSections
             .map(({ path, count }) => path + " (" + count + ")")
             .join(" · "),
