@@ -57,7 +57,7 @@ export function articleRequest(
         : "Do not put a table in the opening.",
       "Place exact fact IDs in square brackets such as [f2] on the most specific claims. Cite the same source once per paragraph and use at most one marker in each table row. Use only IDs supplied in the facts. Avoid grouping IDs inside one pair of brackets.",
       input.internalLinks
-        ? "For product claims cite an actual site ID such as [S1]. Link a relevant guide or tool inline where the reader needs it, using the exact supplied URL and page title. Skip indexes and the homepage for this link."
+        ? "For product claims cite an actual site ID such as [S1]. Link each relevant guide or tool once, in the one section where the reader needs it, using the exact supplied URL and page title. Keep product details in this section. Skip indexes and the homepage for this link."
         : "Omit links and references to this site's pages.",
       layout.faq
         ? "Finish with a localized FAQ H2 followed by each approved question verbatim on its own line in bold, a blank line, then two to four sentences answering it with new details and the appropriate citations."
@@ -166,6 +166,7 @@ function cleanProse(block: string, site: EvidenceSheet["site"]) {
     .replace(/<https?:\/\/[^<>\s]+>/gi, (s) => s.slice(1, -1))
     .replace(/<\/?[a-z][^>\n]*>/gi, "")
     .replace(/[<>{}]/g, (c) => "&#" + c.charCodeAt(0) + ";")
+    .replace(/^(&#62;|&gt;)(?=[ \t])/gm, ">")
     .replace(/^ {0,3}\[[^\]\n]+\]:.*$/gm, "")
     .replace(/^(?:import|export)\s+.*$/gm, "")
     .replace(/[\uE000\uE001]/g, "")
@@ -234,6 +235,7 @@ export function formatArticle(
   const issues = new Set(plan.reviews.at(-1)?.issues ?? []);
   const title = plain(plan.title);
   let section = title;
+  const linkedPages = new Set<string>();
   const sectionIds = new Map(plan.sections.map((s) => [s.heading, s.factIds]));
   function processBlock(content: string) {
     const saved: string[] = [];
@@ -272,6 +274,10 @@ export function formatArticle(
         else citations.push({ ...target, section, factIds });
         if (id && (seen.has(target.url) || direct.has(urlKey(target.url))))
           return "";
+        if (target.internal) {
+          if (linkedPages.has(target.url)) return plain(label ?? "");
+          linkedPages.add(target.url);
+        }
         seen.add(target.url);
         const anchor =
           plain(label ?? "") ||

@@ -575,3 +575,16 @@ test("whole-article preflight reports structure, source, FAQ and safety correcti
   expect(result.faq[0]?.question).toBe(faq);
   expect(result.citations[0]?.url).toBe(sources[0]!.url);
 });
+
+test("Keep summary blockquotes and cite an internal page inline once while tracking later sections", () => {
+  const raw = text.replace(
+    "Reserve",
+    "> **TL;DR:** Use the [calendar](" + url + "calendar) [S1].\n\nReserve",
+  );
+  const draft = formatArticle(raw, input, sheet, plan);
+  expect(draft.markdown).toContain("> **TL;DR:**");
+  expect(draft.markdown.split(url + "calendar")).toHaveLength(2);
+  expect(
+    draft.citations.filter((c) => c.url === url + "calendar").length,
+  ).toBeGreaterThan(1);
+});
