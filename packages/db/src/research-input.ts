@@ -1,3 +1,4 @@
+import { researchSite } from "./research-site";
 import { readIdeas } from "./content-store";
 import { deployments } from "./action-schema";
 import { pageKey } from "./search-history";
@@ -7,14 +8,11 @@ import { and, eq, desc, isNotNull, inArray, gte, lte, sql } from "drizzle-orm";
 import type { ResearchDashboard, ResearchSchedule } from "@repo/contracts";
 import { executionPlan } from "./automation";
 import { searchDaily } from "./google-schema";
-import { inventories } from "./inventory-schema";
-import { scopeChanged, verifiedSite } from "./inventory";
-import { day, defaultMarket, type Market } from "./keyword-rules";
+import { day, type Market } from "./keyword-rules";
 import { keywordTasks } from "./keyword-schema";
-import { keywordAccount, marketFor, inMarket } from "./keyword-store";
+import { keywordAccount, inMarket } from "./keyword-store";
 import { matches, type ProviderScope } from "./provider-targets";
 import { researchRuns } from "./research-schema";
-import { preferences } from "./setup-rules";
 import { projects } from "./workspace-schema";
 import { WorkspaceError, type Tx } from "./tenant";
 import {
@@ -237,7 +235,10 @@ export async function researchInput(
   vault: string | undefined,
   now: Date,
 ) {
-  const site = await verifiedSite(tx, scope);
+  const { site, current, market, profile, prefs, stored } = await researchSite(
+    tx,
+    scope,
+  );
   const [project] = await tx
     .select({ createdAt: projects.createdAt })
     .from(projects)
@@ -247,16 +248,7 @@ export async function researchInput(
         eq(projects.workspaceId, scope.workspaceId),
       ),
     );
-  const [scan] = await tx
-    .select()
-    .from(inventories)
-    .where(matches(scope, inventories));
-  const current = site && scan && !scopeChanged(site, scan) ? scan : null;
-  const profile = current?.profile;
-  const prefs = site ? preferences(site, null, profile ?? null) : null;
-  const market = defaultMarket(prefs?.country ?? "", prefs?.language ?? "");
   const domain = site?.hostname.replace(/^www\./, "") ?? "";
-  const stored = await marketFor(tx, scope, market);
   const settings = stored?.research ?? initialResearch;
   const keys = await researchAuthorization(tx, scope, vault);
   const { ideas, backoff, dead, latest } = await previous(
@@ -397,12 +389,10 @@ export async function researchInput(
                 reason: reason ?? rationale ?? "Rejected",
               })),
           },
-          recent: live
-            .slice(0, 10)
-            .map(({ keyword, createdAt }) => ({
-              keyword,
-              createdAt: createdAt.toISOString(),
-            })),
+          recent: live.slice(0, 10).map(({ keyword, createdAt }) => ({
+            keyword,
+            createdAt: createdAt.toISOString(),
+          })),
           open: [
             ...new Set(
               live.slice(0, 500).flatMap((r) => (r.cluster ? [r.cluster] : [])),

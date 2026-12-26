@@ -1,5 +1,4 @@
-import { verifiedSite } from "./inventory";
-import { marketFor } from "./keyword-store";
+import { researchSite } from "./research-site";
 import type { ResearchResult } from "./research-schema";
 import { createHash } from "node:crypto";
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
@@ -28,7 +27,7 @@ import { spendingAccess } from "./provider-access";
 import { matches, type ProviderScope } from "./provider-targets";
 import { type Tx, WorkspaceError } from "./tenant";
 
-function requestId(runId: string, key: string) {
+export function requestId(runId: string, key: string) {
   const id = createHash("sha256")
     .update(runId + "." + key)
     .digest("hex");
@@ -94,11 +93,14 @@ export function researchProvider(
   }
   async function before(tx: Tx) {
     if (Date.now() - started > 45000) throw new ResearchPaused();
-    const site = await verifiedSite(tx, scope);
-    const settings = (await marketFor(tx, scope, input.market))?.research;
+    const { site, market, stored, profile } = await researchSite(tx, scope);
+    const settings = stored?.research;
     if (
       site?.url !== input.profile.url ||
-      (run.request.scheduled && !settings?.enabled) ||
+      !profile ||
+      market.country !== input.market.country ||
+      market.language !== input.market.language ||
+      (run.request.scheduled && (!settings?.enabled || site?.content?.pause)) ||
       JSON.stringify(input.profile.blockedTopics) !==
         JSON.stringify(settings?.blockedTopics ?? [])
     )

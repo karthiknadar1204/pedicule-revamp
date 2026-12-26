@@ -9,6 +9,8 @@ import {
 } from "@repo/contracts";
 import {
   authSchema,
+  contentService,
+  dueResearchProjects,
   googleService,
   openDatabase,
   siteService,
@@ -784,7 +786,7 @@ test("preview checkpoints preserve the active binding, isolate retries and expir
   expect(result.setup.repositoryReview).toBeUndefined();
 });
 
-test("30A · a new activation queues one research run after the profile, with fresh access and no schedule", async () => {
+test("30A / 31 · activation starts once and content pause suspends scheduled research until owner resume", async () => {
   const { scope, service } = await preview(450);
   const { workspaceId, projectId, url } = scope;
   const vault = randomBytes(32).toString("base64");
@@ -937,7 +939,38 @@ test("30A · a new activation queues one research run after the profile, with fr
   expect(delayed.runs).toHaveLength(1);
   expect(Date.parse(delayed.schedule.nextAt!)).toBeGreaterThan(Date.now());
   await admin`update research_runs set status='failed',result=null where id=${current}`;
+  const content = contentService(api, owner, scope, vault);
+  await content.change({
+    action: "settings",
+    enabled: true,
+    refill: true,
+    articlesPerWeek: schedule.articlesPerWeek,
+    quietDays: [],
+  });
+  expect(await dueResearchProjects(api)).toContain(projectId);
+  await content.change({ action: "pause" });
+  expect((await content.dashboard()).schedule).toMatchObject({
+    enabled: true,
+    refill: true,
+    paused: true,
+    nextCheck: null,
+    researchAt: null,
+  });
+  expect(await dueResearchProjects(api)).not.toContain(projectId);
   await research.schedule(schedule);
+  expect((await research.dashboard()).schedule.nextAt).toBeNull();
+  await admin`update keyword_markets set research_at=now()-interval '1 minute' where project_id=${projectId} and research is not null`;
+  await research.due();
+  const paused = await research.dashboard();
+  expect(paused.schedule).toMatchObject({ ...schedule, nextAt: null });
+  expect(paused.runs).toHaveLength(1);
+  await content.change({ action: "resume" });
+  const active = (await content.dashboard()).schedule;
+  expect(active.paused).toBeFalse();
+  expect(active.resumedAt).toBeTruthy();
+  expect(active.nextCheck).toBeTruthy();
+  expect(active.researchAt).toBeTruthy();
+  expect(await dueResearchProjects(api)).toContain(projectId);
   await Promise.all([research.due(), research.due()]);
   const resumed = await research.dashboard();
   expect(resumed.runs).toHaveLength(2);
@@ -948,5 +981,10 @@ test("30A · a new activation queues one research run after the profile, with fr
     receipts: [],
   });
   await research.schedule({ ...schedule, enabled: false });
-  expect((await research.dashboard()).schedule.nextAt).toBeNull();
+  await content.change({ action: "pause" });
+  await content.change({ action: "resume" });
+  expect((await research.dashboard()).schedule).toMatchObject({
+    enabled: false,
+    nextAt: null,
+  });
 });

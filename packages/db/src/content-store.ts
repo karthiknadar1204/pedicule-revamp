@@ -1,11 +1,13 @@
 import type { ResearchCandidate } from "@repo/contracts";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { matches, type ProviderScope } from "./provider-targets";
-import { contentIdeas as ideas } from "./content-schema";
+import { contentIdeas as ideas, type Idea } from "./content-schema";
 import type { ResearchRun } from "./research-schema";
 import type { Tx } from "./tenant";
 import { siteProfiles } from "./site-schema";
-import { normalizeKeyword } from "./research-choices-math";
+import { researchSite } from "./research-site";
+import { reserveFor } from "./content-order";
+import { matchesBlockedTopic, normalizeKeyword } from "./research-choices-math";
 
 export const titleFor = (topic: string) =>
   topic.charAt(0).toUpperCase() + topic.slice(1);
@@ -19,6 +21,40 @@ export async function readIdeas(tx: Tx, scope: ProviderScope, site: string) {
     .where(inventoryFor(scope, site))
     .orderBy(desc(ideas.createdAt), asc(ideas.rank), asc(ideas.id));
 }
+export async function promoteReserve(
+  tx: Tx,
+  scope: ProviderScope,
+  site: string,
+  inventory: Idea[],
+  rate: number,
+  blockedTopics: string[],
+  now: Date,
+) {
+  const rows = reserveFor(
+    inventory.filter(
+      (row) =>
+        row.status !== "pending" ||
+        !matchesBlockedTopic(row.keyword, blockedTopics),
+    ),
+    rate,
+  );
+  if (!rows.length) return 0;
+  const updated = await tx
+    .update(ideas)
+    .set({ status: "approved", changedAt: now })
+    .where(
+      and(
+        inventoryFor(scope, site),
+        eq(ideas.status, "pending"),
+        inArray(
+          ideas.id,
+          rows.map((i) => i.id),
+        ),
+      ),
+    )
+    .returning({ id: ideas.id });
+  return updated.length;
+}
 export async function recordResearchIdeas(
   tx: Tx,
   run: ResearchRun,
@@ -27,6 +63,29 @@ export async function recordResearchIdeas(
   if (run.request.shadow) return;
   const { workspaceId, projectId, createdAt } = run;
   const site = run.input.profile.url;
+  const {
+    site: current,
+    market,
+    stored,
+    profile,
+  } = await researchSite(tx, run);
+  if (
+    !current ||
+    current.url !== site ||
+    !profile ||
+    market.country !== run.input.market.country ||
+    market.language !== run.input.market.language
+  )
+    return;
+  const settings = stored?.research;
+  if (
+    run.request.scheduled &&
+    (!settings?.enabled ||
+      current.content?.pause ||
+      settings.authorization !== run.input.authorization)
+  )
+    return;
+  const blocked = settings?.blockedTopics ?? [];
   const rows = candidates.flatMap((c) => {
     if (
       c.status !== "pending" &&
@@ -35,6 +94,7 @@ export async function recordResearchIdeas(
     )
       return [];
     const keyword = normalizeKeyword(c.keyword);
+    if (matchesBlockedTopic(keyword, blocked)) return [];
     return [
       {
         workspaceId,
@@ -56,8 +116,18 @@ export async function recordResearchIdeas(
       },
     ];
   });
-  if (!rows.length) return;
-  await tx.insert(ideas).values(rows).onConflictDoNothing();
+  if (rows.length) await tx.insert(ideas).values(rows).onConflictDoNothing();
+  if (current.content?.pause) return;
+  await promoteReserve(
+    tx,
+    run,
+    site,
+    await readIdeas(tx, run, site),
+    settings?.articlesPerWeek ?? run.input.articlesPerWeek,
+    blocked,
+    new Date(),
+  );
+  if (!current.content?.enabled || current.content.check) return;
   await tx
     .update(siteProfiles)
     .set({ contentAt: new Date() })

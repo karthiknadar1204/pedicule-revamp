@@ -1,3 +1,6 @@
+import { contentIdeas } from "./content-schema";
+import { inventoryFor } from "./content-store";
+import { matchesBlockedTopic } from "./research-choices-math";
 import { randomUUID } from "node:crypto";
 import type {
   CurrentUser,
@@ -179,7 +182,7 @@ export function researchService(
         throw new WorkspaceError(409, "REQUEST_CONFLICT");
       }
       const now = new Date();
-      const { input, stored, readiness, latest } = await state(tx, now);
+      const { input, site, stored, readiness, latest } = await state(tx, now);
       const blockers = request.shadow
         ? readiness.comparisonBlockers
         : readiness.blockers;
@@ -193,7 +196,7 @@ export function researchService(
             language: markets.language,
             research: markets.research,
           });
-        if (!due.length) return;
+        if (!due.length || site?.content?.pause) return;
         const config = stored?.research;
         if (
           !input ||
@@ -270,6 +273,8 @@ export function researchService(
       input,
       readiness,
       settings: previous,
+      ideas,
+      site,
       market,
     } = await state(tx, now);
     if (settings.enabled && (!input || readiness.blockers.length))
@@ -277,6 +282,28 @@ export function researchService(
     const blockedTopics = [
       ...new Set(settings.blockedTopics ?? previous.blockedTopics ?? []),
     ];
+    if (site && blockedTopics.length) {
+      for (const idea of ideas) {
+        if (idea.status !== "approved") continue;
+        const hit = matchesBlockedTopic(idea.keyword, blockedTopics);
+        if (!hit) continue;
+        await tx
+          .update(contentIdeas)
+          .set({
+            status: "rejected",
+            reason: "Excluded topic: " + hit,
+            position: null,
+            changedAt: now,
+          })
+          .where(
+            and(
+              inventoryFor(scope, site.url),
+              eq(contentIdeas.id, idea.id),
+              eq(contentIdeas.status, "approved"),
+            ),
+          );
+      }
+    }
     const authorization = settings.enabled && input ? input.authorization : "";
     const set = {
       research: {
@@ -285,7 +312,7 @@ export function researchService(
         owner: actor.id,
         authorization,
       },
-      researchAt: settings.enabled ? now : null,
+      researchAt: settings.enabled && !site?.content?.pause ? now : null,
     };
     await tx
       .update(markets)

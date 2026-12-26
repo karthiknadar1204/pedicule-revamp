@@ -181,3 +181,8 @@ export { dueKeywordProjects, runKeywordJobs } from "./keyword-jobs";
 export { researchService } from "./research-service";
 export { runResearchJob, dueResearchProjects } from "./research-jobs";
 export { contentService } from "./content-service";
+export {
+  dueContentProjects,
+  runContentJob,
+  type ContentSource,
+} from "./content-jobs";

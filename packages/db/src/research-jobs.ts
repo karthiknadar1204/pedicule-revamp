@@ -1,3 +1,4 @@
+import { holdResearch, type ContentSource } from "./content-jobs";
 import { recordResearchIdeas } from "./content-store";
 import { and, eq, lte, sql } from "drizzle-orm";
 import type { Database } from "./index";
@@ -10,7 +11,7 @@ import { researchProvider } from "./research-provider";
 import { ResearchPaused } from "./research-pause";
 import { decideResearch } from "./research-decisions";
 import { prioritize } from "./research-signals";
-import type { SetupRepository, SetupGithubStatus } from "@repo/contracts";
+
 import { setupActor, setupService } from "./setup";
 import { spendingAccess } from "./provider-access";
 
@@ -25,7 +26,7 @@ export async function runResearchJob(
   vault: string,
   projectId: string,
   provider: KeywordProvider,
-  check: (repo: SetupRepository) => Promise<SetupGithubStatus>,
+  source: ContentSource,
 ) {
   const { rows } = await database.db.execute<
     ProviderScope & { actorId: string }
@@ -47,7 +48,7 @@ export async function runResearchJob(
       .where(and(match, lte(runs.nextAt, new Date())))
       .for("update");
     if (!row) return;
-    const { input, readiness, settings } = await researchInput(
+    const { input, site, readiness, settings } = await researchInput(
       tx,
       scope,
       actorId,
@@ -68,7 +69,7 @@ export async function runResearchJob(
         JSON.stringify(row.input.profile.blockedTopics) ||
       input.market.country !== row.input.market.country ||
       input.market.language !== row.input.market.language ||
-      (row.request.scheduled && !settings.enabled)
+      (row.request.scheduled && (!settings.enabled || site?.content?.pause))
     ) {
       const [failed] = await tx
         .update(runs)
@@ -118,10 +119,15 @@ export async function runResearchJob(
     });
     return false;
   }
+  if (
+    run.request.scheduled &&
+    (await holdResearch(database, actor, scope, vault, source))
+  )
+    return fail("Content automation is paused.");
   if (!run.request.shadow) {
     const { setup } = await setupService(database, actor, scope).current();
     const repo = setup.repository;
-    if (!repo || (await check(repo)) !== "ready") {
+    if (!repo || (await source.check(repo)) !== "ready") {
       return fail(
         "Recheck the GitHub repository and its write access before research.",
       );

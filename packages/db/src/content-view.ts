@@ -13,7 +13,7 @@ import {
   compareIdeas,
   demandScore,
   preflight,
-  spacedIdea,
+  nextPick,
 } from "./content-order";
 import { researchInput } from "./research-input";
 import { researchRuns } from "./research-schema";
@@ -50,7 +50,7 @@ export async function contentState(
   const { site, ideas, settings, input } = research;
   const config =
     site?.content?.site === site?.url && site?.content
-      ? site.content
+      ? structuredClone(site.content)
       : initialContent(site?.url ?? "", actor);
   const observations = await contentObservations(tx, scope, now);
   const alarm = contentHealth(
@@ -79,7 +79,14 @@ export async function contentState(
       if (reason) checks.set(row.id, reason);
     }
   const eligible = queue.filter((i) => !checks.has(i.id));
-  const next = active ?? spacedIdea(eligible, ideas, now);
+  const selection = nextPick(
+    queue,
+    ideas,
+    now,
+    checks,
+    config.check?.refused ?? 0,
+  );
+  const next = active ?? selection.next;
   const ordered =
     next && !active ? [next, ...eligible.filter((i) => i !== next)] : eligible;
   const timeZone = site?.timeZone || "UTC";
@@ -120,6 +127,7 @@ export async function contentState(
     active,
     queue,
     checks,
+    first: selection.first,
     next,
     displayed,
     dates,
@@ -210,10 +218,7 @@ export async function present(
     if (item.runId)
       activity.push({
         at: item.createdAt,
-        text:
-          (item.status === "rejected"
-            ? "Research declined "
-            : "Research found ") + item.keyword,
+        text: "Research considered " + item.keyword,
         ideaId: item.id,
       });
   activity.sort((a, b) => b.at.localeCompare(a.at));

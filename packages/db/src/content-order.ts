@@ -241,3 +241,22 @@ export function pickResult(answers: JudgmentAnswers, titles: string[]) {
           : null,
   };
 }
+
+export function nextPick(
+  queue: Idea[],
+  history: Idea[],
+  now: Date,
+  checks: Map<string, string>,
+  refused: number,
+) {
+  let remaining = queue;
+  const first = spacedIdea(remaining, history, now);
+  let next = first;
+  while (next && checks.has(next.id)) {
+    if (++refused >= 4) return { first, next: undefined };
+    const id = next.id;
+    remaining = remaining.filter((row) => row.id !== id);
+    next = spacedIdea(remaining, history, now);
+  }
+  return { first, next };
+}

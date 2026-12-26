@@ -1,3 +1,4 @@
+import { contentIdeas } from "../src/content-schema";
 import { recordResearchIdeas } from "../src/content-store";
 import { mergedDifficulty } from "../src/research-provider";
 import { expect, test } from "bun:test";
@@ -379,7 +380,8 @@ test("30A · Readiness isolates project history, remembers policy without recurr
         ],
       },
     });
-    await admin.db.transaction(async (tx) => {
+    const project = tenant(api, owner);
+    await project.scoped(workspaceId, projectId, "write", async (tx) => {
       const runs = await tx
         .select()
         .from(researchRuns)
@@ -387,6 +389,19 @@ test("30A · Readiness isolates project history, remembers policy without recurr
       for (const run of runs)
         await recordResearchIdeas(tx, run, run.result!.candidates);
     });
+    const inventory = () =>
+      admin.db
+        .select({
+          site: contentIdeas.site,
+          keyword: contentIdeas.keyword,
+          status: contentIdeas.status,
+        })
+        .from(contentIdeas)
+        .where(eq(contentIdeas.projectId, projectId))
+        .orderBy(contentIdeas.keyword);
+    const rows = await inventory();
+    expect(rows).toHaveLength(3);
+    expect(rows.every((row) => row.site === input.profile.url)).toBeTrue();
     const loaded = await read();
     expect(loaded.input?.stats.fromSearch).toBe(1);
     expect(loaded.input?.backoff.recent_added).toEqual([]);
@@ -421,6 +436,53 @@ test("30A · Readiness isolates project history, remembers policy without recurr
     const dashboard = await service.dashboard();
     expect(dashboard.schedule).toMatchObject({ ...plan, nextAt: null });
     expect(dashboard.runs).toHaveLength(5);
+
+    const late = required(
+      (
+        await admin.db
+          .select()
+          .from(researchRuns)
+          .where(eq(researchRuns.id, interrupted))
+      )[0],
+    );
+    const publish = (candidates: ResearchCandidate[]) =>
+      project.scoped(workspaceId, projectId, "write", (tx) =>
+        recordResearchIdeas(tx, late, candidates),
+      );
+    await service.schedule({
+      ...plan,
+      blockedTopics: ["Language classes", "Student discounts"],
+    });
+    await publish([
+      { ...idea, keyword: "online student discounts" },
+      { ...idea, keyword: "student travel discounts", status: "pending" },
+      { ...idea, keyword: "business writing", status: "pending" },
+    ]);
+    const afterPolicy = await inventory();
+    expect(afterPolicy.map(({ keyword, status }) => [keyword, status])).toEqual(
+      [
+        ["business writing", "approved"],
+        ["language classes", "rejected"],
+        ["language deals", "rejected"],
+        ["search console opportunity", "approved"],
+      ],
+    );
+    const nextMarket = market.country === "US" ? "GB" : "US";
+    await admin.db.execute(
+      sql`update site_profiles set market=${nextMarket} where project_id=${projectId}`,
+    );
+    expect((await read()).market.country).toBe(nextMarket);
+    await publish([{ ...idea, keyword: "international classes" }]);
+    expect(await inventory()).toEqual(afterPolicy);
+    await admin.db.execute(
+      sql`update site_profiles set market=${market.country} where project_id=${projectId}`,
+    );
+    expect((await read()).market.country).toBe(market.country);
+    await admin.db.execute(
+      sql`delete from verification_challenges where project_id=${projectId}`,
+    );
+    await publish([{ ...idea, keyword: "evening seminars" }]);
+    expect(await inventory()).toEqual(afterPolicy);
   } finally {
     await admin.db
       .delete(authSchema.user)

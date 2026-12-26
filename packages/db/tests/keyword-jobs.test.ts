@@ -386,7 +386,7 @@ test("revocation disables scheduling and prevents queued work from migrating to 
     version: p.credential.version,
   });
   expect((await p.addCredential()).id).not.toBe(p.credential.id);
-  await db`update keyword_markets set next_at=now() where project_id=${p.projectId}`;
+  await db`update keyword_markets set next_at=${due} where project_id=${p.projectId}`;
   expect(await p.run()).toBe(1);
   expect(await p.settings()).toMatchObject({ enabled: false, nextAt: null });
   expect(await p.rows()).toMatchObject([

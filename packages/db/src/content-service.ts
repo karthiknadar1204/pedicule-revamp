@@ -1,3 +1,4 @@
+import { keywordMarkets } from "./keyword-schema";
 import { auditEvents } from "./workspace-schema";
 import { randomUUID } from "node:crypto";
 import type {
@@ -5,7 +6,7 @@ import type {
   ContentSuggestion,
   CurrentUser,
 } from "@repo/contracts";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { spendingAccess } from "./provider-access";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -16,10 +17,10 @@ import {
   type Idea,
   type ContentSettings,
 } from "./content-schema";
-import { inventoryFor, titleFor } from "./content-store";
+import { inventoryFor, titleFor, promoteReserve } from "./content-store";
 import { contentState, present, type ContentState } from "./content-view";
 import { matchesBlockedTopic, normalizeKeyword } from "./research-choices-math";
-import { overlap, reserveFor } from "./content-order";
+import { overlap } from "./content-order";
 import { researchService } from "./research-service";
 import { day } from "./keyword-rules";
 
@@ -46,6 +47,17 @@ export async function saveContent(
     )
     .returning({ id: siteProfiles.projectId });
   if (!saved) changed();
+  if (config.pause || state.research.site?.content?.pause) {
+    await tx
+      .update(keywordMarkets)
+      .set({ researchAt: config.pause ? null : state.now })
+      .where(
+        and(
+          matches(state.scope, keywordMarkets),
+          sql`${keywordMarkets.research}->>'enabled'='true'`,
+        ),
+      );
+  }
 }
 export async function note(
   actor: CurrentUser,
@@ -53,15 +65,13 @@ export async function note(
   scope: ProviderScope,
   subject: string,
 ) {
-  await tx
-    .insert(auditEvents)
-    .values({
-      ...scope,
-      actorId: actor.id,
-      actorName: actor.name,
-      action: "content.update",
-      subject,
-    });
+  await tx.insert(auditEvents).values({
+    ...scope,
+    actorId: actor.id,
+    actorName: actor.name,
+    action: "content.update",
+    subject,
+  });
 }
 
 export async function changeIdea(
@@ -85,23 +95,15 @@ export async function changeIdea(
   return updated;
 }
 export async function promote(tx: Tx, state: ContentState, rate: number) {
-  const rows = reserveFor(state.displayed, rate);
-  if (!rows.length) return 0;
-  const updated = await tx
-    .update(ideas)
-    .set({ status: "approved", changedAt: state.now })
-    .where(
-      and(
-        inventoryFor(state.scope, state.config.site),
-        eq(ideas.status, "pending"),
-        inArray(
-          ideas.id,
-          rows.map((i) => i.id),
-        ),
-      ),
-    )
-    .returning({ id: ideas.id });
-  return updated.length;
+  return promoteReserve(
+    tx,
+    state.scope,
+    state.config.site,
+    state.displayed,
+    rate,
+    state.research.settings.blockedTopics ?? [],
+    state.now,
+  );
 }
 function normalized(raw: string) {
   const keyword = normalizeKeyword(raw.replace(/[?!.]+$/u, ""));
@@ -135,10 +137,8 @@ function ownerChecks(state: ContentState, keyword: string) {
     !state.research.authorization.models
   )
     unavailable();
-  const today = new Date(state.now).setUTCHours(0, 0, 0, 0);
   const recent = state.displayed.filter(
-    (i) =>
-      i.source === "owner" && +i.createdAt >= Math.min(today, +state.now - day),
+    (i) => i.source === "owner" && +i.createdAt >= +state.now - day,
   );
   if (recent.length >= 20) throw new WorkspaceError(429, "TOPIC_LIMIT");
   const pages = state.titles.concat(

@@ -1,4 +1,4 @@
-import { setupGithub } from "./setup-github";
+import { contentSource } from "./content-workflows";
 import type { Inngest } from "inngest";
 import { resourceId } from "@repo/contracts";
 import { dueResearchProjects, runResearchJob, type Database } from "@repo/db";
@@ -10,7 +10,7 @@ export function researchWorkflows(
   vault: string | undefined,
   env: Record<string, string | undefined>,
 ) {
-  const github = setupGithub(env.BETTER_AUTH_URL ?? "", env);
+  const source = contentSource(database, vault, env);
   const name = "pedicule/research.requested";
   const request = (projectId: string) => ({ name, data: { projectId } });
   const recover = client.createFunction(
@@ -35,7 +35,7 @@ export function researchWorkflows(
       if (!vault) return;
       const projectId = resourceId.parse(event.data.projectId);
       const more = await step.run("research", () =>
-        runResearchJob(database, vault, projectId, provider, github.check),
+        runResearchJob(database, vault, projectId, provider, source),
       );
       if (more) {
         await step.sleep("yield", "2s");

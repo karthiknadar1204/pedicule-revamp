@@ -1,3 +1,4 @@
+import { contentWorkflows } from "./content-workflows";
 import { researchWorkflows } from "./research-workflows";
 import { keywordWorkflows } from "./keyword-workflows";
 import { repositoryReader } from "./repository-inspection";
@@ -153,6 +154,7 @@ export function createWorkflows(
     repository: repositoryReader(env),
   });
   const keywords = keywordWorkflows(client, database, vault);
+  const content = contentWorkflows(client, database, vault, env);
   const research = researchWorkflows(client, database, vault, env);
   const setup = setupWorkflows(client, database, vault, env, inventory.control);
   const handler = serve({
@@ -168,6 +170,8 @@ export function createWorkflows(
       keywords.recover,
       research.worker,
       research.recover,
+      content.worker,
+      content.recover,
     ],
   });
   let lastPulse = 0;
@@ -199,6 +203,7 @@ export function createWorkflows(
     setup: setup.dispatch,
     keywords: keywords.dispatch,
     research: research.dispatch,
+    content: content.dispatch,
     dispatch,
     async cancel(id: string) {
       await client.send({ name: cancelled, id: "cancel-" + id, data: { id } });
