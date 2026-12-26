@@ -25,6 +25,8 @@ const catalog = operations.map((operation) => {
     "track_keywords",
     "check_serp",
     "suggest_keywords",
+    "review_article",
+    "set_editorial_preferences",
     "submit_writer_task",
     "submit_article",
   ].includes(operation.name);
@@ -211,9 +213,10 @@ export function agentAPI(
         }
         c.set("grant", grant);
         const writing =
-          grant.scopes.includes("writer") &&
+          (grant.scopes.includes("writer") ||
+            grant.scopes.includes("editorial")) &&
           (mcp ||
-            ["submit_writer_task", "submit_article"].includes(
+            ["submit_writer_task", "submit_article", "review_article"].includes(
               c.req.param("name") ?? "",
             ));
         return bodyLimit({

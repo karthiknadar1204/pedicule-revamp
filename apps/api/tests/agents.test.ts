@@ -151,6 +151,7 @@ test("discover both resources, require an audience-bound bearer and reject off-d
       "research",
       "suggestions",
       "writer",
+      "editorial",
     ],
   });
   expect((await register("http://example.org:42715/callback")).status).toBe(
@@ -167,9 +168,13 @@ async function authorize(workspaceId: string, projectId: string) {
   const { client_id } = (await registered.json()) as { client_id: string };
 
   async function connect(resource: string, requested: string) {
-    const accepted = ["keywords", "research", "suggestions", "writer"].includes(
-      requested,
-    )
+    const accepted = [
+      "keywords",
+      "research",
+      "suggestions",
+      "writer",
+      "editorial",
+    ].includes(requested)
       ? ["read", requested]
       : ["read"];
     const state = randomUUID();
@@ -872,5 +877,112 @@ test("33 · standalone article validation reports corrections before creating a 
     expect(check.started).toBeFalse();
   } finally {
     await sql.close();
+  }
+}, 30000);
+
+test("34 · editorial decisions require explicit consent and share a version across REST, CLI and MCP", async () => {
+  const workspace = workspaceService(database, owner);
+  const { id: workspaceId } =
+    await workspace.createWorkspace("Editorial access");
+  const { id: projectId } = await workspace.createProject(
+    workspaceId,
+    "Drafts",
+  );
+  const { connect } = await authorize(workspaceId, projectId);
+  const writer = await connect(rest, "writer");
+  const reviewer = await connect(rest, "editorial");
+  const mcpGrant = await connect(mcp, "editorial");
+  const site = siteService(database, owner, workspaceId, projectId);
+  await site.add({ url: studio });
+  const seed = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      import.meta.dir + "/../../../packages/db/tests/content-data.ts",
+      workspaceId,
+      projectId,
+      "editorial",
+      owner.id,
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const rows = await new Response(seed.stdout).text();
+  expect(await seed.exited).toBe(0);
+  const [first, second] = JSON.parse(rows);
+  const post = (grant: Token, change: unknown) =>
+    app.request(rest + "/agent/review_article", {
+      method: "POST",
+      headers: { ...bearer(grant), "Content-Type": "application/json" },
+      body: JSON.stringify({ change }),
+    });
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: app.fetch,
+  });
+  const client = new Client({
+    name: "Editorial integration",
+    version: "1.0.0",
+  });
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("/api/mcp", server.url), {
+        requestInit: { headers: bearer(mcpGrant) },
+      }),
+    );
+    const list = await cli(server.url, reviewer, "get_reviews", {});
+    expect(list).toMatchObject({ total: 2 });
+    const article = (await cli(server.url, reviewer, "get_review", {
+      id: first.id,
+    })) as { updatedAt: string };
+    const approval = {
+      id: first.id,
+      action: "approve",
+      updatedAt: article.updatedAt,
+    };
+    expect((await post(writer, approval)).status).toBe(403);
+    const result = CallToolResultSchema.parse(
+      await client.callTool({
+        name: "review_article",
+        arguments: { change: approval },
+      }),
+    );
+    expect(result.isError).not.toBeTrue();
+    expect(
+      await cli(server.url, reviewer, "get_review", { id: first.id }),
+    ).toMatchObject({ review: "approved" });
+    expect((await post(reviewer, approval)).status).toBe(409);
+    const blocked = (await cli(server.url, reviewer, "get_review", {
+      id: second.id,
+    })) as { updatedAt: string };
+    const identity = { id: second.id, updatedAt: blocked.updatedAt };
+    expect(
+      (await post(reviewer, { ...identity, action: "approve" })).status,
+    ).toBe(409);
+    expect(
+      (await post(reviewer, { ...identity, action: "discard" })).status,
+    ).toBe(200);
+    expect(await cli(server.url, reviewer, "get_reviews", {})).toMatchObject({
+      total: 0,
+    });
+    expect(
+      await cli(server.url, reviewer, "set_editorial_preferences", {
+        review: true,
+        houseRules: "Use the terminology in our support guides.",
+      }),
+    ).toMatchObject({
+      review: true,
+      houseRules: "Use the terminology in our support guides.",
+    });
+    expect(
+      (
+        await app.request(rest + "/agent/review_article", {
+          headers: bearer(reviewer),
+        })
+      ).status,
+    ).toBe(405);
+  } finally {
+    await client.close();
+    await server.stop(true);
   }
 }, 30000);

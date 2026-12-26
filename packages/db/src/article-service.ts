@@ -103,6 +103,38 @@ export function articleService(
       };
     });
   }
+  async function pending() {
+    return access("spend.read", async (tx) => {
+      const { site, prefs } = await researchSite(tx, scope);
+      const rows = site
+        ? await tx
+            .select(summary)
+            .from(runs)
+            .where(
+              and(
+                forSite(site.url),
+                eq(runs.status, "completed"),
+                sql`${runs.editorial}->>'state' in ('blocked','ready') and not exists(
+          select 1 from article_runs newer where newer.workspace_id=${scope.workspaceId} and newer.project_id=${scope.projectId}
+          and newer.idea_id=${runs.ideaId} and newer.status='completed'
+          and (newer.created_at,newer.id)>(${runs.createdAt},${runs.id}))`,
+              ),
+            )
+            .orderBy(runs.updatedAt, runs.id)
+        : [];
+      return {
+        articles: rows.map(dates),
+        preferences: prefs
+          ? {
+              review: prefs.review,
+              houseRules: prefs.houseRules,
+              disabledTypes: prefs.disabledTypes,
+              disabledBlocks: prefs.disabledBlocks,
+            }
+          : null,
+      };
+    });
+  }
   async function detail(id: string): Promise<ArticleDetail> {
     return access("reports.read", async (tx) => {
       const { site } = await researchSite(tx, scope);
@@ -329,5 +361,5 @@ export function articleService(
       return articleTaskAnswer(tx, scope, row, row.task, input.text);
     });
   }
-  return { dashboard, detail, change, tasks, submit };
+  return { dashboard, detail, change, tasks, submit, pending };
 }

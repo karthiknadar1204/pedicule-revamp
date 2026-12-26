@@ -1,5 +1,7 @@
 import {
   activitySearch,
+  editorialCommand,
+  setupEdit,
   writerAnswer,
   articleSubmission,
   checkInput,
@@ -36,6 +38,7 @@ import {
   libraryService,
   reportService,
   researchService,
+  setupService,
   siteService,
   spendingService,
   workspaceService,
@@ -481,6 +484,64 @@ export const operations = [
     byId,
     "writer",
     (c, { id }) => articles(c).detail(id),
+  ),
+  operation(
+    "get_reviews",
+    "List waiting and blocked reviews oldest first, with the project’s editorial preferences.",
+    page,
+    "editorial",
+    async (c, args) => {
+      const result = await articles(c).pending();
+      return {
+        ...slice(result.articles, args),
+        preferences: result.preferences,
+      };
+    },
+  ),
+  operation(
+    "get_review",
+    "Read the current manuscript, revision history, checks, cited evidence and updatedAt before taking a review action.",
+    byId,
+    "editorial",
+    (c, { id }) => articles(c).detail(id),
+  ),
+  operation(
+    "review_article",
+    "Edit, restore, verify, approve or discard one draft using its latest updatedAt. Supply the complete Markdown, including the title and FAQ, for edits. Verification uses the project’s AI keys. Approval marks the exact revision ready for implementation.",
+    z.strictObject({ change: editorialCommand }),
+    "editorial",
+    async (c, { change }) => {
+      const service = articles(c);
+      if (
+        change.action === "verify" &&
+        (!c.workflows?.article || (await c.workflows.health()) !== "ready")
+      )
+        throw new WorkspaceError(409, "WORKFLOW_UNAVAILABLE");
+      await service.change(change);
+      if (change.action === "verify")
+        await c.workflows?.article?.(c.projectId).catch(() => undefined);
+      return service.detail(change.id);
+    },
+  ),
+  operation(
+    "set_editorial_preferences",
+    "Update house rules, excluded article formats or blocks and review policy. Setting review to false enables automatic approval of future successful reviews. Existing drafts keep their current state.",
+    z.strictObject({
+      review: setupEdit.shape.review,
+      houseRules: setupEdit.shape.houseRules,
+      disabledTypes: setupEdit.shape.disabledTypes,
+      disabledBlocks: setupEdit.shape.disabledBlocks,
+    }),
+    "editorial",
+    async (c, changes) => {
+      if (!Object.keys(changes).length)
+        throw new WorkspaceError(400, "INVALID_INPUT");
+      await setupService(c.database, c.actor, {
+        workspaceId: c.workspaceId,
+        projectId: c.projectId,
+      }).edit(changes);
+      return (await articles(c).pending()).preferences;
+    },
   ),
   operation(
     "get_writer_tasks",

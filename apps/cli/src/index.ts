@@ -14,6 +14,7 @@ const supportedScopes = [
   "research",
   "suggestions",
   "writer",
+  "editorial",
 ];
 const help = `Pedicule CLI
   pedicule login [--url http://localhost:3100] [--scopes ${supportedScopes.join(",")}] [--no-open]
@@ -22,6 +23,9 @@ const help = `Pedicule CLI
   pedicule get_report --out report.json
   pedicule get_articles
   pedicule get_article --json '{"id":"article-uuid"}'
+  pedicule get_reviews
+  pedicule get_review --json '{"id":"article-uuid"}'
+  pedicule review_article --json - < decision.json
   pedicule get_writer_tasks
   pedicule submit_writer_task --json - < answer.json
   pedicule submit_article --json - < article.json
@@ -30,6 +34,7 @@ const help = `Pedicule CLI
 
 Sign-in requests read-only access by default. Select a project in the browser.
 Use --scopes writer at login for article access and delegated tasks.
+Use --scopes editorial for revisions, verification, decisions and review preferences.
 Use PEDICULE_TOKEN and PEDICULE_URL for an existing REST access token.
 Use PEDICULE_CONFIG_DIR to choose a private session directory.`;
 

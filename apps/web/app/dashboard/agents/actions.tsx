@@ -94,7 +94,8 @@ export function Setup() {
         <>
           Run this from the Pedicule repository. After signing in, use{" "}
           <code>bun run pedicule get_project</code> to verify access. Add{" "}
-          <code>--scopes writer</code> at login for delegated articles.
+          <code>--scopes writer</code> at login for delegated articles or{" "}
+          <code>--scopes editorial</code> for review and approval.
         </>
       ),
     },

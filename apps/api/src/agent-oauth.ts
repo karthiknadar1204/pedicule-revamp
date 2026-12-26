@@ -13,6 +13,7 @@ export const agentScopes = [
   "research",
   "suggestions",
   "writer",
+  "editorial",
 ] as const;
 const grants = ["authorization_code", "refresh_token"];
 type Store = ReturnType<typeof agentStore>;

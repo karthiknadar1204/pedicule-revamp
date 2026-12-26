@@ -39,6 +39,11 @@ function projectLabel(project: ProjectChoice) {
 
 const extraScopes = [
   {
+    name: "editorial",
+    label:
+      "Read, edit, verify, approve and discard drafts and change review preferences. Verification can charge your AI keys. Automatic approval applies to future drafts.",
+  },
+  {
     name: "writer",
     label:
       "Read drafts and sources, answer delegated tasks and submit articles on approved topics. Research and illustration can charge your project keys.",

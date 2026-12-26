@@ -73,6 +73,11 @@ export async function Agents({
                 : "Active";
             const access = [
               "Read project",
+              ...(grant.scopes.includes("editorial")
+                ? [
+                    "Edit, verify and approve drafts, discard them and change review preferences",
+                  ]
+                : []),
               ...(grant.scopes.includes("writer")
                 ? [
                     "Read and submit articles and answer delegated writing tasks",
