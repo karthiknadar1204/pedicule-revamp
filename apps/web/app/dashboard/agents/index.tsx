@@ -74,7 +74,9 @@ export async function Agents({
             const access = [
               "Read project",
               ...(grant.scopes.includes("writer")
-                ? ["Read articles and answer delegated writing tasks"]
+                ? [
+                    "Read and submit articles and answer delegated writing tasks",
+                  ]
                 : []),
               ...(grant.scopes.includes("prompts")
                 ? ["Create draft prompts"]

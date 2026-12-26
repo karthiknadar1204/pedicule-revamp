@@ -24,6 +24,7 @@ const help = `Pedicule CLI
   pedicule get_article --json '{"id":"article-uuid"}'
   pedicule get_writer_tasks
   pedicule submit_writer_task --json - < answer.json
+  pedicule submit_article --json - < article.json
   pedicule <operation> [--json '{"limit":10}'] [--out file]
   pedicule logout
 

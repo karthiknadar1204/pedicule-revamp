@@ -41,7 +41,7 @@ const extraScopes = [
   {
     name: "writer",
     label:
-      "Read drafts and sources and answer delegated writing tasks. Answers resume the article and can lead to further charges on your project keys.",
+      "Read drafts and sources, answer delegated tasks and submit articles on approved topics. Research and illustration can charge your project keys.",
   },
   {
     name: "suggestions",

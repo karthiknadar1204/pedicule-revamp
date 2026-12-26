@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test";
 import {
   articleOutline,
+  articleSubmission,
   modelTask,
   type ArticlePlan,
   type ArticleReview,
   type EvidenceSheet,
 } from "@repo/contracts";
+import { checkSubmission, submittedBody } from "../src/article-writer-intake";
+import { draftOutline } from "../src/article-input";
 import { type ArticleInput, ArticlePark } from "../src/article-runtime";
 import {
   articleLayout,
@@ -75,8 +78,8 @@ const input: ArticleInput = {
 const faq = "Which course fits evening shifts?";
 const sources = ["academy", "college", "university"].map((name, n) => ({
   n: n + 1,
-  url: `https://${name}.example.org/classes`,
-  host: name + ".example.org",
+  url: `https://${name}.edu/classes`,
+  host: name + ".edu",
   title: name,
   date: null,
   wordCount: 900,
@@ -460,4 +463,100 @@ test("chart values must survive in cited quotes and the final article, and remov
   expect(
     figuresFor(figures.replace("Evening", "51%"), draft, plan, sheet, palette),
   ).toHaveLength(1);
+});
+
+test("the newest published shape supplies the opening and headings, segmented using its own topic", () => {
+  const prior = draftOutline(
+    "# Older\n\nA shared opening on a different topic.\n\n## Compare music lessons\n## Evaluate music lessons\n## Start music lessons",
+  );
+  expect(prior.opening).toBe("A shared opening on a different topic.");
+  const evidence = {
+    ...input,
+    prior: [
+      { ...prior, title: "Music", keyword: "music lessons", slug: "music" },
+    ],
+  };
+  const candidate = {
+    ...plan,
+    sections: plan.sections.map((s, i) => ({
+      ...s,
+      heading: ["Compare", "Evaluate", "Start"][i] + " " + phrase,
+    })),
+  };
+  expect(outlineIssues(candidate, evidence)).toHaveLength(1);
+  expect(articleRequest(input, sheet, plan).state.priceMonth).toBe(
+    "April 2026",
+  );
+});
+
+test("whole-article preflight reports structure, source, FAQ and safety corrections before provider work", () => {
+  const body =
+    "Evaluate the lesson length. Account for transit and personal commitments. ";
+  const article = articleSubmission.parse({
+    title: plan.title,
+    slug: plan.slug,
+    primary_keyword: phrase,
+    markdown: [
+      "# " + plan.title,
+      "Choose language courses around your commitments.",
+      ...headings.map(
+        (heading, i) =>
+          "## " + heading + "\n\n" + body.repeat(32) + "[" + (i + 1) + "]",
+      ),
+    ].join("\n\n"),
+    faq: [
+      {
+        question: faq,
+        answer: "Choose the one that fits before you begin your evening shift.",
+      },
+    ],
+    sources: sources.map((s) => ({ url: s.url })),
+  });
+  const site = {
+    language: "en",
+    domain: input.profile.domain,
+    intent: input.intent,
+    internalLinks: true,
+    requireSources: true,
+    latinSlugs: false,
+    slugs: [],
+    titles: [],
+    pages: [],
+    disabledBlocks: [],
+  };
+  expect(checkSubmission(article, site)).toEqual([]);
+  const invalid = checkSubmission(
+    {
+      ...article,
+      markdown:
+        "# Temp\n\n<script>test</script>\n\n[missing](https://invalid.test/)",
+      faq: [{ question: "Missing", answer: "yes" }],
+    },
+    { ...site, slugs: [article.slug], titles: [article.title] },
+  );
+  expect(invalid.map((i) => i.id)).toEqual(
+    expect.arrayContaining([
+      "single-h1",
+      "sections",
+      "word-count-band",
+      "sources-linked",
+      "links-well-formed",
+      "faq-quality",
+      "mdx-safe",
+      "slug-not-colliding",
+      "title-not-near-duplicate",
+    ]),
+  );
+  expect(() =>
+    submittedBody(article, { ...sheet, sources: sources.slice(1) }),
+  ).toThrow(ArticlePark);
+  const reordered = {
+    ...sheet,
+    sources: sources.map((s, i) => ({ ...s, n: 3 - i })),
+  };
+  const bodyWithFaq = submittedBody(article, reordered);
+  expect(bodyWithFaq.indexOf("[3]")).toBeLessThan(bodyWithFaq.indexOf("[1]"));
+  const result = formatArticle(bodyWithFaq, input, reordered, plan);
+  expect(result.faq[0]?.question).toBe(faq);
+  expect(result.citations[0]?.url).toBe(sources[0]!.url);
 });

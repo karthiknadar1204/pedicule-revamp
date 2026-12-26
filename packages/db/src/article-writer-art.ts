@@ -371,6 +371,9 @@ export async function illustrateArticle(
         ...shared,
         headings: plan.sections.map((s) => s.heading),
         site: sheet.site.name,
+        ...(input.submission?.cover_brief
+          ? { subject: input.submission.cover_brief }
+          : {}),
       },
     });
     cover = renderCover(svg, plan.title, palette);

@@ -1,6 +1,7 @@
 import {
   activitySearch,
   writerAnswer,
+  articleSubmission,
   checkInput,
   competitorMode,
   contentKeyword,
@@ -25,6 +26,7 @@ import {
 import {
   actionService,
   articleService,
+  submitArticle,
   checkService,
   competitorService,
   contentService,
@@ -486,6 +488,24 @@ export const operations = [
     none,
     "writer",
     (c) => articles(c).tasks(),
+  ),
+  operation(
+    "submit_article",
+    "Check one complete Markdown article for an approved suggestion in agent writing mode. Include an H1 and 3–9 H2 sections, 900–2500 words, external source URLs in citation order and any FAQ separately. Fix any blocking issues and resubmit. Only repeat with confirm=true after approval for research and illustration costs. Unchanged retries return the original run ID. Poll get_article and get_writer_tasks for progress.",
+    z.strictObject({
+      ...articleSubmission.shape,
+      confirm: z.boolean().optional(),
+    }),
+    "writer",
+    (c, { confirm, ...input }) =>
+      submitArticle(
+        c.database,
+        c.actor,
+        { workspaceId: c.workspaceId, projectId: c.projectId },
+        c.vaultKey,
+        input,
+        confirm === true,
+      ),
   ),
   operation(
     "submit_writer_task",

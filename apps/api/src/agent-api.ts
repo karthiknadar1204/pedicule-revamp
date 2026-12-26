@@ -26,6 +26,7 @@ const catalog = operations.map((operation) => {
     "check_serp",
     "suggest_keywords",
     "submit_writer_task",
+    "submit_article",
   ].includes(operation.name);
   const inputSchema = z.toJSONSchema(operation.input, {
     io: "input",
@@ -211,7 +212,10 @@ export function agentAPI(
         c.set("grant", grant);
         const writing =
           grant.scopes.includes("writer") &&
-          (mcp || c.req.param("name") === "submit_writer_task");
+          (mcp ||
+            ["submit_writer_task", "submit_article"].includes(
+              c.req.param("name") ?? "",
+            ));
         return bodyLimit({
           maxSize: writing ? 1024 * 1024 : 64 * 1024,
           onError: (c) => c.json({ code: "PAYLOAD_TOO_LARGE" }, 413),

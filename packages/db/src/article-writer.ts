@@ -6,8 +6,21 @@ import {
 } from "./article-runtime";
 import { illustrateArticle } from "./article-writer-art";
 import { articleRequest, formatArticle } from "./article-writer-text";
-import { outlineSupport } from "./article-writer-plan";
-export { planArticle, outlineSignature } from "./article-writer-plan";
+import { submittedBody } from "./article-writer-intake";
+import {
+  outlineSupport,
+  planArticle as reviewPlan,
+} from "./article-writer-plan";
+export { outlineSignature } from "./article-writer-plan";
+
+export async function planArticle(
+  input: ArticleInput,
+  sheet: EvidenceSheet,
+  runtime: ArticleRuntime,
+) {
+  if (input.submission) submittedBody(input.submission, sheet);
+  return reviewPlan(input, sheet, runtime);
+}
 
 export async function writeArticle(
   input: ArticleInput,
@@ -24,12 +37,16 @@ export async function writeArticle(
     );
   const { issues } = outlineSupport(plan, sheet);
   if (issues.length) throw new ArticlePark(issues.join(" "));
-  const response = await runtime.model(
-    "draft",
-    "writer",
-    articleRequest(input, sheet, plan),
-  );
-  const draft = formatArticle(response.text ?? "", input, sheet, plan);
+  const text = input.submission
+    ? submittedBody(input.submission, sheet)
+    : ((
+        await runtime.model(
+          "draft",
+          "writer",
+          articleRequest(input, sheet, plan),
+        )
+      ).text ?? "");
+  const draft = formatArticle(text, input, sheet, plan);
   const art = await illustrateArticle(input, sheet, plan, draft, runtime);
   if (art.cover?.kind === "fallback")
     draft.warnings.push(

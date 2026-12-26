@@ -5,12 +5,19 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { readDatabaseConfig } from "@repo/config";
 import {
+  articleService,
+  inventoryService,
   contentService,
   openDatabase,
   reportService,
   siteService,
   workspaceService,
 } from "@repo/db";
+import {
+  inventory,
+  profile,
+  url as studio,
+} from "../../../packages/db/tests/inventory-fixture";
 import { localDatabase } from "./workflow-recovery/local";
 import { betterAuth } from "better-auth";
 import { testUtils } from "better-auth/plugins";
@@ -37,9 +44,10 @@ const auth = createAuth(
   },
   database,
 );
+const vault = randomBytes(32).toString("base64");
 const app = createApp("agent-test", database).route(
   "/",
-  authRoutes(auth, database, randomBytes(32).toString("base64")),
+  authRoutes(auth, database, vault),
 );
 const { test: accounts } = await betterAuth({
   ...auth.options,
@@ -724,6 +732,7 @@ test("33 · article and delegated task data require the writer grant in REST, CL
     "get_articles",
     "get_article",
     "get_writer_tasks",
+    "submit_article",
     "submit_writer_task",
   ];
   for (const name of names) expect((await get(limited, name)).status).toBe(403);
@@ -759,7 +768,7 @@ test("33 · article and delegated task data require the writer grant in REST, CL
     ).toEqual(names);
     expect(
       catalog.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name),
-    ).toEqual(["submit_writer_task"]);
+    ).toEqual(["submit_article", "submit_writer_task"]);
     const articles = await cli(server.url, writer, "get_articles", {});
     expect(articles).toEqual({ rows: [], offset: 0, total: 0 });
     const [response] = CallToolResultSchema.parse(
@@ -803,3 +812,65 @@ test("33 · article and delegated task data require the writer grant in REST, CL
     await server.stop(true);
   }
 }, 30_000);
+
+test("33 · standalone article validation reports corrections before creating a run or paying for research", async () => {
+  const workspace = workspaceService(database, owner);
+  const { id: workspaceId } = await workspace.createWorkspace("Manuscripts");
+  const { id: projectId } = await workspace.createProject(
+    workspaceId,
+    "Studio",
+  );
+  const scope = { workspaceId, projectId };
+  const { connect } = await authorize(workspaceId, projectId);
+  const writer = await connect(rest, "writer");
+  const { sql } = localDatabase();
+  const site = siteService(database, owner, workspaceId, projectId);
+  const { hostname } = new URL(studio);
+  await site.add({ url: studio });
+  await site.issue({ method: "dns", hostname });
+  const article = {
+    title: "Choosing language courses",
+    slug: "language-courses",
+    primary_keyword: "language courses",
+    markdown: "# Choosing language courses\n\nTBD",
+    confirm: true,
+  };
+  const submit = () =>
+    app.request(rest + "/agent/submit_article", {
+      method: "POST",
+      headers: { ...bearer(writer), "Content-Type": "application/json" },
+      body: JSON.stringify(article),
+    });
+  try {
+    await sql`update verification_challenges set verified_at=now(),checked_at=now(),last_error=null where project_id=${projectId}`;
+    await inventoryService(database, owner, scope).edit(null, profile);
+    await sql`update site_inventories set snapshot=${JSON.stringify(inventory())}::jsonb where project_id=${projectId}`;
+    await sql`insert into content_ideas(workspace_id,project_id,site,keyword,title,source,status) values (${workspaceId},${projectId},${studio},${article.primary_keyword},${article.title},'agent','approved')`;
+    expect((await submit()).status).toBe(409);
+    await articleService(database, owner, scope, vault).change({
+      action: "settings",
+      settings: {
+        mode: "agent",
+        delegate: ["writer"],
+        latinSlugs: false,
+        internalLinks: true,
+        requireSources: true,
+      },
+    });
+    const result = await submit();
+    expect(result.status).toBe(200);
+    const data = await result.json();
+    expect(data).toMatchObject({
+      status: "rejected",
+      blocking: expect.arrayContaining([
+        expect.objectContaining({ id: "no-placeholder-text" }),
+        expect.objectContaining({ id: "sources-present" }),
+      ]),
+    });
+    const [check] =
+      await sql`select exists(select from article_runs where project_id=${projectId}) or exists(select from keyword_tasks where project_id=${projectId}) or exists(select from model_executions where project_id=${projectId}) as started`;
+    expect(check.started).toBeFalse();
+  } finally {
+    await sql.close();
+  }
+}, 30000);

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gte, isNotNull, notInArray, sql } from "drizzle-orm";
-import type { WriterSettings } from "@repo/contracts";
+import type { ArticleSubmission, WriterSettings } from "@repo/contracts";
 import { executionPlan } from "./automation";
 import type { ContentState } from "./content-view";
 import type { Idea } from "./content-schema";
@@ -52,8 +52,13 @@ export async function enqueueArticle(
   tx: Tx,
   state: ContentState,
   idea: Idea,
-  target: string | null,
+  destination: string | null | ArticleSubmission,
 ) {
+  const submission =
+    typeof destination === "object" && destination !== null
+      ? destination
+      : null;
+  const target = typeof destination === "string" ? destination : null;
   const { scope, config, research, actor, now } = state;
   const { current, prefs, profile } = await researchSite(tx, scope);
   const { input } = research;
@@ -72,7 +77,7 @@ export async function enqueueArticle(
   const pages = current.snapshot.pages;
   if (
     (target !== null && !pages.some((p) => p.url === target)) ||
-    (!target && idea.status === "approved")
+    (!target && !submission && idea.status === "approved")
   )
     throw new WorkspaceError(409, "CONTENT_CHANGED");
   const [active] = await tx
@@ -168,7 +173,8 @@ export async function enqueueArticle(
       disabledBlocks: prefs.disabledBlocks,
       disabledArchetypes: prefs.disabledTypes,
       latinSlugs: settings.latinSlugs,
-      cachedSheet: cache?.sheet ?? null,
+      cachedSheet: submission ? null : (cache?.sheet ?? null),
+      ...(submission ? { submission } : {}),
     },
     status: "queued",
     stage: "research",
