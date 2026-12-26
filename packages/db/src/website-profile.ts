@@ -79,6 +79,10 @@ function labels(raw: unknown, limit: { length: number; count: number }) {
   return [...new Set(entries)].slice(0, limit.count);
 }
 
+function describesOffering(page: Pick<CrawlPage, "purpose">) {
+  return ["home", "product", "feature", "service"].includes(page.purpose);
+}
+
 type EvidenceInput = Pick<WebsiteProfileInput, "pages" | "home" | "digest">;
 
 export function profileSources({ pages, home, digest }: EvidenceInput) {
@@ -118,7 +122,7 @@ export function profileSources({ pages, home, digest }: EvidenceInput) {
       const excerpts: string[] = [];
       let available = Math.min(maximum, room);
       for (const text of [
-        page.title,
+        describesOffering(page) ? page.title : null,
         page.description,
         page.h1,
         page.text,
@@ -188,10 +192,7 @@ function factsOf(answer: Record<string, unknown>, sources: Sources) {
       !offeringKinds.some((category) => category === item.category)
     )
       return;
-    const primary = ["home", "product", "feature", "service"].includes(
-      page.purpose,
-    );
-    if (kind === "differentiator" && !primary) return;
+    if (kind === "differentiator" && !describesOffering(page)) return;
     const quote = clean(item.quote);
     if (
       quote.length < 6 ||

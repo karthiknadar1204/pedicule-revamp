@@ -423,12 +423,18 @@ test("provider length boundaries keep complete sentences and retain the citation
   expect(result.claims).toHaveLength(3);
 });
 
-test("first-party buttons and workflow steps cannot become standalone products", () => {
+test("first-party buttons, pricing page titles and workflow steps cannot become standalone products", () => {
   const quote = "Trae tu bicicleta al taller.";
   const result = readWebsiteProfile(
     JSON.stringify({
       ...answer,
       offerings: [
+        {
+          ...offering,
+          page: 2,
+          quote: "Solicitud de presupuesto",
+          value: "Presupuesto",
+        },
         { ...offering, category: "action", quote, value: quote },
         { ...offering, category: "workflow", quote, value: "Entrega" },
         { ...offering, category: "unknown", quote, value: "Servicio" },
@@ -436,7 +442,13 @@ test("first-party buttons and workflow steps cannot become standalone products",
       ],
     }),
     input.name,
-    profileSources(input),
+    profileSources({
+      ...input,
+      pages: [
+        home,
+        { ...service, purpose: "pricing", title: "Solicitud de presupuesto" },
+      ],
+    }),
   );
   expect(result?.offerings).toEqual([offering.value]);
   expect(result?.claims).toHaveLength(1);
