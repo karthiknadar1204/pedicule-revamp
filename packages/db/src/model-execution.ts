@@ -367,16 +367,28 @@ export function modelExecution(
     );
     return history();
   }
-  function run(role: ExecutionRole, task: ModelTask, requestKey: string) {
+  function guardedRun(
+    role: ExecutionRole,
+    task: ModelTask,
+    requestKey: string,
+    guard: ((tx: Tx) => Promise<void>) | null,
+  ) {
     return execute(
       role,
       requestKey,
       async (tx) => {
+        if (guard) await guard(tx);
         const plan = await executionPlan(tx, scope, role);
         return plan ? { task, plan } : null;
       },
       (row) => proof(row) === proof({ task, plan: row.plan }),
     );
   }
-  return { history, judge, run };
+  return {
+    history,
+    judge,
+    guardedRun,
+    run: (role: ExecutionRole, task: ModelTask, requestKey: string) =>
+      guardedRun(role, task, requestKey, null),
+  };
 }

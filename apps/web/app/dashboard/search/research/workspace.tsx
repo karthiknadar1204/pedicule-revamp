@@ -212,7 +212,7 @@ function Totals({ run }: { run: ResearchReport }) {
     <Card className="grid grid-cols-2 px-5 tabular-nums sm:grid-cols-4">
       {(
         [
-          ["Measured keywords", run.measured],
+          ["Keyword measurements", run.measured],
           ["Passed scoring", run.passed],
           [run.shadow ? "Would approve" : "Approved ideas", added],
           [run.shadow ? "Would reserve" : "In reserve", pending],

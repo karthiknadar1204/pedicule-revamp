@@ -1,3 +1,4 @@
+import { mergedDifficulty } from "../src/research-provider";
 import { expect, test } from "bun:test";
 import { randomUUID, randomBytes } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
@@ -210,6 +211,64 @@ test("30A · Readiness isolates project history, remembers policy without recurr
         })),
       },
     });
+    const difficulty = { ...request, operation: "difficulty" as const };
+    const scored = {
+      keyword: keywords[0]!,
+      volume: null,
+      difficulty: 12,
+      otherLanguage: null,
+      competition: null,
+      cpc: null,
+      detectedLanguage: null,
+      intent: null,
+    };
+    const base = {
+      id: randomUUID(),
+      code: 20000,
+      costMicros: 0,
+      status: "complete" as const,
+    };
+    const newest = {
+      input: { ...difficulty, keywords: [scored.keyword] },
+      response: { ...base, metrics: [] },
+    };
+    const other = { ...scored, keyword: keywords[1]!, difficulty: 0 };
+    const old = {
+      input: difficulty,
+      response: { ...base, metrics: [scored, other] },
+    };
+    expect(mergedDifficulty([newest, old], keywords)).toEqual([other]);
+    const dr = {
+      ...request,
+      operation: "domain" as const,
+      keywords: [],
+      tag: randomUUID(),
+    };
+    await admin.db
+      .insert(keywordTasks)
+      .values({
+        ...scope,
+        id: dr.tag,
+        input: dr,
+        version: credential.version,
+        connectionId: credential.id,
+        requesterId: owner.id,
+        source: "research",
+        fingerprint: fingerprint(dr),
+        status: "complete",
+        settledAt: new Date(Date.now() - 31 * day),
+        response: {
+          ...base,
+          strength: {
+            rating: 41,
+            backlinks: 10,
+            referringDomains: 3,
+            referringMainDomains: 3,
+            spamScore: null,
+          },
+        },
+      });
+    expect((await read()).input?.lastRating).toBe(41);
     const idea: ResearchCandidate = {
       keyword: "language classes",
       source: "discovery",
@@ -288,7 +347,44 @@ test("30A · Readiness isolates project history, remembers policy without recurr
         },
       });
     }
+    const interrupted = randomUUID();
+    await admin.db
+      .insert(researchRuns)
+      .values({
+        ...scope,
+        id: interrupted,
+        requesterId: owner.id,
+        request: {
+          id: interrupted,
+          policy: "default",
+          ignoreDead: false,
+          scheduled: false,
+          shadow: false,
+        },
+        input,
+        createdAt: new Date(now),
+        finishedAt: new Date(),
+        status: "failed",
+        result: {
+          engine: null,
+          searchDays: 27,
+          searchRoom: 3,
+          passed: 0,
+          measured: 0,
+          deadSeeds: [],
+          shortlist: [],
+          candidates: [
+            {
+              ...idea,
+              source: "search",
+              keyword: "search console opportunity",
+            },
+          ],
+        },
+      });
     const loaded = await read();
+    expect(loaded.input?.stats.fromSearch).toBe(1);
+    expect(loaded.input?.backoff.recent_added).toEqual([]);
     expect(loaded.latest?.getTime()).toBe(now - 3 * day);
     expect(loaded.input?.history.tracked).toEqual([
       "high volume",
@@ -301,8 +397,8 @@ test("30A · Readiness isolates project history, remembers policy without recurr
     ]);
     expect(loaded.readiness).toMatchObject({
       measured: 4,
-      inventory: 1,
-      approved: 1,
+      inventory: 2,
+      approved: 2,
       rejected: 1,
       backlog: 24,
     });
@@ -319,7 +415,7 @@ test("30A · Readiness isolates project history, remembers policy without recurr
     await service.due();
     const dashboard = await service.dashboard();
     expect(dashboard.schedule).toMatchObject({ ...plan, nextAt: null });
-    expect(dashboard.runs).toHaveLength(4);
+    expect(dashboard.runs).toHaveLength(5);
   } finally {
     await admin.db
       .delete(authSchema.user)

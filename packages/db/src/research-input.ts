@@ -44,6 +44,7 @@ export type ResearchInput = {
   dead: string[];
   backoff: BackoffState;
   indexedCount: number;
+  lastRating?: number | null;
 };
 export const initialResearch: ResearchSchedule = {
   enabled: false,
@@ -200,6 +201,7 @@ async function previous(
 ) {
   const rows = await tx
     .select({
+      status: researchRuns.status,
       createdAt: researchRuns.createdAt,
       ideas: sql<Idea[]>`(select coalesce(jsonb_agg(jsonb_build_object(
      'status',c->'status','source',c->'source','keyword',c->'keyword','reason',c->'reason','cluster',c->'cluster','volume',c->'volume'
@@ -213,7 +215,7 @@ async function previous(
     .where(
       and(
         matches(scope, researchRuns),
-        inArray(researchRuns.status, ["completed", "skipped"]),
+        inArray(researchRuns.status, ["completed", "skipped", "failed"]),
         isNotNull(researchRuns.result),
         sql`${researchRuns.request}->>'shadow'='false' and ${researchRuns.input}->'profile'->>'url'=${url}`,
       ),
@@ -239,7 +241,12 @@ async function previous(
   const ideas = rows.flatMap((r) =>
     r.ideas.map((i) => ({ ...i, createdAt: r.createdAt.toISOString() })),
   );
-  return { ideas, backoff, dead: [...dead], latest: rows[0]?.createdAt };
+  return {
+    ideas,
+    backoff,
+    dead: [...dead],
+    latest: rows.find((r) => r.status !== "failed")?.createdAt,
+  };
 }
 export async function researchInput(
   tx: Tx,
@@ -283,6 +290,20 @@ export async function researchInput(
   const search = context?.link
     ? await demand(tx, scope, context.link.id, now)
     : [];
+  const [strength] = await tx
+    .select({
+      rating: sql<number>`(${keywordTasks.response}->'strength'->>'rating')::float`,
+    })
+    .from(keywordTasks)
+    .where(
+      and(
+        inMarket(scope, market, domain),
+        eq(keywordTasks.status, "complete"),
+        sql`${keywordTasks.input}->>'operation'='domain' and ${keywordTasks.response}->'strength'->>'rating' is not null`,
+      ),
+    )
+    .orderBy(desc(keywordTasks.settledAt))
+    .limit(1);
   const known = await keywordVolumes(tx, scope, market, domain, now);
   const tracked = (stored?.tracked ?? [])
     .map((t) => ({
@@ -349,6 +370,7 @@ export async function researchInput(
       ? null
       : {
           authorization: keys.authorization,
+          lastRating: strength?.rating ?? null,
           market,
           projectCreated: project.createdAt.toISOString(),
           profile: {

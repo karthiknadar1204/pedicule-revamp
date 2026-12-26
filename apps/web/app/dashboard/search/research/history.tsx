@@ -99,13 +99,49 @@ export function RunDetails({
       <Facts
         rows={[
           ["Market", run.country + " · " + run.language],
-          ["Search Console days", amount(run.searchDays)],
-          ["Search Console slots", amount(run.searchRoom)],
-          ["Measured keywords", amount(run.measured)],
+          [
+            "Search Console days",
+            run.shadow ? "Skipped" : amount(run.searchDays),
+          ],
+          [
+            "Search Console slots",
+            run.shadow ? "Skipped" : amount(run.searchRoom),
+          ],
+          ["Keyword measurements", amount(run.measured)],
           ["Passed scoring", amount(run.passed)],
           ["Ranking shortlist", amount(run.shortlist.length)],
         ]}
       />
+      {run.discovery && (
+        <div className="grid gap-3 border-t pt-4">
+          <h3>How the search narrowed</h3>
+          <Facts
+            rows={[
+              ["AI suggestions", amount(run.discovery.proposed)],
+              ["Suggestions with data", amount(run.discovery.measured)],
+              ["Initial searches", amount(run.discovery.seeds)],
+              ["Wider searches", amount(run.discovery.wider)],
+              [
+                "Difficulty recovered",
+                amount(run.discovery.difficultyRecovered) +
+                  " / " +
+                  amount(run.discovery.difficultyAsked),
+              ],
+              ["AI reviews", amount(run.discovery.judged)],
+            ]}
+          />
+          {run.discovery.thin && (
+            <p className="text-sm text-muted-foreground">
+              Few terms met the initial demand and difficulty criteria.
+            </p>
+          )}
+          {run.discovery.stopped && run.discovery.stopped !== run.reason && (
+            <p className="text-sm text-muted-foreground">
+              {run.discovery.stopped}
+            </p>
+          )}
+        </div>
+      )}
       {run.shortlist.length > 0 && (
         <div className="grid gap-2 border-t pt-4">
           <h3>Before competition analysis</h3>

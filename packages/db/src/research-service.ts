@@ -33,6 +33,7 @@ type ReportRow = Pick<
 > & {
   market: ResearchRun["input"]["market"];
   days: number;
+  discovery: ResearchReport["discovery"] | null;
   report: Omit<NonNullable<ResearchRun["result"]>, "engine"> | null;
 };
 
@@ -59,6 +60,7 @@ function researchReport(row: ReportRow): ResearchReport {
     ...market,
     searchDays: report?.searchDays ?? days,
     searchRoom: report?.searchRoom ?? 0,
+    ...(row.discovery && { discovery: row.discovery }),
     measured: report?.measured ?? 0,
     passed: report?.passed ?? 0,
     shortlist: report?.shortlist ?? [],
@@ -80,6 +82,15 @@ async function history(tx: Tx, scope: ProviderScope) {
       checkpoints: runs.checkpoints,
       market: sql<ReportRow["market"]>`${runs.input}->'market'`,
       days: sql<number>`jsonb_array_length(${runs.input}->'history'->'search')`,
+      discovery: sql<
+        ReportRow["discovery"]
+      >`(select case when m is not null then jsonb_build_object(
+        'proposed',m#>'{modelFirst,proposed}','measured',m#>'{modelFirst,measured}',
+        'seeds',(select count(*) from jsonb_array_elements(m->'receipts') receipt where receipt->>'operation'='suggestions')-coalesce((m#>>'{wider,searched}')::int,0),
+        'wider',m#>'{wider,searched}','difficultyAsked',m#>'{kdRecovery,asked}',
+        'difficultyRecovered',m#>'{kdRecovery,recovered}','judged',m->'judged',
+        'thin',m->'thin','stopped',coalesce(m->>'widerSkipped',m#>>'{wider,stopped}')
+        ) end from (select ${runs.result}#>'{engine,metrics}' as m) data)`,
       report: sql<ReportRow["report"]>`${runs.result} - 'engine'`,
     })
     .from(runs)
@@ -139,7 +150,11 @@ export function researchService(
       };
     });
   }
-  function run(request: ResearchRequest, scheduled: boolean) {
+  function run(
+    request: ResearchRequest,
+    scheduled: boolean,
+    guard: ((tx: Tx) => Promise<boolean>) | null,
+  ) {
     return access("spend.write", async (tx) => {
       const [prior] = await tx
         .select({ request: runs.request, owner: runs.requesterId })
@@ -156,6 +171,8 @@ export function researchService(
           throw new WorkspaceError(409, "REQUEST_CONFLICT");
         return;
       }
+      if (guard && !(await guard(tx)))
+        throw new WorkspaceError(409, "SETUP_CHANGED");
       const [busy] = await tx.select({ id: runs.id }).from(runs).where(active);
       if (busy) {
         if (scheduled) return;
@@ -294,7 +311,13 @@ export function researchService(
     dashboard,
     schedule,
     requireOwner: () => access("spend.read", async () => undefined),
-    run: (request: ResearchRequest) => run(request, false),
+    run: (request: ResearchRequest) => run(request, false, null),
+    firstRun: (id: string, guard: (tx: Tx) => Promise<boolean>) =>
+      run(
+        { id, policy: "default", shadow: false, ignoreDead: false },
+        false,
+        guard,
+      ),
     due: () =>
       run(
         {
@@ -304,6 +327,7 @@ export function researchService(
           ignoreDead: false,
         },
         true,
+        null,
       ),
   };
 }

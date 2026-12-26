@@ -174,6 +174,7 @@ export async function decideResearch(
     shortlist: [],
     deadSeeds: [],
   };
+  if (added.length) await io.saveDemand(result);
   const needed = backlogNeeded(
     stats.total + added.length,
     backlogTarget(articlesPerWeek),
@@ -216,8 +217,9 @@ export async function decideResearch(
     ...added.map((c) => ({ keyword: c.keyword, createdAt: now.toISOString() })),
     ...input.recent,
   ].slice(0, 10);
+  const rating = domain?.response.strength?.rating;
   const context = {
-    kdCeiling: domainDifficulty(domain?.response.strength?.rating ?? null),
+    kdCeiling: domainDifficulty(rating ?? input.lastRating ?? null),
     languageCode: profile.language,
     blockedTopics: profile.blockedTopics,
     takenKeywords: keywords,
@@ -253,14 +255,24 @@ export async function decideResearch(
     { needed, visibleNeeded, young, open },
     io.results,
   );
-  const reason = engine.metrics.judgeError
-    ? "Some qualification results were unavailable."
-    : engine.metrics.serp.failures.length
-      ? "Some ranking snapshots were unavailable."
-      : null;
+  const { metrics } = engine;
+  const notices = [
+    rating == null &&
+      (input.lastRating != null
+        ? "The domain refresh failed. The last known rating was used."
+        : "Domain strength was unavailable. The most conservative difficulty limit was used."),
+    metrics.modelFirst.error &&
+      "The initial model suggestions could not be evaluated in full.",
+    metrics.failures.length > 0 && "Some keyword searches were unavailable.",
+    metrics.judgeError && "Some qualification results were unavailable.",
+    metrics.kdRecovery.error && "Some difficulty scores remain unknown.",
+    metrics.serp.failures.length > 0 &&
+      "Some ranking snapshots were unavailable.",
+    metrics.widerSkipped,
+  ].filter(Boolean);
   return {
     status: "completed",
-    reason,
+    reason: notices.join(" ") || null,
     result: {
       ...result,
       engine,

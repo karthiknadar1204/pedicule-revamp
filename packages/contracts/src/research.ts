@@ -78,6 +78,17 @@ export type ResearchReport = ResearchRequest & {
   language: string;
   searchDays: number;
   searchRoom: number;
+  discovery?: {
+    proposed: number;
+    measured: number;
+    seeds: number;
+    wider: number;
+    difficultyAsked: number;
+    difficultyRecovered: number;
+    judged: number;
+    thin: boolean;
+    stopped: string | null;
+  };
   measured: number;
   passed: number;
   shortlist: string[];

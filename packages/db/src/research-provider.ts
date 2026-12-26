@@ -1,3 +1,6 @@
+import { verifiedSite } from "./inventory";
+import { marketFor } from "./keyword-store";
+import type { ResearchResult } from "./research-schema";
 import { createHash } from "node:crypto";
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import type {
@@ -91,6 +94,15 @@ export function researchProvider(
   }
   async function before(tx: Tx) {
     if (Date.now() - started > 45000) throw new ResearchPaused();
+    const site = await verifiedSite(tx, scope);
+    const settings = (await marketFor(tx, scope, input.market))?.research;
+    if (
+      site?.url !== input.profile.url ||
+      (run.request.scheduled && !settings?.enabled) ||
+      JSON.stringify(input.profile.blockedTopics) !==
+        JSON.stringify(settings?.blockedTopics ?? [])
+    )
+      throw new ResearchPaused("Configuration changed");
     if (
       (await researchAuthorization(tx, scope, vault)).authorization !==
       input.authorization
@@ -99,26 +111,35 @@ export function researchProvider(
   }
   const model: ResearchModel = async (role, task, key) => {
     const id = requestId(run.id, key);
-    if (!checkpoints[key])
-      await access("spend.write", async (tx) => {
-        await before(tx);
-        await checkpoint(tx, key, { ids: [id], reused: [], receipts: [] });
-      });
-    const row = await models.run(role, task, id);
+    const row = await models.guardedRun(role, task, id, async (tx) => {
+      await before(tx);
+      await checkpoint(tx, key, { ids: [id], reused: [], receipts: [] });
+    });
     if (row.status === "running") throw new ResearchPaused();
     if (!checkpoints[key]?.receipts.length)
       await access("spend.write", (tx) =>
         checkpoint(tx, key, {
           ids: [id],
           reused: [],
-          receipts: row.attempts.map((a) => ({
-            key: stage(key),
-            id: a.responseId ?? id,
-            status: a.failure ?? "complete",
-            cached: false,
-            costMicros: a.usage?.costMicros ?? null,
-            provider: a.actualModel ?? a.route.model,
-          })),
+          receipts: !row.attempts.length
+            ? [
+                {
+                  key: stage(key),
+                  id,
+                  status: row.status,
+                  cached: false,
+                  costMicros: null,
+                  provider: row.plan.primary.model,
+                },
+              ]
+            : row.attempts.map((a) => ({
+                key: stage(key),
+                id: a.responseId ?? id,
+                status: a.failure ?? "complete",
+                cached: false,
+                costMicros: a.usage?.costMicros ?? null,
+                provider: a.actualModel ?? a.route.model,
+              })),
         }),
       );
     const answer = row.attempts.at(-1);
@@ -211,24 +232,24 @@ export function researchProvider(
         .from(tasks)
         .where(and(matches(scope, tasks), inArray(tasks.id, saved.ids))),
     );
-    if (rows.length !== saved.ids.length || rows.some((r) => r.nextAt))
-      throw new ResearchPaused();
+    if (rows.length !== saved.ids.length)
+      throw new Error("Recorded keyword receipt unavailable");
+    if (rows.some((r) => r.nextAt)) throw new ResearchPaused();
     const settled = ordered(rows, saved.ids);
     const current = settled.find((r) => r.id === paid) ?? settled[0]!;
-    const response: KeywordResponse = current.response ?? {
-      id: null,
-      costMicros: 0,
-      code: 0,
-      status: "failed",
-      failure: "unavailable",
-    };
-    if (request.operation === "difficulty") {
-      const metrics = new Map<string, KeywordMetric>();
-      for (const row of settled)
-        for (const metric of row.response?.metrics ?? [])
-          if (!metrics.has(metric.keyword)) metrics.set(metric.keyword, metric);
-      response.metrics = request.keywords.flatMap((k) => metrics.get(k) ?? []);
-    }
+    const response: KeywordResponse = current.response
+      ? { ...current.response }
+      : {
+          id: null,
+          costMicros: 0,
+          code: 0,
+          status: "failed",
+          failure: "unavailable",
+        };
+    if (request.operation === "difficulty")
+      response.metrics = mergedDifficulty(settled, request.keywords);
+    if (request.operation === "suggestions" && response.metrics)
+      response.metrics = response.metrics.slice(0, request.limit);
     if (!saved.receipts.length)
       await access("spend.write", (tx) =>
         checkpoint(tx, key, {
@@ -251,9 +272,32 @@ export function researchProvider(
       settledAt: +(current.settledAt ?? current.createdAt),
     };
   };
-  return { model, purchase, results };
+  function saveDemand(result: ResearchResult) {
+    return access("spend.write", async (tx) => {
+      const [changed] = await tx
+        .update(runs)
+        .set({ result })
+        .where(current)
+        .returning({ id: runs.id });
+      if (!changed) throw new ResearchPaused();
+    });
+  }
+  return { model, purchase, results, saveDemand };
 }
 function ordered(rows: KeywordTask[], ids: string[]) {
   const map = new Map(rows.map((r) => [r.id, r]));
   return ids.map((id) => map.get(id)!);
+}
+
+export function mergedDifficulty(
+  rows: Pick<KeywordTask, "input" | "response">[],
+  keywords: string[],
+) {
+  const scores = new Map<string, KeywordMetric | undefined>();
+  for (const row of rows) {
+    const values = new Map(row.response?.metrics?.map((m) => [m.keyword, m]));
+    for (const keyword of row.input.keywords)
+      if (!scores.has(keyword)) scores.set(keyword, values.get(keyword));
+  }
+  return keywords.flatMap((k) => scores.get(k) ?? []);
 }

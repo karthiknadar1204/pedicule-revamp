@@ -92,7 +92,7 @@ function Settings({
           { id, policy, shadow, ignoreDead: shadow && ignoreDead },
           errors,
         );
-        saved(shadow ? "Comparison requested." : "Research requested.");
+        saved("");
       }
       close();
     });
