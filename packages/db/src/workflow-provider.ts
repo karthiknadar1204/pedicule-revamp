@@ -134,10 +134,15 @@ export function workflowReceipt(
   }
 }
 
-async function request(
+type Accepted = Extract<ProviderOutcome, { status: "accepted" }>;
+
+export async function requestWorkflow<T>(
   call: ProviderCall,
   expectedId: string | null,
-): Promise<ProviderOutcome> {
+  payload: object | null,
+  timeout: number,
+  accepted: (receipt: Accepted, data: unknown) => T,
+): Promise<Exclude<ProviderOutcome, Accepted> | T> {
   const recover = expectedId !== null;
   const invalid = recover ? uncertain : rejected;
   if (!supported(call)) return invalid;
@@ -148,8 +153,7 @@ async function request(
   )
     return uncertain;
   const endpoint = monitoringEndpoint(call.supplier, call.model, call.key);
-  const payload = verificationPayload(call);
-  if (!endpoint || !payload) return invalid;
+  if (!endpoint || (!recover && !payload)) return invalid;
   const { headers, url } = endpoint;
   if (!recover) {
     headers["Content-Type"] = "application/json";
@@ -163,14 +167,11 @@ async function request(
       body: recover ? undefined : JSON.stringify(payload),
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(timeout),
     });
-    const result = workflowReceipt(
-      call,
-      expectedId,
-      response.status,
-      await response.json(),
-    );
+    const data: unknown = await response.json();
+    const result = workflowReceipt(call, expectedId, response.status, data);
+    if (result.status === "accepted") return accepted(result, data);
     if (
       result.status === "retry" &&
       response.headers.get("x-should-retry") === "false"
@@ -180,6 +181,16 @@ async function request(
   } catch {
     return uncertain;
   }
+}
+
+function request(call: ProviderCall, expectedId: string | null) {
+  return requestWorkflow(
+    call,
+    expectedId,
+    verificationPayload(call),
+    20_000,
+    (receipt) => receipt,
+  );
 }
 
 export const workflowProvider: WorkflowProvider = {
