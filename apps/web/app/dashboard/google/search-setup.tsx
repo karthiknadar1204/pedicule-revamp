@@ -44,7 +44,6 @@ export function SitemapStatus({
   const [reading, setReading] = useState<SitemapHealth | null>(null);
   const [failed, setFailed] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const [sent, setSent] = useState(false);
   const { pending, run, error } = useMutation();
   useEffect(() => {
     const controller = new AbortController();
@@ -101,36 +100,42 @@ export function SitemapStatus({
       >
         {reading.sitemap} <ArrowUpRight className="inline size-3.5" />
       </a>
-      {reading.stale &&
-        (sent ? (
-          <p role="status">
-            Submitted to Google. The download date updates after Google reads
-            the sitemap.
+      {(reading.errors > 0 || reading.warnings > 0) && (
+        <p>
+          Google reported {reading.errors}{" "}
+          {reading.errors === 1 ? "error" : "errors"} and {reading.warnings}{" "}
+          {reading.warnings === 1 ? "warning" : "warnings"}.
+        </p>
+      )}
+      {reading.pending && (
+        <p role="status">
+          Submitted to Google. Waiting for Google to process the sitemap.
+        </p>
+      )}
+      {reading.stale && !reading.pending && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p>
+            {readAt
+              ? "Google hasn’t read this sitemap in at least 14 days."
+              : "Submit the sitemap to help Google discover your pages."}
           </p>
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p>
-              {readAt
-                ? "Google hasn’t read this sitemap in at least 14 days."
-                : "Submit the sitemap to help Google discover your pages."}
-            </p>
-            {reading.canSubmit ? (
-              <Button variant="outline" onClick={() => setConfirm(true)}>
-                Submit sitemap
-              </Button>
-            ) : (
-              <a
-                className="text-primary hover:underline"
-                href="https://search.google.com/search-console/sitemaps"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Read-only access · Submit in Search Console{" "}
-                <ArrowUpRight className="inline size-3.5" />
-              </a>
-            )}
-          </div>
-        ))}
+          {reading.canSubmit ? (
+            <Button variant="outline" onClick={() => setConfirm(true)}>
+              Submit sitemap
+            </Button>
+          ) : (
+            <a
+              className="text-primary hover:underline"
+              href="https://search.google.com/search-console/sitemaps"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Read-only access · Submit in Search Console{" "}
+              <ArrowUpRight className="inline size-3.5" />
+            </a>
+          )}
+        </div>
+      )}
       {confirm && (
         <Modal
           title="Submit sitemap"
@@ -146,14 +151,14 @@ export function SitemapStatus({
             disabled={pending}
             onClick={() =>
               run(async (send) => {
-                await send(
+                const response = await send(
                   endpoint + "sitemap",
                   "POST",
                   { linkId, sitemap: reading.sitemap },
                   problems,
                 );
+                setReading(sitemapHealth.parse(await response.json()));
                 setConfirm(false);
-                setSent(true);
               })
             }
           >

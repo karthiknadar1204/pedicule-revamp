@@ -4,6 +4,7 @@ import {
   hasSearchSetupAccess,
   searchSetupScopes,
   setupProperty,
+  sitemapHealth,
 } from "@repo/contracts";
 import { beginGoogle } from "./oauth";
 import { searchProperties } from "./properties";
@@ -153,4 +154,70 @@ test("an exact sitemap read 14 days ago is stale even with fresher alternatives;
       now,
     ).stale,
   ).toBeFalse();
+});
+
+test("sitemap submission persists across serialization until Google reads the file", () => {
+  const now = new Date("2026-11-15T01:00:00Z");
+  const map = site + "sitemap.xml";
+  const submitted = {
+    path: map,
+    lastSubmitted: "2026-11-15T00:00:00.000Z",
+    lastDownloaded: "2026-10-20T12:00:00.000Z",
+    isPending: true,
+    warnings: "3",
+    errors: "2",
+  };
+  const reading = sitemapReading(site, map, [submitted], now);
+  const cached = JSON.stringify({ ...reading, canSubmit: true });
+  expect(sitemapHealth.parse(JSON.parse(cached))).toMatchObject({
+    pending: true,
+    stale: true,
+    submittedAt: submitted.lastSubmitted,
+    lastReadAt: submitted.lastDownloaded,
+    errors: 2,
+    warnings: 3,
+  });
+  const read = {
+    ...submitted,
+    isPending: false,
+    lastDownloaded: now.toISOString(),
+  };
+  expect(sitemapReading(site, map, [read], now)).toMatchObject({
+    pending: false,
+    stale: false,
+    lastReadAt: read.lastDownloaded,
+    errors: 2,
+    warnings: 3,
+  });
+});
+
+test("only recent submissions for this sitemap block retries", () => {
+  const now = new Date("2026-11-15T01:00:00Z");
+  const map = site + "sitemap.xml";
+  const entry = {
+    path: map,
+    lastSubmitted: "2026-11-15T00:00:00Z",
+  };
+  expect(sitemapReading(site, map, [entry], now)).toMatchObject({
+    pending: true,
+    lastReadAt: null,
+  });
+  const old = {
+    ...entry,
+    isPending: true,
+    lastSubmitted: "2026-10-20T00:00:00Z",
+  };
+  expect(sitemapReading(site, map, [old], now).pending).toBeFalse();
+  const other = {
+    ...entry,
+    path: site + "other.xml",
+    errors: "7",
+    isPending: true,
+  };
+  expect(sitemapReading(site, map, [other], now)).toMatchObject({
+    stale: true,
+    pending: false,
+    submittedAt: null,
+    errors: 0,
+  });
 });

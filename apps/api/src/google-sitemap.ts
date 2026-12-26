@@ -64,12 +64,17 @@ export async function sitemapForProject(
       })
     : null;
   try {
-    if (cache && !submission) {
+    if (cache) {
       const stored = await cache
         .get(key)
         .then((value) => value && sitemapHealth.parse(JSON.parse(value)))
         .catch(() => null);
-      if (stored) return { ...stored, canSubmit };
+      if (
+        stored &&
+        (!submission ||
+          (stored.pending && stored.sitemap === submission.sitemap))
+      )
+        return { ...stored, canSubmit };
     }
     const sitemap = await sitemapUrl(site.url);
     const result = await googleAccess(
@@ -82,6 +87,8 @@ export async function sitemapForProject(
         const listed = await listSitemaps(token, link.property.id);
         const reading = sitemapReading(site.url, sitemap, listed, new Date());
         if (submission) {
+          if (submission.sitemap === sitemap && reading.pending)
+            return { ...reading, canSubmit };
           if (submission.sitemap !== sitemap || !reading.stale)
             throw new WorkspaceError(409, "GOOGLE_LINKS_CHANGED");
           await checkSetupScopes(token);
@@ -96,13 +103,24 @@ export async function sitemapForProject(
           )
             throw new WorkspaceError(409, "GOOGLE_LINKS_CHANGED");
           await submitSitemap(token, link.property.id, sitemap);
+          return {
+            ...reading,
+            canSubmit,
+            submittedAt: new Date().toISOString(),
+            pending: true,
+          };
         }
         return { ...reading, canSubmit };
       },
     );
     if (cache)
       await cache
-        .send("SET", [key, JSON.stringify(result), "EX", "43200"])
+        .send("SET", [
+          key,
+          JSON.stringify(result),
+          "EX",
+          result.pending ? "60" : "43200",
+        ])
         .catch(() => undefined);
     return result;
   } finally {

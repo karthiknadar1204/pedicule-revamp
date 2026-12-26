@@ -64,6 +64,10 @@ export function chooseSearchProperty(
 export const sitemapHealth = z.object({
   sitemap: z.string(),
   lastReadAt: z.nullable(z.string()),
+  submittedAt: z.nullable(z.string()),
+  pending: z.boolean(),
+  errors: z.int().check(z.nonnegative()),
+  warnings: z.int().check(z.nonnegative()),
   stale: z.boolean(),
   checkedAt: z.string(),
   canSubmit: z.boolean(),

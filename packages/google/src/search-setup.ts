@@ -97,15 +97,28 @@ export function sitemapReading(
       );
     return url.hostname === host || url.hostname.endsWith("." + host);
   });
-  const match = scoped.find(
-    ({ path }) => path && normalized(path) === normalized(sitemap),
-  );
+  const match =
+    scoped.find(({ path }) => path === sitemap) ??
+    scoped.find(({ path }) => path && normalized(path) === normalized(sitemap));
   const reads = (match ? [match] : scoped)
     .map(({ lastDownloaded }) => Date.parse(lastDownloaded ?? ""))
     .filter(Number.isFinite);
   const last = reads.length ? Math.max(...reads) : null;
+  const submitted = Date.parse(match?.lastSubmitted ?? "");
+  const age = checked.getTime() - submitted;
+  const errors = Number(match?.errors ?? 0);
   return {
     sitemap,
+    submittedAt: Number.isFinite(submitted)
+      ? new Date(submitted).toISOString()
+      : null,
+    pending:
+      age >= 0 &&
+      age < 12 * 3600000 &&
+      (match?.isPending === true ||
+        (errors === 0 && (last === null || submitted > last))),
+    errors,
+    warnings: Number(match?.warnings ?? 0),
     lastReadAt: last === null ? null : new Date(last).toISOString(),
     stale: last === null || checked.getTime() - last >= 14 * 86400000,
     checkedAt: checked.toISOString(),
