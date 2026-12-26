@@ -9,6 +9,7 @@ import {
   type Supplier,
 } from "@repo/contracts";
 import {
+  currentClaims,
   profileSources,
   readWebsiteProfile,
   requestWebsiteProfile,
@@ -345,4 +346,24 @@ test("empty sources, unsupported routes and invalid response IDs stop before net
   expect(
     await requestWebsiteProfile(provider("google"), input, "resp_example"),
   ).toEqual({ status: "uncertain" });
+});
+
+test("a saved summary only cites current excerpts that still support the displayed fields", () => {
+  const profile = readWebsiteProfile(
+    JSON.stringify(answer),
+    input.name,
+    profileSources(input),
+  )!;
+  expect(currentClaims(profile, input)).toHaveLength(1);
+  expect(
+    currentClaims({ ...profile, offerings: ["Clases de pintura"] }, input),
+  ).toEqual([]);
+  expect(
+    currentClaims(profile, {
+      ...input,
+      home: { ...home, text: "Clase de pintura." },
+    }),
+  ).toEqual([]);
+  expect(currentClaims(profile, null)).toEqual([]);
+  expect(currentClaims(profile, input)).toEqual(profile.claims);
 });

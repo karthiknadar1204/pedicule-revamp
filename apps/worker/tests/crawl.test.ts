@@ -2,11 +2,10 @@ import { expect, test } from "bun:test";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { siteDigest } from "@repo/contracts";
+import { linkCandidates, siteDigest } from "@repo/contracts";
 import {
   buildDigest,
   crawlBatch,
-  linkCandidates,
   renderDocument,
   repositoryCrawl,
 } from "../src/website/crawl";

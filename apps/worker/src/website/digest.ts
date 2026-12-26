@@ -1,22 +1,6 @@
 import type { CrawlPage, SiteDigest } from "@repo/contracts";
 import { clean } from "./document";
 
-export function linkCandidates(
-  pages: Pick<CrawlPage, "exact" | "url" | "title" | "headings">[],
-) {
-  return pages.flatMap((page) =>
-    page.exact && page.title && page.title.trim().length > 2
-      ? [
-          {
-            url: page.url,
-            title: page.title.trim(),
-            keywords: page.headings.slice(0, 6),
-          },
-        ]
-      : [],
-  );
-}
-
 function frequency(values: string[]) {
   const tally = new Map<string, number>();
   for (const item of values)

@@ -72,7 +72,9 @@ function labels(raw: unknown, limit: { length: number; count: number }) {
   return [...new Set(entries)].slice(0, limit.count);
 }
 
-export function profileSources({ pages, home, digest }: WebsiteProfileInput) {
+type EvidenceInput = Pick<WebsiteProfileInput, "pages" | "home" | "digest">;
+
+export function profileSources({ pages, home, digest }: EvidenceInput) {
   const first = home ?? pages.find((page) => page.purpose === "home");
   const root = URL.parse(first?.url ?? pages[0]?.url ?? "");
   if (!root) return [];
@@ -130,6 +132,28 @@ export function profileSources({ pages, home, digest }: WebsiteProfileInput) {
 }
 
 type Sources = ReturnType<typeof profileSources>;
+
+export function currentClaims(
+  profile: WebsiteProfile,
+  snapshot: EvidenceInput | null,
+) {
+  if (!snapshot || !profile.claims.length) return [];
+  const sources = profileSources(snapshot);
+  const fields = Object.keys(
+    profileEvidence,
+  ) as (keyof typeof profileEvidence)[];
+  return profile.claims.filter(({ url, quote, kind, value }) => {
+    const page = sources.find((p) => p.url === url);
+    if (!page?.excerpts.some((text) => text.includes(quote))) return false;
+    if (!value) return true;
+    const field = fields.find((key) => profileEvidence[key].kind === kind);
+    if (!field) return false;
+    const current = profile[field];
+    return typeof current === "string"
+      ? current === value
+      : current.includes(value);
+  });
+}
 
 function supportedNumbers(text: string, evidence: string) {
   const numbers = (value: string) =>

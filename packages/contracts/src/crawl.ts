@@ -59,3 +59,19 @@ export const siteDigest = z.object({
   readme: z.optional(item(600)),
 });
 export type SiteDigest = z.infer<typeof siteDigest>;
+
+export function linkCandidates(
+  pages: Pick<CrawlPage, "exact" | "url" | "title" | "headings">[],
+) {
+  return pages.flatMap((page) =>
+    page.exact && page.title && page.title.trim().length > 2
+      ? [
+          {
+            url: page.url,
+            title: page.title.trim(),
+            keywords: page.headings.slice(0, 6),
+          },
+        ]
+      : [],
+  );
+}

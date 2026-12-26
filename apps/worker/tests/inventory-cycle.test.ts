@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
-import { websiteInventory } from "@repo/contracts";
+import { linkCandidates, websiteInventory } from "@repo/contracts";
 import {
   authSchema,
   claimInventories,
@@ -20,7 +20,6 @@ import {
 import {
   buildDigest,
   crawlBatch,
-  linkCandidates,
   repositoryCrawl,
   type CrawlCursor,
 } from "../src/website/crawl";

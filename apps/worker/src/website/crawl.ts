@@ -7,7 +7,7 @@ import { siteScope, type SiteScope } from "./scope";
 
 export { guardedFetch } from "./network";
 export { renderDocument } from "./scope";
-export { buildDigest, linkCandidates } from "./digest";
+export { buildDigest } from "./digest";
 
 const sampleBytes = 400_000;
 const pageLimit = 150;

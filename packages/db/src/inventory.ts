@@ -10,6 +10,7 @@ import {
 import type { Database } from "./index";
 import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
 import { matches, type ProviderScope } from "./provider-targets";
+import { currentClaims } from "./website-profile";
 import { siteProfiles } from "./site-schema";
 import { inventories, type Inventory } from "./inventory-schema";
 
@@ -92,7 +93,9 @@ function presentation(site: Site, row: Inventory): WebsiteInventory {
     profileLocked,
     snapshot,
   } = row;
-  const profile = row.profile ? { ...row.profile } : null;
+  const profile = row.profile
+    ? { ...row.profile, claims: currentClaims(row.profile, snapshot) }
+    : null;
   if (profile && site.editedAt) {
     if (site.company) profile.name = site.company.slice(0, 80);
     if (site.description) profile.short = site.description.slice(0, 160);

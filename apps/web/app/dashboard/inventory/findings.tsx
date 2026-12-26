@@ -1,4 +1,8 @@
-import { type InventorySnapshot, type WebsiteInventory } from "@repo/contracts";
+import {
+  linkCandidates,
+  type InventorySnapshot,
+  type WebsiteInventory,
+} from "@repo/contracts";
 import { ChevronRight, Pencil, Search } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -136,6 +140,7 @@ function Pages({
 
 function Summary({ snapshot }: { snapshot: InventorySnapshot }) {
   const { pages, digest, removed } = snapshot;
+  const targets = linkCandidates(pages);
   return (
     <>
       <Facts
@@ -188,6 +193,23 @@ function Summary({ snapshot }: { snapshot: InventorySnapshot }) {
             ))}
           </ol>
         </section>
+      )}
+      {targets.length > 0 && (
+        <details>
+          <summary>Internal link targets · {targets.length}</summary>
+          <ul className="mt-3 grid gap-3">
+            {targets.map(({ url, title, keywords }) => (
+              <li key={url} className="grid gap-1">
+                <Source url={url} label={title} />
+                {keywords.length > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    {keywords.join(" · ")}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {!!digest.sampleTitles.length && (
         <details>
