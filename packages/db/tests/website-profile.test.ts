@@ -394,3 +394,30 @@ test("product differences show the site's own words even when a summary adds an 
     url,
   });
 });
+
+test("provider length boundaries keep complete sentences and retain the citation for a shortened audience", () => {
+  const sentence = "Voz cercana y directa.";
+  const writing = (
+    sentence +
+    " Orienta al cliente.".repeat(2) +
+    " Una instrucción".repeat(30)
+  ).slice(0, 240);
+  const result = readWebsiteProfile(
+    JSON.stringify({
+      ...answer,
+      audience: [
+        {
+          ...offering,
+          value: "Personas que reparan bicicletas. " + "Adultos ".repeat(24),
+        },
+      ],
+      writingStyle: [{ ...offering, value: writing }],
+    }),
+    input.name,
+    profileSources(input),
+  )!;
+  expect(result.writingStyle).toBe(sentence + " Orienta al cliente.".repeat(2));
+  expect(result.audience).toBe("Personas que reparan bicicletas.");
+  expect(currentClaims(result, input)).toEqual(result.claims);
+  expect(result.claims).toHaveLength(3);
+});

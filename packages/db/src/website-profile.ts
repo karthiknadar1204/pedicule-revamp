@@ -55,12 +55,18 @@ function clipped(raw: unknown, max: number) {
 
 function fit(raw: unknown, max: number) {
   const value = clean(raw);
-  if (value.length <= max) return value;
-  const prefix = value.slice(0, max).replace(/[\ud800-\udbff]$/u, "");
+  if (value.length < max) return value;
+  const complete = value
+    .slice(0, max)
+    .match(/^.*\p{Sentence_Terminal}(?=\s|$)/u);
+  if (complete) return complete[0];
+  const prefix = value.slice(0, max - 1).replace(/[\ud800-\udbff]$/u, "");
   const space = prefix.lastIndexOf(" ");
-  return (space > max * 0.6 ? prefix.slice(0, space) : prefix).replace(
-    /[,;:\s]+$/u,
-    "",
+  return (
+    (space > max * 0.6 ? prefix.slice(0, space) : prefix).replace(
+      /[,;:\s]+$/u,
+      "",
+    ) + "…"
   );
 }
 
@@ -198,7 +204,13 @@ function factsOf(answer: Record<string, unknown>, sources: Sources) {
       claims.push({ kind: extra, url: page.url, quote });
       return;
     }
-    const value = kind === "differentiator" ? quote : clean(item.value);
+    const value =
+      kind === "differentiator"
+        ? quote
+        : fit(
+            item.value,
+            kind === "audience" ? limits.audience : limits.offerings.length,
+          );
     if (
       !value ||
       value.length > limits.offerings.length ||
