@@ -273,7 +273,10 @@ function Workspace({
           </TabsList>
           <span className="wrap-anywhere text-xs text-muted-foreground">
             {data.domain && data.domain + " · "}
-            {usd(data.costMicros)} in provider charges
+            {data.costMicros !== data.projectCostMicros && (
+              <>{usd(data.costMicros)} shown · </>
+            )}
+            {usd(data.projectCostMicros)} project total
           </span>
         </div>
         <TabsContent

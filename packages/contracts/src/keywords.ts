@@ -128,5 +128,6 @@ export type KeywordDashboard = {
   strength: (DomainStrength & { checkedAt: string })[];
   firstReferringAt: string | null;
   receipts: KeywordReceipt[];
+  projectCostMicros: number;
   costMicros: number;
 };

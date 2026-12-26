@@ -541,6 +541,10 @@ test("market evidence survives 91 intervening checks and concurrent edits withou
   expect(result.metrics).toEqual([metric]);
   expect(result.receipts).toHaveLength(92);
   expect(result.costMicros).toBe(12120 + 91 * 600);
+  const secondMarket = await p.service.recorded({ ...market, language: "hi" });
+  expect(secondMarket.costMicros).toBe(0);
+  expect(secondMarket.projectCostMicros).toBe(result.costMicros);
+  expect((await other.read()).projectCostMicros).toBe(0);
 });
 
 test("a wider expansion requires coverage or exhaustion and a snapshot expires after one day", async () => {

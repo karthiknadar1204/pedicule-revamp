@@ -1,5 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import {
   normalizeKeywords,
   keywordQuote,
@@ -123,7 +123,22 @@ export function keywordService(
             .orderBy(desc(tasks.createdAt))
         : [];
       const queries = site ? await querySeeds(tx, scope) : [];
-      return { site, market, settings, canManage, credential, rows, queries };
+      const [cost] = await tx
+        .select({
+          total: sql<string>`sum((${tasks.response}->>'costMicros')::bigint)`,
+        })
+        .from(tasks)
+        .where(matches(scope, tasks));
+      return {
+        site,
+        market,
+        settings,
+        canManage,
+        credential,
+        rows,
+        queries,
+        projectCostMicros: Number(cost?.total ?? 0),
+      };
     });
     const { site, market, settings, canManage, credential, rows, queries } =
       data;
@@ -156,6 +171,7 @@ export function keywordService(
       firstReferringAt:
         history.filter((s) => s.referringDomains > 0).at(-1)?.checkedAt ?? null,
       receipts: rows.map(receipt),
+      projectCostMicros: data.projectCostMicros,
       costMicros: rows.reduce((n, r) => n + (r.response?.costMicros ?? 0), 0),
     };
   }
