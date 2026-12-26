@@ -8,7 +8,8 @@ import { useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { SheetTitle } from "@/components/ui/sheet";
+import { useSearchParams } from "next/navigation";
 import {
   DetailBody,
   DetailContent,
@@ -35,11 +36,14 @@ const sources = {
 function Pages({
   path,
   snapshot,
+  filter,
+  setFilter,
 }: {
   path: string;
   snapshot: InventorySnapshot;
+  filter: string;
+  setFilter: (value: string) => void;
 }) {
-  const [filter, setFilter] = useState("");
   const [url, select] = useState("");
   const detail = snapshot.pages.find((page) => page.url === url);
   const query = filter.trim().toLocaleLowerCase();
@@ -63,7 +67,7 @@ function Pages({
   return (
     <>
       <div className="flex items-center gap-3">
-        <div className="relative flex-1">
+        <div className="relative min-w-0 max-w-lg flex-1">
           <Search
             className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground"
             aria-hidden
@@ -77,7 +81,10 @@ function Pages({
             onChange={(e) => setFilter(e.target.value)}
           />
         </div>
-        <span className="shrink-0 text-xs text-muted-foreground" role="status">
+        <span
+          className="ml-auto shrink-0 text-xs text-muted-foreground"
+          role="status"
+        >
           {pages.length} of {snapshot.pages.length}
         </span>
       </div>
@@ -186,7 +193,7 @@ function Summary({ snapshot }: { snapshot: InventorySnapshot }) {
                 ) : (
                   <span>{title || url}</span>
                 )}
-                <span className="shrink-0 text-xs text-muted-foreground">
+                <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                   {inboundLinks} incoming
                 </span>
               </li>
@@ -277,6 +284,10 @@ function Coverage({ report }: { report: WebsiteInventory }) {
   );
 }
 
+export function initialTab({ profile, snapshot }: WebsiteInventory) {
+  return profile ? "business" : snapshot ? "pages" : "coverage";
+}
+
 export function Findings({
   report,
   path,
@@ -289,62 +300,73 @@ export function Findings({
   profileState: ReactNode;
 }) {
   const { snapshot, profile, profileLocked } = report;
+  const [filter, setFilter] = useState("");
+  const requested = useSearchParams().get("tab");
+  const tab =
+    requested === "business" ||
+    requested === "coverage" ||
+    (snapshot && (requested === "pages" || requested === "style"))
+      ? requested
+      : initialTab(report);
   return (
-    <>
-      <DetailHeader>
-        <SheetTitle>Website intelligence</SheetTitle>
-        <SheetDescription>
-          {snapshot
-            ? "Last successful scan · " + time(snapshot.at)
-            : "No successful scan yet"}
-        </SheetDescription>
-      </DetailHeader>
-      <Tabs
-        defaultValue={profile ? "business" : snapshot ? "pages" : "coverage"}
-        className="min-h-0 flex-1 gap-0"
-      >
-        <div className="px-5 pt-4 sm:px-7">
-          <TabsList aria-label="Website details" className="max-w-full">
-            <TabsTrigger value="business">Business</TabsTrigger>
-            <TabsTrigger value="pages" disabled={!snapshot}>
-              Pages
-            </TabsTrigger>
-            <TabsTrigger value="style" disabled={!snapshot}>
-              Style
-            </TabsTrigger>
-            <TabsTrigger value="coverage">Coverage</TabsTrigger>
-          </TabsList>
+    <Tabs
+      value={tab}
+      className="min-w-0 gap-6"
+      onValueChange={(value) => {
+        const url = new URL(window.location.href);
+        url.searchParams.set("tab", value);
+        window.history.replaceState(null, "", url);
+      }}
+    >
+      <div className="border-b pb-1">
+        <TabsList
+          aria-label="Website details"
+          variant="line"
+          className="max-w-full"
+        >
+          <TabsTrigger value="business">Business</TabsTrigger>
+          <TabsTrigger value="pages" disabled={!snapshot}>
+            Pages
+            {snapshot && (
+              <span className="hidden text-xs tabular-nums text-muted-foreground sm:inline">
+                {snapshot.pages.length}
+              </span>
+            )}
+          </TabsTrigger>
+          <TabsTrigger value="style" disabled={!snapshot}>
+            Style
+          </TabsTrigger>
+          <TabsTrigger value="coverage">Coverage</TabsTrigger>
+        </TabsList>
+      </div>
+      <TabsContent value="business" className="grid min-w-0 grid-cols-1 gap-5">
+        <div className="flex flex-wrap items-center gap-3 empty:hidden">
+          {edit && (
+            <Button variant="outline" size="sm" onClick={edit}>
+              <Pencil />
+              {profile ? "Edit business profile" : "Describe business"}
+            </Button>
+          )}
+          {profileState}
         </div>
-        <TabsContent value="business" className="min-h-0 overflow-y-auto">
-          <DetailBody>
-            <div className="flex flex-wrap items-center gap-2 empty:hidden">
-              {edit && (
-                <Button variant="outline" size="sm" onClick={edit}>
-                  <Pencil />
-                  {profile ? "Edit business profile" : "Describe business"}
-                </Button>
-              )}
-              {profileState}
-            </div>
-            {profile && <Business profile={profile} locked={profileLocked} />}
-          </DetailBody>
-        </TabsContent>
-        <TabsContent value="pages" className="min-h-0 overflow-y-auto">
-          <DetailBody>
-            {snapshot && <Pages snapshot={snapshot} path={path} />}
-          </DetailBody>
-        </TabsContent>
-        <TabsContent value="style" className="min-h-0 overflow-y-auto">
-          <DetailBody>
-            {snapshot && <SiteDesign path={path} snapshot={snapshot} />}
-          </DetailBody>
-        </TabsContent>
-        <TabsContent value="coverage" className="min-h-0 overflow-y-auto">
-          <DetailBody>
-            <Coverage report={report} />
-          </DetailBody>
-        </TabsContent>
-      </Tabs>
-    </>
+        {profile && <Business profile={profile} locked={profileLocked} />}
+      </TabsContent>
+      <TabsContent value="pages" className="grid min-w-0 grid-cols-1 gap-4">
+        {snapshot && (
+          <Pages
+            snapshot={snapshot}
+            path={path}
+            filter={filter}
+            setFilter={setFilter}
+          />
+        )}
+      </TabsContent>
+      <TabsContent value="style" className="grid min-w-0 grid-cols-1 gap-6">
+        {snapshot && <SiteDesign path={path} snapshot={snapshot} />}
+      </TabsContent>
+      <TabsContent value="coverage" className="grid min-w-0 grid-cols-1 gap-5">
+        <Coverage report={report} />
+      </TabsContent>
+    </Tabs>
   );
 }

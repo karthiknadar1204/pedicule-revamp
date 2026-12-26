@@ -27,46 +27,50 @@ export function Business({
   locked: boolean;
 }) {
   return (
-    <>
-      <div className="grid gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-base">{profile.name}</h3>
-          <Badge variant="secondary">
-            {locked ? "Owner edited" : "AI summary"}
-          </Badge>
+    <div className="grid grid-cols-1 items-start gap-7 leading-relaxed lg:has-[section]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] lg:gap-10">
+      <div className="grid min-w-0 gap-5">
+        <div className="grid gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-xl font-semibold tracking-tight">
+              {profile.name}
+            </h3>
+            <Badge variant="secondary">
+              {locked ? "Owner edited" : "AI summary"}
+            </Badge>
+          </div>
+          {profile.tagline && (
+            <p className="text-muted-foreground">{profile.tagline}</p>
+          )}
+          <p>{profile.short}</p>
+          {profile.long && profile.long !== profile.short && (
+            <p className="text-muted-foreground">{profile.long}</p>
+          )}
         </div>
-        {profile.tagline && (
-          <p className="text-muted-foreground">{profile.tagline}</p>
-        )}
-        <p>{profile.short}</p>
-        {profile.long && profile.long !== profile.short && (
-          <p className="text-muted-foreground">{profile.long}</p>
-        )}
-      </div>
-      <Facts
-        rows={{
-          Audience: profile.audience,
-          Language: profile.language,
-          "Writing style": profile.writingStyle,
-          ...Object.fromEntries(
-            (Object.keys(listLabels) as (keyof typeof listLabels)[]).map(
-              (key) => [
-                listLabels[key],
-                profile[key].length > 0 && (
-                  <ul className="grid gap-1">
-                    {profile[key].map((item, i) => (
-                      <li key={i}>{item}</li>
-                    ))}
-                  </ul>
-                ),
-              ],
+        <Facts
+          rows={{
+            Audience: profile.audience,
+            Language: profile.language,
+            "Writing style": profile.writingStyle,
+            ...Object.fromEntries(
+              (Object.keys(listLabels) as (keyof typeof listLabels)[]).map(
+                (key) => [
+                  listLabels[key],
+                  profile[key].length > 0 && (
+                    <ul className="grid gap-1">
+                      {profile[key].map((item, i) => (
+                        <li key={i}>{item}</li>
+                      ))}
+                    </ul>
+                  ),
+                ],
+              ),
             ),
-          ),
-        }}
-      />
+          }}
+        />
+      </div>
       {profile.claims.length > 0 && (
-        <section className="grid gap-3 border-t pt-4">
-          <h3>Supporting evidence</h3>
+        <section className="grid min-w-0 gap-4 border-t pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8">
+          <h3 className="text-base font-medium">Supporting evidence</h3>
           <p className="text-muted-foreground">
             Excerpts from the website used to prepare the profile.
           </p>
@@ -84,7 +88,7 @@ export function Business({
           ))}
         </section>
       )}
-    </>
+    </div>
   );
 }
 

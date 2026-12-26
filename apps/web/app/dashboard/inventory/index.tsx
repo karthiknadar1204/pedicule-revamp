@@ -19,7 +19,7 @@ import {
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DetailSheet,
   DetailContent,
@@ -33,7 +33,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Modal } from "../modal";
 import { time } from "../providers/format";
 import { useMutation } from "../mutation";
-import { Findings } from "./findings";
+import { Findings, initialTab } from "./findings";
 import { ProfileEditor } from "./profile";
 
 const services = {
@@ -166,6 +166,8 @@ type Props = {
   owner: boolean;
   manage: boolean;
   providers: string;
+  showReport: boolean;
+  reportHref: string;
   onSave: (profile: SiteState) => void;
 };
 
@@ -175,10 +177,11 @@ export function Inventory({
   owner,
   manage,
   providers,
+  showReport,
+  reportHref,
   onSave,
 }: Props) {
   const [state, setState] = useState<WebsiteInventoryState>();
-  const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Edit>();
   const [confirm, setConfirm] = useState<"cancel" | "profile">();
   const [failed, setFailed] = useState(false);
@@ -245,11 +248,9 @@ export function Inventory({
       id: report?.id ?? null,
       profile: report?.profile ?? initialProfile(site),
     });
-    setOpen(true);
   }
   function close() {
     if (pending) return;
-    setOpen(false);
     setEditing(undefined);
     clearError();
   }
@@ -282,7 +283,6 @@ export function Inventory({
         throw new Error("Profile saved. Refresh the page to see your changes.");
       onSave(siteState.parse(await current.json()));
       setEditing(undefined);
-      setOpen(false);
       reload((n) => n + 1);
     });
   }
@@ -293,7 +293,6 @@ export function Inventory({
   );
   const profileState = report && (
     <>
-      {!confirm && message}
       {profileMessage(report) && (
         <p className="text-muted-foreground">{profileMessage(report)}</p>
       )}
@@ -333,12 +332,26 @@ export function Inventory({
 
   return (
     <section
-      className="grid min-w-0 grid-cols-1 gap-3 border-t pt-4"
+      className={
+        showReport
+          ? "grid min-w-0 grid-cols-1 gap-4"
+          : "grid min-w-0 grid-cols-1 gap-3 border-t pt-4"
+      }
       aria-labelledby="inventory-title"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <ScanSearch size={16} className="text-muted-foreground" aria-hidden />
-        <h3 id="inventory-title">Website intelligence</h3>
+        {showReport ? (
+          <h1 id="inventory-title">Website intelligence</h1>
+        ) : (
+          <>
+            <ScanSearch
+              size={16}
+              className="text-muted-foreground"
+              aria-hidden
+            />
+            <h3 id="inventory-title">Website intelligence</h3>
+          </>
+        )}
         {report && (
           <Badge
             variant={report.status === "failed" ? "destructive" : "secondary"}
@@ -346,20 +359,53 @@ export function Inventory({
             {statuses[report.status]}
           </Badge>
         )}
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          className="ml-auto"
-          aria-label="Refresh website intelligence"
-          disabled={pending}
-          onClick={() => {
-            setFailed(false);
-            reload((n) => n + 1);
-          }}
-        >
-          <RefreshCw />
-        </Button>
+        <div className="ml-auto flex items-center gap-2">
+          {state &&
+            !failed &&
+            manage &&
+            (scanning ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={pending}
+                onClick={() => setConfirm("cancel")}
+              >
+                Cancel scan
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!ready || pending || generating}
+                onClick={() => submit("scan")}
+              >
+                {snapshot ? "Rescan website" : "Scan website"}
+              </Button>
+            ))}
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Refresh website intelligence"
+            disabled={pending}
+            onClick={() => {
+              setFailed(false);
+              reload((n) => n + 1);
+            }}
+          >
+            <RefreshCw />
+          </Button>
+        </div>
       </div>
+      {showReport && (
+        <p className="-mt-2 text-muted-foreground">
+          {site.hostname}
+          {state &&
+            !failed &&
+            (snapshot
+              ? " · Last successful scan " + time(snapshot.at)
+              : " · No successful scan yet")}
+        </p>
+      )}
       {failed ? (
         <p role="alert">
           Could not load website intelligence. Refresh to try again.
@@ -387,7 +433,7 @@ export function Inventory({
               {snapshot && " Showing the last successful scan."}
             </p>
           )}
-          {snapshot && (
+          {snapshot && !showReport && (
             <div className="flex flex-wrap items-baseline gap-x-2">
               <strong>
                 {snapshot.pages.length}{" "}
@@ -409,88 +455,78 @@ export function Inventory({
               </time>
             </div>
           )}
-          {!!report?.profile?.claims.length && (
+          {!showReport && !!report?.profile?.claims.length && (
             <p>
               {report.profile.claims.length} supporting{" "}
               {report.profile.claims.length === 1 ? "excerpt" : "excerpts"} ·{" "}
               {report.profileLocked ? "Owner edited" : "AI summary"}
             </p>
           )}
-          {report &&
+          {!showReport &&
+            report &&
             (generating ||
               report.profileStatus === "uncertain" ||
               report.profileStatus === "failed" ||
               report.profileStatus === "unavailable") && (
               <p>{profileMessage(report)}</p>
             )}
-          {!open && !confirm && message}
-          <div className="flex flex-wrap items-center gap-2">
-            {report ? (
-              <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-                View report <ChevronRight />
-              </Button>
-            ) : (
-              owner && (
-                <Button variant="outline" size="sm" onClick={edit}>
-                  Describe business
-                </Button>
-              )
-            )}
-            {manage &&
-              (scanning ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={pending}
-                  onClick={() => setConfirm("cancel")}
-                >
-                  Cancel scan
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!ready || pending || generating}
-                  onClick={() => submit("scan")}
-                >
-                  {snapshot ? "Rescan website" : "Scan website"}
-                </Button>
-              ))}
-          </div>
-        </>
-      )}
-      <DetailSheet
-        open={open && !failed}
-        onOpenChange={(value) => {
-          if (!value) close();
-        }}
-      >
-        <DetailContent>
-          {editing ? (
-            <>
-              <DetailHeader>
-                <SheetTitle>Business profile</SheetTitle>
-              </DetailHeader>
-              <DetailBody>
-                {message}
-                <ProfileEditor
-                  initial={editing.profile}
-                  pending={pending}
-                  save={save}
-                  cancel={close}
-                />
-              </DetailBody>
-            </>
-          ) : (
-            report && (
+          {!editing && !confirm && message}
+          {report ? (
+            showReport ? (
               <Findings
                 report={report}
                 path={api}
                 edit={owner ? edit : null}
                 profileState={profileState}
               />
+            ) : (
+              <Link
+                prefetch={false}
+                href={reportHref + "&tab=" + initialTab(report)}
+                className={buttonVariants({
+                  variant: "outline",
+                  size: "sm",
+                  className: "w-fit",
+                })}
+              >
+                View report <ChevronRight />
+              </Link>
+            )
+          ) : (
+            owner && (
+              <Button
+                className="w-fit"
+                variant="outline"
+                size="sm"
+                onClick={edit}
+              >
+                Describe business
+              </Button>
             )
           )}
+        </>
+      )}
+      <DetailSheet
+        open={!!editing && !failed}
+        onOpenChange={(value) => {
+          if (!value) close();
+        }}
+      >
+        <DetailContent>
+          <DetailHeader>
+            <SheetTitle>Business profile</SheetTitle>
+          </DetailHeader>
+          <DetailBody>
+            {message}
+            {editing && (
+              <ProfileEditor
+                initial={editing.profile}
+                pending={pending}
+                save={save}
+                cancel={close}
+              />
+            )}
+          </DetailBody>
         </DetailContent>
       </DetailSheet>
       {confirm && (

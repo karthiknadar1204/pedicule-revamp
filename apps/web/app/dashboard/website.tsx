@@ -9,6 +9,7 @@ import {
   type Workspace,
 } from "@repo/contracts";
 import {
+  ArrowLeft,
   ArrowRight,
   Check,
   Copy,
@@ -306,11 +307,13 @@ export function Website({
   workspace,
   projectId,
   verificationOnly = false,
+  showReport = false,
 }: {
   path: string;
   workspace: Workspace;
   projectId: string;
   verificationOnly?: boolean;
+  showReport?: boolean;
 }) {
   const router = useRouter();
   const manage = can(workspace.role, "sites.manage");
@@ -427,6 +430,63 @@ export function Website({
     if (verificationOnly && primary?.status === "verified") router.refresh();
   }, [verificationOnly, primary?.status, router]);
 
+  const base = portfolio(workspace.id) + "&project=" + projectId;
+  const inventory = site?.profile.reviewed &&
+    !denied &&
+    !reviewing &&
+    primary?.status === "verified" && (
+      <Inventory
+        path={path}
+        manage={manage}
+        owner={workspace.role === "owner"}
+        site={site}
+        onSave={setSite}
+        showReport={showReport}
+        reportHref={base + "&report=website"}
+        providers={base + "&view=providers&section=connections"}
+      />
+    );
+
+  if (showReport)
+    return (
+      <div className="mx-auto grid w-full max-w-5xl min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere">
+        <Link
+          prefetch={false}
+          className={buttonVariants({
+            variant: "ghost",
+            size: "sm",
+            className: "-ml-2 w-fit text-muted-foreground",
+          })}
+          href={base}
+        >
+          <ArrowLeft className="size-4" /> Back to project
+        </Link>
+        {inventory || (
+          <>
+            <h1>Website intelligence</h1>
+            {denied ? (
+              <p role="alert">
+                Website access changed. Refresh the page to continue.
+              </p>
+            ) : retry ? (
+              <Button
+                className="w-fit"
+                variant="outline"
+                onClick={() => setRetry(false)}
+              >
+                Reload website
+              </Button>
+            ) : site === undefined ? (
+              <p role="status">Loading website…</p>
+            ) : (
+              <p>
+                Complete website setup and verify ownership to open this report.
+              </p>
+            )}
+          </>
+        )}
+      </div>
+    );
   if (!manage && !site?.profile.reviewed && !retry) return null;
   if (verificationOnly)
     return (
@@ -599,21 +659,7 @@ export function Website({
             )}
             {error && <p role="alert">{error}</p>}
             {notice && <p aria-live="polite">{notice}</p>}
-            {site && !reviewing && primary?.status === "verified" && (
-              <Inventory
-                path={path}
-                manage={manage}
-                owner={workspace.role === "owner"}
-                site={site}
-                onSave={setSite}
-                providers={
-                  portfolio(workspace.id) +
-                  "&project=" +
-                  projectId +
-                  "&view=providers&section=connections"
-                }
-              />
-            )}
+            {inventory}
             {site && manage && <Verification site={site} post={post} />}
             {site && manage && !reviewing && (
               <details className={styles.fold}>

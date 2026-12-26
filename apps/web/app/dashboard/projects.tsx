@@ -22,7 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Modal } from "./modal";
 import { TrafficCollection } from "./collector";
@@ -259,6 +259,7 @@ export function ProjectDetails({
 }) {
   const { run, pending, error } = useMutation();
   const router = useRouter();
+  const showReport = useSearchParams().get("report") === "website";
   const [saved, setSaved] = useState<Project>(selected);
   const [name, setName] = useState(selected.name);
   const [scheduled, setScheduled] = useState(selected.scheduled);
@@ -278,6 +279,16 @@ export function ProjectDetails({
     });
   }
 
+  const website = (
+    <Website
+      path={path}
+      workspace={workspace}
+      projectId={selected.id}
+      showReport={showReport}
+    />
+  );
+  if (showReport) return website;
+
   return (
     <>
       <div className={ui.row}>
@@ -294,7 +305,7 @@ export function ProjectDetails({
           </Link>
         )}
       </div>
-      <Website path={path} workspace={workspace} projectId={selected.id} />
+      {website}
       {can(workspace.role, "connections.manage") && (
         <section className={styles.settings}>
           <TrafficCollection path={path + "/site-events"} />
