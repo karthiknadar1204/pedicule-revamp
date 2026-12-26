@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/select";
 import { Modal } from "../dashboard/modal";
 import { useMutation } from "../dashboard/mutation";
+import { Inspection, inspectionSummary } from "./inspection";
 import { projectAPI, setupPath } from "./paths";
 
 const errors: Record<string, string> = {
@@ -38,7 +39,9 @@ export const githubStatus = {
   disabled:
     "The GitHub App is unavailable. Ask your administrator to configure it.",
   missing: "Choose a repository",
-  checking: "Checking the repository against the live website…",
+  queued:
+    "Inspection queued. It will resume when the workflow service is available.",
+  checking: "Inspecting the repository and preparing a preview…",
   mismatch:
     "This repository does not match the website. Choose another repository or update access in GitHub.",
   ready: "Connected with write access",
@@ -276,6 +279,13 @@ export function Github({
   }
   const disabled = site.github === "disabled";
   const checking = reviewing || site.github === "checking";
+  const review = site.repositoryReview;
+  const inspection =
+    repository &&
+    !checking &&
+    !["disabled", "queued", "revoked", "changed"].includes(site.github)
+      ? review?.inspection
+      : null;
   const finishReview = useEffectEvent(() => {
     setReviewing(false);
     refresh();
@@ -410,28 +420,64 @@ export function Github({
           Previously connected to <strong>{site.reconnect}</strong>
         </p>
       )}
-      {!checking && !["missing", "mismatch"].includes(site.github) && (
-        <p className="text-muted-foreground">
-          {site.github === "revoked" && existing
-            ? "Choose a repository to restore the connection."
-            : site.github === "unknown" &&
-                site.repositoryReview?.verdict === "failed"
-              ? "The website comparison failed. Recheck the repository to retry."
-              : githubStatus[site.github]}
-        </p>
+      {inspection ? (
+        <div className="grid gap-1" role="status">
+          {review?.previous && (
+            <p>
+              Changed from <strong>{review.previous}</strong>.
+            </p>
+          )}
+          <p
+            className={
+              site.github === "mismatch"
+                ? "text-destructive"
+                : "text-muted-foreground"
+            }
+          >
+            {inspectionSummary(site) ??
+              (site.github === "ready"
+                ? "Website matched · Repository build complete"
+                : githubStatus[site.github])}
+          </p>
+          {inspection.proposal && <p>{inspection.proposal}</p>}
+          {site.github === "read_only" && inspectionSummary(site) && (
+            <p>{githubStatus.read_only}</p>
+          )}
+        </div>
+      ) : (
+        <>
+          {!checking && !["missing", "mismatch"].includes(site.github) && (
+            <p className="text-muted-foreground">
+              {site.github === "revoked" && existing
+                ? "Choose a repository to restore the connection."
+                : site.github === "unknown"
+                  ? (inspectionSummary(site) ?? githubStatus.unknown)
+                  : githubStatus[site.github]}
+            </p>
+          )}
+          <Review site={reviewing ? { ...site, github: "checking" } : site} />
+        </>
       )}
-      <Review site={reviewing ? { ...site, github: "checking" } : site} />
       {repository && !disabled && !checking && (
-        <Button
-          className="justify-self-start"
-          disabled={pending}
-          variant="outline"
-          size="sm"
-          onClick={recheck}
-        >
-          <RefreshCw />
-          Recheck repository
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {inspection && (
+            <Inspection
+              site={site}
+              inspection={inspection}
+              pending={pending}
+              recheck={recheck}
+            />
+          )}
+          <Button
+            disabled={pending}
+            variant="outline"
+            size="sm"
+            onClick={recheck}
+          >
+            <RefreshCw />
+            Recheck repository
+          </Button>
+        </div>
       )}
       {!disabled && !checking && (
         <fieldset disabled={pending} className="grid min-w-0 gap-4">

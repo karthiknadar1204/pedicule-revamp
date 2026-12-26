@@ -22,6 +22,7 @@ import { useMutation } from "../dashboard/mutation";
 import { useRefresh } from "../dashboard/refresh";
 import { Findings } from "./address";
 import { Github, githubStatus } from "./github";
+import { inspectionSummary } from "./inspection";
 import { marketLabel, Preferences } from "./preferences";
 import { projectAPI, setupPath, steps } from "./paths";
 
@@ -117,7 +118,9 @@ function checks(site: SetupState) {
       message:
         site.github === "ready"
           ? site.repository?.fullName
-          : githubStatus[site.github],
+          : site.github === "unknown"
+            ? (inspectionSummary(site) ?? githubStatus.unknown)
+            : githubStatus[site.github],
     },
     google: { ok: site.google === "ready", message: googleStatus[site.google] },
     providers: {
