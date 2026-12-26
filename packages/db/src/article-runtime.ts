@@ -19,6 +19,11 @@ export type ArticleInput = {
   runId: string;
   keyword: string;
   intent: string;
+  selection?: {
+    suggestedTitle: string;
+    rationale: string | null;
+    cluster: string | null;
+  };
   profile: ResearchProfile;
   history: ResearchHistory;
   pages: CrawlPage[];

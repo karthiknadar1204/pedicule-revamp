@@ -153,7 +153,12 @@ export async function enqueueArticle(
     input: {
       runId: id,
       keyword: idea.keyword,
-      intent: idea.intent ?? idea.rationale ?? "",
+      intent: idea.intent ?? "",
+      selection: {
+        suggestedTitle: idea.title,
+        rationale: idea.rationale,
+        cluster: idea.cluster,
+      },
       profile: input.profile,
       history: input.history,
       pages,

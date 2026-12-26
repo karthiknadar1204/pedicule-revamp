@@ -339,7 +339,18 @@ test("only digest comparisons cross projects, recent local outlines extend beyon
     entry,
   ];
   expect(outlineIssues(plan, { ...input, prior })).toHaveLength(1);
-  const request = articleRequest({ ...input, crossSite }, sheet, plan);
+  const selection = {
+    suggestedTitle: "When to enroll for spring classes",
+    rationale: "Readers asked about the enrollment deadline.",
+    cluster: "Registration",
+  };
+  const request = articleRequest(
+    { ...input, crossSite, selection },
+    sheet,
+    plan,
+  );
+  expect(request.state.selection).toEqual(selection);
+  expect(request.state.searchIntent).toBe(input.intent);
   expect(JSON.stringify(modelTask.parse(request))).not.toContain(digest[0]!);
   expect(request.state.existingPage).toBeNull();
   expect(
@@ -587,4 +598,16 @@ test("Keep summary blockquotes and cite an internal page inline once while track
   expect(
     draft.citations.filter((c) => c.url === url + "calendar").length,
   ).toBeGreaterThan(1);
+});
+
+test("Adjacent supporting references remain separately readable", () => {
+  const result = formatArticle(
+    text.replace("Reserve", "Compare both [f1][f2]. Reserve"),
+    input,
+    sheet,
+    plan,
+  );
+  expect(result.markdown).toContain(
+    "([academy.edu](https://academy.edu/classes)) ([college.edu](https://college.edu/classes))",
+  );
 });

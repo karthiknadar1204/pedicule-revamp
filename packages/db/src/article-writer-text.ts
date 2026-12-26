@@ -288,6 +288,7 @@ export function formatArticle(
       },
     );
     return processed
+      .replace(/\uE001(?=\uE000)/g, "\uE001 ")
       .replace(/\]\s*\(/g, "]&#40;")
       .replace(/\uE000(\d+)\uE001/g, (_, i: string) => saved[Number(i)]!)
       .replace(/[ \t]+([,.!?])/g, "$1")
