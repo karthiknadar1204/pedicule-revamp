@@ -97,6 +97,12 @@ function targetFor(pin: ModelPin | undefined, catalog: ProviderTarget[]) {
   if (target)
     return { connectionId: pin.connectionId, targetId: target.id, pin, target };
 }
+export async function onboardingRoute(tx: Tx, scope: ProviderScope) {
+  const { onboarding } = await selectedModels(tx, scope);
+  if (!onboarding) return;
+  return targetFor(onboarding, await targets(tx, scope));
+}
+
 export async function assessmentRoute(
   tx: Tx,
   scope: ProviderScope,
