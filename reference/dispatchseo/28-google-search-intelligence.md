@@ -6,6 +6,8 @@ Which Search Console records are available, their freshness, and how those recor
 
 The comparison uses DispatchSEO `3926fea` and Pedicule `eb02110`. [Status definitions](README.md#status-definitions) describe the evidence required for each result. The checks below are acceptance scenarios.
 
+[Stage 28 validation](README.md#stage-28-validation) records the rebuild results. The following statuses describe the original baseline.
+
 | ID | Decision | Status |
 | --- | --- | --- |
 | [28.01](#2801-search-console-consent-and-callback-ownership) | Search Console consent and callback ownership | Aligned |
