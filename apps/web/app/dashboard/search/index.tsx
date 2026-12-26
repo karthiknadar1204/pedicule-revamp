@@ -35,6 +35,12 @@ import { Records } from "./records";
 import { Performance, dateLabel } from "./performance";
 
 const Keywords = dynamic(() => import("./keywords"));
+const Research = dynamic(() => import("./research"));
+const sections = [
+  ["", "Search Console"],
+  ["keywords", "Keywords"],
+  ["research", "Research"],
+] as const;
 
 type Props = {
   data: SearchDashboard;
@@ -237,7 +243,8 @@ function Signals({ r }: { r: SearchIntelligence }) {
 export function SearchView({ data, filters, path, base }: Props) {
   const router = useRouter();
   const params = useSearchParams();
-  const keywords = params.get("section") === "keywords";
+  const section =
+    sections.find(([key]) => key === params.get("section"))?.[0] ?? "";
   const { run, pending, error } = useMutation();
   const settings = base + "&view=google";
   const { report: r, manage } = data;
@@ -248,9 +255,9 @@ export function SearchView({ data, filters, path, base }: Props) {
         <div className="grid gap-1">
           <div className="flex flex-wrap items-center gap-3">
             <h1>Google Search</h1>
-            {!keywords && link && <SyncStatus link={link} />}
+            {!section && link && <SyncStatus link={link} />}
           </div>
-          {!keywords && link && (
+          {!section && link && (
             <p className="text-[13px] text-muted-foreground">
               {link.property.id.replace(/^sc-domain:/, "")} · Web · Pacific time
               {link.lastSyncedAt &&
@@ -258,7 +265,7 @@ export function SearchView({ data, filters, path, base }: Props) {
             </p>
           )}
         </div>
-        {!keywords && manage && (
+        {!section && manage && (
           <div className="flex flex-wrap gap-2">
             <Link
               className={buttonVariants({ variant: "outline" })}
@@ -292,12 +299,12 @@ export function SearchView({ data, filters, path, base }: Props) {
       </header>
       <nav
         aria-label="Search views"
-        className="flex w-fit items-center gap-1 rounded-xl bg-muted p-1"
+        className="flex w-fit max-w-full items-center gap-1 rounded-xl bg-muted p-1 max-sm:[&_a]:px-2 max-sm:[&_a]:text-xs"
       >
-        {(["Search Console", "Keywords"] as const).map((label) => {
-          const selected = (label === "Keywords") === keywords;
+        {sections.map(([key, label]) => {
+          const selected = key === section;
           const query = new URLSearchParams(params);
-          if (label === "Keywords") query.set("section", "keywords");
+          if (key) query.set("section", key);
           else query.delete("section");
           return (
             <Link
@@ -318,7 +325,12 @@ export function SearchView({ data, filters, path, base }: Props) {
           );
         })}
       </nav>
-      {keywords ? (
+      {section === "research" ? (
+        <Research
+          path={path.replace(/\/google\/search$/, "/research")}
+          base={base}
+        />
+      ) : section === "keywords" ? (
         <Keywords
           path={path.replace(/\/google\/search$/, "/keywords")}
           base={base}
