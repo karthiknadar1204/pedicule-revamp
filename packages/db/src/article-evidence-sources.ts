@@ -246,6 +246,36 @@ export function rankSources(
   };
 }
 
+export function prioritizeSubmitted(
+  sources: { url: string }[],
+  ranked: string[],
+  domain: string,
+  intent: string,
+) {
+  const choices = new Map<string, string>();
+  for (const value of [...sources.map((s) => s.url), ...ranked]) {
+    const url = URL.parse(value);
+    if (
+      !url ||
+      !/^https?:$/.test(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.port ||
+      !eligibleHost(url.hostname, url.pathname, domain, intent)
+    )
+      continue;
+    url.hash = "";
+    const key =
+      /^(www\.)?google\.[a-z.]+$/.test(url.hostname) &&
+      ["/goto", "/url"].includes(url.pathname)
+        ? url.href
+        : pageKey(url.href);
+    if (!choices.has(key)) choices.set(key, url.href);
+    if (choices.size >= 20) break;
+  }
+  return [...choices.values()];
+}
+
 export function pageSource(
   page: EvidencePage,
   language: string,

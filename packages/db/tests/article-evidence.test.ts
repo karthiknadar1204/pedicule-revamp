@@ -14,6 +14,7 @@ import {
   competitorCoverage,
   rankSources,
   pageSource,
+  prioritizeSubmitted,
   pageKey,
 } from "../src/article-evidence-sources";
 import {
@@ -327,4 +328,22 @@ test("Deferred Google links remain available to broaden later rounds without a s
   expect(redirectAction({ held, waits: 3 })).toBeNull();
   held.clear();
   expect(redirectAction({ held, waits: 1 })).toBeNull();
+});
+
+test("Manuscript links are verified first and Google notices keep distinct destination tokens", () => {
+  const links = [
+    page.url,
+    page.url + "/?ad",
+    "https://studio.example.org/help",
+    "https://youtube.com/watch",
+    "file:///tmp/item",
+    "https://u:p@example.org",
+  ].map((url) => ({ url }));
+  const results = [
+    "https://google.com/goto?url=token1",
+    "https://google.com/goto?url=token2",
+  ];
+  expect(
+    prioritizeSubmitted(links, results, input.profile.domain, input.intent),
+  ).toEqual([page.url, ...results]);
 });

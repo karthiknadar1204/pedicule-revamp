@@ -19,6 +19,7 @@ import {
   eligibleHost,
   pageKey,
   pageSource,
+  prioritizeSubmitted,
   rankSources,
   siteContext,
 } from "./article-evidence-sources";
@@ -264,7 +265,19 @@ async function searchEvidence(
     throw new Error(
       "Search results are unavailable. Check the search provider.",
     );
-  const { organic, urls } = rankSources(search.results, profile.domain, intent);
+  const { organic, urls: ranked } = rankSources(
+    search.results,
+    profile.domain,
+    intent,
+  );
+  const urls = input.submission?.sources?.length
+    ? prioritizeSubmitted(
+        input.submission.sources,
+        ranked,
+        profile.domain,
+        intent,
+      )
+    : ranked;
   const minimum = evidenceMinimum(input);
   const state: ReadState = {
     next: 0,
