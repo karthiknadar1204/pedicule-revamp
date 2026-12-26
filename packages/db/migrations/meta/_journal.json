@@ -232,6 +232,13 @@
       "when": 1798029963052,
       "tag": "0032_agent_access",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798263791389,
+      "tag": "0060_project_keys",
+      "breakpoints": true
     }
   ]
 }

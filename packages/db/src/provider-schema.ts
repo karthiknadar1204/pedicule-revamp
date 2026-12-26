@@ -10,7 +10,6 @@ import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   bigint,
-  boolean,
   check,
   foreignKey,
   index,
@@ -23,7 +22,7 @@ import {
   unique,
   uuid,
 } from "drizzle-orm/pg-core";
-import { projects, workspaces } from "./workspace-schema";
+import { projects } from "./workspace-schema";
 import { promptSets } from "./library-schema";
 
 const scope = () => ({
@@ -41,17 +40,6 @@ const time = (name: string) =>
 const created = () => time("created_at").defaultNow();
 const money = (name: string) => bigint(name, { mode: "number" }).notNull();
 const funding = () => text("funding").$type<Funding>().notNull();
-const limits = () => ({
-  funding: funding(),
-  limitMicros: money("limit_micros"),
-  limitUnits: integer("limit_units").notNull(),
-});
-const validLimits = (name: string) =>
-  check(
-    name,
-    sql`funding in ('trial','managed','customer') and limit_micros between 0 and 10000000000 and limit_units between 0 and 100000`,
-  );
-
 export const priceVersions = pgTable("price_versions", {
   id: text("id").primaryKey(),
   targetId: text("target_id").notNull(),
@@ -93,35 +81,6 @@ export const connections = pgTable(
       "credential_status",
       sql`status in ('unverified','verified','revoked') and (status='revoked')=(sealed is null) and version>0`,
     ),
-  ],
-).enableRLS();
-
-export const entitlements = pgTable(
-  "funding_entitlements",
-  {
-    workspaceId: uuid("workspace_id")
-      .notNull()
-      .references(() => workspaces.id, { onDelete: "cascade" }),
-    ...limits(),
-    enabled: boolean("enabled").notNull(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.workspaceId, t.funding] }),
-    validLimits("entitlement_bounds"),
-  ],
-).enableRLS();
-
-export const budgets = pgTable(
-  "spend_budgets",
-  {
-    ...scope(),
-    ...limits(),
-    period: text("period").notNull(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.workspaceId, t.projectId, t.period, t.funding] }),
-    projectKey(t),
-    validLimits("budget_bounds"),
   ],
 ).enableRLS();
 
@@ -280,5 +239,21 @@ export const usageEvents = pgTable(
       "event_amount",
       sql`currency='USD' and units in (0,1) and ((attempt_id is not null and adjustment_for is null and amount_micros >= 0) or (attempt_id is null and adjustment_for is not null and units=0))`,
     ),
+  ],
+).enableRLS();
+
+export const automationSettings = pgTable(
+  "model_settings",
+  {
+    ...scope(),
+    version: integer("version").notNull(),
+    roles: jsonb("roles")
+      .$type<import("@repo/contracts").ModelSettings["roles"]>()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.projectId] }),
+    projectKey(t),
+    check("model_settings_version", sql`version>0`),
   ],
 ).enableRLS();
