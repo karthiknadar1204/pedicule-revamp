@@ -58,6 +58,12 @@ jobs:
           DATABASE_URL: ${{ steps.local.outputs.runtime }}
           WORKER_DATABASE_URL: ${{ steps.local.outputs.worker }}
         run: bun --no-env-file test tests/recovery.test.ts
+      - name: Test durable workflows across worker and Inngest restarts
+        working-directory: apps/api
+        env:
+          DATABASE_URL_UNPOOLED: ${{ steps.local.outputs.fresh }}
+          DATABASE_URL: ${{ steps.local.outputs.runtime }}
+        run: bun run test:workflows
       - name: Run integration and browser tests
         env:
           DATABASE_URL: ${{ steps.local.outputs.runtime }}

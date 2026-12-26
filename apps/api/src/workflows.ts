@@ -32,6 +32,9 @@ function message(event: WorkflowEvent) {
     data: event,
   };
 }
+function local(url: URL) {
+  return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+}
 function configuration(env: Environment) {
   const {
     INNGEST_EVENT_KEY: eventKey,
@@ -48,7 +51,7 @@ function configuration(env: Environment) {
       return "misconfigured";
     if (
       isDev
-        ? !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+        ? !local(url) || !["http:", "https:"].includes(url.protocol)
         : url.protocol !== "https:"
     )
       return "misconfigured";
@@ -64,7 +67,7 @@ export function createWorkflows(
 ) {
   const config = configuration(env);
   const revision = env.BUILD_REVISION;
-  if (typeof config === "string" || !revision) {
+  if (typeof config === "string" || !revision || !vault) {
     const state: Health = typeof config === "string" ? config : "misconfigured";
     const disabled: WorkflowControl = {
       health: async () => state,
@@ -92,7 +95,7 @@ export function createWorkflows(
       concurrency: { limit: 1, key: "event.data.resource" },
       cancelOn: [{ event: cancelled, if: "async.data.id == event.data.id" }],
       retries: 4,
-      checkpointing: { bufferedSteps: 1, maxRuntime: "30s" },
+      checkpointing: { bufferedSteps: 1, maxRuntime: "5s" },
     },
     async ({ event, step, runId }) => {
       const parsed = workflowEvent.safeParse(event.data);
@@ -124,8 +127,9 @@ export function createWorkflows(
       triggers: [{ cron: "* * * * *" }, { event: pulse }],
       retries: 2,
     },
-    async ({ step }) => {
+    async ({ step, event }) => {
       await step.run("heartbeat", () => observeWorkflows(database, revision));
+      if (event.name === pulse) return;
       const due = await step.run("due", () => dueWorkflows(database));
       if (due.length) await step.sendEvent("dispatch", due.map(message));
     },
@@ -161,9 +165,11 @@ export function createWorkflows(
       await client.send({ name: cancelled, id: "cancel-" + id, data: { id } });
     },
     async handle(req: Request) {
+      const url = new URL(req.url);
       if (
+        (config.isDev && !local(url)) ||
         req.headers.has("origin") ||
-        new URL(req.url).pathname !== "/api/inngest"
+        url.pathname !== "/api/inngest"
       )
         return new Response(null, { status: 404 });
       return handler(req);
