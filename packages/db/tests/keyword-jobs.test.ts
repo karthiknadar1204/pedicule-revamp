@@ -15,7 +15,7 @@ import {
 } from "../src";
 import { connect } from "../src/connection";
 import { confirmShallowMiss, scheduleKeywordTasks } from "../src/keyword-jobs";
-import { day, fingerprint } from "../src/keyword-rules";
+import { cacheMatch, day, fingerprint } from "../src/keyword-rules";
 import {
   keywordMarkets,
   keywordTasks,
@@ -452,4 +452,133 @@ test("disabling tracking cancels an already queued confirmation from a daily che
     nextAt: null,
   });
   expect(await p.run()).toBe(0);
+});
+
+test("market evidence survives 91 intervening checks and concurrent edits without crossing projects", async () => {
+  const keyword = "studio portraits";
+  const p = await project([keyword]);
+  const other = await project(["headshots"]);
+  const at = new Date();
+  const recent = earlier(at, 29);
+  const task = p.task(keyword, recent, 100);
+  const input: KeywordInput = {
+    ...task.input,
+    operation: "overview",
+    depth: 10,
+  };
+  const metric = {
+    keyword,
+    volume: 500,
+    difficulty: 0,
+    cpc: null,
+    competition: null,
+    intent: null,
+    otherLanguage: false,
+    detectedLanguage: "en",
+  };
+  const overview = {
+    ...task,
+    input,
+    fingerprint: fingerprint(input),
+    status: "complete" as const,
+    settledAt: recent,
+    response: {
+      id: randomUUID(),
+      code: 20000,
+      status: "complete" as const,
+      costMicros: 12120,
+      metrics: [metric],
+    },
+  };
+  const checks = Array.from({ length: 91 }, (_, i) =>
+    p.settled(
+      keyword,
+      new Date(at.getTime() - (91 - i) * 60000),
+      100,
+      i === 90 ? 10 : 11,
+    ),
+  );
+  await p.insert(overview, ...checks);
+  const request = {
+    ...market,
+    operation: "volume" as const,
+    keywords: [" Studio   Portraits ", keyword],
+    depth: 10 as const,
+    limit: 100,
+    fresh: false,
+  };
+  const quote = await p.service.quote(request);
+  expect(quote).toMatchObject({
+    costMicros: 0,
+    cached: true,
+    receiptIds: [task.id],
+  });
+  await Promise.all([p.service.run(quote), p.service.run(quote)]);
+  await expect(other.service.run(quote)).rejects.toMatchObject({
+    code: "QUOTE_CHANGED",
+  });
+  await expect(
+    p.service.run({ ...quote, request: { ...quote.request, language: "hi" } }),
+  ).rejects.toMatchObject({ code: "QUOTE_CHANGED" });
+  await expect(
+    p.service.recorded({ country: "IL", language: "ar" }),
+  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  expect(
+    (await p.service.recorded({ ...market, language: "hi" })).receipts,
+  ).toHaveLength(0);
+  expect((await other.read()).receipts).toHaveLength(0);
+  const track = (terms: string[]) =>
+    p.service.track({ ...market, tracked: true, keywords: terms });
+  await Promise.all([
+    track(["headshots", keyword]),
+    track(["backgrounds", "portraits"]),
+    track(["products"]),
+  ]);
+  const result = await p.read();
+  expect(result.tracked).toHaveLength(5);
+  expect(result.tracked[0]).toMatchObject({ keyword, position: 10 });
+  expect(result.tracked[0]?.history).toHaveLength(91);
+  expect(result.metrics).toEqual([metric]);
+  expect(result.receipts).toHaveLength(92);
+  expect(result.costMicros).toBe(12120 + 91 * 600);
+});
+
+test("a wider expansion requires coverage or exhaustion and a snapshot expires after one day", async () => {
+  const p = await project(["design"]);
+  const at = new Date();
+  const row = p.settled("design", at, 100, 2);
+  const input: KeywordInput = {
+    ...row.input,
+    operation: "suggestions",
+    limit: 20,
+    depth: 10,
+  };
+  const summary = {
+    ...row,
+    input,
+    fingerprint: fingerprint(input),
+    response: { ...row.response, returned: 20 },
+  };
+  const [saved] = await p.insert(summary);
+  const full = required(saved);
+  const coverage = (limit: number) => ({ ...input, limit });
+  expect(cacheMatch(full, coverage(20), at)).toBe(true);
+  expect(cacheMatch(full, coverage(100), at)).toBe(false);
+  expect(
+    cacheMatch(
+      { ...full, response: { ...required(full.response), returned: 19 } },
+      coverage(100),
+      at,
+    ),
+  ).toBe(true);
+  expect(cacheMatch(full, { ...input, operation: "related" }, at)).toBe(false);
+  expect(
+    cacheMatch(full, coverage(10), new Date(at.getTime() + 30 * day)),
+  ).toBe(false);
+  const snapshot: KeywordInput = { ...input, operation: "snapshot" };
+  const page = { ...full, input: snapshot, fingerprint: fingerprint(snapshot) };
+  expect(cacheMatch(page, snapshot, new Date(at.getTime() + day - 1))).toBe(
+    true,
+  );
+  expect(cacheMatch(page, snapshot, new Date(at.getTime() + day))).toBe(false);
 });
