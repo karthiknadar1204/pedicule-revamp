@@ -12,6 +12,7 @@ import {
   articleService,
   authSchema,
   contentService,
+  dueNativeProjects,
   openDatabase,
   siteService,
   workspaceService,
@@ -24,6 +25,7 @@ import {
   siteProfiles,
 } from "../src/schema";
 import { setupService } from "../src/setup";
+import { setupRepository } from "@repo/contracts";
 import { articlePreview } from "../src/article-preview";
 import { newHistory } from "../src/editorial-service";
 import { defaultWriter } from "../src/article-input";
@@ -564,4 +566,250 @@ test("search metadata follows the article, visible answers, site and owner bylin
   )!;
   expect(long.excerpt.length).toBeLessThanOrEqual(155);
   expect(long.excerpt).toMatch(/(?:Evening|classes)\.\.\.$/);
+});
+
+async function inspect(
+  { scope, setup }: Awaited<ReturnType<typeof project>>,
+  repositoryId: number,
+  pattern: string,
+) {
+  const repo = setupRepository.parse({
+    ownerId: owner.id,
+    installationId: 38,
+    repositoryId,
+    fullName: "studio/content-" + repositoryId,
+    sha: randomBytes(20).toString("hex"),
+    branch: "main",
+    login: "studio",
+    githubUserId: 7,
+    canPublish: false,
+  });
+  await setup.bind(repo, { expected: null });
+  const job = (await setup.current()).setup.githubJob!;
+  await setup.bind(repo, {
+    expected: repo,
+    completed: {
+      job,
+      review: {
+        verdict: "match",
+        previous: null,
+        named: 3,
+        found: 3,
+        matches: 0,
+        inspection: {
+          site: website(scope),
+          sha: repo.sha,
+          inspectedAt: new Date().toISOString(),
+          identity: {
+            root: "",
+            verdict: "match",
+            signals: [],
+            candidates: [""],
+            assets: { named: 3, found: 3 },
+          },
+          files: 3,
+          excluded: 0,
+          pages: 1,
+          deployments: 0,
+          proposal: null,
+          preview: null,
+          implementation: {
+            root: "",
+            framework: "next",
+            packageManager: "npm",
+            buildCommand: "npm run build",
+            routing: "app",
+            articleRoutes: [],
+            exampleRoutes: ["/"],
+            articles: {
+              kind: "markdown",
+              directory: "content",
+              pattern,
+              template: null,
+              frontmatter: ["title"],
+              dated: false,
+              bodyHeading: false,
+              store: null,
+              reason: "Markdown articles",
+            },
+            occupied: [],
+            suggestedRoute: null,
+            forwarded: ["/blog"],
+            layouts: [],
+            components: [],
+            styles: [],
+            fonts: [],
+            colors: [],
+            metadata: [],
+            openGraph: [],
+            sitemaps: [],
+            images: [],
+            internalLinks: [],
+          },
+        },
+      },
+    },
+  });
+  return repo;
+}
+
+test("35 · A late repository connection permits one build of the approved revision in the owning project", async () => {
+  const site = await project("Late connection");
+  const sibling = await project("Sibling repository");
+  const { scope, service } = site;
+  const row = await manuscript(scope, "evening workshops");
+  const early = { ...cursor(row), action: "implement" as const };
+  await expect(service.change(early)).rejects.toMatchObject(conflict);
+  await service.change({ ...cursor(row), action: "approve" });
+  const approved = await service.detail(row.id);
+  expect(approved.implementation).toBeNull();
+  const request = { ...cursor(approved), action: "implement" as const };
+  await expect(service.change(request)).rejects.toMatchObject({
+    status: 409,
+    code: "NATIVE_REPOSITORY",
+  });
+  await inspect(site, 551, "/guides/{slug}");
+  await expect(service.change(early)).rejects.toMatchObject(conflict);
+  await expect(sibling.service.change(request)).rejects.toMatchObject(conflict);
+  await expect(sibling.service.detail(row.id)).rejects.toMatchObject({
+    status: 404,
+  });
+  expect(await dueNativeProjects(api)).not.toContain(scope.projectId);
+  const race = await Promise.allSettled([
+    service.change(request),
+    service.change(request),
+  ]);
+  expect(race.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  expect(race.find((r) => r.status === "rejected")?.reason).toMatchObject(
+    conflict,
+  );
+  expect(await dueNativeProjects(api)).toContain(scope.projectId);
+  expect(await dueNativeProjects(api)).not.toContain(sibling.scope.projectId);
+  const queued = await service.detail(row.id);
+  expect(queued).not.toHaveProperty("job");
+  expect(queued.implementation).toMatchObject({
+    revision: 1,
+    status: "queued",
+    route: "/guides/evening-workshops",
+  });
+  await expect(
+    service.change({ ...cursor(queued), action: "implement" }),
+  ).rejects.toMatchObject(conflict);
+  expect((await service.detail(row.id)).implementation?.id).toBe(
+    queued.implementation!.id,
+  );
+});
+
+test("35 · Approval queues a read-only build, locks its text and drops stale access on disconnect", async () => {
+  const site = await project("Preview lifecycle");
+  const { scope, service, setup } = site;
+  const repo = await inspect(site, 552, "/learn/{slug}");
+  const row = await manuscript(scope, "speaking practice");
+  await service.change({ ...cursor(row), action: "approve" });
+  const queued = await service.detail(row.id);
+  expect(queued.implementation).toMatchObject({
+    revision: 1,
+    status: "queued",
+    route: "/learn/speaking-practice",
+    listing: "/learn",
+    repository: repo.fullName,
+    sha: repo.sha,
+  });
+  const canonical = website(scope) + "learn/speaking-practice";
+  expect(queued.preview).toMatchObject({
+    url: canonical,
+    schema: { mainEntityOfPage: { "@id": canonical } },
+  });
+  expect(await dueNativeProjects(api)).toContain(scope.projectId);
+  const edit = {
+    action: "edit" as const,
+    ...cursor(queued),
+    title: row.plan!.title,
+    description: row.plan!.description,
+    markdown: row.draft!.markdown + "\n\nReview your class schedule.",
+    faq: [],
+  };
+  await expect(service.change(edit)).rejects.toMatchObject(conflict);
+  await expect(
+    service.change({ ...cursor(queued), action: "discard" }),
+  ).rejects.toMatchObject(conflict);
+  await setup.repository(null);
+  const stale = await service.detail(row.id);
+  expect(stale.review).toBe("approved");
+  expect(stale.implementation).toMatchObject({ status: "stale", captures: [] });
+  await expect(
+    service.change({ ...cursor(stale), action: "implement" }),
+  ).rejects.toMatchObject({ code: "NATIVE_REPOSITORY" });
+  await service.change({ ...edit, ...cursor(stale) });
+  const revised = await service.detail(row.id);
+  expect(revised).toMatchObject({
+    revision: 2,
+    review: "blocked",
+    implementation: null,
+  });
+  expect(await dueNativeProjects(api)).not.toContain(scope.projectId);
+  await inspect(site, 552, "/learn/{slug}");
+  await expect(
+    service.change({ ...cursor(revised), action: "implement" }),
+  ).rejects.toMatchObject(conflict);
+});
+
+test("35 · An externally routed collection cannot queue a native build or reserve a route", async () => {
+  const site = await project("External articles");
+  const { scope, service } = site;
+  await inspect(site, 553, "/blog/{slug}");
+  const row = await manuscript(scope, "admission rules");
+  await service.change({ ...cursor(row), action: "approve" });
+  const approved = await service.detail(row.id);
+  expect(approved).toMatchObject({ review: "approved", implementation: null });
+  await expect(
+    service.change({ ...cursor(approved), action: "implement" }),
+  ).rejects.toMatchObject({ code: "NATIVE_ROUTE", status: 409 });
+  expect(await dueNativeProjects(api)).not.toContain(scope.projectId);
+});
+
+test("35 · Stored approval cannot authorize a changed manuscript, superseded run or stale byline", async () => {
+  const site = await project("Bound preview");
+  const { scope, service, setup } = site;
+  const row = await manuscript(scope, "pronunciation practice");
+  await service.change({ ...cursor(row), action: "approve" });
+  const approved = await service.detail(row.id);
+  const request = { ...cursor(approved), action: "implement" as const };
+  await inspect(site, 554, "/resources/{slug}");
+  const changed = {
+    ...row.draft!,
+    markdown: row.draft!.markdown + "\n\nNew details.",
+  };
+  await admin.db
+    .update(articleRuns)
+    .set({ draft: changed })
+    .where(eq(articleRuns.id, row.id));
+  await expect(service.change(request)).rejects.toMatchObject(conflict);
+  expect(await dueNativeProjects(api)).not.toContain(scope.projectId);
+  await admin.db
+    .update(articleRuns)
+    .set({ draft: row.draft })
+    .where(eq(articleRuns.id, row.id));
+  await service.change(request);
+  const first = (await service.detail(row.id)).implementation!;
+  await setup.edit({ author: { name: "Robin Smith" } });
+  const stale = await service.detail(row.id);
+  expect(stale.implementation).toMatchObject({ id: first.id, status: "stale" });
+  await service.change({ ...cursor(stale), action: "implement" });
+  const rebuilt = await service.detail(row.id);
+  expect(rebuilt.implementation!.id).not.toBe(first.id);
+  expect(rebuilt.implementation!.status).toBe("queued");
+  await admin.db
+    .insert(articleRuns)
+    .values({
+      ...row,
+      id: randomUUID(),
+      createdAt: new Date(+row.createdAt + 1000),
+    });
+  const older = await service.detail(row.id);
+  expect(older.superseded).toBe(true);
+  expect(older.implementation).toMatchObject({ status: "stale", captures: [] });
+  await expect(
+    service.change({ ...cursor(older), action: "implement" }),
+  ).rejects.toMatchObject(conflict);
 });
