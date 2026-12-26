@@ -29,6 +29,8 @@ type Environment = Record<string, string | undefined>;
 type Health = WorkflowHistory["service"];
 export type WorkflowControl = {
   keywords?: (projectId: string, receiptId?: string) => Promise<void>;
+  native?: (projectId: string) => Promise<void>;
+  capture?: (id: string, index: number) => Promise<string | null>;
   article?: (projectId: string) => Promise<void>;
   content?: (projectId: string) => Promise<void>;
   research?: (projectId: string) => Promise<void>;
@@ -172,6 +174,7 @@ export function createWorkflows(
       research.worker,
       research.recover,
       content.article,
+      content.native,
       content.worker,
       content.recover,
     ],
@@ -206,6 +209,8 @@ export function createWorkflows(
     keywords: keywords.dispatch,
     research: research.dispatch,
     article: content.dispatchArticle,
+    native: content.dispatchNative,
+    capture: content.capture,
     content: content.dispatch,
     dispatch,
     async cancel(id: string) {

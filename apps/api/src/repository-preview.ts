@@ -92,7 +92,7 @@ async function compare(
     cache.close();
   }
 }
-async function publicSettings(
+export async function publicSettings(
   site: string,
   files: Map<string, string>,
   exclusions: string[],

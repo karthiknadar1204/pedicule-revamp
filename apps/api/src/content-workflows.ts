@@ -1,7 +1,10 @@
+import { buildNative, readNativeCapture } from "./native/build";
 import { readGoogleConfig } from "@repo/config";
 import { resourceId } from "@repo/contracts";
 import {
   dueArticleProjects,
+  dueNativeProjects,
+  runNativeJob,
   runArticleJob,
   dueContentProjects,
   runContentJob,
@@ -62,6 +65,28 @@ export function contentWorkflows(
     name: articleName,
     data: { projectId },
   });
+  const nativeEvent = (projectId: string) => ({
+    name: "pedicule/native.requested",
+    data: { projectId },
+  });
+  const native = client.createFunction(
+    {
+      id: "content-native",
+      triggers: [{ event: "pedicule/native.requested" }],
+      concurrency: { limit: 1, key: "event.data.projectId" },
+      retries: 2,
+    },
+    async ({ step, event }) => {
+      if (!vault) return;
+      const projectId = resourceId.parse(event.data.projectId);
+      const more = await step.run("advance", () =>
+        runNativeJob(database, vault, projectId, (input) =>
+          buildNative(input, env),
+        ),
+      );
+      if (more) await step.sendEvent("continue-build", nativeEvent(projectId));
+    },
+  );
   const article = client.createFunction(
     {
       id: "content-article",
@@ -100,6 +125,10 @@ export function contentWorkflows(
       const articles = await step.run("articles", () =>
         dueArticleProjects(database),
       );
+      const builds = await step.run("pending-builds", () =>
+        dueNativeProjects(database),
+      );
+      if (builds.length) await step.sendEvent("build", builds.map(nativeEvent));
       if (articles.length)
         await step.sendEvent("write", articles.map(articleEvent));
       if (projects.length) await step.sendEvent("wake", projects.map(event));
@@ -127,6 +156,11 @@ export function contentWorkflows(
   );
   return {
     worker,
+    native,
+    async dispatchNative(projectId: string) {
+      await client.send(nativeEvent(projectId));
+    },
+    capture: (id: string, index: number) => readNativeCapture(env, id, index),
     article,
     async dispatchArticle(projectId: string) {
       await client.send(articleEvent(projectId));

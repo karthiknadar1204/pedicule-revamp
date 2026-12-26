@@ -87,7 +87,7 @@ async function eligible(tx: Tx, scope: ProviderScope, row: Notice) {
           latestManuscript,
           eq(articleRuns.requesterId, row.userId),
           eq(articleRuns.status, "completed"),
-          sql`${articleRuns.editorial}->>'state' in ('ready','blocked') and jsonb_array_length(${articleRuns.editorial}->'revisions')=${Number(version)}`,
+          sql`${articleRuns.editorial}->>'state' in ('ready','blocked') and (${articleRuns.editorial}#>>'{revisions,-1,revision}')::int=${Number(version)}`,
         ),
       );
     if (!waiting) return;

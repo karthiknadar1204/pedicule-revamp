@@ -40,7 +40,7 @@ const summary = {
   review: sql<ArticleSummary["review"]>`${runs.editorial}->>'state'`,
   revision: sql<
     number | null
-  >`jsonb_array_length(${runs.editorial}->'revisions')`,
+  >`(${runs.editorial}#>>'{revisions,-1,revision}')::int`,
   score: sql<
     number | null
   >`(${runs.editorial}#>>'{revisions,-1,report,score}')::int`,

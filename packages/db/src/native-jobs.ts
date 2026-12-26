@@ -27,7 +27,7 @@ export type NativeBuild = {
   article: ArticleDetail;
   site: string;
   exclusions: string[];
-  examples: string[];
+  language: string;
   files: Map<string, string>;
   diagnostics: string[];
   generate: (key: string, task: ModelTask) => Promise<string>;
@@ -119,13 +119,13 @@ export async function runNativeJob(
       approved(row) !== view.revision
     )
       throw invalid();
-    const { site, current } = await researchSite(tx, scope);
+    const { site, current, prefs } = await researchSite(tx, scope);
     const source = site && sourceFor(site, actorId);
     if (!source || binding(source) !== job.binding) throw invalid();
     return {
       ...source,
       exclusions: current?.exclusions ?? [],
-      examples: current?.snapshot?.pages.map((p) => p.url) ?? [],
+      language: prefs!.language,
     };
   }
   async function persist(tx: Tx) {
@@ -193,7 +193,8 @@ export async function runNativeJob(
       progress,
       generate,
     });
-    if (!files.size) throw new NativeFailure("No website files changed.");
+    if (!files.size && !job.diagnostics.length)
+      throw new NativeFailure("No website files changed.");
     job.sealed = sealSecret(identity, JSON.stringify([...files]), vault);
     const more = result === "continue";
     job.due = more ? new Date().toISOString() : null;
