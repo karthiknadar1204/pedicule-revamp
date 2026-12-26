@@ -35,7 +35,7 @@ export function seedKey(text: string) {
   return normalizeKeyword(text.replace(/[_-]/g, " "));
 }
 
-function terms(text: string) {
+export function terms(text: string) {
   const words = text
     .toLowerCase()
     .match(/[\p{N}\p{L}\p{M}]+(?:[’'][\p{N}\p{L}\p{M}]+)*/gu);

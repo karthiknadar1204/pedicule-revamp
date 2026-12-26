@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { candidateTask, judgeAnswers, modelTask } from "@repo/contracts";
+import { randomUUID } from "node:crypto";
+import {
+  candidateTask,
+  judgeAnswers,
+  modelTask,
+  defaultAutomationModel,
+} from "@repo/contracts";
+import { modelPayload } from "../src/model-provider";
 import { day } from "../src/keyword-rules";
 import {
   applySearchJudgments,
@@ -165,6 +172,16 @@ test("model inputs preserve the site's audience, active topics, exclusions and e
     },
   });
   expect(proposal.state).toHaveProperty("observed.0.query", "country tracks");
+  const payload = modelPayload(
+    { ...defaultAutomationModel, connectionId: randomUUID(), version: 1 },
+    proposal,
+    "low",
+    false,
+  );
+  if (!("input" in payload) || typeof payload.input !== "string")
+    throw new Error("Expected a text payload");
+  expect(payload.input).toContain(JSON.stringify(profile.capabilities));
+  expect(payload.input).toContain(profile.market);
   const wider = modelTask.parse(
     seedProposalTask(profile, source, dead, {
       failed: [{ ...pass, keyword: "wax alternatives", pitch: 0.51 }],
