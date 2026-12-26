@@ -69,7 +69,11 @@
         "RESEND_API_KEY",
         "RESEND_WEBHOOK_SECRET",
         "REPORT_FROM_EMAIL",
-        "REPORT_INBOX_URL"
+        "REPORT_INBOX_URL",
+        "INNGEST_DEV",
+        "INNGEST_BASE_URL",
+        "INNGEST_EVENT_KEY",
+        "INNGEST_SIGNING_KEY"
       ],
       "env": ["API_PORT", "BUILD_REVISION"],
       "cache": false,

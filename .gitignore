@@ -40,3 +40,5 @@ yarn-error.log*
 # Browser tests
 test-results/
 playwright-report/
+
+.inngest/

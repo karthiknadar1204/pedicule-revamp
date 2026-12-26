@@ -9,7 +9,8 @@
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
     "test": "bun test tests/app.test.ts tests/collector.test.ts",
-    "test:integration": "bun test tests/server.test.ts tests/readiness.test.ts tests/auth.test.ts tests/workspaces.test.ts tests/provider-webhooks.test.ts tests/slack.test.ts tests/mail-webhooks.test.ts tests/agents.test.ts tests/agent-spend.test.ts"
+    "test:integration": "bun test tests/server.test.ts tests/readiness.test.ts tests/auth.test.ts tests/workspaces.test.ts tests/provider-webhooks.test.ts tests/slack.test.ts tests/mail-webhooks.test.ts tests/agents.test.ts tests/agent-spend.test.ts",
+    "test:workflows": "bun --no-env-file test tests/workflow-recovery.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
@@ -21,7 +22,8 @@
     "better-auth": "1.7.31",
     "hono": "5.0.4",
     "standardwebhooks": "1.4.2",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "inngest": "4.28.1"
   },
   "devDependencies": {
     "@hono/cli": "1.0.1",
