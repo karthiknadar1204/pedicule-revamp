@@ -414,7 +414,7 @@ test("native article verification follows real links, expands answers and reject
     title: "First article",
     description: "How to choose a class.",
     markdown:
-      "# First article\n\nChoose a [class](/classes) that fits your schedule.\n\n## Questions\n\n### Where?\n\nAttend online.\n\n[Read on](/journal/exams#dates)",
+      "# First article\n\nChoose a [class](/classes) with a 12.50% deposit.\n\n## Questions\n\n### Where?\n\nAttend online.\n\n[Read on](/journal/exams#dates)",
     faq: [{ question: "Where?", answer: "Attend online." }],
     images: 1,
     forwarded: ["/journal"],
@@ -450,7 +450,7 @@ test("native article verification follows real links, expands answers and reject
     article.url +
     '"><script type="application/ld+json">' +
     JSON.stringify(schema) +
-    '</script><main><h1>First article</h1><img src="/class.svg" alt="Class timetable"><p>Choose a <a href="/classes">class</a> that fits your schedule.</p><h2>Questions</h2><details><summary>Where?</summary>Attend online.</details><a href="/journal/exams#dates">Read on</a><a href="/posts">All articles</a></main>';
+    '</script><main><h1>First article</h1><img src="/class.svg" alt="Class timetable"><p>Choose a <a href="/classes">class</a> with a 12.50% deposit.</p><h2>Questions</h2><details><summary>Where?</summary>Attend online.</details><a href="/journal/exams#dates">Read on</a><a href="/posts">All articles</a></main>';
   const listing =
     '<main><h1>Articles</h1><a href="' +
     article.url +
@@ -459,9 +459,11 @@ test("native article verification follows real links, expands answers and reject
     {
       "index.html":
         '<main><h1>School</h1><a href="/posts">Read the journal</a></main>',
-      "posts/index.html": listing.replace("<a", '<a onclick="return false"'),
+      "posts/index.html": listing
+        .replace("<a", '<a onclick="return false"')
+        .replace("First article", "Generic link"),
       "posts/first/index.html": page
-        .replace("Choose a", "Skip a")
+        .replace("12.50%", "1250")
         .replace("class.svg", "missing.svg")
         .replace('"/classes"', '"/error"')
         .replace("rel=canonical", "rel=alternate")
@@ -494,6 +496,7 @@ test("native article verification follows real links, expands answers and reject
       });
       const failed = await running;
       expect(failed[2]!.issues?.join(" ")).toContain("visible, working link");
+      expect(failed[2]!.issues?.join(" ")).toContain("approved title");
       const issues = failed[5]!.issues?.join(" ");
       for (const phrase of [
         "overflow",

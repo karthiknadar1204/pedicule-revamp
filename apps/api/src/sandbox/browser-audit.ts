@@ -65,7 +65,7 @@ export async function inspectPage(
     }
   }
   const metrics = await page.evaluate(
-    async ({ article, base, forwarded }) => {
+    async ({ article, listing, base, forwarded }) => {
       const main = document.querySelector("main") ?? document.body;
       const visible = (el: Element) =>
         el.checkVisibility({
@@ -92,6 +92,7 @@ export async function inspectPage(
       };
       const details = {
         path: location.pathname,
+        listing: listing ? main.innerText.slice(0, 160000) : null,
         skin,
         title: document.title.slice(0, 400),
         heading:
@@ -213,7 +214,7 @@ export async function inspectPage(
         },
       };
     },
-    { article, base, forwarded: expected.forwarded ?? [] },
+    { article, listing, base, forwarded: expected.forwarded ?? [] },
   );
   if (metrics.post && answers.length)
     metrics.post.text += "\n" + answers.join("\n");

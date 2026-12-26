@@ -139,7 +139,10 @@ const input=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
    const page=await context.newPage();
    const response=await page.goto(origin+path,{waitUntil:"domcontentloaded",timeout:15000});
    if(input.article)await page.locator("h1,main,article").first().waitFor({state:"visible",timeout:3000}).catch(()=>{});
-   await page.evaluate(()=>Promise.race([document.fonts.ready,new Promise(resolve=>setTimeout(resolve,3000))]));
+   await page.evaluate(async review=>{
+    const images=review?[...document.images].filter(i=>i.getBoundingClientRect().top<innerHeight).slice(0,30):[];
+    await Promise.race([Promise.allSettled([document.fonts.ready,...images.map(i=>i.decode())]),new Promise(resolve=>setTimeout(resolve,3000))]);
+   },!!input.article);
    const details=await page.evaluate(()=>({
     title:document.title.slice(0,300),
     heading:(document.querySelector("h1")?.innerText??"").slice(0,500),

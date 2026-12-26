@@ -21,7 +21,8 @@ const plain = (value: unknown) =>
     ? value
         .normalize("NFKC")
         .toLowerCase()
-        .replace(/[^\p{L}\p{N}\p{M}]/gu, "")
+        .replace(/(?<!\d)[.,]|[.,](?!\d)/gu, "")
+        .replace(/[^\p{L}\p{N}\p{M}\p{Sc}%‰.,]/gu, "")
     : "";
 const strip = (value: string) =>
   value
@@ -68,18 +69,28 @@ function structured(input: string[], article: ArticleExpectation) {
     )
   )
     return "Use the article canonical URL as mainEntityOfPage in the Article JSON-LD.";
-  const authors = array(post.author);
+  const people = (value: unknown) =>
+    array(value).map((v) =>
+      v.name || !v["@id"] ? v : (nodes.find((n) => n["@id"] === v["@id"]) ?? v),
+    );
+  const authors = people(post.author);
   if (
-    !authors.some((a) =>
-      article.author ? matches(a.name, article.author.name) : !!plain(a.name),
+    !authors.some(
+      (a) =>
+        hasType(a, /(?:Person|Organization)$/i) &&
+        (article.author
+          ? matches(a.name, article.author.name)
+          : !!plain(a.name)),
     ) ||
-    !array(post.publisher).some((p) => !!plain(p.name))
+    !people(post.publisher).some((p) => !!plain(p.name))
   )
     return "Include the correct named author and publisher in the Article JSON-LD.";
   if (
     ![post.datePublished, post.dateModified].every(
       (v) => typeof v === "string" && Number.isFinite(Date.parse(v)),
-    )
+    ) ||
+    Date.parse(String(post.datePublished)) >
+      Date.parse(String(post.dateModified))
   )
     return "Include valid publication and modification dates in the Article JSON-LD.";
   if (!matches(post.description, article.description))
@@ -109,23 +120,24 @@ function missing(
   post: NonNullable<Observation["post"]>,
 ) {
   const body = plain(post.text);
+  const title = plain(article.title);
   const lines = strip(
     article.markdown
       .replace(/^ {0,3}(?:```|~~~)[^\n]*$/gm, "")
-      .replace(/^\s*\d{1,9}[.)]\s+/gm, ""),
+      .replace(/^[ \t]*\d{1,9}[.)][ \t]+/gm, ""),
   )
-    .split(/\n/)
-    .map(plain)
-    .filter((line) => line && line !== plain(article.title));
-  const missing = lines.filter((line) => !body.includes(line));
-  if (!lines.length || missing.length)
+    .split("\n")
+    .map(plain);
+  const prose = (line: string) => !!line && line !== title;
+  if (!lines.some(prose)) return "The approved draft has no article text.";
+  const first = lines.findIndex((line) => prose(line) && !body.includes(line));
+  if (first >= 0)
     return (
-      "Render the approved article in full. " +
-      missing.length +
-      " of " +
-      lines.length +
-      " lines are missing or changed."
+      "Render the approved article in full. The first missing or changed passage is Markdown line " +
+      (first + 1) +
+      "."
     );
+
   if (
     article.faq.some(
       (q) =>
@@ -273,6 +285,12 @@ export function verify(
           "Check the page colors against the site. Both text and background colors differ.",
         );
     }
+    if (shot.path === listing)
+      test(
+        "Article listing",
+        plain(details.listing).includes(plain(expected.title)),
+        "Include the approved title in the visible article listing.",
+      );
     if (!post) continue;
     if (skin.size < 14)
       warnings.push("Article body text is smaller than 14px.");
