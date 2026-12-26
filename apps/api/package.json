@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "bun --watch src/server.ts",
-    "build": "bun build src/server.ts --target bun --outfile dist/index.js",
+    "build": "bun build src/server.ts --target bun --external playwright-core --outfile dist/index.js",
     "start": "bun dist/index.js",
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
@@ -23,7 +23,9 @@
     "hono": "5.0.4",
     "standardwebhooks": "1.4.2",
     "zod": "4.6.7",
-    "inngest": "4.28.1"
+    "inngest": "4.28.1",
+    "worker": "workspace:*",
+    "playwright-core": "1.66.1"
   },
   "devDependencies": {
     "@hono/cli": "1.0.1",

@@ -23,7 +23,9 @@
         "better-auth": "1.7.31",
         "hono": "5.0.4",
         "inngest": "4.28.1",
+        "playwright-core": "1.66.1",
         "standardwebhooks": "1.4.2",
+        "worker": "workspace:*",
         "zod": "4.6.7",
       },
       "devDependencies": {

@@ -8,7 +8,7 @@
     "start": "bun dist/index.js",
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
-    "test:integration": "bun test tests/lifecycle.test.ts tests/reader.test.ts tests/assessment.test.ts tests/collection.test.ts tests/direct.test.ts"
+    "test:integration": "bun test tests/lifecycle.test.ts tests/reader.test.ts tests/assessment.test.ts tests/collection.test.ts tests/direct.test.ts tests/crawl.test.ts"
   },
   "dependencies": {
     "@repo/config": "workspace:*",
@@ -29,5 +29,8 @@
     "dns-packet": "5.6.1",
     "eslint": "10.9.1",
     "typescript": "7.0.2"
+  },
+  "exports": {
+    "./website": "./src/website/crawl.ts"
   }
 }

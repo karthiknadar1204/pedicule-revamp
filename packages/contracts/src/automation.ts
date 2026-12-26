@@ -4,7 +4,7 @@ import type { ProviderTarget } from "./providers";
 import { resourceId } from "./workspaces";
 
 export const roleLabels = {
-  onboarding: "Question suggestions",
+  onboarding: "Website profile and question suggestions",
   assessment: "Sentiment and recommendations",
 } as const;
 export type ModelRole = keyof typeof roleLabels;
