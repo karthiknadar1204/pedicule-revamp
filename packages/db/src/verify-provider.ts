@@ -9,6 +9,7 @@ import {
   nonblank,
   object,
   verificationBody,
+  type ObjectFields,
   type Supplier,
   type Usage,
 } from "@repo/contracts";
@@ -78,14 +79,18 @@ async function metadata(url: string, headers: Record<string, string>) {
   });
   if (!response.ok) {
     await response.body?.cancel();
-    return null;
+    const retry =
+      response.status === 408 ||
+      response.status === 429 ||
+      response.status >= 500;
+    return { data: null, retry };
   }
   const data: unknown = await response.json();
-  return object(data) ? data : null;
+  return { data: object(data) ? data : null, retry: false };
 }
 
 async function dataForSeo(key: string) {
-  const account = await metadata(
+  const { data: account } = await metadata(
     "https://api.dataforseo.com/v3/appendix/user_data",
     { Authorization: "Basic " + Buffer.from(key).toString("base64") },
   );
@@ -104,11 +109,46 @@ async function dataForSeo(key: string) {
   return ["Web app", "Google Search"];
 }
 
+export async function modelAccess(
+  supplier: Supplier,
+  key: string,
+  model: string,
+): Promise<"ready" | "rejected" | "retry"> {
+  const id = encodeURIComponent(model);
+  if (supplier === "google") {
+    const { data, retry } = await metadata(
+      "https://generativelanguage.googleapis.com/v1beta/models/" + id,
+      { "x-goog-api-key": key },
+    );
+    if (retry) return "retry";
+    return data?.name === "models/" + model &&
+      Array.isArray(data.supportedGenerationMethods) &&
+      data.supportedGenerationMethods.includes("generateContent")
+      ? "ready"
+      : "rejected";
+  }
+  if (supplier !== "anthropic" && supplier !== "openai") return "rejected";
+  const { data, retry } =
+    supplier === "anthropic"
+      ? await metadata("https://api.anthropic.com/v1/models/" + id, {
+          "x-api-key": key,
+          "anthropic-version": "2023-06-01",
+        })
+      : await metadata("https://api.openai.com/v1/models/" + id, {
+          Authorization: "Bearer " + key,
+        });
+  if (retry) return "retry";
+  return data?.id === model ? "ready" : "rejected";
+}
+
 async function accessible(supplier: Supplier, key: string, targets: Target[]) {
   if (isRouter(supplier)) return targets;
   const auth = { Authorization: "Bearer " + key };
   if (supplier === "perplexity") {
-    const result = await metadata("https://api.perplexity.ai/v1/models", auth);
+    const { data: result } = await metadata(
+      "https://api.perplexity.ai/v1/models",
+      auth,
+    );
     const rows = result?.data;
     return targets.filter(
       (t) =>
@@ -116,35 +156,34 @@ async function accessible(supplier: Supplier, key: string, targets: Target[]) {
         rows.some((row) => object(row) && row.id === t.model),
     );
   }
-  const allowed = await Promise.all(
-    targets.map(async ({ model }) => {
-      if (supplier === "google") {
-        const data = await metadata(
-          "https://generativelanguage.googleapis.com/v1beta/models/" +
-            encodeURIComponent(model),
-          { "x-goog-api-key": key },
-        );
-        return (
-          data?.name === "models/" + model &&
-          Array.isArray(data.supportedGenerationMethods) &&
-          data.supportedGenerationMethods.includes("generateContent")
-        );
-      }
-      const data =
-        supplier === "anthropic"
-          ? await metadata(
-              "https://api.anthropic.com/v1/models/" +
-                encodeURIComponent(model),
-              { "x-api-key": key, "anthropic-version": "2023-06-01" },
-            )
-          : await metadata(
-              "https://api.openai.com/v1/models/" + encodeURIComponent(model),
-              auth,
-            );
-      return data?.id === model;
-    }),
+  const access = await Promise.all(
+    targets.map(({ model }) => modelAccess(supplier, key, model)),
   );
-  return targets.filter((_, i) => allowed[i]);
+  return targets.filter((_, i) => access[i] === "ready");
+}
+
+export function validVerification(
+  route: { supplier: Supplier; model: string; search: boolean },
+  data: ObjectFields,
+  usage: Usage,
+) {
+  try {
+    const result = monitoringOutput(route, data);
+    if (
+      !("text" in result) ||
+      !nonblank(result.text) ||
+      !nonblank(result.model) ||
+      !matchesRoute(route, result.model)
+    )
+      return false;
+    const sourced =
+      !!result.citations?.length ||
+      result.searches?.some((action) => action.urls.length > 0);
+    if (route.search) return !!sourced;
+    return !sourced && !usage.searchCalls && !result.searches?.length;
+  } catch {
+    return false;
+  }
 }
 
 type Verification = {
@@ -186,23 +225,7 @@ export async function validateProvider(
     const usage = monitoringUsage(route, price, data);
     if (!usage || !count(usage.costMicros)) return failed;
     const receipt = { ...usage, model, search };
-    const result = monitoringOutput(route, data);
-    if (
-      !("text" in result) ||
-      !nonblank(result.text) ||
-      !nonblank(result.model) ||
-      !matchesRoute(route, result.model)
-    )
-      return { ...failed, receipt };
-    const sourced =
-      !!result.citations?.length ||
-      result.searches?.some((action) => action.urls.length > 0);
-    if (
-      search
-        ? !sourced
-        : sourced || usage.searchCalls || result.searches?.length
-    )
-      return { ...failed, receipt };
+    if (!validVerification(route, data, usage)) return { ...failed, receipt };
     const models = available.map((t) => t.model);
     if (search) models.push("search:" + model);
     return { models, receipt };
