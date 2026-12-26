@@ -38,7 +38,7 @@ type Variables = Identity & {
   service: Service;
   scope: { workspaceId: string; projectId: string };
   view: (
-    refresh?: boolean,
+    refresh?: boolean | "recheck",
     google?: SetupState["google"],
   ) => Promise<SetupState>;
   search: (connect: boolean) => Promise<SetupState["google"]>;
@@ -69,6 +69,7 @@ export function setupRoutes(
     service: Service,
     repo: SetupRepository,
     projectId: string,
+    review: "initial" | "recheck" | null,
   ) {
     const { status, repository } = await github.verify(repo);
     if (status === "revoked") await service.revoke(repo);
@@ -85,6 +86,16 @@ export function setupRoutes(
         ? ("ready" as const)
         : ("read_only" as const);
     }
+    if (
+      review &&
+      (status === "ready" || status === "read_only") &&
+      (await service.githubEvent(
+        repo.installationId,
+        { action: review, removed: [] },
+        repo,
+      ))
+    )
+      await notify(projectId);
     return status;
   }
   const limit = bodyLimit({ maxSize: 32768 });
@@ -141,6 +152,14 @@ export function setupRoutes(
     c.set("view", async (refresh, googleStatus) => {
       const { setup } = await service.current();
       const repo = setup.repository;
+      if (refresh === "recheck" && (!repo || repo.ownerId !== c.var.actor.id))
+        throw new WorkspaceError(409, "GITHUB_ACCESS");
+      const review =
+        refresh === "recheck"
+          ? "recheck"
+          : setup.repositoryReview || setup.githubJob
+            ? null
+            : "initial";
       const available =
         !!workflows?.setup && (await workflows.health()) === "ready";
       const git: SetupState["github"] | Promise<SetupState["github"]> =
@@ -151,13 +170,13 @@ export function setupRoutes(
             : repo.ownerId !== c.var.actor.id
               ? "revoked"
               : refresh
-                ? refreshBinding(service, repo, projectId)
+                ? refreshBinding(service, repo, projectId, review)
                 : repo.canPublish
                   ? "ready"
                   : "read_only";
       const [githubStatus, property] = await Promise.all([
         git,
-        refresh && google ? search(false) : googleStatus,
+        refresh === true && google ? search(false) : googleStatus,
       ]);
       return service.state({
         github: githubStatus,
@@ -210,6 +229,7 @@ export function setupRoutes(
       c.var.actor.id,
       c.var.scope,
       prior,
+      c.req.query("refresh") === "1",
     );
     return c.json({
       ...result,
@@ -244,25 +264,9 @@ export function setupRoutes(
     await notify(c.var.scope.projectId);
     return c.json(await c.var.view());
   });
-  project.post("/github/recheck", json(empty), async (c) => {
-    const { setup } = await c.var.service.current();
-    const repo = setup.repository;
-    if (!repo || repo.ownerId !== c.var.actor.id)
-      throw new WorkspaceError(409, "GITHUB_ACCESS");
-    const status = await refreshBinding(
-      c.var.service,
-      repo,
-      c.var.scope.projectId,
-    );
-    if (status === "ready" || status === "read_only") {
-      await c.var.service.githubEvent(repo.installationId, {
-        action: "added",
-        removed: [],
-      });
-      await notify(c.var.scope.projectId);
-    }
-    return c.json(await c.var.view(true));
-  });
+  project.post("/github/recheck", json(empty), async (c) =>
+    c.json(await c.var.view("recheck")),
+  );
   project.delete("/github", async (c) => {
     await c.var.service.repository(null);
     await github.clear(c.var.sessionId, c.var.actor.id, c.var.scope);

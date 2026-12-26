@@ -204,9 +204,37 @@ test("one repository removal retains only the reconnect name and replay after a 
   expect((await b.read()).reconnect).toBe(b.repo.fullName);
 });
 
-test("added repositories queue a single recoverable review, and suspension cancels it without an implicit reconnect", async () => {
+test("added repositories recheck mismatches only, and suspension cancels pending reviews without an implicit reconnect", async () => {
   const installation = { id: id(), app_id: appId };
   const current = await site(installation.id);
+  const healthy = await site(installation.id);
+  const legacy = await site(installation.id);
+  for (const project of [current, healthy]) {
+    const mismatch = project === current;
+    await project.store.githubEvent(
+      installation.id,
+      { action: "initial", removed: [] },
+      project.repo,
+    );
+    await project.store.bind(project.repo, {
+      expected: project.repo,
+      completed: {
+        job: (await project.read()).githubJob!,
+        review: {
+          verdict: mismatch ? "mismatch" : "match",
+          named: 8,
+          found: mismatch ? 0 : 8,
+          matches: mismatch ? 0 : 1,
+          previous: null,
+        },
+      },
+    });
+  }
+  const checked = await healthy.read();
+  const unchecked = await legacy.read();
+  expect(checked.repositoryReview?.verdict).toBe("match");
+  expect(checked.githubJob).toBeUndefined();
+  expect((await current.read()).repositoryReview?.verdict).toBe("mismatch");
   const event = "installation_repositories";
   const body = JSON.stringify({
     action: "added",
@@ -230,6 +258,8 @@ test("added repositories queue a single recoverable review, and suspension cance
       204,
     );
     expect((await current.read()).githubJob).toBe(first.githubJob);
+    expect(await healthy.read()).toEqual(checked);
+    expect(await legacy.read()).toEqual(unchecked);
   }
   for (const action of ["suspend", "unsuspend"]) {
     const change = signed(

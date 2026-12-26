@@ -138,3 +138,29 @@ test("account creation and repeat sign-in keep the identity without provider tok
     await database.close();
   }
 });
+
+test("expired GitHub returns drop all callback parameters before sign-in", async () => {
+  const database = openDatabase(readDatabaseConfig(process.env));
+  try {
+    const app = createApp("expired-github", database).route(
+      "/",
+      authRoutes(testAuth(database), database),
+    );
+    for (const name of ["callback", "installed"]) {
+      const result = await app.request(
+        origin +
+          "/api/v1/github/" +
+          name +
+          "?code=expired&installation_id=12&state=replay",
+      );
+      expect(result.status).toBe(303);
+      expect(result.headers.get("location")).toBe(
+        origin + "/start?github=error",
+      );
+      expect(result.headers.get("referrer-policy")).toBe("no-referrer");
+    }
+    expect((await app.request(origin + "/api/v1/setup")).status).toBe(401);
+  } finally {
+    await database.close();
+  }
+});

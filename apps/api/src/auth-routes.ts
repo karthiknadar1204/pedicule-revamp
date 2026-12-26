@@ -7,6 +7,7 @@ import { agentOAuth } from "./agent-oauth";
 import { agentAPI } from "./agent-api";
 import { mePath, operationWindow } from "@repo/contracts";
 import {
+  setupService,
   operatorService,
   WorkspaceError,
   type Database,
@@ -61,6 +62,16 @@ export function authRoutes(
       headers: c.req.raw.headers,
       query: { disableRefresh: true },
     });
+    if (
+      !session &&
+      c.req.method === "GET" &&
+      ["/api/v1/github/callback", "/api/v1/github/installed"].includes(
+        c.req.path,
+      )
+    ) {
+      c.header("Referrer-Policy", "no-referrer");
+      return c.redirect(auth.options.baseURL + "/start?github=error", 303);
+    }
     if (!session) return c.json({ code: "UNAUTHORIZED" }, 401);
     if (!session.user.emailVerified)
       return c.json({ code: "UNVERIFIED_EMAIL" }, 403);
@@ -85,7 +96,29 @@ export function authRoutes(
   routes.route("/", agentOAuth(database, auth.options.baseURL));
   routes.route("/", agentAPI(database, auth.options.baseURL, vaultKey));
   const github =
-    githubAdapter ?? setupGithub(auth.options.baseURL, process.env);
+    githubAdapter ??
+    setupGithub(
+      auth.options.baseURL,
+      process.env,
+      async (actor, scope, installations) => {
+        const service = setupService(database, actor, scope);
+        const { setup } = await service.current();
+        const repository = setup.repository;
+        if (!repository || !installations.has(repository.installationId))
+          return;
+        const queued = await service.githubEvent(
+          repository.installationId,
+          { action: "added", removed: [] },
+          repository,
+        );
+        if (queued)
+          await workflows
+            ?.setup?.(scope.projectId)
+            .catch(() =>
+              console.warn(JSON.stringify({ event: "setup_dispatch_pending" })),
+            );
+      },
+    );
   routes.route(
     "/api/v1/qualification",
     qualificationRoutes(auth.options.secret, auth.options.baseURL),

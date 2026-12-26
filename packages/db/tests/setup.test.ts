@@ -496,14 +496,22 @@ test("review jobs belong to one binding and only the active review can replace i
     matches: 1,
     previous: selected.fullName,
   } as const;
-  const retry = () =>
-    service.githubEvent(selected.installationId, {
-      action: "added",
-      removed: [],
-    });
+  const retry = (expected: typeof selected) =>
+    service.githubEvent(
+      selected.installationId,
+      { action: "recheck", removed: [] },
+      expected,
+    );
+  const initial = (expected: typeof selected) =>
+    service.githubEvent(
+      selected.installationId,
+      { action: "initial", removed: [] },
+      expected,
+    );
   await service.bind(selected, { expected: null });
   const first = await queued();
-  expect(await retry()).toBeFalse();
+  expect(await retry(selected)).toBeFalse();
+  expect(await initial(selected)).toBeFalse();
   await service.bind(selected, {
     expected: selected,
     completed: {
@@ -526,29 +534,59 @@ test("review jobs belong to one binding and only the active review can replace i
   await expect(service.activate(blocked.revision, live)).rejects.toMatchObject({
     code: "SETUP_INCOMPLETE",
   });
-  expect(await retry()).toBeTrue();
+  expect(await initial(selected)).toBeFalse();
+  expect(await retry(match)).toBeFalse();
+  expect(await retry(selected)).toBeTrue();
   const next = await queued();
   expect(next).not.toBe(first);
   await service.failed(next);
+  expect(await service.state(live)).toEqual(blocked);
+  for (const verdict of ["unknown", "failed"] as const) {
+    expect(await retry(selected)).toBeTrue();
+    await service.bind(selected, {
+      expected: selected,
+      completed: {
+        job: await queued(),
+        review: { verdict, named: 0, found: 0, matches: 0, previous: null },
+      },
+    });
+    expect(await service.state(live)).toEqual(blocked);
+    await expect(
+      service.activate(blocked.revision, live),
+    ).rejects.toMatchObject({
+      code: "SETUP_INCOMPLETE",
+    });
+  }
+  const renamed = { ...selected, fullName: "team/renamed" };
+  await service.bind(renamed, { expected: selected });
+  expect(await retry(selected)).toBeFalse();
+  await service.failed(await queued());
   expect(await service.state(live)).toMatchObject({
-    github: "unknown",
-    canActivate: false,
+    github: "mismatch",
+    repository: renamed,
+    repositoryReview: blocked.repositoryReview,
   });
-  expect(await retry()).toBeTrue();
+  expect(await retry(renamed)).toBeTrue();
   const job = await queued();
   await service.bind(match, {
-    expected: selected,
+    expected: renamed,
     completed: { job: next, review },
   });
   expect(await queued()).toBe(job);
-  await service.bind(match, { expected: selected, completed: { job, review } });
+  const recovered = { ...review, previous: renamed.fullName };
+  await service.bind(match, {
+    expected: renamed,
+    completed: { job, review: recovered },
+  });
   await service.revoke(selected);
   expect(await service.state(live)).toMatchObject({
     github: "ready",
     repository: match,
-    repositoryReview: review,
+    repositoryReview: recovered,
   });
-  expect(await retry()).toBeTrue();
+  expect(await initial(match)).toBeFalse();
+  expect(await retry(selected)).toBeFalse();
+  expect(await retry(match)).toBeTrue();
   const last = await queued();
   await service.repository(null);
   await expect(
@@ -561,4 +599,20 @@ test("review jobs belong to one binding and only the active review can replace i
       (s) => s.projectId === scope.projectId && s.review,
     ),
   ).toBeFalse();
+  await service.repository(selected);
+  expect(await initial(match)).toBeFalse();
+  expect(await initial(selected)).toBeTrue();
+  expect(await initial(selected)).toBeFalse();
+  await service.failed(await queued());
+  expect(await service.state(live)).toMatchObject({
+    github: "unknown",
+    canActivate: false,
+  });
+  expect(await initial(selected)).toBeFalse();
+  expect(await retry(selected)).toBeTrue();
+  await service.bind(selected, {
+    expected: selected,
+    completed: { job: await queued(), review: { ...review, previous: null } },
+  });
+  expect(await service.state(live)).toMatchObject({ github: "ready" });
 });

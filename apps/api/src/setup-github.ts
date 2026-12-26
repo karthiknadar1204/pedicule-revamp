@@ -63,6 +63,11 @@ function installation(value: string | undefined, action: string | undefined) {
 export function setupGithub(
   origin: string,
   env: Record<string, string | undefined>,
+  authorized?: (
+    actor: Identity["actor"],
+    scope: Scope,
+    installationIds: Set<number>,
+  ) => Promise<void>,
 ) {
   const app = githubApp(env);
   const cache =
@@ -237,6 +242,12 @@ export function setupGithub(
         "EX",
         String(pickerSeconds),
       ]);
+      if (proof.options.length)
+        await authorized?.(
+          actor,
+          info.scope,
+          new Set(proof.options.map((o) => o.installationId)),
+        );
       const automatic = info.selection?.fresh && proof.options.length === 1;
       return c.redirect(
         to +
@@ -257,12 +268,42 @@ export function setupGithub(
     owner: string,
     site: Scope,
     prior: SetupRepository | null,
+    refresh: boolean,
   ) {
     if (!app || !cache) return null;
     const flow = await cache.get(current(session, site));
     const raw =
       flow && (await cache.get(key("selection", session, owner, flow)));
-    if (raw) return access.parse(JSON.parse(raw));
+    if (raw && flow) {
+      const proof = access.parse(JSON.parse(raw));
+      if (!refresh) return proof;
+      const options: SetupRepositoryOption[] = [];
+      for (const installationId of new Set(
+        proof.options.map((o) => o.installationId),
+      )) {
+        try {
+          options.push(
+            ...(await reuseInstallation(app, { ...proof, installationId })),
+          );
+        } catch (error) {
+          if (
+            !(error instanceof WorkspaceError) ||
+            error.code !== "GITHUB_ACCESS"
+          )
+            throw error;
+        }
+      }
+      const updated = { ...proof, options };
+      const saved = await cache.send("SET", [
+        key("selection", session, owner, flow),
+        JSON.stringify(updated),
+        "XX",
+        "KEEPTTL",
+      ]);
+      if (!saved || (await cache.get(current(session, site))) !== flow)
+        return null;
+      return updated;
+    }
     if (!prior || prior.ownerId !== owner) return null;
     try {
       const options = await reuseInstallation(
@@ -285,7 +326,7 @@ export function setupGithub(
     input: SetupRepositoryOption,
   ) {
     if (!app || !cache) throw new WorkspaceError(409, "GITHUB_UNAVAILABLE");
-    const verified = await grant(session, ownerId, site, prior);
+    const verified = await grant(session, ownerId, site, prior, false);
     const option = verified?.options.find(
       (o) =>
         o.installationId === input.installationId &&
@@ -358,9 +399,16 @@ export function setupGithub(
       owner: string,
       site: Scope,
       prior: SetupRepository | null,
+      refresh?: boolean,
     ): Promise<SetupGithubChoices> =>
       githubRequest(async () => {
-        const verified = await grant(session, owner, site, prior);
+        const verified = await grant(
+          session,
+          owner,
+          site,
+          prior,
+          refresh === true,
+        );
         return {
           login: verified?.login ?? null,
           options: verified?.options ?? [],

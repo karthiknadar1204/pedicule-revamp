@@ -272,10 +272,11 @@ async function snapshot(tx: Tx, scope: ProviderScope, site: Site, live: Live) {
   const github: SetupState["github"] =
     setup.reconnect && !repository
       ? "revoked"
-      : live.github !== "ready"
-        ? live.github
-        : setup.githubJob
-          ? "checking"
+      : setup.githubJob &&
+          (live.github === "ready" || live.github === "read_only")
+        ? "checking"
+        : live.github !== "ready"
+          ? live.github
           : setup.repositoryReview?.verdict === "mismatch"
             ? "mismatch"
             : setup.repositoryReview?.verdict === "failed"
@@ -498,13 +499,19 @@ export function setupService(
         ...rest
       } = setup;
       if (!value) return save(tx, rest);
+      const result = retainMismatch(
+        value.repositoryId === repository?.repositoryId
+          ? repositoryReview
+          : undefined,
+        review,
+      );
       const keep =
-        same && review?.verdict !== "mismatch" && review?.verdict !== "failed";
+        same && result?.verdict !== "mismatch" && result?.verdict !== "failed";
       await save(tx, {
         ...rest,
         repository: value,
         githubJob: review || expected === undefined ? undefined : randomUUID(),
-        repositoryReview: review,
+        repositoryReview: result,
         launch: keep ? launch : undefined,
       });
     }).catch((error) => {
@@ -515,7 +522,8 @@ export function setupService(
   }
   function githubEvent(
     installationId: number,
-    event: GithubInstallationChange,
+    event:
+      GithubInstallationChange | { action: "initial" | "recheck"; removed: [] },
     expected?: SetupRepository,
   ) {
     return access("write", async (tx, _site, setup) => {
@@ -527,8 +535,18 @@ export function setupService(
         (expected && !isDeepStrictEqual(expected, repo))
       )
         return false;
-      if (event.action === "added") {
-        if (setup.githubJob) return false;
+      if (
+        event.action === "added" ||
+        event.action === "initial" ||
+        event.action === "recheck"
+      ) {
+        if (
+          setup.githubJob ||
+          (event.action === "initial" && setup.repositoryReview) ||
+          (event.action === "added" &&
+            setup.repositoryReview?.verdict !== "mismatch")
+        )
+          return false;
         await save(tx, { ...setup, githubJob: randomUUID() });
         return true;
       }
@@ -593,13 +611,13 @@ export function setupService(
           ...setup,
           githubJob: undefined,
           launch: undefined,
-          repositoryReview: {
+          repositoryReview: retainMismatch(setup.repositoryReview, {
             verdict: "failed",
             named: 0,
             found: 0,
             matches: 0,
             previous: null,
-          },
+          }),
         });
       if (setup.inspection === id)
         return save(tx, {
@@ -664,6 +682,17 @@ export function setupService(
     state: (live: Live) =>
       access("read", (tx, site) => snapshot(tx, scope, site, live)),
   };
+}
+function retainMismatch(
+  previous: RepositoryReview | undefined,
+  current: RepositoryReview | undefined,
+) {
+  if (
+    previous?.verdict === "mismatch" &&
+    (!current || current.verdict === "unknown" || current.verdict === "failed")
+  )
+    return previous;
+  return current;
 }
 type GithubInstallationChange = {
   action: "added" | "removed" | "deleted" | "suspend";
