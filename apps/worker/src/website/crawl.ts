@@ -102,7 +102,10 @@ async function begin(net: Network, scope: SiteScope): Promise<CrawlBatch> {
       "external_redirect",
       "redirect_limit",
     ].includes(home.reason);
-    result.unreachable = !result.denied;
+    result.unreachable =
+      home.reason === "network_error" ||
+      home.reason === "timeout" ||
+      /^http_[345]\d{2}$/.test(home.reason);
     result.notes.push(
       result.denied
         ? "The website policy or verified scope prevented a homepage read."
@@ -184,7 +187,10 @@ async function maps(
   cursor: CrawlCursor,
   result: CrawlBatch,
 ) {
-  const batch = cursor.maps.splice(0, concurrency);
+  const size = cursor.maps[0]!.child
+    ? Math.min(concurrency, cursor.maps.filter((target) => target.child).length)
+    : 1;
+  const batch = cursor.maps.splice(0, size);
   const responses = await Promise.all(
     batch.map((target) => readMap(net, scope, target.url)),
   );
@@ -212,7 +218,7 @@ async function maps(
         queued.add(url);
         children.push({ url, child: true });
       }
-      cursor.maps.push(...children);
+      cursor.maps.unshift(...children);
       continue;
     }
     for (const raw of response.entries) {
@@ -349,8 +355,21 @@ export async function crawlBatch(
 ): Promise<CrawlBatch> {
   const scope = siteScope(url, exclusions, cursor?.home.url ?? null);
   if (!cursor) return begin(net, scope);
-  await scope.refresh(net, new URL(cursor.home.url));
   const result = start(cursor);
+  const home = new URL(cursor.home.url);
+  try {
+    await scope.refresh(net, home);
+    if (!scope.resolve(home.href, home, "page"))
+      throw new SiteError("blocked", "robots_denied");
+  } catch (error) {
+    if (!(error instanceof SiteError) || error.status !== "blocked")
+      throw error;
+    result.denied = true;
+    result.cursor = null;
+    result.skipped.push({ url: home.href, reason: error.message });
+    result.notes.push("Website policy changed during the read.");
+    return result;
+  }
   const next = structuredClone(cursor);
   if (next.maps.length) await maps(net, scope, next, result);
   else await pages(net, scope, next, result);

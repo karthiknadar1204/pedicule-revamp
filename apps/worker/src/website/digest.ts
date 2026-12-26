@@ -1,7 +1,9 @@
 import type { CrawlPage, SiteDigest } from "@repo/contracts";
 import { clean } from "./document";
 
-export function linkCandidates(pages: CrawlPage[]) {
+export function linkCandidates(
+  pages: Pick<CrawlPage, "exact" | "url" | "title" | "headings">[],
+) {
   return pages.flatMap((page) =>
     page.exact && page.title && page.title.trim().length > 2
       ? [
