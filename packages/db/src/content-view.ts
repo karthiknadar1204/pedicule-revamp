@@ -3,6 +3,7 @@ import type {
   ContentItem,
   ResearchSignal,
 } from "@repo/contracts";
+import { articleRuns } from "./article-schema";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Tx } from "./tenant";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -90,6 +91,28 @@ export async function contentState(
   const ordered =
     next && !active ? [next, ...eligible.filter((i) => i !== next)] : eligible;
   const timeZone = site?.timeZone || "UTC";
+  const pending = published
+    .filter((i) => i.status === "review")
+    .map((i) => i.id);
+  const waiting = pending.length
+    ? await tx
+        .selectDistinctOn([articleRuns.ideaId], {
+          review: sql<string | null>`${articleRuns.editorial}->>'state'`,
+        })
+        .from(articleRuns)
+        .where(
+          and(
+            matches(scope, articleRuns),
+            eq(articleRuns.status, "completed"),
+            inArray(articleRuns.ideaId, pending),
+          ),
+        )
+        .orderBy(
+          articleRuns.ideaId,
+          desc(articleRuns.createdAt),
+          desc(articleRuns.id),
+        )
+    : [];
   const timing = contentTiming(observations, {
     now,
     timeZone,
@@ -101,7 +124,10 @@ export async function contentState(
     pendingReview:
       site?.setup?.editorial?.review === false
         ? 0
-        : published.filter((i) => i.status === "review").length,
+        : pending.length -
+          waiting.filter(
+            (r) => r.review === "approved" || r.review === "discarded",
+          ).length,
     earliest: asDate(config.earliest),
     count: ordered.length,
   });

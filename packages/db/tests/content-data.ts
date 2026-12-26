@@ -143,7 +143,7 @@ async function savedArticles(
         previous: "approved" as const,
         earliest: null,
       },
-      input: sql`jsonb_build_object('keyword',${topic}::text,'profile',jsonb_build_object('url',${profile.url}::text))`,
+      input: sql`jsonb_build_object('keyword',${topic}::text,'profile',jsonb_build_object('url',${profile.url}::text,'domain',${profile.hostname}::text),'pages','[]'::jsonb,'history','{"pages":[]}'::jsonb,'internalLinks',true,'market','{"language":"en","country":"US"}'::jsonb)`,
       memo: {},
     };
   };

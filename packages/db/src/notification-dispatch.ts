@@ -1,5 +1,6 @@
 import type { NotificationSettings } from "@repo/contracts";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { articleRuns } from "./article-schema";
 import { user } from "./auth-schema";
 import { saveReceipt } from "./checkpoint";
 import type { Database } from "./index";
@@ -73,7 +74,23 @@ async function eligible(tx: Tx, scope: ProviderScope, row: Notice) {
   const preference = (await preferences(tx, scope, row.userId)).at(-1);
   if (!preference?.settings[row.channel]) return;
   const { settings } = preference;
-  if (row.alertIds.length) {
+  if (row.key.startsWith("editorial:")) {
+    const [, id, version] = row.key.split(":");
+    if (!settings.alerts || !id || !version) return;
+    const [waiting] = await tx
+      .select({ id: articleRuns.id })
+      .from(articleRuns)
+      .where(
+        and(
+          matches(scope, articleRuns),
+          eq(articleRuns.id, id),
+          eq(articleRuns.requesterId, row.userId),
+          eq(articleRuns.status, "completed"),
+          sql`${articleRuns.editorial}->>'state' in ('ready','blocked') and jsonb_array_length(${articleRuns.editorial}->'revisions')=${Number(version)}`,
+        ),
+      );
+    if (!waiting) return;
+  } else if (row.alertIds.length) {
     if (!settings.alerts) return;
     const active = await tx
       .select({ drop: alertEvents.drop })
@@ -174,7 +191,13 @@ async function claim(tx: Tx, scope: ProviderScope, id: string, config: Config) {
   const link = new URL("/reports", config.origin);
   link.searchParams.set("workspace", scope.workspaceId);
   link.searchParams.set("project", scope.projectId);
-  if (row.reportId) {
+  if (row.key.startsWith("editorial:")) {
+    link.pathname = "/dashboard";
+    link.searchParams.set("view", "content");
+    link.searchParams.set("section", "articles");
+    link.searchParams.set("article", row.key.split(":")[1]!);
+    link.searchParams.set("tab", "review");
+  } else if (row.reportId) {
     link.searchParams.set("report", row.reportId);
     link.searchParams.set("delivery", id);
   } else if (row.alertIds.length) link.searchParams.set("tab", "alerts");
@@ -200,6 +223,10 @@ async function sendEmail(config: Config, message: Message): Promise<Receipt> {
   });
   if (mail.key) headers.set("Authorization", "Bearer " + mail.key);
   const manage = new URL(message.url);
+  manage.pathname = "/reports";
+  manage.searchParams.delete("article");
+  manage.searchParams.delete("section");
+  manage.searchParams.delete("view");
   manage.searchParams.delete("report");
   manage.searchParams.delete("delivery");
   manage.searchParams.set("tab", "preferences");

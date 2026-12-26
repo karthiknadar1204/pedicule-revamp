@@ -38,6 +38,13 @@ export type ArticleStep = {
   retry?: number;
 };
 type Context = {
+  verification?: {
+    start: number;
+    manual: boolean;
+    passes: number;
+    patches: number;
+    numeric: boolean;
+  };
   settings: WriterSettings;
   check: ContentSettings["check"];
   authorization: string;

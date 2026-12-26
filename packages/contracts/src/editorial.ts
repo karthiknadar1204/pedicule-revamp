@@ -31,7 +31,8 @@ export type EditorialReport = {
 export type EditorialRevision = {
   revision: number;
   at: string;
-  origin: "writer" | "edit" | "repair" | "restore";
+  slug?: string;
+  origin: "writer" | "edit" | "repair" | "restore" | "verify";
   title: string;
   description: string;
   markdown: string;

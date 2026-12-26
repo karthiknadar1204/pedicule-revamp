@@ -75,6 +75,8 @@ export function workspaceRoutes(
   api.use((c, next) => {
     if (/\/keywords\/(quote|run)$/.test(c.req.path))
       return limit(512 * 1024)(c, next);
+    if (c.req.path.endsWith("/content/articles"))
+      return limit(1024 * 1024)(c, next);
     if (c.req.path.endsWith("/prompts/import")) return csv(c, next);
     if (c.req.path.endsWith("/site-events/import")) return events(c, next);
     return ordinary(c, next);

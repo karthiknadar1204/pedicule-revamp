@@ -30,7 +30,13 @@ export async function articleAuthorization(
   base: string,
 ) {
   const plans = [];
-  for (const role of ["extractor", "planner", "writer", "illustrator"] as const)
+  for (const role of [
+    "extractor",
+    "planner",
+    "writer",
+    "illustrator",
+    "patcher",
+  ] as const)
     plans.push(await executionPlan(tx, scope, role));
   return createHash("sha256")
     .update(JSON.stringify([base, ...plans]))
@@ -101,7 +107,13 @@ export async function enqueueArticle(
       hue: sql<string>`${runs.draft}#>>'{cover,hue}'`,
     })
     .from(runs)
-    .where(and(same, eq(runs.status, "completed")))
+    .where(
+      and(
+        same,
+        eq(runs.status, "completed"),
+        sql`${runs.ideaId}<>${idea.id} and (${runs.editorial}->>'state') is distinct from 'discarded'`,
+      ),
+    )
     .orderBy(desc(runs.createdAt))
     .limit(1000);
   const prior = recent.map(

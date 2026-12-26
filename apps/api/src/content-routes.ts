@@ -58,12 +58,12 @@ export function contentRoutes(
   api.post("/articles", json(articleCommand), async (c) => {
     const input = c.req.valid("json");
     if (
-      ["start", "resume"].includes(input.action) &&
+      ["start", "resume", "verify"].includes(input.action) &&
       (!control?.article || (await control.health()) !== "ready")
     )
       throw new WorkspaceError(409, "WORKFLOW_UNAVAILABLE");
     const state = await c.var.articles.change(input);
-    if (["start", "resume"].includes(input.action))
+    if (["start", "resume", "verify"].includes(input.action))
       await control?.article?.(c.var.projectId).catch(() => undefined);
     return c.json(state);
   });

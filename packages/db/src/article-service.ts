@@ -8,6 +8,7 @@ import type {
   WriterAnswer,
   WriterTask,
 } from "@repo/contracts";
+import { changeEditorial } from "./editorial-service";
 import type { Database } from "./index";
 import { matches, type ProviderScope } from "./provider-targets";
 import { articleRuns as runs, type ArticleRun } from "./article-schema";
@@ -29,6 +30,13 @@ import { required, WorkspaceError, type Tx } from "./tenant";
 
 const summary = {
   id: runs.id,
+  review: sql<ArticleSummary["review"]>`${runs.editorial}->>'state'`,
+  revision: sql<
+    number | null
+  >`jsonb_array_length(${runs.editorial}->'revisions')`,
+  score: sql<
+    number | null
+  >`(${runs.editorial}#>>'{revisions,-1,report,score}')::int`,
   ideaId: runs.ideaId,
   stage: runs.stage,
   status: runs.status,
@@ -104,6 +112,7 @@ export function articleService(
           evidence: runs.evidence,
           plan: runs.plan,
           draft: runs.draft,
+          editorial: runs.editorial,
           unread: runs.unread,
           receipts: sql<
             ArticleDetail["receipts"]
@@ -162,6 +171,8 @@ export function articleService(
       const { research, config } = state;
       const { site } = research;
       if (!site) unavailable();
+      if ("updatedAt" in command)
+        return changeEditorial(tx, actor, state, vault, command);
       const record = (text: string) => note(actor, tx, scope, text);
       if (command.action === "settings") {
         if (
@@ -196,32 +207,45 @@ export function articleService(
       if (run.ideaId !== idea.id) changed();
       const where = and(active, eq(runs.id, run.id));
       if (command.action === "cancel") {
+        const verifying = run.stage === "verify" && !!run.editorial;
         await tx
           .update(runs)
           .set({
-            status: "cancelled",
+            status: verifying ? "completed" : "cancelled",
+            ...(verifying && run.editorial
+              ? {
+                  editorial: { ...run.editorial, state: "blocked" as const },
+                  step: "Verification stopped",
+                }
+              : {}),
             nextAt: null,
             task: null,
             updatedAt: now,
             reason: "Stopped by the owner.",
           })
           .where(where);
-        const revision = run.context.previous === "review";
+        const revision = verifying || run.context.previous === "review";
         await changeIdea(tx, state, idea, {
           status: revision ? "review" : "approved",
           startedAt: revision ? idea.startedAt : null,
           reason: null,
         });
         config.earliest = run.context.earliest;
-        config.message = "Stopped writing";
+        config.message = verifying ? "Stopped verification" : "Stopped writing";
         config.check = null;
-        config.pause = {
-          rule: "manual",
-          at: now.toISOString(),
-          reason: "Stopped by the owner.",
-        };
-        await saveContent(tx, state, config, null);
-        return record("Stopped writing · " + idea.keyword);
+        if (!verifying)
+          config.pause = {
+            rule: "manual",
+            at: now.toISOString(),
+            reason: "Stopped by the owner.",
+          };
+        await saveContent(
+          tx,
+          state,
+          config,
+          verifying && config.enabled && !config.pause ? now : null,
+        );
+        return record(config.message + " · " + idea.keyword);
       }
       if (!["paused", "failed"].includes(run.status)) changed();
       await authorizeArticle(tx, scope, run, vault, actor.id).catch(() =>

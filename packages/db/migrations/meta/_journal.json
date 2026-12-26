@@ -323,6 +323,13 @@
       "when": 1798297291765,
       "tag": "0072_editorial_review",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1798298258660,
+      "tag": "0073_editorial_title",
+      "breakpoints": true
     }
   ]
 }

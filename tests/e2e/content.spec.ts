@@ -565,9 +565,9 @@ test("34 · Approvals are revision-specific, stale edits are refused and restori
       await button(page.getByRole("dialog"), "Approve draft").click();
       await expect(page.getByText("Approved", { exact: true })).toBeVisible();
       await button(older, "Save revision").click();
-      await expect(older.getByRole("alert")).toContainText(
-        "This draft changed",
-      );
+      await expect(
+        older.getByRole("alert").filter({ hasText: "This draft changed" }),
+      ).toContainText("This draft changed");
       await expect(older.getByLabel("Article title")).toHaveValue(
         "Earlier title",
       );
@@ -591,7 +591,11 @@ test("34 · Approvals are revision-specific, stale edits are refused and restori
         "Review the [payment reference](https://accounts.example.org/guide) before recording each invoice.",
       );
     await page.getByRole("tab", { name: "Preview" }).click();
-    await expect(page.getByRole("cell", { name: "Confirmed" })).toBeVisible();
+    await expect(
+      page
+        .getByRole("tabpanel", { name: "Preview" })
+        .getByRole("cell", { name: "Confirmed" }),
+    ).toBeVisible();
     await expect(
       page.getByRole("link", { name: /payment reference/i }),
     ).toHaveAttribute("href", "https://accounts.example.org/guide");

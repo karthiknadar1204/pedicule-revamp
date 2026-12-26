@@ -16,6 +16,9 @@ import {
   ArticlePark,
   ArticleModelError,
 } from "./article-runtime";
+import { newHistory } from "./editorial-service";
+import { reviewPass, reviewContext } from "./editorial-workflow";
+import { preferences, queueNotice } from "./notification-planner";
 import { collectEvidence } from "./article-evidence";
 import { planArticle, outlineSignature, writeArticle } from "./article-writer";
 import { spendingAccess } from "./provider-access";
@@ -88,6 +91,22 @@ export async function runArticleJob(
           nextAt: null,
           task: null,
         });
+      const history = patch.editorial;
+      const revision = history?.revisions.at(-1);
+      if (
+        history?.state === "ready" &&
+        revision &&
+        !row.context.verification?.manual &&
+        state.research.site?.setup?.editorial?.review === false
+      ) {
+        history.state = "approved";
+        history.decisions.push({
+          at: now.toISOString(),
+          revision: revision.revision,
+          action: "automatic",
+        });
+        patch.step = "Approved for implementation";
+      }
       if (!(await checkpoint(tx, { ...patch, nextAt: null, task: null })))
         return false;
       const { config } = state;
@@ -95,10 +114,32 @@ export async function runArticleJob(
       if (patch.status === "completed") {
         await changeIdea(tx, state, idea, {
           status: "review",
+          title: patch.plan?.title ?? idea.title,
           position: null,
           reason: null,
         });
-        config.message = "Draft ready for review";
+        config.message = patch.step ?? "Draft ready for review";
+        if (
+          history &&
+          revision &&
+          (history.state === "ready" || history.state === "blocked")
+        ) {
+          const owner = (await preferences(tx, scope, actorId)).at(-1);
+          if (owner?.settings.alerts)
+            await queueNotice(
+              tx,
+              scope,
+              owner,
+              {
+                key: ["editorial", row.id, revision.revision].join(":"),
+                subject: config.message,
+                body: revision.title,
+                reportId: null,
+                alertIds: [],
+              },
+              false,
+            );
+        }
       } else {
         const revision = previous === "review";
         await changeIdea(tx, state, idea, {
@@ -175,12 +216,38 @@ export async function runArticleJob(
         }),
       );
     }
-    const draft = await writeArticle(input, evidence, plan, runtime);
-    return await finish(run, {
-      draft,
-      status: "completed",
-      step: "Ready for review",
-    });
+    if (!run.draft) {
+      const draft = await writeArticle(input, evidence, plan, runtime);
+      return await access("spend.write", (tx) =>
+        checkpoint(tx, {
+          draft,
+          stage: "verify",
+          status: "queued",
+          nextAt: new Date(),
+          step: "Checking facts and editorial quality",
+          context: {
+            ...run.context,
+            verification: {
+              start: 1,
+              manual: false,
+              passes: 0,
+              patches: 0,
+              numeric: false,
+            },
+          },
+          editorial: newHistory(plan, draft, new Date()),
+        }),
+      );
+    }
+    const ctx = await access("spend.read", (tx) =>
+      reviewContext(tx, scope, run),
+    );
+    const reviewed = await reviewPass(run, ctx, runtime);
+    if (reviewed.editorial.state === "checking")
+      return await access("spend.write", (tx) =>
+        checkpoint(tx, { ...reviewed, status: "queued", nextAt: new Date() }),
+      );
+    return await finish(run, { ...reviewed, status: "completed" });
   } catch (error) {
     if (error instanceof ArticlePark)
       return finish(run, {
