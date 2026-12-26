@@ -4,7 +4,9 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { cleanupSandbox, previewSite, type PreviewInput } from "../src/sandbox";
-import { localDocker, names } from "../src/sandbox/docker";
+import { image, localDocker, names, restrictions } from "../src/sandbox/docker";
+import { buildPreview, discardPreview } from "../src/sandbox/provider";
+import { transferServer } from "../src/sandbox/agent37";
 
 const html =
   '<title>Journal</title><link rel="canonical" href="https://example.org/posts/first"><h1>First article</h1><a href="/posts">Back</a>';
@@ -60,7 +62,7 @@ test("a locked nested npm app builds offline without install scripts, host crede
   const build = String.raw`
 const fs=require("node:fs");
 if(process.getuid()===0||Object.keys(require("node:os").networkInterfaces()).some(key=>key!=="lo"))throw Error("unexpected privilege");
-if(process.env.OPENAI_API_KEY||process.env.GITHUB_TOKEN||process.env.NEXT_PUBLIC_TITLE!=="Journal")throw Error("unexpected environment");
+if(process.env.AGENT37_API_KEY||process.env.OPENAI_API_KEY||process.env.GITHUB_TOKEN||process.env.NEXT_PUBLIC_TITLE!=="Journal")throw Error("unexpected environment");
 if([".env.local","/site/.env","/site/.npmrc","private.pem","/var/run/docker.sock","/tmp/install"].some(name=>fs.existsSync(name)))throw Error("unexpected configuration");
 fs.mkdirSync("dist/posts/first",{recursive:true});
 fs.copyFileSync("article.html","dist/posts/first/index.html");
@@ -79,11 +81,18 @@ fs.writeFileSync("dist/index.html","Welcome");
       "apps/web/article.html": html,
     },
     async (input) => {
-      const pages = await previewSite({
-        ...input,
-        root: "apps/web",
-        publicConfig: { NEXT_PUBLIC_TITLE: "Journal" },
-      });
+      const pages = await buildPreview(
+        {
+          ...input,
+          root: "apps/web",
+          publicConfig: { NEXT_PUBLIC_TITLE: "Journal" },
+        },
+        {
+          NODE_ENV: "production",
+          PUBLICATION_SANDBOX: "docker",
+          AGENT37_API_KEY: randomUUID(),
+        },
+      );
       expect(pages.length).toBe(2);
       for (const [index, shot] of pages.entries()) {
         expect(shot).toMatchObject({
@@ -289,10 +298,104 @@ for (const phase of ["build", "render"])
           ).toBe("true");
           await writeFile(join(input.directory, "package.json"), pkg({}));
           await writeFile(join(input.directory, "index.html"), html);
-          const shots = await previewSite({ ...input, routes: ["/"] });
+          const shots = await buildPreview(
+            { ...input, routes: ["/"] },
+            { NODE_ENV: "development" },
+          );
           expect(shots[0]?.heading).toBe("First article");
         },
       );
     },
     120000,
   );
+
+test("production without a provider, unknown providers and unconfigured remote builds fail closed", async () => {
+  await fixture({ "index.html": html }, async (input) => {
+    for (const env of [
+      { NODE_ENV: "production" },
+      { PUBLICATION_SANDBOX: "unknown" },
+      { PUBLICATION_SANDBOX: "agent37" },
+      { PUBLICATION_SANDBOX: "agent37", AGENT37_API_KEY: " " },
+    ]) {
+      await expect(buildPreview(input, env)).rejects.toMatchObject({
+        code: "SANDBOX_UNAVAILABLE",
+      });
+      await expect(discardPreview(input.id, env)).rejects.toMatchObject({
+        code: "SANDBOX_UNAVAILABLE",
+      });
+    }
+  });
+}, 30000);
+
+test("the private VM relay transfers binary captures once and refuses invalid tickets inside a local container", async () => {
+  const id = randomUUID();
+  const { name, label } = names(id);
+  try {
+    await localDocker(
+      [
+        "run",
+        "--rm",
+        "-d",
+        "--name",
+        name,
+        "--label",
+        label,
+        ...restrictions,
+        "--user=1000:1000",
+        "--network=none",
+        "--memory=160m",
+        "--tmpfs=/transfer:uid=1000,gid=1000,size=12m",
+        "-e",
+        "TICKET=" + randomUUID(),
+        "-e",
+        "PORT=8374",
+        image,
+        "node",
+        "-e",
+        transferServer,
+      ],
+      undefined,
+      120000,
+    );
+    const result = await localDocker([
+      "exec",
+      name,
+      "node",
+      "-e",
+      String.raw`
+const {randomBytes,randomUUID}=require("node:crypto");
+const url="http://127.0.0.1:"+process.env.PORT+"/"+randomUUID();
+const headers={"X-Transfer":process.env.TICKET};
+(async()=>{
+ const body=randomBytes(1024*1024);
+ const blocked=await fetch(url,{method:"PUT",body,headers:{"X-Transfer":randomUUID()}});
+ const upload=await fetch(url,{method:"PUT",body,headers});
+ const denied=await fetch(url);
+ const download=await fetch(url,{headers});
+ const identical=Buffer.from(await download.arrayBuffer()).equals(body);
+ const consumed=await fetch(url,{headers});
+ console.log(JSON.stringify([blocked.status,upload.status,denied.status,download.status,identical,consumed.status]));
+})();
+`,
+    ]);
+    expect(JSON.parse(result.toString())).toEqual([
+      403,
+      201,
+      403,
+      200,
+      true,
+      404,
+    ]);
+    await discardPreview(id, { PUBLICATION_SANDBOX: "docker" });
+    const remains = await localDocker([
+      "container",
+      "ls",
+      "-aq",
+      "--filter",
+      "label=" + label,
+    ]);
+    expect(remains.length).toBe(0);
+  } finally {
+    await cleanupSandbox(id);
+  }
+}, 180000);

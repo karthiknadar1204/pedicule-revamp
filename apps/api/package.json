@@ -9,7 +9,8 @@
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
     "test": "bun test tests/app.test.ts tests/collector.test.ts",
-    "test:integration": "bun test tests/qualification.test.ts tests/setup-github.test.ts tests/setup-github-client.test.ts tests/setup-github-recovery.test.ts tests/repository-identity.test.ts tests/native.test.ts tests/setup-github-webhook.test.ts tests/server.test.ts tests/readiness.test.ts tests/auth.test.ts tests/workspaces.test.ts tests/provider-webhooks.test.ts tests/slack.test.ts tests/mail-webhooks.test.ts tests/agents.test.ts tests/agent-spend.test.ts tests/workflow-health.test.ts",
+    "test:integration": "bun test tests/qualification.test.ts tests/setup-github.test.ts tests/setup-github-client.test.ts tests/setup-github-recovery.test.ts tests/repository-identity.test.ts tests/repository-archive.test.ts tests/native.test.ts tests/setup-github-webhook.test.ts tests/server.test.ts tests/readiness.test.ts tests/auth.test.ts tests/workspaces.test.ts tests/provider-webhooks.test.ts tests/slack.test.ts tests/mail-webhooks.test.ts tests/agents.test.ts tests/agent-spend.test.ts tests/workflow-health.test.ts",
+    "test:sandbox": "bun --no-env-file test tests/sandbox.test.ts",
     "test:workflows": "bun --no-env-file test tests/workflow-recovery.test.ts"
   },
   "dependencies": {
