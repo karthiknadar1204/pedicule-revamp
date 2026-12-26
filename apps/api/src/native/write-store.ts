@@ -257,6 +257,53 @@ function companions(
   for (const { path, after } of matches) story.changes.set(path, after);
 }
 
+function originalText(entry: Entry, neighbors: Entry[]) {
+  function words(
+    value: unknown,
+    texts: Map<string, boolean>,
+    heading: boolean,
+    depth: number,
+  ) {
+    if (depth > 12) throw new UnknownConvention();
+    if (typeof value === "string") {
+      const text = value.trim();
+      if (
+        text &&
+        (heading || text.length >= 20) &&
+        !/^(?:https?:|\/|\d{4}-\d\d-\d\dT)/.test(text)
+      )
+        texts.set(text, heading || !!texts.get(text));
+    } else if (Array.isArray(value)) {
+      for (const item of value) words(item, texts, false, depth + 1);
+    } else if (record(value)) {
+      const title =
+        typeof value.type === "string" &&
+        /^(h[1-6]|heading)$/i.test(value.type);
+      for (const [key, v] of Object.entries(value))
+        if (key !== "type") words(v, texts, title, depth + 1);
+    }
+  }
+  const proposed = new Map<string, boolean>();
+  const uses = new Map<string, number>();
+  words(entry, proposed, false, 0);
+  for (const other of neighbors) {
+    const existing = new Map<string, boolean>();
+    words(other, existing, false, 0);
+    for (const [text, heading] of existing) {
+      if (!proposed.has(text)) continue;
+      if (heading && proposed.get(text))
+        throw new NativeWriteError(
+          "A heading is already used by another article.",
+        );
+      uses.set(text, (uses.get(text) ?? 0) + 1);
+    }
+  }
+  if ([...uses.values()].includes(1))
+    throw new NativeWriteError(
+      "The article repeats a passage from an existing entry.",
+    );
+}
+
 function uniqueSlugs(entries: Entry[], store: ArticleStore) {
   const slugs = entries.map((row) => {
     const value = row[store.slugKey];
@@ -315,6 +362,7 @@ export function prepareStore(
     });
   }
   function save(story: Content, entry: Entry) {
+    originalText(entry, edit ? peers.slice(1) : peers);
     if (collection && before) {
       const rank =
         store.order === "sorted"

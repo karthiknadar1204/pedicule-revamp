@@ -34,7 +34,8 @@ function slugPath(url: string, origin: URL) {
     link.username ||
     link.password ||
     /[\\\p{Cc}]/u.test(url) ||
-    url.startsWith("//")
+    url.startsWith("//") ||
+    /^[^/:?]*&(?:#|[a-z]+;)/i.test(url)
   )
     throw new NativeWriteError("Unsafe article link.");
   const clean = (s: string) => s.replace(/^www\./, "");

@@ -338,6 +338,8 @@ test("native writes reject collisions, stale targets, unsafe content, out-of-pro
     "{run()}",
     "export default code()",
     "[click](javascript:evil)",
+    "[click](java&#115;cript:alert)",
+    "[click](javascript&colon;alert)",
     "<script>evil</script>",
   ]) {
     const draft = { ...ctx.article.draft!, markdown: text };
@@ -492,4 +494,41 @@ test("custom store mapping sends only field types and combines local article ass
       input({ [path]: JSON.stringify(sensitive) }, routes, articleRoute, ""),
     ),
   ).toThrow(NativeWriteError);
+});
+
+test("block stores reject a copied heading or unique paragraph, while preserving shared text", () => {
+  const path = "src/posts.json";
+  const data = simple().map(({ title, ...entry }) => ({
+    slug: entry.slug,
+    title,
+    blocks: [
+      { type: "heading", level: 2, text: title },
+      { type: "paragraph", text: entry.body },
+    ],
+  }));
+  const ctx = () =>
+    input({ [path]: JSON.stringify(data) }, routes, articleRoute, "");
+  data[0]!.blocks[0]!.text = heading;
+  expect(() => writeNative(ctx())).toThrow(/heading/);
+  data[0]!.blocks[0]!.text = data[0]!.title;
+  data[0]!.blocks[1]!.text = "Marcher près de l'eau.";
+  expect(() => writeNative(ctx())).toThrow(/passage/);
+  data[1]!.blocks[1]!.text = data[0]!.blocks[1]!.text;
+  expect(writeNative(ctx()).size).toBe(1);
+});
+
+test("affixes are inferred from the complete collection, including slugs outside the route sample", () => {
+  const entries = Array.from({ length: 10 }, (_, i) => ({
+    slug: i < 9 ? "fr-hike-" + i : "coast",
+    title: "Example " + i,
+    body: "...",
+  }));
+  const ctx = input(
+    { "src/posts.json": JSON.stringify(entries) },
+    entries.map((p) => "/journal/" + p.slug),
+    articleRoute,
+    "",
+  );
+  expect(ctx.native.articleRoutes.length).toBe(8);
+  expect(nativeSlug(ctx.native, ctx.files, slug)).toBe(slug);
 });
