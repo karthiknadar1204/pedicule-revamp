@@ -309,6 +309,13 @@
       "when": 1798289330036,
       "tag": "0070_content_inventory",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1798292820784,
+      "tag": "0071_article_runs",
+      "breakpoints": true
     }
   ]
 }

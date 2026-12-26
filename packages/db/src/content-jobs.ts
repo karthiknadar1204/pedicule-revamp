@@ -1,3 +1,4 @@
+import { enqueueArticle } from "./article-input";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import {
@@ -341,6 +342,12 @@ export async function runContentJob(
         message = reason;
         if (config.check && ++config.check.refused >= 4) config.check = null;
       } else {
+        await enqueueArticle(
+          tx,
+          fresh,
+          { ...row, status: "scheduled", intent: verdict!.intent },
+          null,
+        );
         await changeIdea(tx, fresh, row, {
           status: "scheduled",
           startedAt: now,

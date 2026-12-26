@@ -1,4 +1,8 @@
-import type { ContentItem, ContentStatus } from "@repo/contracts";
+import type {
+  WriterSettings,
+  ContentItem,
+  ContentStatus,
+} from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import {
   pgTable,
@@ -17,6 +21,7 @@ import { projects } from "./workspace-schema";
 import { researchRuns } from "./research-schema";
 
 export type ContentSettings = {
+  writer?: WriterSettings;
   site: string;
   owner: string;
   authorization: string;

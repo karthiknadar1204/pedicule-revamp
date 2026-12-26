@@ -73,3 +73,4 @@ export class ArticleWait extends Error {
     super(message);
   }
 }
+export class ArticleUncertain extends Error {}
