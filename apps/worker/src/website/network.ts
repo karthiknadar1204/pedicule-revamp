@@ -1,4 +1,4 @@
-import type { Resolver } from "node:dns/promises";
+import { Resolver } from "node:dns/promises";
 import { isIP } from "node:net";
 import ipaddr from "ipaddr.js";
 
@@ -15,6 +15,20 @@ export class SiteError extends Error {
     super(reason);
   }
 }
+
+export const network: Network = {
+  dns: new Resolver({ timeout: 1500, tries: 2 }),
+  send(destination, options) {
+    const proxies = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"];
+    if (
+      proxies.some(
+        (name) => process.env[name] || process.env[name.toLowerCase()],
+      )
+    )
+      throw new SiteError("unreadable", "network_error");
+    return fetch(destination, options);
+  },
+};
 
 const limits = {
   page: 1024 ** 2,
@@ -107,9 +121,9 @@ async function text(response: Response, resource: Resource) {
   return Buffer.concat(chunks, length).toString("utf8");
 }
 
-export function publicClient(network: Network, signal: AbortSignal) {
+function transport(network: Network, signal: AbortSignal) {
   const addresses = new Map<string, string>();
-  return async (url: URL, resource: Resource) => {
+  return async (url: URL, accept: string) => {
     signal.throwIfAborted();
     const destination = websiteUrl(url.href);
     const host = hostname(destination);
@@ -120,12 +134,12 @@ export function publicClient(network: Network, signal: AbortSignal) {
     if (hostname(destination) !== address)
       throw new SiteError("blocked", "invalid_url");
     signal.throwIfAborted();
-    const response = await network.send(destination, {
+    return network.send(destination, {
       headers: {
         Host: url.host,
         "User-Agent": agent + "/1.0",
         "Accept-Encoding": "identity",
-        Accept: formats[resource].join(", "),
+        Accept: accept,
       },
       tls: { serverName: host, rejectUnauthorized: true },
       redirect: "manual",
@@ -134,6 +148,17 @@ export function publicClient(network: Network, signal: AbortSignal) {
       decompress: false,
       signal,
     });
+  };
+}
+
+export function guardedFetch(url: URL, signal: AbortSignal) {
+  return transport(network, signal)(url, "*/*");
+}
+
+export function publicClient(network: Network, signal: AbortSignal) {
+  const request = transport(network, signal);
+  return async (url: URL, resource: Resource) => {
+    const response = await request(url, formats[resource].join(", "));
     try {
       const body =
         response.status === 200 ? await text(response, resource) : "";
