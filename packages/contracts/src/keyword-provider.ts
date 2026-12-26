@@ -110,7 +110,7 @@ export const keywordOperation = z.enum([
   "live",
 ]);
 export type KeywordOperation = z.infer<typeof keywordOperation>;
-export type RankDepth = 10 | 30 | 100;
+export type RankDepth = 10 | 20 | 30 | 100;
 export type KeywordInput = {
   operation: KeywordOperation;
   keywords: string[];

@@ -32,6 +32,7 @@
     "typescript": "7.0.2"
   },
   "exports": {
+    "./article-evidence-fetch": "./src/article-evidence-fetch.ts",
     "./keywords": "./src/keyword-provider.ts",
     "./website": "./src/website/crawl.ts"
   }

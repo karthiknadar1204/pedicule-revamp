@@ -24,7 +24,7 @@ export const keywordRequest = z.strictObject({
   operation: keywordOperation,
   keywords: terms,
   limit: z.int().check(z.minimum(1), z.maximum(1000)),
-  depth: z.union([z.literal(10), z.literal(30), z.literal(100)]),
+  depth: z.union([z.literal(10), z.literal(20), z.literal(30), z.literal(100)]),
   fresh: z.boolean(),
 });
 export type KeywordRequest = z.infer<typeof keywordRequest>;

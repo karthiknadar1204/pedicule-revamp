@@ -99,8 +99,9 @@ export function keywordPlan(input: KeywordInput): KeywordPlan {
     );
   }
   if (
-    ![10, 30, 100].includes(depth) ||
-    (operation === "snapshot" && depth !== 10) ||
+    ![10, 20, 30, 100].includes(depth) ||
+    (depth === 20 && operation !== "snapshot") ||
+    (operation === "snapshot" && depth !== 10 && depth !== 20) ||
     /[:%]/u.test(keyword.normalize("NFKC"))
   )
     throw new Error("Invalid SERP request");
