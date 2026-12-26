@@ -1,6 +1,6 @@
 # Pedicule Phase 2 rebuild plan
 
-**Status** · Agreed plan. Implementation is paused. The first implementation step, when work resumes, is Stage 25A from the completed Stage 24 checkpoint.
+**Status** · [Stage 25A](README.md#stage-25a-validation) passed local validation on `phase2-rebuild` from the Stage 24 checkpoint. Stage 25B is next. Production remains unchanged.
 
 [Stage index](#stage-index) · [Reference comparison](README.md) · [Missing behaviors](missing.md) · [Magnify evidence](magnify.md) · [Schema review](#schema-review) · [Stage acceptance](#stage-acceptance) · [Previous stage mapping](#previous-stage-mapping)
 

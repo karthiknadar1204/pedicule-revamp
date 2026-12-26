@@ -4,6 +4,8 @@
 
 [Stage index](#stage-index) · [Missing behaviors](missing.md) · [Magnify evidence](magnify.md) · [Status definitions](#status-definitions) · [Scope and method](#scope-and-method)
 
+[Rebuild plan](phase-2-plan.md) · [Stage 25A validation](#stage-25a-validation)
+
 ## Decisions that change the customer outcome
 
 | Area | Finding | Records |
@@ -69,3 +71,16 @@ Each record includes the decision, its impact, both implementations with pinned 
 ## Keeping the comparison current
 
 Keep a record's ID stable. When the behavior changes, preserve the old baseline in Git history and cite the exact new source revision and the test result for the changed decision. For live claims, record the market, mode, scoped input counts, first divergence, observed outcome and any unresolved side effects. Distinguish a static comparison, a replay with shared inputs, an isolated live test and a verified production result. Keep customer data, secrets and provider payloads out of this directory.
+
+## Stage 25A validation
+
+[Pedicule `1884eae`](https://github.com/karthiknadar1204/pedicule-revamp/tree/1884eae13165134f4e5dba552ec0541d4755acd2) starts from Stage 24 on `phase2-rebuild`. The comparison above describes the previous implementation.
+
+| Decision | Reference and result |
+| --- | --- |
+| [34.7.01 and 34.7.02](34.7-provider-access-and-model-routing.md#34701-key-ownership-and-route-selection) | Executed the pinned [DispatchSEO readiness functions](https://github.com/NeoZi12/dispatchseo/blob/3926fea583125148786e5f0df4cbe95847fe0dc5/src/lib/writer/models.ts#L168-L184) with neither key, Anthropic alone, both keys and dry run. Missing credentials and warnings counted `1/1`, `0/1`, `0/0` and `0/0`. Pedicule intentionally requires a verified, authorized project connection. [Utility routing tests](../../packages/db/tests/model-settings.test.ts) cover independent selections, rotation, removal and project boundaries. Writer routing remains in Stage 29A. |
+| [34.7.08 through 34.7.10](34.7-provider-access-and-model-routing.md#34708-usage-accounting-and-runaway-work) | Retained usage receipts and grouped monitoring. [Migration tests](../../packages/db/tests/migrations.test.ts) and [worker checks](../../packages/db/tests/checks.test.ts) cover legacy funding, stale work, claims, schedules and revocation. Stage 24 grants retain read access. Running checks with project keys requires fresh explicit consent. [Browser tests](../../tests/e2e/agents.spec.ts) exercised both scopes. |
+| [Schema review](../../packages/db/migrations/0060_project_keys.sql) | Reuse project connections, holds, schedules, usage and grants. One owner-managed settings row per project preserves versioned model choices independently of key rotation. Verification can incur usage before any check exists, so each receipt belongs to the project and connection version. Removed trial entitlements, spending budgets and per-run agent approvals. No new tables on the existing 0055 or 0059 paths. |
+| Database recovery | Tested fresh installation, seeded 0032 upgrade, a read-only export at 0055 and a second copy advanced through 0059. Reapplying 0060 made no changes. Counts and row digests matched before and after both copy upgrades across 19 groups, including 85 checks, 68 answers, 1,493 source records and 84 usage events. One pre-existing unresolved check remained unresolved. No work was resubmitted. |
+| Magnify on localhost | The first run rejected nine historical content findings on Home and Insights. [The regression test](../../packages/db/tests/insights.test.ts) preserves accepted findings across later monitoring passes. Brave loaded ten views at 1440 and 390 pixels using the local copy, all markets, December 1–25, 2026. The model and answer drawers stayed open on outside clicks and closed with Escape. The CLI and MCP returned identical reports for one saved snapshot. A read-only MCP grant rejected writes. Both temporary grants were revoked. |
+| Test scope | 122 package and app tests, 86 database tests, 5 worker recovery tests, 43 integration tests and 46 Brave tests passed. Build, lint, types and Drizzle checks passed. Local Better Auth sessions exercised saved Google grants and project keys, including failure on mismatched identities. No new Google OAuth exchange, paid provider calls or production migration ran. |
