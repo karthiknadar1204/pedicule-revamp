@@ -40,6 +40,19 @@ const routedMini = {
 };
 const flashPriceChange = Date.parse("2027-01-01T00:00:00Z");
 
+export const jevModel = {
+  supplier: "typesafe",
+  model: "jev-latest",
+  label: "Jev",
+  search: false,
+  vision: false,
+  batch: false,
+  input: 42,
+  output: 0,
+  cached: 42,
+  searchMicros: 0,
+} as const satisfies AutomationModel;
+
 export const automationModels: readonly AutomationModel[] = [
   mini,
   {
@@ -109,8 +122,13 @@ export const automationModels: readonly AutomationModel[] = [
   { ...routedMini, supplier: "merge" },
 ];
 
+export const executionModels: readonly AutomationModel[] = [
+  ...automationModels,
+  jevModel,
+];
+
 export function automationModel(route: ModelRoute): AutomationModel {
-  const model = automationModels.find(
+  const model = executionModels.find(
     (m) => m.supplier === route.supplier && m.model === route.model,
   );
   if (!model) throw new Error("Unsupported automation model");

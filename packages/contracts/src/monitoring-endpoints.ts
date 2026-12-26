@@ -12,6 +12,7 @@ export function isRouter(supplier: string) {
 
 export function monitoringProtocol(supplier: RouteSupplier, model: string) {
   switch (supplier) {
+    case "typesafe":
     case "dataforseo":
       return null;
     case "anthropic":

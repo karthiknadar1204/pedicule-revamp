@@ -1,5 +1,5 @@
 import {
-  automationModels,
+  executionModels,
   isRouter,
   routerModel,
   type ProviderConnection,
@@ -131,13 +131,13 @@ export function Connections({
             </p>
             {connection.verifiedModels.length > 0 &&
               (connection.supplier === "dataforseo" ? (
-                <p>Account verified for US English checks.</p>
+                <p>DataForSEO account verified.</p>
               ) : (
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {connection.verifiedModels
                     .filter((model) => !model.startsWith("search:"))
                     .map((model) => {
-                      const details = automationModels.find(
+                      const details = executionModels.find(
                         (item) =>
                           item.model === model &&
                           item.supplier === connection.supplier,
@@ -216,39 +216,45 @@ export function ConnectionForm({
     choices.find((t) => !t.search);
   const proof = routed && target ? { targetId: target.id } : {};
   const items = choices.map((t) => ({ value: t.id, label: t.assistant }));
-  const validation = collector ? (
-    <p>Verify your DataForSEO login with a free account lookup.</p>
-  ) : (
-    <>
-      {routed && (
-        <div className="grid gap-2">
-          <Label htmlFor="verification-target">Model to verify</Label>
-          <Select
-            items={items}
-            value={target?.id ?? null}
-            onValueChange={(id) => id && setSelected(id)}
-          >
-            <SelectTrigger id="verification-target" className="w-full">
-              <SelectValue placeholder="Choose a model" />
-            </SelectTrigger>
-            <SelectContent>
-              {items.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      )}
+  const validation =
+    supplier === "typesafe" ? (
       <p>
-        {connection && suppliers[connection.supplier]} may charge for one short
-        test request.
-        {target?.search &&
-          " This includes web search. The response must include a source."}
+        Check access to Jev with a model list request. No questions will be
+        submitted.
       </p>
-    </>
-  );
+    ) : collector ? (
+      <p>Verify your DataForSEO login with a free account lookup.</p>
+    ) : (
+      <>
+        {routed && (
+          <div className="grid gap-2">
+            <Label htmlFor="verification-target">Model to verify</Label>
+            <Select
+              items={items}
+              value={target?.id ?? null}
+              onValueChange={(id) => id && setSelected(id)}
+            >
+              <SelectTrigger id="verification-target" className="w-full">
+                <SelectValue placeholder="Choose a model" />
+              </SelectTrigger>
+              <SelectContent>
+                {items.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+        <p>
+          {connection && suppliers[connection.supplier]} may charge for one
+          short test request.
+          {target?.search &&
+            " This includes web search. The response must include a source."}
+        </p>
+      </>
+    );
 
   if (connection && action.type === "Verify key")
     return (

@@ -86,3 +86,4 @@ export * from "./inspection";
 export * from "./search-intelligence";
 export * from "./search-setup";
 export * from "./search-monitor";
+export * from "./model-judgments";

@@ -15,6 +15,7 @@ export const suppliers = {
   concentrate: "Concentrate",
   merge: "Merge Gateway",
   dataforseo: "DataForSEO",
+  typesafe: "TypeSafe Jev",
 } satisfies Record<Supplier, string>;
 
 export const routeSuppliers = suppliers;

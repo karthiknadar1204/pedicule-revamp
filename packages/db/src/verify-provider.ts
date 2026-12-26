@@ -1,5 +1,6 @@
 import {
   count,
+  jevModel,
   isRouter,
   matchesRoute,
   monitoringEndpoint,
@@ -32,7 +33,7 @@ export async function verificationTargets(
 ) {
   if (targetId && !isRouter(supplier))
     throw new WorkspaceError(400, "INVALID_INPUT");
-  if (supplier === "dataforseo") return [];
+  if (supplier === "dataforseo" || supplier === "typesafe") return [];
   const catalog = await tx
     .select({
       id: providerCapabilities.id,
@@ -114,6 +115,17 @@ export async function modelAccess(
   key: string,
   model: string,
 ): Promise<"ready" | "rejected" | "retry"> {
+  if (supplier === "typesafe") {
+    const { data, retry } = await metadata(
+      "https://api.typesafe.ai/v1/models",
+      { Authorization: "Bearer " + key },
+    );
+    if (retry) return "retry";
+    return Array.isArray(data?.models) &&
+      data.models.some((row) => object(row) && row.name === model)
+      ? "ready"
+      : "rejected";
+  }
   const id = encodeURIComponent(model);
   if (supplier === "google") {
     const { data, retry } = await metadata(
@@ -198,6 +210,10 @@ export async function validateProvider(
 ): Promise<Verification> {
   const failed = { models: [] };
   try {
+    if (supplier === "typesafe")
+      return (await modelAccess(supplier, key, jevModel.model)) === "ready"
+        ? { models: [jevModel.model] }
+        : failed;
     if (supplier === "dataforseo") return { models: await dataForSeo(key) };
     if (supplier === "openai" && !key.startsWith("sk-")) return failed;
     const available = await accessible(supplier, key, targets);

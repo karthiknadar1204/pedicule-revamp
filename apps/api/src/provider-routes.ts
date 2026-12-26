@@ -12,6 +12,7 @@ import {
   connectionInput,
   marketInput,
   modelSettings,
+  runJudgment,
   quoteInput,
   resourceId,
   rotateInput,
@@ -22,6 +23,7 @@ import {
 import {
   checkService,
   projectModels,
+  modelExecution,
   workflowService,
   spendingService,
   type Database,
@@ -40,6 +42,7 @@ export function providerRoutes(
     checks: ReturnType<typeof checkService>;
     workflows: ReturnType<typeof workflowService>;
     models: ReturnType<typeof projectModels>;
+    execution: ReturnType<typeof modelExecution>;
     spending: ReturnType<typeof spendingService>;
   };
   const api = new Hono<{ Variables: Variables }>();
@@ -51,6 +54,15 @@ export function providerRoutes(
         workspaceId: c.var.workspaceId,
         projectId,
       }),
+    );
+    c.set(
+      "execution",
+      modelExecution(
+        database,
+        c.var.actor,
+        { workspaceId: c.var.workspaceId, projectId },
+        vaultKey,
+      ),
     );
     c.set(
       "models",
@@ -128,6 +140,12 @@ export function providerRoutes(
     );
     return c.json(wake(op.id), 202);
   });
+  api.get("/models/judgments", async (c) =>
+    c.json(await c.var.execution.history()),
+  );
+  api.post("/models/judgments", json(runJudgment), async (c) =>
+    c.json(await c.var.execution.judge(c.req.valid("json"))),
+  );
   api.get("/models", async (c) => c.json(await c.var.models.get()));
   api.patch("/models", json(modelSettings), async (c) =>
     c.json(await c.var.models.save(c.req.valid("json"))),

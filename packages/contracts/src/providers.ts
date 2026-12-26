@@ -25,6 +25,7 @@ export const supplier = z.enum([
   "concentrate",
   "merge",
   "dataforseo",
+  "typesafe",
 ]);
 export const routeSupplier = supplier;
 export type RouteSupplier = z.infer<typeof routeSupplier>;

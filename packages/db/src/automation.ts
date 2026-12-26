@@ -1,9 +1,17 @@
 import { createHash } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import {
-  automationModels,
+  allRoles,
+  executionModels,
+  defaultEffort,
+  defaultAutomationModel,
+  jevModel,
+  supportsRole,
+  utilityRole,
+  isRouter,
+  type ExecutionRole,
+  type ModelPlan,
   defaultUtilityModel,
-  modelRoles,
   roleLabels,
   modelSettings,
   utilityTarget,
@@ -65,7 +73,7 @@ function resolve(
       k.models.includes(model),
   );
   if (!key) return;
-  const info = automationModels.find(
+  const info = executionModels.find(
     (m) => m.model === model && m.supplier === key.supplier,
   );
   if (!info) return;
@@ -75,6 +83,69 @@ function resolve(
     supplier: info.supplier,
     model,
   };
+}
+function chosen(pool: Choices, role: ExecutionRole, selection: ModelSelection) {
+  const route = resolve(pool, selection);
+  if (!route) throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
+  const model = executionModels.find(
+    (m) => m.model === route.model && m.supplier === route.supplier,
+  );
+  if (!model || !supportsRole(role, model))
+    throw new WorkspaceError(400, "INVALID_INPUT");
+  if (
+    role === "researcher" &&
+    isRouter(model.supplier) &&
+    !pool
+      .find((k) => k.connectionId === route.connectionId)
+      ?.models.includes("search:" + model.model)
+  )
+    throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
+  return route;
+}
+
+function planFor(
+  pool: Choices,
+  roles: ModelSettings["roles"],
+  role: ExecutionRole,
+): ModelPlan | null {
+  const explicit = roles[role];
+  const effort = explicit?.effort ?? defaultEffort(role);
+  if (explicit) {
+    const primary = chosen(pool, role, explicit.primary);
+    const fallback = explicit.fallback
+      ? chosen(pool, role, explicit.fallback)
+      : null;
+    if (
+      fallback &&
+      primary.connectionId === fallback.connectionId &&
+      primary.model === fallback.model
+    )
+      throw new WorkspaceError(400, "INVALID_INPUT");
+    return { primary, fallback, effort };
+  }
+  function automatic(spec: typeof defaultAutomationModel | typeof jevModel) {
+    const key = pool.find(
+      (k) => k.supplier === spec.supplier && k.models.includes(spec.model),
+    );
+    return key
+      ? chosen(pool, role, {
+          connectionId: key.connectionId,
+          model: spec.model,
+        })
+      : null;
+  }
+  const standard = automatic(defaultAutomationModel);
+  const jev = role === "judge" ? automatic(jevModel) : null;
+  if (jev) return { primary: jev, fallback: standard, effort };
+  return standard ? { primary: standard, fallback: null, effort } : null;
+}
+export async function executionPlan(
+  tx: Tx,
+  scope: ProviderScope,
+  role: ExecutionRole,
+) {
+  const { roles } = await settings(tx, scope);
+  return planFor(await choices(tx, scope), roles, role);
 }
 async function selectedModels(tx: Tx, scope: ProviderScope) {
   const { roles } = await settings(tx, scope);
@@ -168,9 +239,15 @@ export function projectModels(
         throw new WorkspaceError(409, "QUEUE_CHANGED");
       const pool = await choices(tx, scope);
       const catalog = await targets(tx, scope);
-      for (const role of modelRoles) {
+      for (const role of allRoles) {
         const selected = update.roles[role];
         if (!selected) continue;
+        if (!utilityRole(role)) {
+          planFor(pool, update.roles, role);
+          continue;
+        }
+        if (selected.fallback || selected.effort)
+          throw new WorkspaceError(400, "INVALID_INPUT");
         const primary = resolve(pool, selected.primary);
         if (!primary) throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
         if (!targetFor(primary, catalog))
@@ -187,7 +264,7 @@ export function projectModels(
           ],
           set: {
             version: next.version,
-            roles: sql`(${automationSettings.roles} - ${sql.param(modelRoles)}::text[]) || excluded.roles`,
+            roles: sql`(${automationSettings.roles} - ${sql.param(allRoles)}::text[]) || excluded.roles`,
           },
         });
       return next;

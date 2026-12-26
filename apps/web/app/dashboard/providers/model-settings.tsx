@@ -4,15 +4,21 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import {
-  automationModels,
+  executionModels,
+  executionRoles,
+  modelEfforts,
+  supportsRole,
+  defaultEffort,
+  defaultModel,
+  isRouter,
+  utilityRole,
   modelRoles,
   roleLabels,
   utilityTarget,
-  defaultUtilityModel,
   modelSettings,
   type ModelSettings,
   type ModelSelection,
-  type ModelRole,
+  type AutomationRole,
   type ProviderState,
 } from "@repo/contracts";
 import { Button } from "@/components/ui/button";
@@ -31,33 +37,41 @@ import {
   SelectItem,
   SelectValue,
 } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { JudgmentDrawer } from "./model-history";
 import { suppliers } from "./format";
 
 function keyOf(selection: ModelSelection | undefined) {
   return selection ? selection.connectionId + "/" + selection.model : "default";
 }
 
-function optionsFor(state: ProviderState) {
+function optionsFor(state: ProviderState, role: AutomationRole) {
   return state.connections.flatMap((key) => {
     if (key.status !== "verified") return [];
-    return automationModels
+    return executionModels
       .filter(
         (m) =>
           m.supplier === key.supplier &&
           key.verifiedModels.includes(m.model) &&
-          state.targets.some(
-            (t) =>
-              utilityTarget(t) &&
-              t.model === m.model &&
-              t.supplier === m.supplier &&
-              !!t.price &&
-              !t.unavailable,
-          ),
+          supportsRole(role, m) &&
+          (role !== "researcher" ||
+            !isRouter(key.supplier) ||
+            key.verifiedModels.includes("search:" + m.model)) &&
+          (!utilityRole(role) ||
+            state.targets.some(
+              (t) =>
+                utilityTarget(t) &&
+                t.model === m.model &&
+                t.supplier === m.supplier &&
+                !!t.price &&
+                !t.unavailable,
+            )),
       )
       .map((m) => {
         const selection = { connectionId: key.id, model: m.model };
         return {
           selection,
+          model: m,
           value: keyOf(selection),
           label: m.label + " · " + suppliers[key.supplier] + " " + key.masked,
         };
@@ -65,6 +79,47 @@ function optionsFor(state: ProviderState) {
   });
 }
 
+function ModelField({
+  label,
+  value,
+  items,
+  disabled,
+  change,
+}: {
+  label: string;
+  value: string;
+  items: { value: string; label: string }[];
+  disabled: boolean;
+  change: (key: string) => void;
+}) {
+  const choices = items.some((o) => o.value === value)
+    ? items
+    : [...items, { value, label: "Unavailable connection" }];
+  return (
+    <div className="grid min-w-0 gap-2">
+      <Label>{label}</Label>
+      <Select
+        items={choices}
+        value={value}
+        disabled={disabled}
+        onValueChange={(v) => {
+          if (v) change(v);
+        }}
+      >
+        <SelectTrigger aria-label={label} className="w-full min-w-0">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {choices.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
 export function ModelPreferences({
   path,
   state,
@@ -117,16 +172,93 @@ export function ModelPreferences({
       setPending(false);
     }
   }
-  const options = optionsFor(state);
-  const automatic = options.find(
-    ({ selection }) => selection.model === defaultUtilityModel.model,
-  );
-  function choose(role: ModelRole, selection: ModelSelection | undefined) {
-    if (!data) return;
-    const roles = { ...data.roles };
-    if (selection) roles[role] = { primary: selection };
-    else delete roles[role];
-    setData({ ...data, roles });
+  function setting(role: AutomationRole) {
+    if (!data) return null;
+    const options = optionsFor(state, role);
+    const judge =
+      role === "judge"
+        ? options.find((o) => o.model.supplier === "typesafe")
+        : null;
+    const usual = options.find(
+      (o) => o.model.model === defaultModel(role).model,
+    );
+    const automatic = judge ?? usual;
+    const choice = data.roles[role];
+    const primary = keyOf(choice?.primary);
+    const secondary = keyOf(choice?.fallback);
+    const label = roleLabels[role];
+    const set = (next: typeof choice) => {
+      const roles = { ...data.roles };
+      if (next) roles[role] = next;
+      else delete roles[role];
+      setData({ ...data, roles });
+    };
+    const fallback = options.filter((o) => o.value !== primary);
+    const adjustable = options.some(
+      (o) =>
+        (o.value === primary || o.value === secondary) &&
+        ["openai", "merge", "concentrate"].includes(o.model.supplier),
+    );
+    return (
+      <div key={role} className="grid min-w-0 gap-3">
+        <ModelField
+          label={label}
+          value={primary}
+          items={[
+            {
+              value: "default",
+              label: automatic
+                ? "Default · " + automatic.label
+                : "No default key",
+            },
+            ...options,
+          ]}
+          disabled={pending || (!choice && !options.length)}
+          change={(v) => {
+            const selected = options.find((o) => o.value === v);
+            set(selected ? { primary: selected.selection } : undefined);
+          }}
+        />
+        {!choice && judge && usual && (
+          <p className="text-xs text-muted-foreground">
+            Automatic fallback · {usual.label}
+          </p>
+        )}
+        {choice && !utilityRole(role) && (
+          <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
+            <ModelField
+              label={label + " backup"}
+              value={secondary}
+              items={[{ value: "default", label: "No fallback" }, ...fallback]}
+              disabled={pending || (!fallback.length && !choice.fallback)}
+              change={(v) =>
+                set({
+                  ...choice,
+                  fallback: fallback.find((o) => o.value === v)?.selection,
+                })
+              }
+            />
+            {adjustable && (
+              <ModelField
+                label="Reasoning effort"
+                value={choice.effort ?? defaultEffort(role)}
+                items={modelEfforts.map((value) => ({
+                  value,
+                  label: value[0]!.toUpperCase() + value.slice(1),
+                }))}
+                disabled={pending}
+                change={(value) =>
+                  set({
+                    ...choice,
+                    effort: modelEfforts.find((e) => e === value),
+                  })
+                }
+              />
+            )}
+          </div>
+        )}
+      </div>
+    );
   }
   return (
     <>
@@ -136,19 +268,22 @@ export function ModelPreferences({
           <p className="text-sm text-muted-foreground" role="status">
             {saved
               ? "Model choices saved for new work."
-              : "Choose project keys for suggested questions and answer analysis."}
+              : "Choose project keys for monitoring, research and writing."}
           </p>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={pending}
-          onClick={() => request()}
-        >
-          <SlidersHorizontal />
-          Model settings
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <JudgmentDrawer path={path} />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={pending}
+            onClick={() => request()}
+          >
+            <SlidersHorizontal />
+            Model settings
+          </Button>
+        </div>
       </div>
       <DetailSheet
         open={open}
@@ -165,55 +300,27 @@ export function ModelPreferences({
             </SheetDescription>
           </DetailHeader>
           <DetailBody>
-            {data
-              ? modelRoles.map((role) => {
-                  const selection = data.roles[role]?.primary;
-                  const value = keyOf(selection);
-                  const items = [
-                    {
-                      value: "default",
-                      label: automatic
-                        ? "Default · " + automatic.label
-                        : "No default key",
-                    },
-                    ...options,
-                  ];
-                  if (selection && !items.some((o) => o.value === value))
-                    items.push({ value, label: "Unavailable connection" });
-                  return (
-                    <div key={role} className="grid min-w-0 gap-2">
-                      <Label htmlFor={role}>{roleLabels[role]}</Label>
-                      <Select
-                        items={items}
-                        value={value}
-                        disabled={pending || (!selection && !options.length)}
-                        onValueChange={(v) => {
-                          if (v)
-                            choose(
-                              role,
-                              options.find((o) => o.value === v)?.selection,
-                            );
-                        }}
-                      >
-                        <SelectTrigger
-                          id={role}
-                          aria-label={roleLabels[role]}
-                          className="w-full min-w-0"
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {items.map((item) => (
-                            <SelectItem key={item.value} value={item.value}>
-                              {item.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  );
-                })
-              : pending && <p role="status">Loading models…</p>}
+            {data ? (
+              <Tabs defaultValue="monitoring" className="min-w-0 gap-5">
+                <TabsList>
+                  <TabsTrigger value="monitoring">Monitoring</TabsTrigger>
+                  <TabsTrigger value="content">Research & writing</TabsTrigger>
+                </TabsList>
+                <TabsContent value="monitoring" className="grid gap-5">
+                  {modelRoles.map(setting)}
+                </TabsContent>
+                <TabsContent value="content" className="grid min-w-0 gap-5">
+                  <p className="text-muted-foreground">
+                    Choose a specific model to set a backup or adjust reasoning
+                    on supported routes. A backup can incur an additional charge
+                    if the primary returns unusable output.
+                  </p>
+                  {executionRoles.map(setting)}
+                </TabsContent>
+              </Tabs>
+            ) : (
+              pending && <p role="status">Loading models…</p>
+            )}
           </DetailBody>
           <div className="flex flex-wrap items-center justify-end gap-2 border-t px-6 py-4">
             {error && (
