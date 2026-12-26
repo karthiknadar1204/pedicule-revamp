@@ -208,7 +208,9 @@ export function Github({
   result?: string;
 }) {
   const router = useRouter();
-  const path = projectAPI(site) + "/setup/github";
+  const setup = projectAPI(site) + "/setup";
+  const path = setup + "/github";
+  const [reviewing, setReviewing] = useState(false);
   const { pending, error, run } = useMutation();
   const [choices, setChoices] = useState<SetupGithubChoices | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -245,8 +247,10 @@ export function Github({
   }
   function recheck() {
     run(async (send) => {
-      await send(path + "/recheck", "POST", {}, errors);
-      refreshRepositories();
+      const response = await send(path + "/recheck", "POST", {}, errors);
+      const state: SetupState = await response.json();
+      if (state.github === "checking") setReviewing(true);
+      else refreshRepositories();
     });
   }
   function update(option: SetupRepositoryOption | null) {
@@ -271,7 +275,40 @@ export function Github({
     });
   }
   const disabled = site.github === "disabled";
-  const checking = site.github === "checking";
+  const checking = reviewing || site.github === "checking";
+  const finishReview = useEffectEvent(() => {
+    setReviewing(false);
+    refresh();
+  });
+  useEffect(() => {
+    if (!checking) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>;
+    async function progress() {
+      if (signal.aborted) return;
+      const response = await fetch(setup, {
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+      }).catch(() => null);
+      const state: SetupState | null = response?.ok
+        ? await response.json().catch(() => null)
+        : null;
+      if (signal.aborted) return;
+      if (
+        (state && state.github !== "checking") ||
+        (response && [401, 403, 404].includes(response.status))
+      )
+        return finishReview();
+      timer = setTimeout(progress, 3000);
+    }
+    timer = setTimeout(progress, 3000);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [checking, setup]);
   const authorized = result === "connected" || result === "installed";
   const populate = useEffectEvent((signal: AbortSignal) => {
     const fresh =
@@ -315,7 +352,7 @@ export function Github({
     });
   });
   useEffect(() => {
-    if (site.github === "disabled" || site.github === "checking") return;
+    if (disabled || checking) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => populate(controller.signal), 0);
     return () => {
@@ -324,6 +361,8 @@ export function Github({
     };
   }, [
     path,
+    disabled,
+    checking,
     site.github,
     repository?.installationId,
     repository?.sha,
@@ -335,7 +374,7 @@ export function Github({
   const picked = choices?.options.find((option) => key(option) === selected);
   const existing = choices?.login;
   const notice =
-    authorized && (repository || !choices)
+    authorized && (repository || !choices || site.reconnect)
       ? null
       : authorized && !existing
         ? "expired"
@@ -371,16 +410,18 @@ export function Github({
           Previously connected to <strong>{site.reconnect}</strong>
         </p>
       )}
-      {!["missing", "checking", "mismatch"].includes(site.github) && (
+      {!checking && !["missing", "mismatch"].includes(site.github) && (
         <p className="text-muted-foreground">
-          {site.github === "unknown" &&
-          site.repositoryReview?.verdict === "failed"
-            ? "The website comparison failed. Recheck the repository to retry."
-            : githubStatus[site.github]}
+          {site.github === "revoked" && existing
+            ? "Choose a repository to restore the connection."
+            : site.github === "unknown" &&
+                site.repositoryReview?.verdict === "failed"
+              ? "The website comparison failed. Recheck the repository to retry."
+              : githubStatus[site.github]}
         </p>
       )}
-      <Review site={site} />
-      {repository && !disabled && site.github !== "checking" && (
+      <Review site={reviewing ? { ...site, github: "checking" } : site} />
+      {repository && !disabled && !checking && (
         <Button
           className="justify-self-start"
           disabled={pending}

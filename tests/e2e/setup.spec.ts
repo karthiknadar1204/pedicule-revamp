@@ -253,3 +253,62 @@ test("owner preferences survive a restart at every step and incomplete setup pre
     await stop();
   }
 });
+
+test("GitHub approval and installation returns keep the owner in control of the destination", async ({
+  page,
+  context,
+}) => {
+  const stop = await startApi("e2e-setup-github", undefined, "github");
+  try {
+    const callback = "/api/v1/github/installed";
+    await page.goto(callback + "?setup_action=install&installation_id=1");
+    await expect(page.getByText(/GitHub link expired/)).toBeVisible();
+    await withSession(context, async ({ user }) => {
+      const { api, projectId } = project(user.id);
+      const path = api + "/setup/github";
+      const begin = await page.request.post(path + "/begin", {
+        data: { install: true },
+        headers: { origin: baseURL },
+      });
+      expect(begin.status()).toBe(200);
+      const install = new URL((await begin.json()).url);
+      expect(install.origin).toBe("https://github.com");
+      const approval =
+        callback +
+        "?setup_action=request&state=" +
+        install.searchParams.get("state");
+      await page.goto(approval);
+      await expect(
+        page.getByText("Your organization needs to approve access first."),
+      ).toBeVisible();
+      expect(new URL(page.url()).searchParams.get("project")).toBe(projectId);
+      await page.goto(approval);
+      await expect(page.getByText(/GitHub link expired/)).toBeVisible();
+      await page.setViewportSize({ width: 390, height: 844 });
+      for (const action of ["install", "update"]) {
+        await page.goto(
+          callback + "?setup_action=" + action + "&installation_id=1",
+        );
+        await expect(
+          page.getByRole("heading", { name: "Connect GitHub to a website" }),
+        ).toBeVisible();
+        const choices = page.getByRole("region", {
+          name: "Connect an existing website",
+        });
+        await expect(choices.getByRole("button").first()).toBeVisible();
+        expect(new URL(page.url()).searchParams.has("installation_id")).toBe(
+          false,
+        );
+        await fitsPhone(page);
+        const status = await page.request.get(api + "/setup");
+        expect(await status.json()).toMatchObject({
+          repository: null,
+          github: "missing",
+          canActivate: false,
+        });
+      }
+    });
+  } finally {
+    await stop();
+  }
+});

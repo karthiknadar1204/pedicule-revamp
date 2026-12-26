@@ -68,8 +68,14 @@ export async function connectProvider(
 export async function startApi(
   revision: string,
   capture?: (output: string) => void,
-  googleReporting?: boolean,
+  integration?: "google" | "github",
 ) {
+  if (
+    integration === "github" &&
+    (!env.REDIS_URL ||
+      !["localhost", "127.0.0.1"].includes(new URL(env.REDIS_URL).hostname))
+  )
+    throw new Error("GitHub tests require local Redis");
   const origin = new URL(env.API_ORIGIN ?? "http://127.0.0.1:4000");
   if (origin.hostname !== "127.0.0.1" || !origin.port)
     throw new Error("E2E requires a local API origin with a port");
@@ -85,7 +91,15 @@ export async function startApi(
       API_PORT: String(port),
       BUILD_REVISION: revision,
       PROVIDER_VAULT_KEY: vault,
-      ...(googleReporting && {
+      ...(integration === "github" && {
+        REDIS_URL: env.REDIS_URL,
+        GITHUB_APP_ID: "123",
+        GITHUB_APP_SLUG: "setup-test",
+        GITHUB_APP_CLIENT_ID: randomUUID(),
+        GITHUB_APP_CLIENT_SECRET: randomUUID(),
+        GITHUB_APP_PRIVATE_KEY_BASE64: randomBytes(32).toString("base64"),
+      }),
+      ...(integration === "google" && {
         GOOGLE_REPORTING_CLIENT_ID:
           "reporting-" + randomUUID() + ".apps.googleusercontent.com",
         GOOGLE_REPORTING_CLIENT_SECRET: randomBytes(48).toString("base64url"),
