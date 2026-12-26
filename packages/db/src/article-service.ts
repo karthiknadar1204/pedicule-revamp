@@ -229,7 +229,12 @@ export function articleService(
       );
       const memo = run.memo;
       for (const [key, value] of Object.entries(memo)) {
-        if (key.startsWith("previous-") || value.batch || value.answer)
+        if (
+          key.startsWith("previous-") ||
+          value.batch ||
+          value.answer ||
+          memo[key + "-shorter"]
+        )
           continue;
         const status = value.receipts?.at(-1)?.status;
         if (

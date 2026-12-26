@@ -367,11 +367,12 @@ export function modelExecution(
     );
     return history();
   }
-  function guardedRun(
+  function selectedRun(
     role: ExecutionRole,
     task: ModelTask,
     requestKey: string,
     guard: ((tx: Tx) => Promise<void>) | null,
+    reducedEffort: boolean,
   ) {
     return execute(
       role,
@@ -379,15 +380,33 @@ export function modelExecution(
       async (tx) => {
         if (guard) await guard(tx);
         const plan = await executionPlan(tx, scope, role);
-        return plan ? { task, plan } : null;
+        return plan
+          ? {
+              task,
+              plan: reducedEffort ? { ...plan, effort: "low" as const } : plan,
+            }
+          : null;
       },
       (row) => proof(row) === proof({ task, plan: row.plan }),
     );
+  }
+  function guardedRun(
+    role: ExecutionRole,
+    task: ModelTask,
+    requestKey: string,
+    guard: ((tx: Tx) => Promise<void>) | null,
+  ) {
+    return selectedRun(role, task, requestKey, guard, false);
   }
   return {
     history,
     judge,
     guardedRun,
+    retryTruncatedDraft: (
+      task: ModelTask,
+      requestKey: string,
+      guard: (tx: Tx) => Promise<void>,
+    ) => selectedRun("writer", task, requestKey, guard, true),
     run: (role: ExecutionRole, task: ModelTask, requestKey: string) =>
       guardedRun(role, task, requestKey, null),
   };

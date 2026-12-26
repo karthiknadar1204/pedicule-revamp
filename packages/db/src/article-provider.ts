@@ -133,10 +133,26 @@ export function articleProvider(
     if (!row) throw new ArticlePaused("Article interrupted");
     memo[key] = value;
   }
-  async function model(key: string, role: ExecutionRole, task: ModelTask) {
+  async function execute(
+    key: string,
+    role: ExecutionRole,
+    task: ModelTask,
+    reduced: boolean,
+  ) {
     const saved = memo[key] ?? {};
     const id = requestId(run.id, key + (saved.retry ? "." + saved.retry : ""));
-    const validate = (answer: ModelAttempt) => {
+    const validate = (
+      answer: ModelAttempt,
+    ): Promise<ModelAttempt> | ModelAttempt => {
+      if (
+        !reduced &&
+        role === "writer" &&
+        answer.failure === "truncated" &&
+        !memo[key]?.batch &&
+        !memo[key]?.answer
+      ) {
+        return execute(key + "-shorter", role, task, true);
+      }
       if (answer.failure === "uncertain")
         throw new ArticleUncertain(
           "The provider did not confirm this request.",
@@ -227,19 +243,21 @@ export function articleProvider(
       }
     }
     if (!answer) {
-      const row = await models
-        .guardedRun(role, task, id, guard)
-        .catch((error) => {
-          if (
-            error instanceof WorkspaceError &&
-            error.code === "REQUEST_CONFLICT"
-          )
-            throw new ArticleWait(
-              "Waiting for an active provider request",
-              new Date(Date.now() + 10000),
-            );
-          throw error;
-        });
+      const row = await (
+        reduced
+          ? models.retryTruncatedDraft(task, id, guard)
+          : models.guardedRun(role, task, id, guard)
+      ).catch((error) => {
+        if (
+          error instanceof WorkspaceError &&
+          error.code === "REQUEST_CONFLICT"
+        )
+          throw new ArticleWait(
+            "Waiting for an active provider request",
+            new Date(Date.now() + 10000),
+          );
+        throw error;
+      });
       if (row.status === "running")
         throw new ArticleWait(
           "Awaiting model confirmation",
@@ -252,26 +270,24 @@ export function articleProvider(
           "Model usage could not be confirmed. Check provider history before restarting.",
         );
     }
-    {
-      const receipts = attempts.map((a) => ({
-        step: key,
-        id: a.responseId ?? id,
-        status: a.failure ?? "complete",
-        provider: a.actualModel ?? a.route.model,
-        costMicros: a.usage?.costMicros ?? null,
-      }));
-      await access("spend.write", (tx) =>
-        save(tx, key, {
-          ...memo[key],
-          receipts,
-          ...(memo[key]?.batch ? { answer } : {}),
-        }),
-      );
-    }
+    const receipts = attempts.map((a) => ({
+      step: key,
+      id: a.responseId ?? id,
+      status: a.failure ?? "complete",
+      provider: a.actualModel ?? a.route.model,
+      costMicros: a.usage?.costMicros ?? null,
+    }));
+    await access("spend.write", (tx) =>
+      save(tx, key, {
+        ...memo[key],
+        receipts,
+        ...(memo[key]?.batch ? { answer } : {}),
+      }),
+    );
     return validate(answer);
   }
   return {
-    model,
+    model: (key, role, task) => execute(key, role, task, false),
     async read(key, url, language) {
       const prior = memo[key]?.read;
       if (prior) return prior;

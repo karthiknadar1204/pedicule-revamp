@@ -403,3 +403,50 @@ test("31 · A duplicate suggestion keeps the drawer editable and the existing qu
     expect((await done)[0]).toBe(0);
   }
 });
+
+test("32–33 · Writing settings apply to future work, survive a reload and leave automatic scheduling off", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const { settings, workspaceId, projectId, api } = project(user.id);
+    fixture("content-data", workspaceId, projectId, "empty");
+    await page.goto(settings.replace("&view=google", "&view=content"));
+    const articles = page.getByRole("tab", { name: "Articles" });
+    await articles.click();
+    const drawer = page.getByRole("dialog");
+    await button(page, "Writing settings").click();
+    await expect(drawer).toHaveAttribute("data-side", "right");
+    const mode = drawer.getByRole("combobox", { name: "Generation mode" });
+    await mode.click();
+    await page.getByRole("option", { name: "CLI or MCP" }).click();
+    await drawer.getByRole("checkbox", { name: /illustrator/i }).click();
+    await page.mouse.click(12, 96);
+    await expect(drawer).toBeVisible();
+    await button(drawer, "Save writing settings").click();
+    await expect(drawer).toBeHidden();
+    const response = await page.request.get(api + "/content/articles");
+    expect(await response.json()).toMatchObject({
+      settings: {
+        mode: "agent",
+        delegate: ["writer", "illustrator"],
+        requireSources: true,
+      },
+      articles: [],
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await articles.click();
+    await button(page, "Writing settings").click();
+    await expect(mode).toContainText("CLI or MCP");
+    await fitsPhone(page);
+    await expect(
+      drawer.getByRole("checkbox", { name: /illustrator/i }),
+    ).toBeChecked();
+    await button(drawer, "Close").click();
+    await expect(
+      page.getByText("Scheduling off", { exact: true }),
+    ).toBeVisible();
+    await fitsPhone(page);
+  });
+});
