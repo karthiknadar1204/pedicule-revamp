@@ -1,3 +1,4 @@
+import { recordResearchIdeas } from "../src/content-store";
 import { mergedDifficulty } from "../src/research-provider";
 import { expect, test } from "bun:test";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -244,30 +245,28 @@ test("30A · Readiness isolates project history, remembers policy without recurr
       keywords: [],
       tag: randomUUID(),
     };
-    await admin.db
-      .insert(keywordTasks)
-      .values({
-        ...scope,
-        id: dr.tag,
-        input: dr,
-        version: credential.version,
-        connectionId: credential.id,
-        requesterId: owner.id,
-        source: "research",
-        fingerprint: fingerprint(dr),
-        status: "complete",
-        settledAt: new Date(Date.now() - 31 * day),
-        response: {
-          ...base,
-          strength: {
-            rating: 41,
-            backlinks: 10,
-            referringDomains: 3,
-            referringMainDomains: 3,
-            spamScore: null,
-          },
+    await admin.db.insert(keywordTasks).values({
+      ...scope,
+      id: dr.tag,
+      input: dr,
+      version: credential.version,
+      connectionId: credential.id,
+      requesterId: owner.id,
+      source: "research",
+      fingerprint: fingerprint(dr),
+      status: "complete",
+      settledAt: new Date(Date.now() - 31 * day),
+      response: {
+        ...base,
+        strength: {
+          rating: 41,
+          backlinks: 10,
+          referringDomains: 3,
+          referringMainDomains: 3,
+          spamScore: null,
         },
-      });
+      },
+    });
     expect((await read()).input?.lastRating).toBe(41);
     const idea: ResearchCandidate = {
       keyword: "language classes",
@@ -342,46 +341,52 @@ test("30A · Readiness isolates project history, remembers policy without recurr
                   status: "rejected",
                   source: "search",
                 },
-                { ...idea, keyword: "Language deals", status: "rejected" },
+                { ...idea, keyword: "language deals", status: "rejected" },
               ],
         },
       });
     }
     const interrupted = randomUUID();
-    await admin.db
-      .insert(researchRuns)
-      .values({
-        ...scope,
+    await admin.db.insert(researchRuns).values({
+      ...scope,
+      id: interrupted,
+      requesterId: owner.id,
+      request: {
         id: interrupted,
-        requesterId: owner.id,
-        request: {
-          id: interrupted,
-          policy: "default",
-          ignoreDead: false,
-          scheduled: false,
-          shadow: false,
-        },
-        input,
-        createdAt: new Date(now),
-        finishedAt: new Date(),
-        status: "failed",
-        result: {
-          engine: null,
-          searchDays: 27,
-          searchRoom: 3,
-          passed: 0,
-          measured: 0,
-          deadSeeds: [],
-          shortlist: [],
-          candidates: [
-            {
-              ...idea,
-              source: "search",
-              keyword: "search console opportunity",
-            },
-          ],
-        },
-      });
+        policy: "default",
+        ignoreDead: false,
+        scheduled: false,
+        shadow: false,
+      },
+      input,
+      createdAt: new Date(now),
+      finishedAt: new Date(),
+      status: "failed",
+      result: {
+        engine: null,
+        searchDays: 27,
+        searchRoom: 3,
+        passed: 0,
+        measured: 0,
+        deadSeeds: [],
+        shortlist: [],
+        candidates: [
+          {
+            ...idea,
+            source: "search",
+            keyword: "search console opportunity",
+          },
+        ],
+      },
+    });
+    await admin.db.transaction(async (tx) => {
+      const runs = await tx
+        .select()
+        .from(researchRuns)
+        .where(eq(researchRuns.projectId, projectId));
+      for (const run of runs)
+        await recordResearchIdeas(tx, run, run.result!.candidates);
+    });
     const loaded = await read();
     expect(loaded.input?.stats.fromSearch).toBe(1);
     expect(loaded.input?.backoff.recent_added).toEqual([]);
@@ -393,7 +398,7 @@ test("30A · Readiness isolates project history, remembers policy without recurr
       "subject unknown",
     ]);
     expect(loaded.input?.history.rejected).toEqual([
-      { keyword: "Language deals", reason: "Relevant" },
+      { keyword: "language deals", reason: "Relevant" },
     ]);
     expect(loaded.readiness).toMatchObject({
       measured: 4,

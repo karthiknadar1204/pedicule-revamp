@@ -68,8 +68,8 @@ export function inspectionResults(
 }
 
 export function zeroCandidates(
-  ctx: Context,
-  states: SearchIndex["pages"],
+  ctx: Pick<Context, "inventory" | "days" | "limited">,
+  states: Pick<SearchIndex["pages"][number], "page" | "indexedAt">[],
   now: number,
 ) {
   if (ctx.limited || !ctx.days) return [];

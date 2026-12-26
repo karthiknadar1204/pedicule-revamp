@@ -70,6 +70,7 @@ export const activity = z.object({
     "site.logs_imported",
     "insight.review",
     "action.update",
+    "content.update",
     "project.created",
     "project.renamed",
     "schedule.enabled",

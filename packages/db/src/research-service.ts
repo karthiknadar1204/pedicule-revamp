@@ -264,52 +264,51 @@ export function researchService(
       if (!created) throw new WorkspaceError(409, "REQUEST_CONFLICT");
     });
   }
-  function schedule(settings: ResearchSchedule) {
-    return access("spend.write", async (tx) => {
-      const now = new Date();
-      const {
-        input,
-        readiness,
-        settings: previous,
-        market,
-      } = await state(tx, now);
-      if (settings.enabled && (!input || readiness.blockers.length))
-        throw new WorkspaceError(409, "RESEARCH_NOT_READY");
-      const blockedTopics = [
-        ...new Set(settings.blockedTopics ?? previous.blockedTopics ?? []),
-      ];
-      const authorization =
-        settings.enabled && input ? input.authorization : "";
-      const set = {
-        research: {
-          ...settings,
-          blockedTopics,
-          owner: actor.id,
-          authorization,
-        },
-        researchAt: settings.enabled ? now : null,
-      };
-      await tx
-        .update(markets)
-        .set({ research: null, researchAt: null })
-        .where(and(matches(scope, markets), isNotNull(markets.research)));
-      await tx
-        .insert(markets)
-        .values({ ...scope, ...market, ...set })
-        .onConflictDoUpdate({
-          target: [
-            markets.workspaceId,
-            markets.projectId,
-            markets.country,
-            markets.language,
-          ],
-          set,
-        });
-    });
+  async function scheduleIn(tx: Tx, settings: ResearchSchedule) {
+    const now = new Date();
+    const {
+      input,
+      readiness,
+      settings: previous,
+      market,
+    } = await state(tx, now);
+    if (settings.enabled && (!input || readiness.blockers.length))
+      throw new WorkspaceError(409, "RESEARCH_NOT_READY");
+    const blockedTopics = [
+      ...new Set(settings.blockedTopics ?? previous.blockedTopics ?? []),
+    ];
+    const authorization = settings.enabled && input ? input.authorization : "";
+    const set = {
+      research: {
+        ...settings,
+        blockedTopics,
+        owner: actor.id,
+        authorization,
+      },
+      researchAt: settings.enabled ? now : null,
+    };
+    await tx
+      .update(markets)
+      .set({ research: null, researchAt: null })
+      .where(and(matches(scope, markets), isNotNull(markets.research)));
+    await tx
+      .insert(markets)
+      .values({ ...scope, ...market, ...set })
+      .onConflictDoUpdate({
+        target: [
+          markets.workspaceId,
+          markets.projectId,
+          markets.country,
+          markets.language,
+        ],
+        set,
+      });
   }
   return {
     dashboard,
-    schedule,
+    scheduleIn,
+    schedule: (settings: ResearchSchedule) =>
+      access("spend.write", (tx) => scheduleIn(tx, settings)),
     requireOwner: () => access("spend.read", async () => undefined),
     run: (request: ResearchRequest) => run(request, false, null),
     firstRun: (id: string, guard: (tx: Tx) => Promise<boolean>) =>

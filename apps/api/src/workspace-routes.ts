@@ -1,3 +1,4 @@
+import { contentRoutes } from "./content-routes";
 import { researchRoutes } from "./research-routes";
 import { keywordRoutes } from "./keyword-routes";
 import { inventoryRoutes } from "./inventory-routes";
@@ -286,6 +287,10 @@ export function workspaceRoutes(
   workspace.route(
     "/projects/:projectId/research",
     researchRoutes(database, vaultKey, workflows),
+  );
+  workspace.route(
+    "/projects/:projectId/content",
+    contentRoutes(database, vaultKey, workflows),
   );
   workspace.route("/projects/:projectId", libraryRoutes(database));
   workspace.route(

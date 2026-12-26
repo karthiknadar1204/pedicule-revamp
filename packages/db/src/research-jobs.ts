@@ -1,3 +1,4 @@
+import { recordResearchIdeas } from "./content-store";
 import { and, eq, lte, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import type { KeywordProvider } from "./keyword-store";
@@ -69,7 +70,7 @@ export async function runResearchJob(
       input.market.language !== row.input.market.language ||
       (row.request.scheduled && !settings.enabled)
     ) {
-      await tx
+      const [failed] = await tx
         .update(runs)
         .set({
           status: "failed",
@@ -80,7 +81,10 @@ export async function runResearchJob(
             blocked[0] ??
             "Research settings changed. Review the project before starting again.",
         })
-        .where(where);
+        .where(where)
+        .returning();
+      if (failed?.result)
+        await recordResearchIdeas(tx, failed, failed.result.candidates);
       return;
     }
     const [claimed] = await tx
@@ -96,24 +100,31 @@ export async function runResearchJob(
   });
   if (!run) return false;
   const where = and(match, eq(runs.id, run.id), eq(runs.nextAt, lease));
+  async function fail(reason: string) {
+    await access("spend.write", async (tx) => {
+      const [failed] = await tx
+        .update(runs)
+        .set({
+          status: "failed",
+          reason,
+          step: null,
+          nextAt: null,
+          finishedAt: new Date(),
+        })
+        .where(where)
+        .returning();
+      if (failed?.result)
+        await recordResearchIdeas(tx, failed, failed.result.candidates);
+    });
+    return false;
+  }
   if (!run.request.shadow) {
     const { setup } = await setupService(database, actor, scope).current();
     const repo = setup.repository;
     if (!repo || (await check(repo)) !== "ready") {
-      await access("spend.write", (tx) =>
-        tx
-          .update(runs)
-          .set({
-            status: "failed",
-            reason:
-              "Recheck the GitHub repository and its write access before research.",
-            step: null,
-            nextAt: null,
-            finishedAt: new Date(),
-          })
-          .where(where),
+      return fail(
+        "Recheck the GitHub repository and its write access before research.",
       );
-      return false;
     }
   }
   let outcome;
@@ -134,19 +145,7 @@ export async function runResearchJob(
       error.message.startsWith("All initial suggestions failed")
         ? "The keyword provider returned no usable responses. Review the receipts."
         : "Research stopped before qualification finished. Review the provider receipts.";
-    await access("spend.write", (tx) =>
-      tx
-        .update(runs)
-        .set({
-          status: "failed",
-          reason,
-          step: null,
-          nextAt: null,
-          finishedAt: new Date(),
-        })
-        .where(where),
-    );
-    return false;
+    return fail(reason);
   }
   await access("spend.write", async (tx) => {
     if (outcome.result)
@@ -155,10 +154,13 @@ export async function runResearchJob(
         scope,
         outcome.result.candidates,
       );
-    await tx
+    const [saved] = await tx
       .update(runs)
       .set({ ...outcome, step: null, nextAt: null, finishedAt: new Date() })
-      .where(where);
+      .where(where)
+      .returning({ id: runs.id });
+    if (saved && outcome.result)
+      await recordResearchIdeas(tx, run, outcome.result.candidates);
   });
   return false;
 }

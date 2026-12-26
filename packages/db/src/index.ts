@@ -179,4 +179,5 @@ export { modelExecution } from "./model-execution";
 export { keywordService } from "./keyword-service";
 export { dueKeywordProjects, runKeywordJobs } from "./keyword-jobs";
 export { researchService } from "./research-service";
-export {runResearchJob,dueResearchProjects} from "./research-jobs";
+export { runResearchJob, dueResearchProjects } from "./research-jobs";
+export { contentService } from "./content-service";

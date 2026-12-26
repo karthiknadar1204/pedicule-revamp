@@ -1,13 +1,10 @@
+import { readIdeas } from "./content-store";
 import { deployments } from "./action-schema";
 import { pageKey } from "./search-history";
 import { searchContext } from "./search-dashboard";
 import { createHash } from "node:crypto";
 import { and, eq, desc, isNotNull, inArray, gte, lte, sql } from "drizzle-orm";
-import type {
-  ResearchCandidate,
-  ResearchDashboard,
-  ResearchSchedule,
-} from "@repo/contracts";
+import type { ResearchDashboard, ResearchSchedule } from "@repo/contracts";
 import { executionPlan } from "./automation";
 import { searchDaily } from "./google-schema";
 import { inventories } from "./inventory-schema";
@@ -188,10 +185,6 @@ export async function researchAuthorization(
     .digest("hex");
   return { data: !!account, models: !!researcher && !!judge, authorization };
 }
-type Idea = Pick<
-  ResearchCandidate,
-  "status" | "source" | "keyword" | "reason" | "cluster" | "volume"
-> & { createdAt: string };
 async function previous(
   tx: Tx,
   scope: ProviderScope,
@@ -203,10 +196,7 @@ async function previous(
     .select({
       status: researchRuns.status,
       createdAt: researchRuns.createdAt,
-      ideas: sql<Idea[]>`(select coalesce(jsonb_agg(jsonb_build_object(
-     'status',c->'status','source',c->'source','keyword',c->'keyword','reason',c->'reason','cluster',c->'cluster','volume',c->'volume'
-   ) order by n),'[]') from jsonb_array_elements(${researchRuns.result}->'candidates') with ordinality as candidate(c,n)
-    where c->>'status' in ('approved','pending') or (c->>'source'='discovery' and c->>'status'='rejected'))`,
+      added: sql<number>`(select count(*)::int from jsonb_array_elements(${researchRuns.result}->'candidates') c where c->>'source'='discovery' and c->>'status' in ('approved','pending'))`,
       dead: sql<string[]>`${researchRuns.result}->'deadSeeds'`,
       ran: sql<boolean>`${researchRuns.result}->>'engine' is not null`,
       local: sql<boolean>`${researchRuns.input}->'market'->>'country'=${market.country} and ${researchRuns.input}->'market'->>'language'=${market.language}`,
@@ -228,19 +218,11 @@ async function previous(
   const dead = new Set<string>();
   for (const row of [...rows].reverse()) {
     if (!row.ran) continue;
-    backoff = nextBackoffState(
-      backoff,
-      row.ideas.filter(
-        (i) => i.source === "discovery" && i.status !== "rejected",
-      ).length,
-      row.createdAt,
-    );
+    backoff = nextBackoffState(backoff, row.added, row.createdAt);
     if (row.local && +now - +row.createdAt <= 30 * day)
       for (const seed of row.dead ?? []) dead.add(seed);
   }
-  const ideas = rows.flatMap((r) =>
-    r.ideas.map((i) => ({ ...i, createdAt: r.createdAt.toISOString() })),
-  );
+  const ideas = await readIdeas(tx, scope, url);
   return {
     ideas,
     backoff,
@@ -284,8 +266,10 @@ export async function researchInput(
     market,
     now,
   );
-  const live = ideas.filter((i) => i.status !== "rejected");
-  const approved = live.filter((i) => i.status === "approved");
+  const live = ideas.filter((i) =>
+    ["approved", "pending", "scheduled"].includes(i.status),
+  );
+  const approved = live.filter((i) => i.status !== "pending");
   const context = site ? await searchContext(tx, scope) : null;
   const search = context?.link
     ? await demand(tx, scope, context.link.id, now)
@@ -356,7 +340,7 @@ export async function researchInput(
     comparisonBlockers: common,
     pages: pages.length,
     tracked: tracked.length,
-    rejected: ideas.length - live.length,
+    rejected: ideas.filter((i) => i.status === "rejected").length,
     measured: known.size,
     approved: approved.length,
     target: targetApprovedIdeas(articlesPerWeek),
@@ -399,19 +383,26 @@ export async function researchInput(
             tracked,
             search,
             topics: ideas
+              .filter((i) => i.status !== "failed" && i.status !== "checking")
               .slice(0, 2000)
-              .map((i) => ({ keyword: i.keyword, title: null })),
+              .map((i) => ({ keyword: i.keyword, title: i.title })),
             approved: [...approved]
               .sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1))
               .map((i) => i.keyword),
             rejected: ideas
               .filter((i) => i.status === "rejected")
               .slice(0, 25)
-              .map(({ keyword, reason }) => ({ keyword, reason })),
+              .map(({ keyword, reason, rationale }) => ({
+                keyword,
+                reason: reason ?? rationale ?? "Rejected",
+              })),
           },
           recent: live
             .slice(0, 10)
-            .map(({ keyword, createdAt }) => ({ keyword, createdAt })),
+            .map(({ keyword, createdAt }) => ({
+              keyword,
+              createdAt: createdAt.toISOString(),
+            })),
           open: [
             ...new Set(
               live.slice(0, 500).flatMap((r) => (r.cluster ? [r.cluster] : [])),
@@ -432,5 +423,15 @@ export async function researchInput(
             context?.articles ?? [],
           ),
         };
-  return { input, readiness, settings, stored, latest, market };
+  return {
+    input,
+    site,
+    authorization: keys,
+    ideas,
+    readiness,
+    settings,
+    stored,
+    latest,
+    market,
+  };
 }
