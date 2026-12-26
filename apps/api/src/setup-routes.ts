@@ -31,6 +31,7 @@ import {
 
 const empty = z.strictObject({});
 const activate = z.strictObject({
+  firstResearch: z.literal(true),
   revision: z.string().check(z.regex(/^[0-9a-f]{64}$/)),
 });
 type Service = ReturnType<typeof setupService>;
@@ -317,10 +318,15 @@ export function setupRoutes(
       throw new WorkspaceError(409, "SETUP_OFFLINE");
     if (!state.canActivate || !google)
       throw new WorkspaceError(409, "SETUP_INCOMPLETE");
-    const queued = await c.var.service.activate(revision, {
-      github: state.github,
-      available: true,
-    });
+    const queued = await c.var.service.activate(
+      revision,
+      {
+        github: state.github,
+        google: state.google,
+        available: true,
+      },
+      vault,
+    );
     if (queued) await notify(c.req.param("projectId"));
     return c.json(await c.var.view(), 202);
   });

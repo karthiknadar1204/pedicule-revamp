@@ -175,7 +175,8 @@ export function setupWorkflows(
         (setup.launch?.id !== id || setup.launch.status !== "queued")
       )
         return;
-      await step.run("scan", () => inventory.start(workspaceId, projectId));
+      if (inspect || !setup.launch?.researchAuthorization)
+        await step.run("scan", () => inventory.start(workspaceId, projectId));
       const search = await step.run("search-console", () =>
         verifySearch(
           googleService(database, actor, workspaceId, projectId, vault),
@@ -200,13 +201,23 @@ export function setupWorkflows(
           ? github.check(setup.repository)
           : ("revoked" as const),
       );
-      await step.run("handoff", () =>
-        service.advance(id, {
-          github: access,
-          google: search,
-          available: true,
-        }),
-      );
+      const live = { github: access, google: search, available: true };
+      if (!setup.launch?.researchAuthorization) {
+        await step.run("handoff", () => service.advance(id, live));
+        return;
+      }
+      await step.run("first-research", async () => {
+        try {
+          if (await service.prepareResearch(id, live, vault)) {
+            await service.firstResearch(id, live, vault);
+            return;
+          }
+          await inventory.start(workspaceId, projectId);
+        } catch (error) {
+          if (!(error instanceof WorkspaceError)) throw error;
+          await service.failed(id, error.code);
+        }
+      });
     },
   );
   const recover = client.createFunction(

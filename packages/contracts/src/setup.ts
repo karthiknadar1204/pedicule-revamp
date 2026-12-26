@@ -1,3 +1,4 @@
+import type { ResearchReport } from "./research";
 import type { RepositoryInspection } from "./inspection";
 export { matchesSearchProperty as setupProperty } from "./search-setup";
 import { normalizeWebsite } from "./sites";
@@ -107,6 +108,10 @@ export type SetupSummary = {
   active: boolean;
 };
 export type SetupLaunch = {
+  research?: Pick<
+    ResearchReport,
+    "status" | "step" | "reason" | "passed" | "measured"
+  >;
   id: string;
   status: "queued" | "running" | "waiting" | "complete" | "failed";
   stage:

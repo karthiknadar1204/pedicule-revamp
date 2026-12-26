@@ -4,7 +4,6 @@ import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import {
   defaultAutomationModel,
   modelCost,
-  websiteProfile,
   type WebsiteProfile,
 } from "@repo/contracts";
 import {
@@ -23,14 +22,11 @@ import {
 } from "../src/inventory";
 import { claimInventories } from "../src/inventory-runner";
 import { finishProfile, prepareProfile } from "../src/inventory-profile";
-import {
-  inventories,
-  type Inventory,
-  type SavedInventory,
-} from "../src/inventory-schema";
+import { inventories, type Inventory } from "../src/inventory-schema";
 import { matches } from "../src/provider-targets";
 import { required, tenant, type Tx } from "../src/tenant";
 import type { WebsiteProfileOutcome } from "../src/website-profile";
+import { inventory, profile, url } from "./inventory-fixture";
 import { projectCredential } from "./project-credential";
 
 const config = readDatabaseConfig(process.env);
@@ -58,73 +54,6 @@ afterAll(async () => {
   await db`delete from "user" where id=${owner.id}`;
   await Promise.all([api.close(), db.close()]);
 });
-
-const profile = websiteProfile.parse({
-  name: "Studio",
-  short: "Language classes for professionals.",
-  long: "",
-  categories: ["Languages"],
-  tags: [],
-  language: "en",
-  tagline: "",
-  audience: "",
-  problems: [],
-  offerings: [],
-  differentiators: [],
-  writingStyle: "",
-  claims: [],
-});
-const url = "https://studio.example.org/";
-const text = "Professional language classes";
-function inventory(): SavedInventory {
-  const page = {
-    url,
-    exact: true,
-    title: text,
-    h1: text,
-    headings: [],
-    headingLevels: [],
-    description: null,
-    canonical: url,
-    language: "en",
-    brand: profile.name,
-    published: null,
-    modified: null,
-    purpose: "home" as const,
-    links: [],
-    categories: [],
-    navigation: [],
-    structuredTypes: [],
-    structuredData: [],
-    text,
-    wordCount: 3,
-    fingerprint: randomUUID(),
-  };
-  return {
-    id: randomUUID(),
-    at: new Date().toISOString(),
-    source: "bfs",
-    url,
-    home: page,
-    pages: [{ ...page, change: "new", version: 1 }],
-    truncated: false,
-    removed: [],
-    design: { colors: [], fonts: [], logo: null, screenshot: false },
-    digest: {
-      totalPages: 1,
-      averageWordCount: 3,
-      newestDate: null,
-      oldestDate: null,
-      topSections: [],
-      categories: [],
-      mostLinkedPages: [],
-      sampleTitles: [text],
-      truncated: false,
-      charBudget: 6000,
-      charLength: 100,
-    },
-  };
-}
 
 async function setup(existing: WebsiteProfile | null) {
   const workspaceId = (await agency.createWorkspace("Learning")).id;

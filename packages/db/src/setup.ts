@@ -9,6 +9,7 @@ import {
   type CurrentUser,
   type Qualification,
   type SetupState,
+  type SetupLaunch,
   type SetupSummary,
   type SetupPreferences,
   type SetupRepository,
@@ -19,7 +20,7 @@ import { tenant, setScope, required, WorkspaceError, type Tx } from "./tenant";
 import { projects } from "./workspace-schema";
 import { siteProfiles, projectDomains, siteReads } from "./site-schema";
 import { inventories } from "./inventory-schema";
-import { scopeChanged, type Site } from "./inventory";
+import { scopeChanged, queueProfile, type Site } from "./inventory";
 import { readGoogleLinks } from "./google-service";
 import { googleGrants, searchDaily } from "./google-schema";
 import { connections } from "./provider-schema";
@@ -34,6 +35,9 @@ import {
   inferredMarket,
 } from "./setup-rules";
 import type { WebsiteSetup } from "./setup-types";
+import { researchRuns } from "./research-schema";
+import { researchService } from "./research-service";
+import { researchAuthorization } from "./research-input";
 
 const summaryFields = {
   workspaceId: projects.workspaceId,
@@ -163,12 +167,15 @@ async function facts(tx: Tx, scope: ProviderScope, site: Site) {
     : current.status === "running" || current.status === "queued"
       ? "scanning"
       : current.status === "failed" ||
+          current.status === "cancelled" ||
           current.profileStatus === "failed" ||
           current.profileStatus === "uncertain"
         ? "failed"
         : !current.snapshot
           ? "missing"
-          : !current.profile
+          : !current.profile ||
+              current.profileStatus === "running" ||
+              current.profileStatus === "queued"
             ? "profile"
             : "ready";
   return {
@@ -201,6 +208,55 @@ async function siteProof(tx: Tx, scope: ProviderScope, site: Site) {
       ),
     );
   return required(proof);
+}
+
+async function launchProgress(
+  tx: Tx,
+  scope: ProviderScope,
+  launch: WebsiteSetup["launch"],
+  inventory: SetupState["inventory"],
+): Promise<SetupLaunch | null> {
+  if (!launch) return null;
+  const { id, status, stage, error } = launch;
+  if (launch.researchAuthorization && stage === "research") {
+    const [research] = await tx
+      .select({
+        status: researchRuns.status,
+        step: researchRuns.step,
+        reason: researchRuns.reason,
+        measured: sql<number>`coalesce((${researchRuns.result}->>'measured')::int,0)`,
+        passed: sql<number>`coalesce((${researchRuns.result}->>'passed')::int,0)`,
+      })
+      .from(researchRuns)
+      .where(and(matches(scope, researchRuns), eq(researchRuns.id, id)));
+    if (research)
+      return {
+        id,
+        stage,
+        error,
+        research,
+        status:
+          research.status === "completed" || research.status === "skipped"
+            ? "complete"
+            : research.status,
+      };
+  }
+  const pending =
+    status === "waiting" ||
+    (status === "queued" && launch.researchAuthorization);
+  if (!pending || !["website", "profile", "repository"].includes(stage))
+    return { id, status, stage, error };
+  if (status === "waiting" && inventory === "failed")
+    return { id, status: "failed", stage, error: "INVENTORY_FAILED" };
+  const next =
+    inventory === "ready"
+      ? launch.researchAuthorization
+        ? "research"
+        : "repository"
+      : inventory === "profile"
+        ? "profile"
+        : "website";
+  return { id, status, stage: next, error };
 }
 
 async function snapshot(tx: Tx, scope: ProviderScope, site: Site, live: Live) {
@@ -329,12 +385,9 @@ async function snapshot(tx: Tx, scope: ProviderScope, site: Site, live: Live) {
             : "activate";
   const canActivate = step === "activate" && live.available;
   const launch = setup.launch;
-  const failedScan =
-    launch?.status === "waiting" &&
-    inventory === "failed" &&
-    ["website", "profile", "repository"].includes(launch.stage);
+  const progress = await launchProgress(tx, scope, launch, inventory);
   const active =
-    !failedScan &&
+    (progress?.status !== "failed" || !!progress.research) &&
     !!launch &&
     launch.revision === revision &&
     step === "activate" &&
@@ -365,22 +418,7 @@ async function snapshot(tx: Tx, scope: ProviderScope, site: Site, live: Live) {
     revision,
     step,
     canActivate,
-    launch: launch
-      ? {
-          id: launch.id,
-          status: failedScan ? "failed" : launch.status,
-          stage:
-            launch.status === "waiting" &&
-            ["website", "profile", "repository"].includes(launch.stage)
-              ? inventory === "ready"
-                ? "repository"
-                : inventory === "profile"
-                  ? "profile"
-                  : "website"
-              : launch.stage,
-          error: failedScan ? "INVENTORY_FAILED" : launch.error,
-        }
-      : null,
+    launch: progress,
   };
   return state;
 }
@@ -645,18 +683,22 @@ export function setupService(
       await save(tx, { ...setup, search: { linkId, date } });
     });
   }
-  function activate(revision: string, live: Live) {
+  function activate(revision: string, live: Live, vault: string | undefined) {
     return access("write", async (tx, site, setup) => {
       const state = await snapshot(tx, scope, site, live);
       if (state.revision !== revision)
         throw new WorkspaceError(409, "SETUP_CHANGED");
       if (!state.canActivate) throw new WorkspaceError(409, "SETUP_INCOMPLETE");
       if (state.active) return false;
+      const keys = await researchAuthorization(tx, scope, vault);
+      if (!keys.data || !keys.models)
+        throw new WorkspaceError(409, "RESEARCH_NOT_READY");
       await save(tx, {
         ...setup,
         launch: {
           id: randomUUID(),
           revision,
+          researchAuthorization: keys.authorization,
           status: "queued",
           stage: "website",
           error: null,
@@ -665,7 +707,75 @@ export function setupService(
       return true;
     });
   }
-  function failed(id: string) {
+  async function authorizedLaunch(
+    tx: Tx,
+    site: Site,
+    id: string,
+    live: Live,
+    vault: string | undefined,
+  ) {
+    const launch = site.setup?.launch;
+    if (
+      !launch?.researchAuthorization ||
+      launch.id !== id ||
+      launch.status !== "queued" ||
+      live.google !== "ready"
+    )
+      return null;
+    const state = await snapshot(tx, scope, site, live);
+    if (!state.canActivate || state.revision !== launch.revision) return null;
+    const keys = await researchAuthorization(tx, scope, vault);
+    return keys.authorization === launch.researchAuthorization
+      ? { state, launch }
+      : null;
+  }
+  function prepareResearch(id: string, live: Live, vault: string | undefined) {
+    return access("write", async (tx, site, setup) => {
+      const consent = await authorizedLaunch(tx, site, id, live, vault);
+      if (!consent) throw new WorkspaceError(409, "SETUP_CHANGED");
+      const { state, launch } = consent;
+      if (state.inventory === "failed")
+        throw new WorkspaceError(409, "INVENTORY_FAILED");
+      if (state.inventory === "ready") return true;
+      if (state.inventory !== "profile") return false;
+      const [scan] = await tx
+        .select({
+          status: inventories.profileStatus,
+          locked: inventories.profileLocked,
+        })
+        .from(inventories)
+        .where(matches(scope, inventories));
+      if (scan?.status === "queued" || scan?.status === "running") return false;
+      if (!scan || scan.locked || launch.stage === "profile")
+        throw new WorkspaceError(409, "INVENTORY_FAILED");
+      await tx
+        .update(inventories)
+        .set(queueProfile())
+        .where(matches(scope, inventories));
+      await save(tx, { ...setup, launch: { ...launch, stage: "profile" } });
+      return false;
+    });
+  }
+  function firstResearch(id: string, live: Live, vault: string | undefined) {
+    return researchService(database, actor, scope, vault).firstRun(
+      id,
+      async (tx) => {
+        const [site] = await tx
+          .select()
+          .from(siteProfiles)
+          .where(matches(scope, siteProfiles));
+        if (!site) return false;
+        const consent = await authorizedLaunch(tx, site, id, live, vault);
+        if (consent?.state.inventory !== "ready") return false;
+        await save(tx, {
+          ...site.setup,
+          launch: { ...consent.launch, status: "waiting", stage: "research" },
+        });
+        return true;
+      },
+    );
+  }
+  function failed(id: string, error?: string) {
     return access("write", async (tx, _site, setup) => {
       if (setup.githubJob === id) {
         const review = setup.repositoryReview;
@@ -709,14 +819,23 @@ export function setupService(
       if (launch?.id !== id || launch.status !== "queued") return;
       await save(tx, {
         ...setup,
-        launch: { ...launch, status: "failed", error: "SETUP_INTERRUPTED" },
+        launch: {
+          ...launch,
+          status: "failed",
+          error: error ?? "SETUP_INTERRUPTED",
+        },
       });
     });
   }
   function advance(id: string, live: Live) {
     return access("write", async (tx, site, setup) => {
       const launch = setup.launch;
-      if (launch?.id !== id || launch.status !== "queued") return;
+      if (
+        launch?.id !== id ||
+        launch.status !== "queued" ||
+        launch.researchAuthorization
+      )
+        return;
       const state = await snapshot(tx, scope, site, live);
       const stale = state.revision !== launch.revision || !state.canActivate;
       const stage =
@@ -753,6 +872,8 @@ export function setupService(
     inspected,
     searched,
     activate,
+    prepareResearch,
+    firstResearch,
     advance,
     failed,
     current: () =>

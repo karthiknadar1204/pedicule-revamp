@@ -223,12 +223,21 @@ test("owner preferences survive a restart at every step and incomplete setup pre
       }
       const activate = page.getByRole("button", { name: "Enable automation" });
       await expect(activate).toBeDisabled();
+      await expect(page.getByText(/starts one research run/)).toContainText(
+        "This does not enable recurring research.",
+      );
+      await expect(page.getByText(/Saved for future publishing/)).toBeVisible();
       const state = await read();
       expect(state.canActivate).toBe(false);
       expect(state.launch).toBeNull();
-      const response = await page.request.post(api + "/setup/activate", {
+      const missingConsent = await page.request.post(api + "/setup/activate", {
         headers: { Origin: baseURL },
         data: { revision: state.revision },
+      });
+      expect(missingConsent.status()).toBe(400);
+      const response = await page.request.post(api + "/setup/activate", {
+        headers: { Origin: baseURL },
+        data: { revision: state.revision, firstResearch: true },
       });
       expect([409, 503]).toContain(response.status());
       expect((await read()).launch).toBeNull();

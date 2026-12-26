@@ -18,6 +18,9 @@ import {
   pendingSetups,
 } from "../src";
 import { connect } from "../src/connection";
+import { inventory, profile } from "./inventory-fixture";
+import { projectCredential } from "./project-credential";
+import { researchService } from "../src/research-service";
 import { launchAge } from "../src/setup-rules";
 
 const config = readDatabaseConfig(process.env);
@@ -269,10 +272,12 @@ test("repository selection survives resume, blocks duplicate assignment and reje
     });
   }
   await expect(
-    first.activate(ready.revision, { ...live, github: "revoked" }),
+    first.activate(ready.revision, { ...live, github: "revoked" }, undefined),
   ).rejects.toMatchObject({ code: "SETUP_INCOMPLETE" });
   await first.repository({ ...target, sha: "b".repeat(40) });
-  await expect(first.activate(ready.revision, live)).rejects.toMatchObject({
+  await expect(
+    first.activate(ready.revision, live, undefined),
+  ).rejects.toMatchObject({
     code: "SETUP_CHANGED",
   });
   await first.repository(null);
@@ -535,7 +540,9 @@ test("review jobs belong to one binding and only the active review can replace i
     canActivate: false,
     step: "github",
   });
-  await expect(service.activate(blocked.revision, live)).rejects.toMatchObject({
+  await expect(
+    service.activate(blocked.revision, live, undefined),
+  ).rejects.toMatchObject({
     code: "SETUP_INCOMPLETE",
   });
   expect(await initial(selected)).toBeFalse();
@@ -556,7 +563,7 @@ test("review jobs belong to one binding and only the active review can replace i
     });
     expect(await service.state(live)).toEqual(blocked);
     await expect(
-      service.activate(blocked.revision, live),
+      service.activate(blocked.revision, live, undefined),
     ).rejects.toMatchObject({
       code: "SETUP_INCOMPLETE",
     });
@@ -621,7 +628,7 @@ test("review jobs belong to one binding and only the active review can replace i
   expect(await service.state(live)).toMatchObject({ github: "ready" });
 });
 
-test("preview checkpoints preserve the active binding, isolate retries and expire when the site scope changes", async () => {
+async function preview(repositoryId: number) {
   const scope = await sites.open(qualify(""), {
     workspaceId: await workspace(),
   });
@@ -632,7 +639,7 @@ test("preview checkpoints preserve the active binding, isolate retries and expir
   const service = setupService(api, owner, scope);
   const repo = setupRepository.parse({
     installationId: 381,
-    repositoryId: 449,
+    repositoryId,
     fullName: "team/content",
     branch: "main",
     sha: "d".repeat(40),
@@ -700,6 +707,34 @@ test("preview checkpoints preserve the active binding, isolate retries and expir
   await complete(first, done);
   const ready = await service.state(live);
   expect(ready.github).toBe("ready");
+  return {
+    scope,
+    service,
+    monitor,
+    repo,
+    live,
+    first,
+    complete,
+    retry,
+    pending,
+    done,
+    ready,
+  };
+}
+test("preview checkpoints preserve the active binding, isolate retries and expire when the site scope changes", async () => {
+  const {
+    scope: { projectId },
+    service,
+    monitor,
+    repo,
+    live,
+    first,
+    complete,
+    retry,
+    pending,
+    done,
+    ready,
+  } = await preview(449);
   const launch = {
     id: randomUUID(),
     stage: "live",
@@ -747,4 +782,151 @@ test("preview checkpoints preserve the active binding, isolate retries and expir
   expect(result.setup.repository).toEqual(repo);
   expect(result.setup.githubJob).toBeUndefined();
   expect(result.setup.repositoryReview).toBeUndefined();
+});
+
+test("30A · a new activation queues one research run after the profile, with fresh access and no schedule", async () => {
+  const { scope, service } = await preview(450);
+  const { workspaceId, projectId, url } = scope;
+  const vault = randomBytes(32).toString("base64");
+  const live = { github: "ready", google: "ready", available: true } as const;
+  for (const supplier of ["openai", "dataforseo"] as const)
+    await projectCredential(
+      api,
+      owner,
+      workspaceId,
+      projectId,
+      supplier,
+      vault,
+    );
+  const search = googleService(api, owner, workspaceId, projectId, vault);
+  const grant = await search.connect(
+    {
+      subject: randomUUID(),
+      email: owner.email,
+      accessToken: randomUUID(),
+      refreshToken: randomUUID(),
+      expiresAt: new Date(Date.now() + 60000),
+      services: ["search"],
+      scopes: ["webmasters.readonly"],
+    },
+    ["search"],
+  );
+  const property = {
+    service: "search" as const,
+    name: "Studio",
+    siteUrl: url,
+    id: url,
+    timeZone: "America/Los_Angeles",
+    streamId: null,
+  };
+  const link = await search.link(grant, property);
+  const { revision, canActivate } = await service.state(live);
+  expect(canActivate).toBeTrue();
+  const legacy = {
+    id: randomUUID(),
+    stage: "website",
+    status: "queued",
+    revision,
+    error: null,
+  };
+  await admin`update site_profiles set setup=jsonb_set(setup,'{launch}',${JSON.stringify(legacy)}::text::jsonb) where project_id=${projectId}`;
+  await expect(
+    service.firstResearch(legacy.id, live, vault),
+  ).rejects.toMatchObject({ code: "SETUP_CHANGED" });
+  await service.advance(legacy.id, live);
+  expect((await service.state(live)).launch?.status).toBe("waiting");
+  expect(await service.activate(revision, live, vault)).toBeFalse();
+  await admin`update site_profiles set setup=setup-'launch' where project_id=${projectId}`;
+  const activated = await Promise.all([
+    service.activate(revision, live, vault),
+    service.activate(revision, live, vault),
+  ]);
+  expect(activated.sort()).toEqual([false, true]);
+  const id = (await service.state(live)).launch!.id;
+  expect(
+    (await pendingSetups(api)).some((row) => row.activation === id),
+  ).toBeTrue();
+  await service.advance(id, live);
+  expect((await service.state(live)).launch).toMatchObject({
+    id,
+    stage: "website",
+    status: "queued",
+  });
+  expect(await service.prepareResearch(id, live, vault)).toBeFalse();
+  await expect(service.firstResearch(id, live, vault)).rejects.toMatchObject({
+    code: "SETUP_CHANGED",
+  });
+  await admin`insert into site_inventories(workspace_id,project_id,url,exclusions,status,snapshot,profile_status) values (${workspaceId},${projectId},${url},'[]','completed',${JSON.stringify(inventory())}::text::jsonb,'unavailable')`;
+  expect(await service.prepareResearch(id, live, vault)).toBeFalse();
+  expect(await service.prepareResearch(id, live, vault)).toBeFalse();
+  expect((await service.state(live)).launch).toMatchObject({
+    id,
+    stage: "profile",
+    status: "queued",
+  });
+  expect(
+    (
+      await admin`select profile_status from site_inventories where project_id=${projectId}`
+    )[0].profile_status,
+  ).toBe("queued");
+  await admin`update site_inventories set profile_status='completed',profile=${JSON.stringify(profile)}::text::jsonb where project_id=${projectId}`;
+  await admin`update site_inventories set status='cancelled' where project_id=${projectId}`;
+  await expect(service.prepareResearch(id, live, vault)).rejects.toMatchObject({
+    code: "INVENTORY_FAILED",
+  });
+  await admin`update site_inventories set status='completed' where project_id=${projectId}`;
+  expect(await service.prepareResearch(id, live, vault)).toBeTrue();
+  const research = researchService(
+    api,
+    owner,
+    { workspaceId, projectId },
+    vault,
+  );
+  await expect(
+    service.firstResearch(id, { ...live, google: "revoked" }, vault),
+  ).rejects.toMatchObject({ code: "SETUP_CHANGED" });
+  await expect(
+    service.firstResearch(id, { ...live, github: "changed" }, vault),
+  ).rejects.toMatchObject({ code: "SETUP_CHANGED" });
+  await search.unlink(link);
+  await search.link(grant, property);
+  await expect(service.firstResearch(id, live, vault)).rejects.toMatchObject({
+    code: "SETUP_CHANGED",
+  });
+  expect((await research.dashboard()).runs).toHaveLength(0);
+  expect(
+    await service.activate((await service.state(live)).revision, live, vault),
+  ).toBeTrue();
+  const current = (await service.state(live)).launch!.id;
+  expect(current).not.toBe(id);
+  const dispatch = () => service.firstResearch(current, live, vault);
+  await Promise.all([dispatch(), dispatch()]);
+  await dispatch();
+  expect(
+    (await pendingSetups(api)).some((row) => row.activation === current),
+  ).toBeFalse();
+  const result = await research.dashboard();
+  expect(result.runs).toHaveLength(1);
+  expect(result.runs[0]).toMatchObject({
+    id: current,
+    scheduled: false,
+    shadow: false,
+    policy: "default",
+    status: "queued",
+  });
+  expect(result.schedule.enabled).toBeFalse();
+  expect((await service.state(live)).launch).toMatchObject({
+    status: "queued",
+    stage: "research",
+    research: { status: "queued" },
+  });
+  await admin`update research_runs set status='completed',next_at=null,finished_at=now(),result='{"passed":4,"measured":8}'::jsonb where id=${current}`;
+  expect((await service.state(live)).launch).toMatchObject({
+    status: "complete",
+    stage: "research",
+    research: { status: "completed", passed: 4, measured: 8 },
+  });
+  expect(
+    await service.activate((await service.state(live)).revision, live, vault),
+  ).toBeFalse();
 });

@@ -19,5 +19,8 @@ export type WebsiteSetup = {
   search?: { linkId: string; date: string };
   inspection?: string;
   inspectionFailed?: boolean;
-  launch?: SetupLaunch & { revision: string };
+  launch?: Omit<SetupLaunch, "research"> & {
+    revision: string;
+    researchAuthorization?: string;
+  };
 };

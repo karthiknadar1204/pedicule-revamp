@@ -136,6 +136,9 @@ function checks(site: SetupState) {
   };
 }
 const errors = {
+  RESEARCH_NOT_READY:
+    "Review the website profile, repository and research providers.",
+  REQUEST_CONFLICT: "Research is already running for this project.",
   SETUP_INTERRUPTED: "Setup was interrupted. Enable automation to retry.",
   INVENTORY_FAILED:
     "Retry the website scan in Brand settings before continuing.",
@@ -168,7 +171,7 @@ function Activation({ site }: { site: SetupState }) {
         await send(
           projectAPI(site) + "/setup/activate",
           "POST",
-          { revision: site.revision },
+          { revision: site.revision, firstResearch: true },
           errors,
         );
       } finally {
@@ -219,25 +222,49 @@ function Activation({ site }: { site: SetupState }) {
         <span>
           Review articles before publication
           <span className="block text-xs font-normal text-muted-foreground">
-            {site.preferences.review
-              ? "Hold each article for your review."
-              : "Publish automatically once all checks pass."}
+            Saved for future publishing. Research does not change your website.
           </span>
         </span>
       </Label>
       {launch && (
         <section
           className="grid gap-2 rounded-lg border p-4"
-          aria-label="First article"
+          aria-label="Setup progress"
           aria-live="polite"
         >
-          <h2>First article</h2>
+          <h2>{launch.research ? "First research run" : "Setup progress"}</h2>
           <div className="flex items-center gap-2">
             {["queued", "running"].includes(launch.status) && (
               <LoaderCircle className="size-4 animate-spin" />
             )}
-            {stage[launch.stage]} · {launch.status}
+            {launch.research?.step || stage[launch.stage]} ·{" "}
+            {launch.research?.status ?? launch.status}
           </div>
+          {launch.research && (
+            <>
+              {launch.research.status === "completed" && (
+                <p className="text-muted-foreground">
+                  {launch.research.measured} keywords measured ·{" "}
+                  {launch.research.passed} passed
+                </p>
+              )}
+              {launch.research.reason && (
+                <p className="text-muted-foreground">
+                  {launch.research.reason}
+                </p>
+              )}
+              <Link
+                className={buttonVariants({
+                  variant: "outline",
+                  size: "sm",
+                  className: "w-fit",
+                })}
+                href={`/dashboard?workspace=${site.workspaceId}&project=${site.projectId}&view=search&section=research`}
+              >
+                View research <ArrowRight />
+              </Link>
+            </>
+          )}
           {launch.status === "waiting" && !launch.error && (
             <p className="text-muted-foreground">
               Waiting for {stage[launch.stage].toLowerCase()} before work can
@@ -261,6 +288,11 @@ function Activation({ site }: { site: SetupState }) {
                 : "Complete the remaining checks to enable automation. Monitoring is available separately."}
             </p>
           )}
+          <p className="text-sm text-muted-foreground">
+            Enabling automation starts one research run after your website
+            profile is ready. Your connected AI and DataForSEO accounts may
+            incur charges. This does not enable recurring research.
+          </p>
           <Button
             className="h-10"
             disabled={pending || !site.canActivate}
@@ -460,7 +492,7 @@ export function Setup({
           {step === "website" && site.verified
             ? "Review your business profile and market. You can correct these details in preferences."
             : step === "activate" && site.active
-              ? "Track the first article and check the connections it needs."
+              ? "Check setup progress and follow your first research run."
               : current.detail}
         </p>
         {error && (

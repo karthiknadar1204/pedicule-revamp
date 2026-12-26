@@ -77,6 +77,16 @@ export function newScan(
         }),
   };
 }
+export function queueProfile(): Partial<Inventory> {
+  return {
+    profileStatus: "queued",
+    profileAttempts: 0,
+    profileError: null,
+    profileJob: null,
+    delivery: null,
+    nextAt: new Date(),
+  };
+}
 function presentation(site: Site, row: Inventory): WebsiteInventory {
   const {
     id,
@@ -247,14 +257,7 @@ export function inventoryService(
       if (["running", "queued"].includes(run.profileStatus)) return { id };
       if (run.profileStatus === "uncertain")
         throw new WorkspaceError(409, "QUEUE_CHANGED");
-      return save(tx, site!, {
-        profileStatus: "queued",
-        profileAttempts: 0,
-        profileError: null,
-        profileJob: null,
-        delivery: null,
-        nextAt: new Date(),
-      });
+      return save(tx, site!, queueProfile());
     });
   }
   function edit(id: string | null, profile: WebsiteProfile) {
