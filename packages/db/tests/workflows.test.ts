@@ -317,6 +317,39 @@ test("an unexpired claim stays exclusive and stale generations lose authority af
   ]);
 });
 
+test("a different operation on a busy connection waits without consuming an attempt", async () => {
+  const { service, input } = await project("Busy");
+  const first = await service.start(input);
+  const second = await service.start({
+    ...input,
+    mode: "test",
+    requestKey: randomUUID(),
+  });
+  await db`update workflow_operations set status='running',claim=${randomUUID()},attempts=1,
+    next_at=now()+interval '2 minutes' where id=${first.id}`;
+  const [event] = await dueWorkflows(api, second.id);
+  const wait = await unconfigured.run(event!, randomUUID(), "probe");
+  expect(wait?.event).toEqual({ ...event!, generation: 2 });
+  expect((await service.list()).find((x) => x.id === second.id)).toMatchObject({
+    attempts: 0,
+    stage: "probe",
+    status: "waiting",
+    canCancel: true,
+    costMicros: null,
+  });
+  expect(await dueWorkflows(api, second.id)).toEqual([]);
+  await service.cancel(first.id);
+  await db`update workflow_operations set next_at=now() where id=${second.id}`;
+  const [next] = await dueWorkflows(api, second.id);
+  expect(next).toEqual(wait!.event);
+  await unconfigured.run(next!, randomUUID(), "probe");
+  expect((await service.list()).find((x) => x.id === second.id)).toMatchObject({
+    status: "failed",
+    error: "CONNECTION_UNAVAILABLE",
+    costMicros: null,
+  });
+});
+
 test("a worker crash at the attempt limit does not block other projects or duplicate recovered receipts", async () => {
   const exhausted = await project("Exhausted");
   const failed = await exhausted.service.start(exhausted.input);

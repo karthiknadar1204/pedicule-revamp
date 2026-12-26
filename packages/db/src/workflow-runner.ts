@@ -76,17 +76,39 @@ function wake(op: Operation, when: Date): Wake {
     },
   };
 }
-async function delay(op: Operation, save: Update) {
-  const when = new Date(Date.now() + Math.min(16, 2 ** op.attempts) * minute);
+async function waitForTurn(tx: Tx, op: Operation) {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${op.connectionId}, 2))`,
+  );
+  const [busy] = await tx
+    .select({ id: operations.id })
+    .from(operations)
+    .where(
+      and(
+        matches(op, operations),
+        eq(operations.connectionId, op.connectionId),
+        sql`${operations.id} <> ${op.id}`,
+        sql`(${operations.status}='running' or
+       (${op.stage} <> 'collect' and ${operations.stage}='collect' and ${operations.nextAt} is not null))`,
+      ),
+    )
+    .limit(1);
+  return !!busy;
+}
+async function wait(op: Operation, save: Update, when: Date, change: Change) {
   const next = wake(op, when);
   await save({
+    ...change,
     generation: next.event.generation,
     status: "waiting",
     nextAt: when,
     claim: null,
-    error: "PROVIDER_RETRY",
   });
   return next;
+}
+function delay(op: Operation, save: Update) {
+  const when = new Date(Date.now() + Math.min(16, 2 ** op.attempts) * minute);
+  return wait(op, save, when, { error: "PROVIDER_RETRY", submittedAt: null });
 }
 async function interrupted(database: Database, event: WorkflowEvent) {
   return locked(database, event, async (_tx, op, _actor, save) => {
@@ -216,24 +238,18 @@ async function record(
       });
       return;
     }
-    const next = wake(op, new Date(Date.now() + 5000));
-    await save({
+    return wait(op, save, new Date(Date.now() + 5000), {
       stage: "collect",
       responseId: result.responseId,
-      status: "waiting",
-      claim: null,
-      generation: next.event.generation,
-      nextAt: new Date(next.at),
       error: null,
     });
-    return next;
   }
   if (op.stage === "collect" || result.status === "uncertain") {
     await save(terminal("uncertain", "RECEIPT_REQUIRED"));
     return;
   }
   if (result.status === "retry" && op.attempts < maxAttempts)
-    return delay(op, (change) => save({ ...change, submittedAt: null }));
+    return delay(op, save);
   await save({
     ...terminal(
       "failed",
@@ -277,6 +293,13 @@ export function workflowRunner(
           await save(blocked(op, "AUTHORIZATION_CHANGED"));
           return;
         }
+        if (!op.claim && (await waitForTurn(tx, op))) {
+          return {
+            deferred: await wait(op, save, new Date(Date.now() + 5000), {
+              error: null,
+            }),
+          };
+        }
         let input: ProviderCall;
         try {
           input = await credential(tx, op, vault);
@@ -299,6 +322,7 @@ export function workflowRunner(
       },
     );
     if (!call) return null;
+    if (call.deferred) return call.deferred;
     if (stage === "probe") {
       const result = await provider.probe(call.input);
       const next = await locked(
