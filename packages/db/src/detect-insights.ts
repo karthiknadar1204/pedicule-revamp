@@ -49,11 +49,11 @@ type Details = {
   timing: Timing | null;
 };
 
-async function samples(
+export async function samples(
   tx: Tx,
   { workspaceId, projectId }: ProviderScope,
   records: ReportRecord[],
-): Promise<Sample[]> {
+): Promise<(Sample & { names: string[] })[]> {
   if (!records.length) return [];
   const keys = records.map((r) => ({
     id: r.checkId,
@@ -85,6 +85,7 @@ async function samples(
     const { topic, intent, timing, pending } = details;
     return {
       ...row,
+      names: details.names,
       topic,
       intent,
       interval: timing?.cadence === "weekly" ? 7 : (timing?.intervalDays ?? 1),

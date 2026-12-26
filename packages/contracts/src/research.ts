@@ -1,4 +1,5 @@
 import { z } from "zod/mini";
+import { item } from "./text";
 import { resourceId } from "./workspaces";
 
 const policy = z.enum(["default", "v2"]);
@@ -12,6 +13,7 @@ export const researchRun = z
   .check(z.refine((v) => v.shadow || !v.ignoreDead));
 export const researchSchedule = z.strictObject({
   enabled: z.boolean(),
+  blockedTopics: z.optional(z.array(item(120)).check(z.maxLength(50))),
   articlesPerWeek: z.int().check(z.minimum(1), z.maximum(7)),
   policy,
 });
@@ -38,6 +40,7 @@ export type ResearchCandidate = {
   volume: number | null;
   difficulty: number | null;
   impressions: number | null;
+  days: number | null;
   position: number | null;
   fit: number | null;
   evergreen: number | null;

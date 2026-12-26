@@ -353,6 +353,7 @@ function SearchResults({
 
 const sourceNames = {
   manual: "On demand",
+  research: "Research",
   daily: "Daily check",
   sweep: "Weekly sweep",
   confirm: "Deep confirmation",

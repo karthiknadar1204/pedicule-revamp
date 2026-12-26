@@ -216,3 +216,4 @@ export function searchService(
   }
   return { dashboard, active, mark };
 }
+export { context as searchContext };

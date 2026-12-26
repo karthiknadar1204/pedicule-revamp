@@ -11,7 +11,11 @@ import {
   type ResearchPurchase,
   type Judged,
 } from "../src/research-engine";
-import type { Candidate, JudgedCandidate } from "../src/research-choices-math";
+import {
+  selectRanked,
+  type Candidate,
+  type JudgedCandidate,
+} from "../src/research-choices-math";
 
 type Archive = {
   input: ResearchEngineInput;
@@ -20,9 +24,19 @@ type Archive = {
   judgments: Record<string, JudgedCandidate | null>;
   purchases: Record<string, Awaited<ReturnType<ResearchPurchase>>>;
   engine: ResearchEngineResult;
+  admission?: {
+    young: boolean;
+    open: string[];
+    decisions: { keyword: string; status: string }[];
+  };
 };
 type ReferenceResult = {
   order: string[];
+  screens: {
+    kept: string[];
+    filtered: string[];
+    dropped: Record<string, number>;
+  }[];
   ranked: ResearchEngineResult["ranked"];
   failedJudge: Judged[];
   deadSeeds: ResearchEngineResult["deadSeeds"];
@@ -34,7 +48,10 @@ type ReferenceResult = {
   dataforseoUsd: number;
   kdRecovery: { asked: number; recovered: number };
 };
-type Reference = typeof import("../src/research-choices-math") & {
+type Reference = Pick<
+  typeof import("../src/research-choices-math"),
+  "opportunity" | "pageTypeOf" | "passesJudge" | "kdRecoveryKeys"
+> & {
   replay: (
     input: ResearchEngineInput,
     recording: ReturnType<typeof referenceRecording>,
@@ -45,6 +62,10 @@ type Reference = typeof import("../src/research-choices-math") & {
     needed: number,
     v2: boolean,
   ) => Judged[];
+  admit: (
+    ranked: ResearchEngineResult["ranked"],
+    limits: Parameters<typeof selectRanked>[1],
+  ) => { keyword: string; backlog?: boolean }[];
 };
 
 const revision = "3926fea583125148786e5f0df4cbe95847fe0dc5";
@@ -75,20 +96,34 @@ export async function dispatchReference(checkout: string): Promise<Reference> {
     "export function shortlist(passed, dataforseoUsd, needed, v2) {",
     research(1001, 1002),
     "return shortlist; } return []; }",
+    "export function admit(passed,{needed,visibleNeeded,young:youngSite,open}){",
+    "const shadow=true, openTopics=new Set(open), weakness=new Map(), seedOf=keyword=>passed.find(c=>c.keyword===keyword).cluster;",
+    research(1025, 1026),
+    research(1030, 1048),
+    "} return added; }",
+    "const screen=filterCandidates;",
     "export async function replay(input, recording) {",
     "const {needed, visibleNeeded, v2, shadow, now, dead, backoff, openPillar, context:filterCtx} = input;",
     "const seedList=input, project=input, profile=recording, creds={billedTo:'own'}, existing={texts:filterCtx.existingTexts};",
     "const {kdCeiling, languageCode:lang}=filterCtx, {cachedKeywordSuggestions,cachedBulkKeywordDifficulty,keywordOverview,judgeCandidates,serpSnapshot,proposeSeeds,proposeKeywords,indexedArticleCount,loc}=recording;",
+    "const log=[];",
+    "const filterCandidates=(rows,ctx)=>{",
+    " const result=screen(rows,ctx), kept=result.kept.map(c=>c.keyword);",
+    " const keys=new Set(rows.map(c=>normalizeKeyword(c.keyword)).filter(Boolean));",
+    " for (const keyword of kept) keys.delete(keyword);",
+    " log.push({kept,filtered:[...keys],dropped:result.dropped});",
+    " return result;",
+    "};",
     research(527, 536),
     research(600, 643),
     research(676, 777),
     "const openNow = input.openPillar;",
     research(779, 1014),
-    "const order = passed.map(c=>c.keyword);",
+    "const order = passed.map(c=>c.keyword), screens=log.slice();",
     research(1015, 1023),
     research(1118, 1125),
     "const ranked=passed.map((c,rank)=>({...c,rank,cluster:seedOf(c.keyword),serp:weakness.get(c.keyword)??null,worth:worth(c)}));",
-    "return {order, ranked, failedJudge, deadSeeds, seeds, batches, judged, rung, keptByRung,dataforseoUsd,kdRecovery}; }",
+    "return {order, screens, ranked, failedJudge, deadSeeds, seeds, batches, judged, rung, keptByRung,dataforseoUsd,kdRecovery}; }",
   ].join("\n");
   const temp = await mkdtemp(join(tmpdir(), "research-"));
   const modulePath = join(temp, "reference.ts");
@@ -247,6 +282,32 @@ export async function compareResearch(checkout: string, archive: Archive) {
     engine,
     "Saved engine vs receipt replay",
   );
+  const screens = result.decisions.filter(
+    (d) => d.result === "filtered" || d.result === "kept",
+  );
+  let index = 0;
+  for (const { kept, filtered, dropped } of expected.screens) {
+    const group = screens.slice(index, index + filtered.length + kept.length);
+    const excluded = group.filter((d) => d.result === "filtered");
+    assert.deepEqual(
+      excluded.map((d) => d.keyword),
+      filtered,
+      "Filter exclusions at " + index,
+    );
+    assert.deepEqual(
+      group.filter((d) => d.result === "kept").map((d) => d.keyword),
+      kept,
+      "Filter survivors at " + index,
+    );
+    for (const [reason, total] of Object.entries(dropped))
+      assert.equal(
+        excluded.filter((d) => d.reason === reason).length,
+        total,
+        reason + " at " + index,
+      );
+    index += group.length;
+  }
+  assert.equal(index, screens.length, "All screen decisions compared");
   const { metrics, ranked, failedJudge, deadSeeds, shortlist, passed } = result;
   for (const key of [
     "seeds",
@@ -277,10 +338,39 @@ export async function compareResearch(checkout: string, archive: Archive) {
   );
   assert.deepEqual(failedJudge, expected.failedJudge, "Refusals");
   assert.deepEqual(ranked, expected.ranked, "Final ranking");
+  if (archive.admission) {
+    const { young, open, decisions } = archive.admission;
+    const limits = {
+      young,
+      open,
+      needed: input.needed,
+      visibleNeeded: input.visibleNeeded,
+    };
+    const admitted = ref.admit(expected.ranked, limits);
+    const actual = selectRanked(ranked, limits);
+    const byKeyword = new Map(
+      decisions.map((row) => [row.keyword, row.status]),
+    );
+    for (const row of actual) {
+      const entry = admitted.find((item) => item.keyword === row.keyword);
+      const status = !entry
+        ? "deferred"
+        : entry.backlog
+          ? "pending"
+          : "approved";
+      assert.equal(row.status, status, "Admission rank " + row.rank);
+      assert.equal(
+        byKeyword.get(row.keyword),
+        status,
+        "Saved admission rank " + row.rank,
+      );
+    }
+  }
   return {
     revision,
     requests: metrics.receipts.length,
     measurements: result.measurements.length,
+    screened: screens.length,
     judgments: metrics.judged,
     passes: passed.length,
     snapshots: shortlist.length,

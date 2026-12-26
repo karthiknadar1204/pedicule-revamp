@@ -110,7 +110,7 @@ export type KeywordReceipt = {
     | "closed";
   response: KeywordResponse | null;
   reason: string | null;
-  source: "manual" | "daily" | "sweep" | "confirm" | "refresh";
+  source: "manual" | "research" | "daily" | "sweep" | "confirm" | "refresh";
 };
 export type KeywordDashboard = {
   country: KeywordCountry;

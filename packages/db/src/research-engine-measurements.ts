@@ -45,6 +45,9 @@ export function reasonOf(error: unknown) {
   if (error instanceof ResearchPaused) throw error;
   return error instanceof Error ? error.message : String(error);
 }
+
+class UnpaidFailure extends Error {}
+
 const spending = () => ({ labsCalls: 0, labsCallsBilled: 0, costMicros: 0 });
 
 export function researchMeasurements(purchase: ResearchPurchase) {
@@ -100,8 +103,11 @@ export function researchMeasurements(purchase: ResearchPurchase) {
     account.costMicros += costMicros;
     if (labs && !cached && (status === "complete" || costMicros > 0))
       account.labsCallsBilled++;
-    if (status !== "complete")
-      throw new Error([operation, status, failure].filter(Boolean).join(" "));
+    if (status !== "complete") {
+      const message = [operation, status, failure].filter(Boolean).join(" ");
+      if (status === "failed" && !costMicros) throw new UnpaidFailure(message);
+      throw new Error(message);
+    }
     return { response, costMicros, settledAt };
   }
 
@@ -196,7 +202,8 @@ export function researchMeasurements(purchase: ResearchPurchase) {
       }
     } catch (error) {
       kdRecovery.error = reasonOf(error);
-      for (const key of keys) unresolved.add(key);
+      if (!(error instanceof UnpaidFailure))
+        for (const key of keys) unresolved.add(key);
     }
     return fill(rows);
   }

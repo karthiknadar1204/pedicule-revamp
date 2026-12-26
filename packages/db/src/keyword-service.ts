@@ -349,7 +349,11 @@ export function keywordService(
     };
     return { ...payload, signature: sign(payload, key, inputs[0]!.domain) };
   }
-  async function enqueue(tx: Tx, quote: KeywordQuote) {
+  async function enqueue(
+    tx: Tx,
+    quote: KeywordQuote,
+    source: "manual" | "research",
+  ) {
     const { inputs, key, fresh } = await prepare(tx, quote.request);
     const signature = sign(quote, key, inputs[0]!.domain);
     if (
@@ -384,7 +388,7 @@ export function keywordService(
           requesterId: actor.id,
           connectionId: key.id,
           version: key.version,
-          source: "manual" as const,
+          source,
           status: "queued" as const,
           nextAt: new Date(),
         };
@@ -393,7 +397,7 @@ export function keywordService(
   }
   async function runMany(quotes: KeywordQuote[]) {
     return write(async (tx) => {
-      for (const quote of quotes) await enqueue(tx, quote);
+      for (const quote of quotes) await enqueue(tx, quote, "manual");
     });
   }
   async function get(id: string) {
@@ -475,6 +479,8 @@ export function keywordService(
     quote,
     run: (quote: KeywordQuote) => runMany([quote]),
     runMany,
+    queueResearch: (tx: Tx, quote: KeywordQuote) =>
+      enqueue(tx, quote, "research"),
     track,
     schedule,
     balance,

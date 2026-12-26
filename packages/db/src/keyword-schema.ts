@@ -1,3 +1,4 @@
+import type { ResearchSettings } from "./research-schema";
 import type {
   KeywordCountry,
   KeywordInput,
@@ -42,6 +43,8 @@ export const keywordMarkets = pgTable(
     language: text("language").notNull(),
     tracked: jsonb("tracked").$type<TrackedTerm[]>().notNull().default([]),
     competitors: jsonb("competitors").$type<string[]>().notNull().default([]),
+    research: jsonb("research").$type<ResearchSettings>(),
+    researchAt: time("research_at"),
     enabled: boolean("enabled").notNull().default(false),
     ownerId: text("owner_id"),
     connectionId: uuid("connection_id").references(() => connections.id),
@@ -56,6 +59,9 @@ export const keywordMarkets = pgTable(
       columns: [t.workspaceId, t.projectId],
       foreignColumns: [projects.workspaceId, projects.id],
     }).onDelete("cascade"),
+    index("research_schedule")
+      .on(t.researchAt)
+      .where(sql`research_at is not null`),
     index("keyword_schedule")
       .on(t.nextAt)
       .where(sql`enabled`),

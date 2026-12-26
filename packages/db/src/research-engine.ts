@@ -196,11 +196,8 @@ function researchJudgments(needed: number, judge: ResearchEngineIO["judge"]) {
   };
 }
 
-export async function runResearchEngine(
-  input: ResearchEngineInput,
-  io: ResearchEngineIO,
-) {
-  const { needed, visibleNeeded, v2, shadow, now, openPillar } = input;
+function createSession(input: ResearchEngineInput, io: ResearchEngineIO) {
+  const { needed, visibleNeeded, v2, openPillar } = input;
   const seeds = prioritizedSeeds(input.seeds, openPillar, needed);
   const policy = researchPolicy[v2 ? "v2" : "default"];
   const seedCap = policy.batches - reservedBatches;
@@ -212,19 +209,26 @@ export async function runResearchEngine(
   const relaxed = { ...strict, kdCeiling: kdCeiling + 5, minVolume: 10 };
   const data = researchMeasurements(io.purchase);
   const review = researchJudgments(needed, io.judge);
-  const {
-    screen,
-    qualify,
-    passed,
-    failedJudge,
-    withPassed,
-    decisions,
-    judgedKeys,
-  } = review;
-  const filled = () => passed.length >= Math.max(visibleNeeded, 1);
-  let rung: Rung = 1;
-  const keptByRung: Partial<Record<Rung, number>> = {};
-  let judgeError: string | null = null;
+
+  const filled = () => review.passed.length >= Math.max(visibleNeeded, 1);
+  return {
+    input,
+    io,
+    seeds,
+    policy,
+    seedCap,
+    strict,
+    relaxed,
+    data,
+    review,
+    filled,
+  };
+}
+
+type Session = ReturnType<typeof createSession>;
+
+async function measureProposals({ io, policy, data, review, strict }: Session) {
+  const { screen, qualify, passed } = review;
   const modelFirst = {
     proposed: 0,
     measured: 0,
@@ -255,12 +259,32 @@ export async function runResearchEngine(
     modelFirst.error = reasonOf(error);
   }
   modelFirst.passed = passed.length;
-  const skipExpansion = filled();
+
+  return modelFirst;
+}
+
+async function expandSeeds(session: Session, skipExpansion: boolean) {
+  const {
+    input: { v2 },
+    seeds,
+    policy,
+    data,
+    review,
+    seedCap,
+    strict,
+    relaxed,
+    filled,
+  } = session;
+  const { screen, qualify, passed, failedJudge, withPassed } = review;
+  let rung: Rung = 1;
+  const keptByRung: Partial<Record<Rung, number>> = {};
+  let judgeError: string | null = null;
   const initial = skipExpansion ? [] : seeds.slice(0, policy.seedsPerRound);
   const { rows, errors: failures } = await data.expand(initial, "seeds");
   if (failures.length && failures.length === initial.length)
     throw new Error("All initial suggestions failed. " + failures[0]);
   const raw = await data.recover(rows, relaxed, "seeds");
+  let candidates = raw.length;
   const first = screen(raw, strict, 1);
   keptByRung[1] = first.kept.length;
   let dropped = first.dropped;
@@ -305,7 +329,7 @@ export async function runResearchEngine(
     failures.push(...backup.errors);
     const ctx = withPassed(relaxed);
     const extra = await data.recover(backup.rows, ctx, "seeds");
-    raw.push(...extra);
+    candidates += extra.length;
     const { kept } = screen(extra, ctx, 3);
     if (kept.length) {
       widened = true;
@@ -323,9 +347,55 @@ export async function runResearchEngine(
     fallback.costMicros += data.spent() - before.spent;
   }
 
+  const thin =
+    !skipExpansion && (widened || !candidates) && first.kept.length < 10;
+  return {
+    rung,
+    keptByRung,
+    judgeError,
+    failures,
+    dropped,
+    candidates,
+    fallback,
+    thin,
+  };
+}
+
+type SeedResult = Awaited<ReturnType<typeof expandSeeds>>;
+
+function nextGroup(
+  session: Session,
+  remaining: number,
+  allowance: number,
+  cap: number,
+) {
+  const { review, data } = session;
+  if (review.batches >= cap) return { size: 0, stopped: "Judge call limit" };
+  if (data.spent() >= stopMicros)
+    return { size: 0, stopped: "Keyword spending threshold" };
+  const callsLeft = allowance - data.spend.wider.labsCallsBilled;
+  if (callsLeft < 2) return { size: 0, stopped: "Wider request limit" };
+  const size = widerBatchSize(
+    remaining,
+    callsLeft,
+    data.spent(),
+    data.barren(),
+  );
+  return {
+    size,
+    stopped: size > 0 ? null : "Remaining amount below next group estimate",
+  };
+}
+
+async function exploreWider(session: Session, result: SeedResult) {
+  const { io, input, seeds, policy, data, review, strict, relaxed, filled } =
+    session;
+  const { now } = input;
+  const { kdCeiling } = strict;
+  const { screen, qualify, failedJudge, withPassed } = review;
+  const { judgeError, dropped } = result;
   const allowance = widerAllowance(input.backoff, now);
   let widerSkipped: string | null = null;
-  let oneHop = false;
   let proposeError: string | null = null;
   const wider = {
     seeds: [] as string[],
@@ -346,78 +416,101 @@ export async function runResearchEngine(
       " after two empty runs";
   if (widerRequired && !widerSkipped && data.spent() >= stopMicros)
     widerSkipped = "Keyword spending reached the wider search threshold";
-  if (widerRequired && !widerSkipped) {
-    rung = 4;
-    oneHop = canExpandTopic(input.indexedCount, dropped.kd, first.kept.length);
-    const tooHard = oneHop ? { kdCeiling, rejected: dropped.kd } : undefined;
-    try {
-      const proposed = await io.widen({ seeds, failed: failedJudge, tooHard });
-      const seen = new Set([...seeds.map(seedKey), ...input.dead]);
-      for (const seed of proposed.map(seedKey)) {
-        if (
-          !seed ||
-          seen.has(seed) ||
-          matchesBlockedTopic(seed, strict.blockedTopics)
-        )
-          continue;
-        seen.add(seed);
-        wider.seeds.push(seed);
-        if (wider.seeds.length >= policy.widerSeeds) break;
-      }
-      const cap = Math.min(policy.batches, review.batches + reservedBatches);
-      const pool: Candidate[] = [];
-      while (!filled() && wider.searched < wider.seeds.length) {
-        const callsLeft = allowance - data.spend.wider.labsCallsBilled;
-        const size = widerBatchSize(
-          wider.seeds.length - wider.searched,
-          callsLeft,
-          data.spent(),
-          data.barren(),
-        );
-        if (review.batches >= cap || size <= 0) {
-          wider.stopped =
-            review.batches >= cap
-              ? "Judge call limit"
-              : data.spent() >= stopMicros
-                ? "Keyword spending threshold"
-                : callsLeft < 2
-                  ? "Wider request limit"
-                  : "Remaining amount below next group estimate";
-          break;
-        }
-        const round = wider.seeds.slice(wider.searched, wider.searched + size);
-        wider.searched += size;
-        const expansion = await data.expand(round, "wider");
-        wider.failures.push(...expansion.errors);
-        wider.expandedFrom += expansion.expanded;
-        pool.push(...expansion.rows);
-        wider.candidates = pool.length;
-        const ctx = withPassed(relaxed);
-        const group = screen(await data.recover(pool, ctx, "wider"), ctx, 4);
-        wider.kept = group.kept.length;
-        wider.dropped = group.dropped;
-        await qualify(
-          group.kept.map((row) => ({ ...row, wider: true })),
-          4,
-          Math.min(cap, review.batches + 1),
-        );
-      }
-      if (!filled() && review.batches < cap && pool.length) {
-        const rest = screen(data.fill(pool), withPassed(relaxed), 4);
-        await qualify(
-          rest.kept.map((row) => ({ ...row, wider: true })),
-          4,
-          cap,
-        );
-      }
-      if (!pool.length && wider.failures.length)
-        proposeError = "No wider suggestions available. " + wider.failures[0];
-    } catch (error) {
-      proposeError = reasonOf(error);
-    }
-    keptByRung[4] = wider.kept;
+  if (!widerRequired || widerSkipped) {
+    return {
+      wider,
+      oneHop: false,
+      widerSkipped,
+      proposeError,
+      rung: result.rung,
+      keptByRung: result.keptByRung,
+    };
   }
+  const oneHop = canExpandTopic(
+    input.indexedCount,
+    dropped.kd,
+    result.keptByRung[1]!,
+  );
+  const tooHard = oneHop ? { kdCeiling, rejected: dropped.kd } : undefined;
+  try {
+    const proposed = await io.widen({ seeds, failed: failedJudge, tooHard });
+    const seen = new Set([...seeds.map(seedKey), ...input.dead]);
+    for (const seed of proposed.map(seedKey)) {
+      if (
+        !seed ||
+        seen.has(seed) ||
+        matchesBlockedTopic(seed, strict.blockedTopics)
+      )
+        continue;
+      seen.add(seed);
+      wider.seeds.push(seed);
+      if (wider.seeds.length >= policy.widerSeeds) break;
+    }
+    const cap = Math.min(policy.batches, review.batches + reservedBatches);
+    const pool: Candidate[] = [];
+    while (!filled() && wider.searched < wider.seeds.length) {
+      const { size, stopped } = nextGroup(
+        session,
+        wider.seeds.length - wider.searched,
+        allowance,
+        cap,
+      );
+      if (stopped) {
+        wider.stopped = stopped;
+        break;
+      }
+      const round = wider.seeds.slice(wider.searched, wider.searched + size);
+      wider.searched += size;
+      const expansion = await data.expand(round, "wider");
+      wider.failures.push(...expansion.errors);
+      wider.expandedFrom += expansion.expanded;
+      pool.push(...expansion.rows);
+      wider.candidates = pool.length;
+      const ctx = withPassed(relaxed);
+      const group = screen(await data.recover(pool, ctx, "wider"), ctx, 4);
+      wider.kept = group.kept.length;
+      wider.dropped = group.dropped;
+      await qualify(
+        group.kept.map((row) => ({ ...row, wider: true })),
+        4,
+        Math.min(cap, review.batches + 1),
+      );
+    }
+    if (!filled() && review.batches < cap && pool.length) {
+      const rest = screen(data.fill(pool), withPassed(relaxed), 4);
+      await qualify(
+        rest.kept.map((row) => ({ ...row, wider: true })),
+        4,
+        cap,
+      );
+    }
+    if (!pool.length && wider.failures.length)
+      proposeError = "No wider suggestions available. " + wider.failures[0];
+  } catch (error) {
+    proposeError = reasonOf(error);
+  }
+  return {
+    wider,
+    oneHop,
+    widerSkipped,
+    proposeError,
+    rung: 4 as const,
+    keptByRung: { ...result.keptByRung, 4: wider.kept },
+  };
+}
 
+export async function runResearchEngine(
+  input: ResearchEngineInput,
+  io: ResearchEngineIO,
+) {
+  const session = createSession(input, io);
+  const { needed, v2, shadow, now, openPillar } = input;
+  const { data, review, seeds, relaxed, filled } = session;
+  const { passed, failedJudge, decisions, judgedKeys } = review;
+  const modelFirst = await measureProposals(session);
+  const skipExpansion = filled();
+  const initial = await expandSeeds(session, skipExpansion);
+  const exploration = await exploreWider(session, initial);
   const requests = snapshotShortlist(passed, data.spent(), needed, v2);
   const { scores, serp } = await data.competition(requests, now);
   const { measurements, deadSeeds, clusters } = data.summarize(
@@ -425,18 +518,13 @@ export async function runResearchEngine(
   );
   const ranked = rankCandidates(passed, clusters, scores, openPillar);
   const { spend } = data;
-  const thin =
-    !skipExpansion && (widened || !raw.length) && first.kept.length < 10;
+
   const metrics = {
     seeds,
-    candidates: raw.length,
-    dropped,
-    failures,
+    ...initial,
+    ...exploration,
     judged: review.judged,
     batches: review.batches,
-    rung,
-    thin,
-    keptByRung,
     kdRecovery: data.kdRecovery,
     deadSeeds: {
       skipped: input.skippedDead,
@@ -444,14 +532,8 @@ export async function runResearchEngine(
     },
     modelFirst,
     skipExpansion,
-    fallback,
-    wider,
-    widerSkipped,
-    oneHop,
     serp,
     cluster: openPillar,
-    proposeError,
-    judgeError,
     v2,
     shadow,
     labsCalls: spend.seeds.labsCalls + spend.wider.labsCalls,

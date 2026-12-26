@@ -351,11 +351,17 @@ export async function runKeywordJobs(
   const access = scoped(database, scope);
   const due = await access(async (tx) => {
     const now = new Date();
-    await scheduleKeywordTasks(tx, scope, vault, now);
+    if (!receiptId) await scheduleKeywordTasks(tx, scope, vault, now);
     return tx
       .select({ id: tasks.id })
       .from(tasks)
-      .where(and(matches(scope, tasks), lte(tasks.nextAt, new Date())))
+      .where(
+        and(
+          matches(scope, tasks),
+          receiptId ? eq(tasks.id, receiptId) : undefined,
+          lte(tasks.nextAt, new Date()),
+        ),
+      )
       .orderBy(desc(eq(tasks.id, receiptId ?? sql`null`)), tasks.nextAt)
       .limit(25);
   });
