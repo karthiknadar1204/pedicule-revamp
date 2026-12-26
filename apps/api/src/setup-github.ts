@@ -240,6 +240,10 @@ export function setupGithub(
           ownerId,
         });
       }),
+    clear: (session: string, owner: string) =>
+      githubRequest(async () => {
+        await cache?.del(userKey(session, owner));
+      }),
     close: () => cache?.close(),
   };
 }
