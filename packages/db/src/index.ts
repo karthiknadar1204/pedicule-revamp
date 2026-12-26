@@ -176,3 +176,5 @@ export {
 export { searchService } from "./search-dashboard";
 export { articleSince, articleSeries } from "./search-history";
 export { modelExecution } from "./model-execution";
+export { keywordService } from "./keyword-service";
+export { dueKeywordProjects, runKeywordJobs } from "./keyword-jobs";

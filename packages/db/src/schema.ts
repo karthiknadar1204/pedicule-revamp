@@ -33,3 +33,4 @@ export * from "./verification-schema";
 export * from "./workflow-schema";
 export * from "./inventory-schema";
 export * from "./model-schema";
+export * from "./keyword-schema";

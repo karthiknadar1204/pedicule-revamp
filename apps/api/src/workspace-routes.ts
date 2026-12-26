@@ -1,3 +1,4 @@
+import { keywordRoutes } from "./keyword-routes";
 import { inventoryRoutes } from "./inventory-routes";
 import type { WorkflowControl } from "./workflows";
 import {
@@ -70,6 +71,8 @@ export function workspaceRoutes(
   const csv = limit(3 * 1024 * 1024);
   const events = limit(batchBytes);
   api.use((c, next) => {
+    if (/\/keywords\/(quote|run)$/.test(c.req.path))
+      return limit(512 * 1024)(c, next);
     if (c.req.path.endsWith("/prompts/import")) return csv(c, next);
     if (c.req.path.endsWith("/site-events/import")) return events(c, next);
     return ordinary(c, next);
@@ -275,6 +278,10 @@ export function workspaceRoutes(
     siteEventRoutes(database),
   );
   workspace.route("/projects/:projectId/reports", reports);
+  workspace.route(
+    "/projects/:projectId/keywords",
+    keywordRoutes(database, vaultKey, workflows),
+  );
   workspace.route("/projects/:projectId", libraryRoutes(database));
   workspace.route(
     "/projects/:projectId",

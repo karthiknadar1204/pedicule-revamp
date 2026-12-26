@@ -1,3 +1,4 @@
+import { keywordWorkflows } from "./keyword-workflows";
 import { repositoryReader } from "./repository-inspection";
 import { setupWorkflows } from "./setup-workflows";
 import {
@@ -25,6 +26,7 @@ import {
 type Environment = Record<string, string | undefined>;
 type Health = WorkflowHistory["service"];
 export type WorkflowControl = {
+  keywords?: (projectId: string) => Promise<void>;
   setup?: (projectId: string) => Promise<void>;
   inventory?: InventoryControl & { health: () => Promise<Health> };
   health: () => Promise<Health>;
@@ -147,6 +149,7 @@ export function createWorkflows(
     ...websiteReader,
     repository: repositoryReader(env),
   });
+  const keywords = keywordWorkflows(client, database, vault);
   const setup = setupWorkflows(client, database, vault, env, inventory.control);
   const handler = serve({
     client,
@@ -157,6 +160,8 @@ export function createWorkflows(
       inventory.maintain,
       setup.runner,
       setup.recover,
+      keywords.worker,
+      keywords.recover,
     ],
   });
   let lastPulse = 0;
@@ -186,6 +191,7 @@ export function createWorkflows(
     health: vault ? health : async (): Promise<Health> => "misconfigured",
     inventory: { ...inventory.control, health },
     setup: setup.dispatch,
+    keywords: keywords.dispatch,
     dispatch,
     async cancel(id: string) {
       await client.send({ name: cancelled, id: "cancel-" + id, data: { id } });
