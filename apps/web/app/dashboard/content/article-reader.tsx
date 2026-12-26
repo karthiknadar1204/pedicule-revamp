@@ -458,6 +458,14 @@ export function Evidence({ sheet }: { sheet: EvidenceSheet }) {
 
 export function stepTitle(key: string) {
   const [stage, source, index, action, offset] = key.split("-");
+  if (stage === "review") {
+    if (index === "claim") return "Check claims · Revision " + source;
+    if (index === "rubric") return "Review quality · Revision " + source;
+    if (index === "source") return "Check source links · Revision " + source;
+    if (action === "numeric") return "Correct numerical claims";
+    if (action === "patch") return "Repair draft";
+    return "Editorial checks";
+  }
   if (stage === "plan")
     return source === "judge"
       ? "Review outline · " + index

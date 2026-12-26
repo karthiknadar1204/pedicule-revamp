@@ -116,6 +116,7 @@ function Review({
 }) {
   const params = useSearchParams();
   const { id, status, taskId, reason, nextAt, draft, plan, evidence } = data;
+  const verifying = data.stage === "verify";
   const canChange =
     editable &&
     status === "completed" &&
@@ -194,7 +195,9 @@ function Review({
           </time>
         </div>
       </header>
-      {(active(data) || reason) && (
+      {(active(data) ||
+        (reason &&
+          !(tab === "review" && data.editorial?.revisions.at(-1)?.report))) && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 p-4">
           <div className="grid min-w-0 flex-1 basis-60 gap-1">
             {active(data) && (
@@ -219,7 +222,7 @@ function Review({
                   size="sm"
                   onClick={() => confirm({ action: "resume", id })}
                 >
-                  Resume article
+                  {verifying ? "Resume verification" : "Resume article"}
                 </Button>
               )}
               <Button
@@ -227,7 +230,7 @@ function Review({
                 size="sm"
                 onClick={() => confirm({ action: "cancel", id })}
               >
-                Cancel article
+                {verifying ? "Stop verification" : "Cancel article"}
               </Button>
             </div>
           )}
@@ -551,8 +554,18 @@ export default function ArticlePage({
       )}
       {command && (
         <Confirm
-          title={prompts[command.action][0]}
-          detail={prompts[command.action][1]}
+          title={
+            article?.stage === "verify" && command.action === "cancel"
+              ? "Stop verification"
+              : article?.stage === "verify" && command.action === "resume"
+                ? "Resume verification"
+                : prompts[command.action][0]
+          }
+          detail={
+            article?.stage === "verify" && command.action === "cancel"
+              ? "Keep this revision and stop checking it. Provider requests already sent may still incur charges."
+              : prompts[command.action][1]
+          }
           command={command}
           pending={pending}
           error={error}

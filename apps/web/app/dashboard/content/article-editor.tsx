@@ -21,12 +21,13 @@ function blocksOf(source: string) {
   const blocks: string[] = [];
   let lines: string[] = [];
   let fence = "";
-  for (const line of source.split("\n")) {
+  const rows = source.split("\n");
+  for (const [index, line] of rows.entries()) {
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
     if (marker && !fence) fence = marker;
     else if (fence && marker?.startsWith(fence) && line.trim() === marker)
       fence = "";
-    if (!line && !fence && lines.length) {
+    if (!line && !fence && lines.length && index < rows.length - 1) {
       blocks.push(lines.join("\n"));
       lines = [];
     } else lines.push(line);
@@ -58,7 +59,7 @@ function TableEditor({
 }) {
   return (
     <div className="min-w-0 overflow-x-auto rounded-lg border">
-      <table className="w-full table-fixed text-left">
+      <table className="w-full text-left">
         <tbody className="divide-y">
           {rows.map(
             (row, i) =>
@@ -276,7 +277,9 @@ function Sources({ data }: { data: ArticleDetail }) {
         >
           <div className="grid min-w-0 gap-1">
             <Reference url={url}>{title || url}</Reference>
-            <span className="text-xs text-muted-foreground">{url}</span>
+            <span className="break-all text-xs text-muted-foreground">
+              {url}
+            </span>
           </div>
           <Button
             variant="outline"
@@ -382,6 +385,7 @@ export function ArticleEditor({
   }, [dirty]);
   return (
     <Tabs
+      data-article-review
       defaultValue="blocks"
       className="mx-auto w-full max-w-3xl min-w-0 gap-5"
     >
