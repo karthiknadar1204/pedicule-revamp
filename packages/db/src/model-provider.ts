@@ -148,7 +148,10 @@ export function modelPayload(
     model,
     store: false,
     instructions: system,
-    input,
+    input:
+      !judge && json
+        ? "Return a JSON object for the following data.\n" + input
+        : input,
     max_output_tokens: tokens,
     reasoning: { effort },
     ...(format && { text: { format } }),

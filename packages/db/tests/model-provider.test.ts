@@ -258,6 +258,12 @@ test("invalid generated JSON gets one bounded retry and never resubmits a succes
     maxOutputTokens: 1024,
   };
   const direct: ModelPlan = { primary: mini, fallback: null, effort: "low" };
+  for (const retry of [false, true]) {
+    expect(modelPayload(mini, generation, "low", retry)).toMatchObject({
+      input: expect.stringMatching(/json.*\n"Product"/i),
+      text: { format: { type: "json_object" } },
+    });
+  }
   const bad = readModelAttempt(
     mini,
     generation,
