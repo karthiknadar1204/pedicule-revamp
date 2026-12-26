@@ -8,6 +8,7 @@ import type {
   WriterAnswer,
   WriterTask,
 } from "@repo/contracts";
+import { articlePreview } from "./article-preview";
 import { changeEditorial } from "./editorial-service";
 import type { Database } from "./index";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -135,6 +136,7 @@ export function articleService(
         preferences: prefs
           ? {
               review: prefs.review,
+              author: prefs.author ?? null,
               houseRules: prefs.houseRules,
               disabledTypes: prefs.disabledTypes,
               disabledBlocks: prefs.disabledBlocks,
@@ -145,7 +147,7 @@ export function articleService(
   }
   async function detail(id: string): Promise<ArticleDetail> {
     return access("reports.read", async (tx) => {
-      const { site } = await researchSite(tx, scope);
+      const { site, prefs } = await researchSite(tx, scope);
       const [row] = await tx
         .select({
           ...summary,
@@ -161,8 +163,10 @@ export function articleService(
         .from(runs)
         .where(and(forSite(required(site).url), eq(runs.id, id)));
       const data = required(row);
+      const article = dates(data);
       return {
-        ...dates(data),
+        ...article,
+        preview: articlePreview(article, required(prefs)),
         unread: data.unread ?? data.evidence?.unread ?? [],
       };
     });

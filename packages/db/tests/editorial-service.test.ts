@@ -24,6 +24,7 @@ import {
   siteProfiles,
 } from "../src/schema";
 import { setupService } from "../src/setup";
+import { articlePreview } from "../src/article-preview";
 import { newHistory } from "../src/editorial-service";
 import { defaultWriter } from "../src/article-input";
 import { leaseFor } from "../src/article-provider";
@@ -497,4 +498,70 @@ test("a waiting review stays visible after the hundred most recent attempts", as
   await service.change({ ...cursor(draft), action: "approve" });
   expect((await service.pending()).articles).toHaveLength(0);
   expect((await service.dashboard()).articles).toHaveLength(100);
+});
+
+test("search metadata follows the article, visible answers, site and owner byline without inventing a publication", async () => {
+  const { scope, service, setup } = await project("Article preview");
+  const saved = await manuscript(scope, "registration period");
+  const first = await service.detail(saved.id);
+  const preview = first.preview!;
+  expect(preview.author).toMatchObject({
+    "@type": "Organization",
+    name: profile.name,
+  });
+  expect(preview.schema).not.toHaveProperty("@graph");
+  expect(preview.published).toBe(first.editorial!.revisions[0]!.at);
+  const author = {
+    name: "Alex Lee",
+    url: "https://school.example.org/team/alex",
+  };
+  await setup.edit({ author });
+  await service.change({ ...cursor(saved), action: "approve" });
+  const approved = await service.detail(saved.id);
+  expect(approved.preview!.schema).toMatchObject({
+    author: { "@type": "Person", ...author },
+    publisher: preview.author,
+    dateModified: preview.modified,
+    datePublished: preview.published,
+  });
+  const draft = {
+    ...first.draft!,
+    markdown:
+      "# Guide\n\n~~~\n" +
+      "code ".repeat(600) +
+      "\n~~~\n\n- Unrelated list\n\nVisit the [registration page](https://school.example.org/enroll). Later dates differ.\n\n## Questions\n\n### Where?\n\n**Online** [here](https://school.example.org).",
+    faqHeading: "Questions",
+    faq: [
+      {
+        question: "Where?",
+        answer: "**Online** [here](https://school.example.org).",
+      },
+    ],
+  };
+  const target = website(scope) + "classes/how-to-register";
+  const metadata = articlePreview(
+    { ...first, target, draft, plan: { ...first.plan!, description: "" } },
+    { language: "en" },
+  )!;
+  expect(metadata.excerpt).toBe("Visit the registration page.");
+  expect(metadata.minutes).toBe(1);
+  expect(metadata.words).toBeLessThan(20);
+  expect(metadata.schema["@graph"]).toMatchObject([
+    { mainEntityOfPage: { "@id": target } },
+    {
+      "@type": "FAQPage",
+      mainEntity: [
+        { name: "Where?", acceptedAnswer: { text: "Online here." } },
+      ],
+    },
+  ]);
+  const long = articlePreview(
+    {
+      ...first,
+      plan: { ...first.plan!, description: "Evening classes ".repeat(20) },
+    },
+    { language: "en" },
+  )!;
+  expect(long.excerpt.length).toBeLessThanOrEqual(155);
+  expect(long.excerpt).toMatch(/(?:Evening|classes)\.\.\.$/);
 });

@@ -78,6 +78,16 @@ export type ArticleSummary = {
   taskId: string | null;
 };
 export type ArticleDetail = ArticleSummary & {
+  preview?: {
+    url: string;
+    excerpt: string;
+    author: { name: string; url?: string };
+    words: number;
+    minutes: number;
+    published: string;
+    modified: string;
+    schema: Record<string, unknown>;
+  } | null;
   editorial?: EditorialHistory | null;
   evidence: EvidenceSheet | null;
   plan: ArticlePlan | null;

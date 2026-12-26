@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -25,7 +25,14 @@ import { useMutation } from "../mutation";
 import { time, usd } from "../providers/format";
 import { dateLabel } from "../search/performance";
 import { active, modes } from "./article-controls";
-import { Draft, Evidence, Plan, Receipts, stepTitle } from "./article-reader";
+import {
+  Draft,
+  Evidence,
+  Plan,
+  Receipts,
+  Reference,
+  stepTitle,
+} from "./article-reader";
 import { ArticleStatus } from "./articles";
 import { Confirm } from "./controls";
 import { Checks, Revisions } from "./editorial-report";
@@ -133,18 +140,8 @@ function Review({
   const panel = useRef<HTMLDivElement>(null);
   const offsets = useRef(new Map<string, number>());
   const title = data.title || data.keyword;
-  const words = useMemo(() => {
-    if (!draft) return null;
-    const prose = draft.markdown
-      .replace(/^# .+\n/, "")
-      .replace(/\]\([^)]+\)/g, "]");
-    const segments = new Intl.Segmenter(undefined, {
-      granularity: "word",
-    }).segment(prose);
-    let count = 0;
-    for (const segment of segments) if (segment.isWordLike) count++;
-    return count;
-  }, [draft]);
+  const { preview } = data;
+  const modified = preview?.modified ?? data.updatedAt;
   function change(value: string) {
     const url = new URL(location.href);
     url.searchParams.set("tab", value);
@@ -185,14 +182,14 @@ function Review({
               {data.keyword}
             </span>
           )}
-          {words != null && (
+          {preview && (
             <span>
-              {words.toLocaleString("en")} words ·{" "}
-              {Math.max(1, Math.round(words / 200))} min read
+              {preview.words.toLocaleString("en")} words · {preview.minutes} min
+              read
             </span>
           )}
-          <time title={time(data.updatedAt)} dateTime={data.updatedAt}>
-            Updated {dateLabel(data.updatedAt)}
+          <time title={time(modified)} dateTime={modified}>
+            Updated {dateLabel(modified)}
           </time>
         </div>
       </header>
@@ -349,20 +346,39 @@ function Review({
                 ))}
               </dl>
             </section>
-            {plan && draft && (
+            {plan && preview && (
               <section
                 className="grid min-w-0 gap-2 border-t pt-4"
                 aria-label="Search preview"
               >
                 <h2 className="text-sm font-medium">Search preview</h2>
                 <p className="break-all text-xs text-muted-foreground">
-                  {data.target ||
-                    (evidence?.site.url.replace(/\/$/, "") ?? "") +
-                      "/" +
-                      plan.slug}
+                  {preview.url}
                 </p>
                 <p className="text-sm font-medium text-chart-1">{plan.title}</p>
-                <p className="text-muted-foreground">{plan.description}</p>
+                <p className="text-muted-foreground">{preview.excerpt}</p>
+                <p className="break-words">
+                  By{" "}
+                  {preview.author.url ? (
+                    <Reference url={preview.author.url}>
+                      {preview.author.name}
+                    </Reference>
+                  ) : (
+                    preview.author.name
+                  )}
+                </p>
+                <details className="min-w-0 border-t pt-3">
+                  <summary className="cursor-pointer text-sm font-medium">
+                    Structured data
+                  </summary>
+                  <p className="mt-2 text-muted-foreground">
+                    Preview only. Dates reflect the first draft and latest
+                    revision. The website sets the publication date.
+                  </p>
+                  <pre className="mt-3 overflow-x-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    {JSON.stringify(preview.schema, null, 2)}
+                  </pre>
+                </details>
               </section>
             )}
           </aside>

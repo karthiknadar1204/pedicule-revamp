@@ -968,10 +968,12 @@ test("34 · editorial decisions require explicit consent and share a version acr
     expect(
       await cli(server.url, reviewer, "set_editorial_preferences", {
         review: true,
+        author: { name: "Ava Chen", url: "https://example.org/about" },
         houseRules: "Use the terminology in our support guides.",
       }),
     ).toMatchObject({
       review: true,
+      author: { name: "Ava Chen", url: "https://example.org/about" },
       houseRules: "Use the terminology in our support guides.",
     });
     expect(

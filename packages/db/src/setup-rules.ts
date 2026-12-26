@@ -94,6 +94,7 @@ export function editorial(
   });
   return {
     review,
+    ...(parsed.data.author ? { author: parsed.data.author } : {}),
     houseRules: houseRules.trim(),
     launchDate,
     ownerFacts,

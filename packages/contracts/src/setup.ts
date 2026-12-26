@@ -6,6 +6,7 @@ import { z } from "zod/mini";
 import type { Qualification } from "./qualification";
 import type { SetupGithubStatus, SetupRepository } from "./setup-github";
 import { resourceId } from "./workspaces";
+import { safeUrl } from "./receipt-values";
 import { bounded, item } from "./text";
 
 export const setupMarkets = [
@@ -38,7 +39,12 @@ export const articleBlocks = [
   "visuals",
   "faq",
 ] as const;
+const author = z.strictObject({
+  name: item(120).check(z.regex(/^[^<>\r\n]+$/)),
+  url: z.optional(item(2048).check(z.refine(safeUrl))),
+});
 export type SetupPreferences = {
+  author?: z.infer<typeof author> | null;
   company: string;
   description: string;
   country: string;
@@ -95,6 +101,7 @@ export const setupEdit = z.strictObject({
     ),
   ),
   review: z.optional(z.boolean()),
+  author: z.optional(z.nullable(author)),
   houseRules: z.optional(bounded(2000)),
   ownerFacts: z.optional(ownerFacts),
   disabledTypes: z.optional(disabled(articleTypes, 2)),

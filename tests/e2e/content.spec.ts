@@ -553,6 +553,15 @@ test("34 · Approvals are revision-specific, stale edits are refused and restori
       page.getByRole("heading", { name: "Editorial score" }),
     ).toBeVisible();
     await expect(button(page, "Score 100/100")).toBeVisible();
+    const preview = page.getByRole("region", { name: "Search preview" });
+    await preview.getByText("Structured data", { exact: true }).click();
+    const schema = JSON.parse(await preview.locator("pre").innerText());
+    const article = schema["@graph"]?.[0] ?? schema;
+    expect(article.author["@type"]).toBe("Organization");
+    expect(article.headline).toBe(ready.title);
+    expect(article.description.length).toBeLessThanOrEqual(155);
+    expect(article.dateModified).toBe(article.datePublished);
+    await preview.getByText("Structured data", { exact: true }).click();
     await expect(page.getByRole("list", { name: "Claims" })).toContainText(
       "Supported",
     );

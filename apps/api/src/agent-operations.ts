@@ -525,9 +525,10 @@ export const operations = [
   ),
   operation(
     "set_editorial_preferences",
-    "Update house rules, excluded article formats or blocks and review policy. Setting review to false enables automatic approval of future successful reviews. Existing drafts keep their current state.",
+    "Update the author (null for the site organization), house rules, excluded article formats or blocks and review policy. Setting review to false enables automatic approval of future successful reviews. Existing drafts keep their current state.",
     z.strictObject({
       review: setupEdit.shape.review,
+      author: setupEdit.shape.author,
       houseRules: setupEdit.shape.houseRules,
       disabledTypes: setupEdit.shape.disabledTypes,
       disabledBlocks: setupEdit.shape.disabledBlocks,
