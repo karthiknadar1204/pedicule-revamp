@@ -30,6 +30,10 @@ const geometry = new Set(
 );
 function permitted(name: string, value: string) {
   if (name === "fill" || name === "stroke") return paint.test(value);
+  if (name === "font-size" && /^\d+(?:\.\d+)?px$/.test(value)) return true;
+  if (name === "font-weight" && /^(?:normal|bold)$/.test(value)) return true;
+  if (name === "dominant-baseline")
+    return /^(?:central|middle|alphabetic|hanging)$/.test(value);
   if (geometry.has(name)) return /^[\d\s.,%+-]{1,40}$/.test(value);
   if (name === "d" || name === "points")
     return /^[mlvhcsqtaz\d.e+\s,-]+$/i.test(value);
@@ -44,7 +48,8 @@ function permitted(name: string, value: string) {
   return false;
 }
 export function illustrationLayer(reply: string) {
-  const svg = reply.match(/<svg\b[^>]*>([\s\S]*?)<\/svg>/)?.[1];
+  const match = reply.match(/<svg\b([^>]*)>([\s\S]*?)<\/svg>/);
+  const svg = match?.[2];
   if (!svg || svg.length > 40000) return null;
   const markup = svg.replace(
     /<!--[\s\S]*?-->|<(?:title|desc)>[^<]*<\/(?:title|desc)>/g,
@@ -71,9 +76,12 @@ export function illustrationLayer(reply: string) {
       continue;
     }
     const attributes = new Map<string, string>();
-    for (const attr of tag[3]!.matchAll(/\s+([a-z-]+)\s*=\s*(["'])(.*?)\2/g)) {
+    for (const attr of tag[3]!.matchAll(
+      /\s+([a-z][a-z0-9-]*)\s*=\s*(["'])(.*?)\2/g,
+    )) {
       if (permitted(attr[1]!, attr[3]!)) attributes.set(attr[1]!, attr[3]!);
     }
+    if (name === "text" || name === "tspan") attributes.set("stroke", "none");
     const fullRect =
       name === "rect" &&
       ["1600", "100%"].includes(attributes.get("width") ?? "") &&
@@ -86,7 +94,17 @@ export function illustrationLayer(reply: string) {
     out += tag[4] ? "/>" : ">";
     if (!tag[4]) stack.push(name);
   }
-  return !stack.length && drawn ? out : null;
+  if (stack.length || !drawn) return null;
+  const inherited = new Map<string, string>();
+  for (const m of match![1]!.matchAll(
+    /\s+(font-size|font-weight|direction|text-anchor|fill|stroke|stroke-width|stroke-linecap|stroke-linejoin)\s*=\s*(["'])([^"']+)\2/g,
+  )) {
+    if (permitted(m[1]!, m[3]!)) inherited.set(m[1]!, m[3]!);
+  }
+  const attributes = [...inherited]
+    .map(([k, v]) => " " + k + '="' + xml(v) + '"')
+    .join("");
+  return attributes ? "<g" + attributes + ">" + out + "</g>" : out;
 }
 
 export function articlePalette(
@@ -235,7 +253,257 @@ const normalized = (s: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim();
-type Rendered = Pick<ArticleDraft, "markdown" | "faqHeading">;
+type Rendered = Pick<ArticleDraft, "markdown" | "faqHeading"> &
+  Partial<Pick<ArticleDraft, "citations">>;
+function figureEntries(reply: string): unknown[] {
+  if (reply.length > 100_000) return [];
+  if (reply.trimStart().startsWith("{")) {
+    try {
+      const data: unknown = JSON.parse(reply);
+      return object(data) && Array.isArray(data.figures)
+        ? data.figures.filter((f) => object(f) && Array.isArray(f.factIds))
+        : [];
+    } catch {
+      return [];
+    }
+  }
+  return reply
+    .split(/^===[ \t]+FIGURE[ \t]*\r?$/gm)
+    .slice(1)
+    .flatMap((block) => {
+      const metadata = block.split(/<svg\b/)[0]!;
+      const field = (name: string) =>
+        metadata
+          .match(new RegExp("^" + name + ":[ \\t]*(.+)$", "im"))?.[1]
+          ?.trim();
+      const section = Number(field("SECTION"));
+      const alt = field("ALT");
+      const caption = field("CAPTION") ?? alt;
+      const ids = field("FACTS");
+      const factIds = ids?.split(/[,\s]+/).filter(Boolean);
+      const chart = field("BARS");
+      let values: unknown;
+      if (chart) {
+        try {
+          values = JSON.parse(chart);
+        } catch {
+          return [];
+        }
+      }
+      return [
+        {
+          section,
+          alt,
+          caption,
+          factIds,
+          kind: chart ? "chart" : "diagram",
+          bars: values,
+          svg: block.match(/<svg\b[^>]*>[\s\S]*?<\/svg>/)?.[0],
+        },
+      ];
+    });
+}
+
+function unpackDrawing(value: string) {
+  if (value.length > 40_000) return "";
+  if (!value.startsWith("{")) return value;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(value);
+  } catch {
+    const quoted = value.match(/"content"\s*:\s*("(?:[^"\\]|\\.)*")/)?.[1];
+    if (!quoted) return "";
+    try {
+      raw = { type: "svg", content: JSON.parse(quoted) };
+    } catch {
+      return "";
+    }
+  }
+  if (!object(raw)) return "";
+  if (raw.type === "svg" && typeof raw.content === "string")
+    return raw.content.trim();
+  if (
+    typeof raw.viewBox !== "string" ||
+    !/^0 0 1200 \d{3}$/.test(raw.viewBox) ||
+    !Array.isArray(raw.elements) ||
+    raw.elements.length > 600
+  )
+    return "";
+  const tags: string[] = [];
+  for (const row of raw.elements) {
+    if (
+      !object(row) ||
+      typeof row.type !== "string" ||
+      !/^(?:path|line|circle|rect|ellipse|polygon|polyline|text)$/.test(
+        row.type,
+      )
+    )
+      return "";
+    let tag = "<" + row.type;
+    for (const [name, attr] of Object.entries(row)) {
+      if (
+        (typeof attr === "number" || typeof attr === "string") &&
+        permitted(name, String(attr))
+      )
+        tag += " " + name + '="' + xml(String(attr)) + '"';
+    }
+    if (row.type === "text") {
+      if (typeof row.text !== "string" || !row.text.trim()) return "";
+      tag += ">" + xml(row.text) + "</text>";
+    } else tag += "/>";
+    tags.push(tag);
+  }
+  return '<svg viewBox="' + raw.viewBox + '">' + tags.join("") + "</svg>";
+}
+
+function fitLabels(markup: string) {
+  const numeric = (tag: string, key: string) =>
+    Number(tag.match(new RegExp(" " + key + '="([0-9.]+)(?:px)?"'))?.[1]);
+  const boxes = [...markup.matchAll(/<rect\b[^>]*>/g)].map(([tag]) => ({
+    x: numeric(tag, "x"),
+    y: numeric(tag, "y"),
+    width: numeric(tag, "width"),
+    height: numeric(tag, "height"),
+  }));
+  return markup.replace(
+    /<text\b[^>]*>([^<>]+)<\/text>/g,
+    (all: string, value: string) => {
+      if (!all.includes('text-anchor="middle"')) return all;
+      const x = numeric(all, "x"),
+        y = numeric(all, "y"),
+        size = numeric(all, "font-size");
+      const bounds = boxes.filter(
+        (b) => x > b.x && x < b.x + b.width && y > b.y && y < b.y + b.height,
+      );
+      const width =
+        Math.floor(
+          Math.min(
+            ...bounds.map((b) => 2 * Math.min(x - b.x, b.x + b.width - x)),
+          ),
+        ) - 28;
+      const units = [...value].reduce(
+        (sum, ch) =>
+          sum + (/[\p{Script=Han}\p{Script=Hangul}]/u.test(ch) ? 1 : 0.58),
+        0,
+      );
+      if (
+        !Number.isFinite(width) ||
+        width <= 0 ||
+        !Number.isFinite(size) ||
+        units * size <= width
+      )
+        return all;
+      return all.replace(
+        "<text ",
+        '<text textLength="' + width + '" lengthAdjust="spacingAndGlyphs" ',
+      );
+    },
+  );
+}
+
+function diagram(svg: string) {
+  const root = svg.match(/^\s*<svg\b([^<>]*)>/)?.[1];
+  const size = root?.match(
+    /\sviewBox\s*=\s*["']\s*0[,\s]+0[,\s]+1200[,\s]+(\d{3})\s*["']/,
+  );
+  const height = Number(size?.[1]);
+  if (!root || !size || height < 160 || height > 700) return;
+  const layer = illustrationLayer(svg);
+  if (!layer || !/<text\b[^>]*>[\s\S]*?\S[\s\S]*?<\/text>/.test(layer)) return;
+  const labels = layer.replace(/<[^>]*>/g, " ").trim();
+  if (!labels) return;
+  return { height, labels, contents: fitLabels(layer) };
+}
+
+function splitLabel(value: string, max: number) {
+  const lines: string[] = [];
+  for (const word of value.split(/\s+/)) {
+    const current = lines.at(-1);
+    if (!current || current.length + 1 + word.length > max) lines.push(word);
+    else lines[lines.length - 1] = current + " " + word;
+  }
+  return lines;
+}
+function citedFlow(
+  draft: Rendered,
+  heading: string,
+  quotes: ReturnType<typeof articleEvidence>,
+  palette: Palette,
+) {
+  const block = draft.markdown
+    .split(/^##[ \t]+/gm)
+    .slice(1)
+    .find((section) => section.split("\n")[0]?.trim() === heading);
+  if (!block) return;
+  const assigned = draft.citations?.filter((c) => c.section === heading) ?? [];
+  const ids = new Set<string>();
+  const rows: string[][] = [];
+  for (const line of block.split("\n")) {
+    const step = line.match(/^\s*\d+[.)]\s+\*\*([^*]+)\*\*/)?.[1];
+    const parts = line.trim().startsWith("|")
+      ? line.split("|").slice(1, 3)
+      : [];
+    const cells = (step ? [step] : parts).map((x) =>
+      label(x.replace(/\*\*/g, "")),
+    );
+    if (!cells.length || cells.some((v) => !v)) continue;
+    const matching = quotes.filter(
+      (q) =>
+        line.includes("](" + q.url + ")") &&
+        assigned.some((c) => c.url === q.url && c.factIds.includes(q.id)),
+    );
+    if (!matching.length) continue;
+    for (const q of matching) ids.add(q.id);
+    rows.push(cells);
+  }
+  const columns = rows[0]?.length;
+  if (
+    rows.length < 2 ||
+    rows.length > 5 ||
+    rows.some((row) => row.length !== columns)
+  )
+    return;
+  const choices = columns === 2;
+  const parts: string[] = [];
+  for (const [index, row] of rows.entries()) {
+    const center = 80 + index * 116;
+    parts.push(
+      `<rect x="40" y="${center - 50}" width="1120" height="100" rx="18" fill="${palette.accent}" opacity=".20"/>`,
+    );
+    if (choices) {
+      parts.push(
+        `<path d="M485 ${center}h56m-14 -13l14 13 -14 13" fill="none" stroke="${palette.ink}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>`,
+      );
+    } else {
+      if (index < rows.length - 1)
+        parts.push(
+          `<path d="M110 ${center + 24}v68" stroke="${palette.accent}" stroke-width="4"/>`,
+        );
+      parts.push(
+        `<circle cx="110" cy="${center}" r="28" fill="${palette.accent}"/><text x="110" y="${center + 10}" text-anchor="middle" font-size="30">${index + 1}</text>`,
+      );
+    }
+    for (const [column, cell] of row.entries()) {
+      const max = choices ? (column ? 31 : 22) : 52;
+      const lines = splitLabel(cell, max);
+      if (lines.length > 2 || lines.some((s) => s.length > max)) return;
+      lines.forEach((line, i) => {
+        const y = center + 10 + (2 * i + 1 - lines.length) * 18;
+        const x = choices ? (column ? 580 : 72) : 178;
+        parts.push(
+          `<text x="${x}" y="${y}" font-size="30" font-weight="550">${xml(line)}</text>`,
+        );
+      });
+    }
+  }
+  return {
+    labels: rows.flat().join("\n"),
+    height: 44 + 116 * rows.length,
+    contents: parts.join(""),
+    factIds: [...ids],
+  };
+}
+
 export function figuresFor(
   reply: string,
   draft: Rendered,
@@ -244,24 +512,18 @@ export function figuresFor(
   p: Palette,
 ) {
   const figures: ArticleVisual[] = [];
-  let payload: unknown;
-  try {
-    payload = JSON.parse(reply);
-  } catch {
-    return figures;
-  }
-  if (!object(payload) || !Array.isArray(payload.figures)) return figures;
+  const entries = figureEntries(reply);
   const current = [...draft.markdown.matchAll(/^##[ \t]+(.+)$/gm)]
     .map((m) => m[1]!.trim())
     .filter((h) => h !== draft.faqHeading);
   const measured = measure(draft.markdown.replace(/\]\([^)]*\)/g, "]"));
   const evidence = articleEvidence(sheet);
-  for (const f of payload.figures) {
+  for (const f of entries) {
     if (figures.length === 2) break;
     if (
       !object(f) ||
       typeof f.section !== "number" ||
-      !Array.isArray(f.factIds)
+      (f.factIds !== undefined && !Array.isArray(f.factIds))
     )
       continue;
     const section = plan.sections[f.section - 1];
@@ -274,7 +536,8 @@ export function figuresFor(
     if (!heading || figures.some((g) => g.heading === heading)) continue;
     const alt = label(f.alt),
       caption = label(f.caption);
-    const factIds = f.factIds.filter(
+    const requested = f.factIds ?? section.factIds;
+    const factIds = requested.filter(
       (id): id is string =>
         typeof id === "string" && section.factIds.includes(id),
     );
@@ -282,21 +545,29 @@ export function figuresFor(
       alt.length < 15 ||
       !caption ||
       !factIds.length ||
-      factIds.length !== f.factIds.length
+      factIds.length !== requested.length
     )
       continue;
     const quotes = evidence.filter((e) => factIds.includes(e.id));
     if (quotes.length !== new Set(factIds).size) continue;
     const chart = f.kind === "chart" ? bars(f.bars, p) : undefined;
-    const layer =
-      f.kind === "diagram" &&
-      typeof f.svg === "string" &&
-      /viewBox=["']0 0 1200 600["']/.test(f.svg)
-        ? illustrationLayer(f.svg)
-        : null;
-    if (!chart && (!layer || !layer.includes("<text"))) continue;
-    const labels = chart?.labels ?? layer!.replace(/<[^>]*>/g, " ");
-    const backed = measure(quotes.map((e) => e.quote).join("\n"));
+    const vector =
+      f.kind === "diagram" && typeof f.svg === "string" ? f.svg.trim() : "";
+    const markup = unpackDrawing(vector);
+    const fallback =
+      !markup && vector.startsWith("{") && vector.includes('"elements"')
+        ? citedFlow(draft, heading, quotes, p)
+        : undefined;
+    const drawing = chart ?? fallback ?? diagram(markup);
+    if (!drawing) continue;
+    const { labels } = drawing;
+    const references = fallback?.factIds ?? factIds;
+    const backed = measure(
+      quotes
+        .filter((q) => references.includes(q.id))
+        .map((e) => e.quote)
+        .join("\n"),
+    );
     if (
       [...measure([labels, caption, alt].join("\n"))].some(
         (n) =>
@@ -310,14 +581,8 @@ export function figuresFor(
       alt,
       caption,
       hue: p.accent,
-      factIds,
-      svg: canvas(
-        p,
-        alt,
-        1200,
-        chart?.height ?? 600,
-        chart?.contents ?? layer!,
-      ),
+      factIds: references,
+      svg: canvas(p, alt, 1200, drawing.height, drawing.contents),
     });
   }
   return figures;
@@ -381,12 +646,23 @@ export async function illustrateArticle(
   if (input.disabledBlocks.includes("visuals")) return { cover, figures: [] };
   const result = await illustrate(runtime, "figures", {
     kind: "generate",
-    format: "json",
+    format: "text",
     search: false,
-    maxOutputTokens: 5500,
+    maxOutputTokens: 7000,
     instructions:
       drawing +
-      ' Return {"figures":[]} for purely verbal articles. Otherwise return at most two distinct visuals that clarify a real decision or process. Each object has section (one-based index in sections), kind ("chart" or "diagram"), factIds (IDs from that section), alt (at least 15 characters), caption (reader takeaway), and either bars or svg. For a chart, bars is a list of 2 to 5 {"label":"short name","value":"5%"} with like units and literal positive values present in both the article and the assigned quotes. For a diagram, svg is a JSON string containing a transparent <svg viewBox="0 0 1200 600"> with simple connectors and short text labels at 30px or larger. Leave margins. Never introduce any unsupported numbers or facts.',
+      [
+        " Respond NONE if a visual would add nothing. Otherwise send up to two blocks, each tied to a different planned section. Keep factual labels short and in the article language. Select a process, timeline, comparison or decision from the article.",
+        "For each diagram return the following header lines followed by literal SVG markup. No Markdown fences, JSON wrapper or serialized element objects.",
+        "=== FIGURE",
+        "SECTION: one-based section number",
+        "FACTS: comma-separated fact IDs assigned to that section",
+        "ALT: a descriptive sentence of at least 15 characters",
+        "CAPTION: the main takeaway for the reader",
+        '<svg viewBox="0 0 1200 480">...</svg>',
+        "Draw a transparent diagram, width 1200 and height 240–520, with clear connectors, labels in text elements and legible type at least 30px. Use short phrases and leave margins. Never invent figures or claims.",
+        'For a chart replace only the SVG with one BARS: line followed on the same line by an array of 2–5 objects {"label":"short name","value":"5%"}. Use matching units and positive values quoted in both the article and assigned evidence.',
+      ].join("\n"),
     state: {
       ...shared,
       sections: plan.sections,
