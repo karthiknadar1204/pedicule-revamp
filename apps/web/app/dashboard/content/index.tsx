@@ -260,7 +260,8 @@ function Board({
               {schedule.paused
                 ? [
                     schedule.pauseReason,
-                    schedule.refill && "Recurring research remains on.",
+                    schedule.refill &&
+                      "Recurring research will restart when you resume.",
                   ]
                     .filter(Boolean)
                     .join(" ")

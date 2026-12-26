@@ -170,8 +170,8 @@ export function Automation({
           queue with recurring research
         </Label>
         <p className="-mt-2 text-sm text-muted-foreground">
-          This also updates the schedule in Topic research. This runs
-          independently of scheduling and pauses.
+          This also updates the schedule in Topic research. You can refill the
+          queue without scheduling articles. Pausing automation stops both.
         </p>
         <Label className="flex items-center justify-between gap-3">
           Articles per week

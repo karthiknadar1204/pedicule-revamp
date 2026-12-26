@@ -1,5 +1,9 @@
 import { expect, test, type Page, type Locator } from "@playwright/test";
-import { baseURL, startApi, withSession } from "./api.js";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { env } from "node:process";
+import { createInterface } from "node:readline";
+import { apiDirectory, baseURL, startApi, withSession } from "./api.js";
 import { fitsPhone, project, fixture } from "./traffic-fixtures.js";
 
 const headers = { Origin: baseURL };
@@ -273,4 +277,102 @@ test("31 · A scheduled topic uses one calendar slot and returns to the paused q
       schedule: { paused: true, usedThisWeek: 0 },
     });
   });
+});
+
+test("31 · A duplicate suggestion keeps the drawer editable and the existing queue intact", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60_000);
+  await stop();
+  const engine = spawn(
+    "bun",
+    [
+      "--no-env-file",
+      "-e",
+      `
+    import { environment } from "./tests/workflow-recovery/engine.ts";
+    const engine = await environment("", "");
+    console.log(engine.baseUrl);
+    await Bun.stdin.text();
+    await engine.close();
+  `,
+    ],
+    {
+      cwd: apiDirectory,
+      env: { PATH: env.PATH },
+      stdio: ["pipe", "pipe", "inherit"],
+    },
+  );
+  const done = once(engine, "exit");
+  try {
+    const lines = createInterface({ input: engine.stdout });
+    const { value: inngest } = await lines[Symbol.asyncIterator]().next();
+    if (!inngest) throw new Error("Local Inngest failed to start");
+    await expect
+      .poll(
+        async () => (await fetch(inngest + "/health").catch(() => null))?.ok,
+      )
+      .toBe(true);
+    stop = await startApi("e2e-content-duplicate", undefined, { inngest });
+    const endpoint = new URL(
+      "/api/inngest",
+      env.API_ORIGIN ?? "http://127.0.0.1:4000",
+    );
+    await expect
+      .poll(
+        async () =>
+          (await fetch(endpoint, { method: "PUT" }).catch(() => null))?.ok,
+      )
+      .toBe(true);
+    await withSession(context, async ({ user }) => {
+      const { workspaceId, projectId, api, settings } = project(user.id);
+      const [first, second] = fixture("content-data", workspaceId, projectId);
+      await expect
+        .poll(
+          async () =>
+            (await (await page.request.get(api + "/workflows")).json()).service,
+          { timeout: 20_000 },
+        )
+        .toBe("ready");
+      const path = api + "/content";
+      const initial = await (await page.request.get(path)).json();
+      await page.goto(settings.replace("&view=google", "&view=content"));
+      await button(page, "Suggest topic").click();
+      const drawer = page.getByRole("dialog");
+      const topic = drawer.getByRole("textbox", { name: "Topic" });
+      const submit = button(drawer, "Check topic");
+      for (const row of [first, second]) {
+        const keyword = initial.items.find(
+          (i: { id: string }) => i.id === row.id,
+        ).keyword;
+        await topic.fill(keyword);
+        const response = page.waitForResponse(
+          (r) => r.url().endsWith(path) && r.request().method() === "POST",
+        );
+        await submit.click();
+        const result = await response;
+        expect(result.status()).toBe(409);
+        expect(await result.json()).toMatchObject({ code: "TOPIC_DUPLICATE" });
+        await expect(drawer.getByRole("alert")).toContainText("similar topic");
+        await expect(topic).toBeEditable();
+        await expect(submit).toBeEnabled();
+      }
+      await button(drawer, "Close").click();
+      await expect(drawer).toHaveCount(0);
+      await expect(button(queue(page), first.title)).toBeVisible();
+      const owner = initial.items.find(
+        (i: { id: string }) => i.id === second.id,
+      );
+      const replay = await page.request.post(path, {
+        headers,
+        data: { action: "suggest", id: owner.id, keyword: owner.keyword },
+      });
+      await expect(replay).toBeOK();
+      expect((await replay.json()).items).toEqual(initial.items);
+    });
+  } finally {
+    engine.stdin.end();
+    expect((await done)[0]).toBe(0);
+  }
 });

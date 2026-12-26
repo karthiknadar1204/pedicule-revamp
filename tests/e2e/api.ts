@@ -68,7 +68,7 @@ export async function connectProvider(
 export async function startApi(
   revision: string,
   capture?: (output: string) => void,
-  integration?: "google" | "github",
+  integration?: "google" | "github" | { inngest: string },
 ) {
   if (
     integration === "github" &&
@@ -76,6 +76,11 @@ export async function startApi(
       !["localhost", "127.0.0.1"].includes(new URL(env.REDIS_URL).hostname))
   )
     throw new Error("GitHub tests require local Redis");
+  if (
+    typeof integration === "object" &&
+    new URL(integration.inngest).hostname !== "127.0.0.1"
+  )
+    throw new Error("Content tests require local Inngest");
   const origin = new URL(env.API_ORIGIN ?? "http://127.0.0.1:4000");
   if (origin.hostname !== "127.0.0.1" || !origin.port)
     throw new Error("E2E requires a local API origin with a port");
@@ -91,6 +96,10 @@ export async function startApi(
       API_PORT: String(port),
       BUILD_REVISION: revision,
       PROVIDER_VAULT_KEY: vault,
+      ...(typeof integration === "object" && {
+        INNGEST_DEV: "1",
+        INNGEST_BASE_URL: integration.inngest,
+      }),
       ...(integration === "github" && {
         REDIS_URL: env.REDIS_URL,
         GITHUB_APP_ID: "123",
