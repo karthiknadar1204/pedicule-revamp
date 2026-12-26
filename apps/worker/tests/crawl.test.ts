@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
 import { siteDigest } from "@repo/contracts";
 import {
   buildDigest,
   crawlBatch,
   linkCandidates,
   renderDocument,
+  repositoryCrawl,
 } from "../src/website/crawl";
 import { examples, html, missing, scan, serveSite } from "./crawl-fixture";
 
@@ -305,4 +309,90 @@ test("large-site digest retains counts and dates while limiting serialized evide
   });
   expect(digest.charLength).toBe(JSON.stringify(digest).length);
   expect(digest.charLength).toBeLessThanOrEqual(6000);
+});
+
+test("a verified repository separates real routes from guessed posts and ignores private files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pedicule-inventory-"));
+  const files = [
+    ["README.md", "# Viveros Alba\n\nCultivamos variedades de temporada."],
+    [
+      "app/(public)/page.tsx",
+      `export const metadata={title:"Viveros Alba"}; export default function Page(){return <main><h1>Viveros Alba</h1><p>Vendemos semillas de temporada.</p></main>}`,
+    ],
+    [
+      "app/(public)/services/page.tsx",
+      `export default function Services(){return <main><h1>Servicios</h1><h2>Riego</h2></main>}`,
+    ],
+    ["app/[slug]/page.tsx", "<h1>Dynamic route</h1>"],
+    ["tests/private/index.html", "<title>Fixture</title>"],
+    ["public/index.html", "<title>Shell</title><div id='app'></div>"],
+    [
+      "public/plants.html",
+      "<title>Catálogo</title><h1>Plantas<br>de temporada</h1><h2>Semillas</h2>",
+    ],
+    ["public/no-title.html", "<p>Untitled page</p>"],
+    ["public/exclude.html", "<h1>Excluded</h1>"],
+    [
+      "public/private.html",
+      '<meta name="robots" content="noindex"><title>Staff</title>',
+    ],
+    [
+      "content/blog/primavera.mdx",
+      "---\ntitle: Calendario\ndate: 2025-03-19\ncategories: [Cultivo, Semillas]\n---\n# Primavera\n## Variedades\nInformación de temporada.",
+    ],
+    ["CHANGELOG.md", "---\ntitle: Private\n---\nNotes"],
+    [".env", "private"],
+  ] as const;
+  try {
+    for (const [name, text] of files) {
+      const full = join(root, name);
+      await mkdir(dirname(full), { recursive: true });
+      await writeFile(full, text);
+    }
+    const read = (path: string) => readFile(join(root, path), "utf8");
+    const source = {
+      files: files.map(([path, text]) => ({
+        path,
+        size: Buffer.byteLength(text),
+      })),
+      read,
+    };
+    const results = await repositoryCrawl(site, ["/exclude.html"], source);
+    expect(results?.home?.text).toContain("semillas de temporada");
+    expect(results?.pages.map((p) => new URL(p.url).pathname).sort()).toEqual([
+      "/",
+      "/blog/primavera",
+      "/no-title.html",
+      "/plants.html",
+      "/services",
+    ]);
+    expect(results?.pages.find((p) => p.url.endsWith("plants.html"))?.h1).toBe(
+      "Plantas de temporada",
+    );
+    expect(results?.pages.find((p) => p.title === "Calendario")).toMatchObject({
+      exact: false,
+      published: "2025-03-19",
+      categories: ["Cultivo", "Semillas"],
+    });
+    expect(results?.digest.source).toBe("repo");
+    expect(results?.digest.readme).toContain(
+      "Cultivamos variedades de temporada.",
+    );
+    const links = linkCandidates(results!.pages);
+    expect(links.map((p) => p.title).sort()).toEqual([
+      "Catálogo",
+      "Servicios",
+      "Viveros Alba",
+    ]);
+    expect(links.find((l) => l.title === "Servicios")?.keywords).toEqual([
+      "Riego",
+    ]);
+    const none = await repositoryCrawl(site, [], {
+      files: source.files.slice(0, 1),
+      read,
+    });
+    expect(none).toBeNull();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

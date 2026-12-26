@@ -10,7 +10,11 @@ type Resolve = (raw: string | undefined, base: URL) => string | null;
 function structured($: Markup) {
   const types = new Set<string>();
   const facts = new Set<string>();
-  const categories = new Set<string>();
+  const categories = new Set<string>(
+    $('meta[name="article:section" i],meta[property="article:section" i]')
+      .map((_, el) => clean($(el).attr("content"), 120))
+      .get(),
+  );
   let published: string | null = null;
   let modified: string | null = null;
   let brand: string | null = null;
@@ -154,6 +158,10 @@ export function extractPage(
     base,
   );
   visible($);
+  $("br").replaceWith(" ");
+  $("h1,h2,h3")
+    .find(".block,div,[style*='display:block'],[style*='display: block']")
+    .prepend(" ");
   $(
     "textarea,dialog:not([open]),[inert],[data-private],[data-sensitive],[contenteditable],.hidden,.sr-only,.testimonial,.review,.comment,[aria-hidden=true i]",
   ).remove();

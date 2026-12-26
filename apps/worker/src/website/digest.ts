@@ -84,9 +84,11 @@ export function buildDigest(
     digest.categories,
   ];
   for (;;) {
-    const size = JSON.stringify(digest).length;
-    digest.charLength =
-      size + String(size).length - String(digest.charLength).length;
+    let size = JSON.stringify(digest).length;
+    while (digest.charLength !== size) {
+      digest.charLength = size;
+      size = JSON.stringify(digest).length;
+    }
     if (digest.charLength <= digest.charBudget) return digest;
     const group =
       groups.find((list) => list.length > 3) ??

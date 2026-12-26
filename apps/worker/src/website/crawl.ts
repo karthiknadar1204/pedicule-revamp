@@ -356,3 +356,4 @@ export async function crawlBatch(
   else await pages(net, scope, next, result);
   return finishBatch(next, result);
 }
+export { repositoryCrawl, type RepositorySource } from "./repository";
