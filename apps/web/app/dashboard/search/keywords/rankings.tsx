@@ -107,14 +107,17 @@ export function RankingSummary({ tracked }: { tracked: TrackedKeyword[] }) {
         [
           "Keywords tracked",
           amount(tracked.length),
-          amount(tracked.length - checked) + " unchecked",
+          amount(checked) +
+            " checked · " +
+            amount(tracked.length - checked) +
+            " unchecked",
         ],
         [
           "In the top 10",
           amount(positions.filter(firstPage).length),
-          "of " + amount(positions.length) + " in the top 100",
+          amount(positions.length) + " in the top 100",
         ],
-        ["Average position", average, "Lower is better"],
+        ["Average position", average, "Across ranking keywords"],
         ["Moved up this week", amount(gains), amount(losses) + " moved down"],
       ].map(([label, value, detail]) => (
         <div key={label} className="grid content-start gap-1">

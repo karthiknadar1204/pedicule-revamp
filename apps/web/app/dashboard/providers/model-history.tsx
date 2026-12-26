@@ -14,7 +14,6 @@ import {
 } from "@repo/contracts";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Badge } from "@/components/ui/badge";
 import {
   DetailBody,
   DetailContent,
@@ -61,13 +60,24 @@ function answerText(a: JudgmentAnswer) {
 
 type Run = JudgmentHistory["runs"][number];
 
-function Measurements({ rows }: { rows: Run["measurements"] }) {
-  return rows.map((m) => (
-    <span key={m.keyword} className="block text-xs text-muted-foreground">
-      {m.keyword} · {m.volume ?? "—"} monthly searches · Difficulty{" "}
-      {m.kd ?? "—"}
-    </span>
-  ));
+function Measurements({
+  keywords,
+  measurements,
+}: Pick<Run, "keywords" | "measurements">) {
+  return keywords.map((keyword) => {
+    const data = measurements.find((row) => row.keyword === keyword);
+    return (
+      <div key={keyword} className="grid gap-1 text-sm wrap-anywhere">
+        <span className="font-medium">{keyword}</span>
+        {data && (
+          <span className="text-xs text-muted-foreground">
+            {data.volume?.toLocaleString("en-US") ?? "—"} monthly searches ·
+            Difficulty {data.kd ?? "—"}
+          </span>
+        )}
+      </div>
+    );
+  });
 }
 
 function Comparison({ runs }: { runs: Run[] }) {
@@ -263,18 +273,10 @@ export function JudgmentDrawer({ path }: { path: string }) {
             )}
             {preview && (
               <section className="grid gap-3 rounded-xl border p-4">
-                <div className="flex flex-wrap gap-2">
-                  {preview.keywords.map((k) => (
-                    <Badge
-                      key={k}
-                      variant="secondary"
-                      className="h-auto max-w-full whitespace-normal"
-                    >
-                      {k}
-                    </Badge>
-                  ))}
-                </div>
-                <Measurements rows={preview.measurements} />
+                <Measurements
+                  keywords={preview.keywords}
+                  measurements={preview.measurements}
+                />
                 <div className="grid gap-1 text-xs text-muted-foreground">
                   <span>{model(preview.plan.primary)}</span>
                   {preview.plan.fallback && (
@@ -351,7 +353,10 @@ export function JudgmentDrawer({ path }: { path: string }) {
                     repeating this request.
                   </p>
                 )}
-                <Measurements rows={run.measurements} />
+                <Measurements
+                  keywords={run.measurements.map((m) => m.keyword)}
+                  measurements={run.measurements}
+                />
                 {run.attempts.map((attempt, j) => (
                   <Evidence key={j} run={run} attempt={attempt} />
                 ))}

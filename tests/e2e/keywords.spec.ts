@@ -228,7 +228,8 @@ test("29B · Confirmed rankings distinguish zero, missing data and first-page po
     await expect(table).toBeVisible();
     const topTen = page.getByText("In the top 10").locator("..");
     await expect(topTen.locator("strong")).toHaveText("1");
-    await expect(topTen).toContainText("of 3 in the top 100");
+    await expect(topTen).toContainText("3 in the top 100");
+    await expect(page.getByText("4 checked · 0 unchecked")).toBeVisible();
     await expect(
       page.getByText("Average position").locator(".."),
     ).toContainText("17.7");
