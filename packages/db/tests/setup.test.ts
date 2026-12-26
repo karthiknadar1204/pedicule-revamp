@@ -455,3 +455,110 @@ test("signed-in personal setup resumes the root and keeps search evidence scoped
   expect((await rootSetup.state(unavailable)).google).toBe("revoked");
   await main.unlink(rootId);
 });
+
+test("review jobs belong to one binding and only the active review can replace it", async () => {
+  const scope = await sites.open(qualify("review"), {
+    workspaceId: await workspace(),
+  });
+  const service = setupService(api, owner, scope);
+  const live = { github: "ready", available: true } as const;
+  const selected = setupRepository.parse({
+    installationId: 389,
+    repositoryId: 471,
+    fullName: "team/old",
+    branch: "main",
+    sha: "c".repeat(40),
+    login: "studio",
+    ownerId: owner.id,
+    githubUserId: 7,
+    canPublish: true,
+  });
+  const match = { ...selected, repositoryId: 472, fullName: "team/site" };
+  const queued = async () => {
+    const { setup } = await service.current();
+    const id = setup.githubJob!;
+    expect(id).toBeTruthy();
+    expect(
+      (await pendingSetups(api)).some(
+        (s) => s.projectId === scope.projectId && s.review === id,
+      ),
+    ).toBeTrue();
+    expect(await service.state(live)).toMatchObject({
+      github: "checking",
+      canActivate: false,
+    });
+    return id;
+  };
+  const review = {
+    verdict: "match",
+    named: 8,
+    found: 8,
+    matches: 1,
+    previous: selected.fullName,
+  } as const;
+  const retry = () =>
+    service.githubEvent(selected.installationId, {
+      action: "added",
+      removed: [],
+    });
+  await service.bind(selected, { expected: null });
+  const first = await queued();
+  expect(await retry()).toBeFalse();
+  await service.bind(selected, {
+    expected: selected,
+    completed: {
+      job: first,
+      review: {
+        ...review,
+        verdict: "mismatch",
+        found: 0,
+        matches: 0,
+        previous: null,
+      },
+    },
+  });
+  const blocked = await service.state(live);
+  expect(blocked).toMatchObject({
+    github: "mismatch",
+    canActivate: false,
+    step: "github",
+  });
+  await expect(service.activate(blocked.revision, live)).rejects.toMatchObject({
+    code: "SETUP_INCOMPLETE",
+  });
+  expect(await retry()).toBeTrue();
+  const next = await queued();
+  expect(next).not.toBe(first);
+  await service.failed(next);
+  expect(await service.state(live)).toMatchObject({
+    github: "unknown",
+    canActivate: false,
+  });
+  expect(await retry()).toBeTrue();
+  const job = await queued();
+  await service.bind(match, {
+    expected: selected,
+    completed: { job: next, review },
+  });
+  expect(await queued()).toBe(job);
+  await service.bind(match, { expected: selected, completed: { job, review } });
+  await service.revoke(selected);
+  expect(await service.state(live)).toMatchObject({
+    github: "ready",
+    repository: match,
+    repositoryReview: review,
+  });
+  expect(await retry()).toBeTrue();
+  const last = await queued();
+  await service.repository(null);
+  await expect(
+    service.bind(match, { expected: match, completed: { job: last, review } }),
+  ).rejects.toMatchObject({ code: "SETUP_CHANGED" });
+  await service.failed(last);
+  expect((await service.current()).setup).not.toHaveProperty("repository");
+  expect(
+    (await pendingSetups(api)).some(
+      (s) => s.projectId === scope.projectId && s.review,
+    ),
+  ).toBeFalse();
+});

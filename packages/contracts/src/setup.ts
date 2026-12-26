@@ -120,6 +120,13 @@ export type SetupLaunch = {
 };
 export type SetupStep =
   "website" | "github" | "google" | "providers" | "activate";
+export type RepositoryReview = {
+  verdict: "match" | "unknown" | "mismatch" | "failed";
+  named: number;
+  found: number;
+  matches: number;
+  previous: string | null;
+};
 export type SetupState = SetupSummary & {
   qualification: Qualification | null;
   inspection: "pending" | "failed" | "complete" | "missing";
@@ -134,7 +141,9 @@ export type SetupState = SetupSummary & {
     atLeast: boolean;
   };
   repository: SetupRepository | null;
-  github: "missing" | "disabled" | SetupGithubStatus;
+  github: "missing" | "disabled" | "checking" | "mismatch" | SetupGithubStatus;
+  reconnect: string | null;
+  repositoryReview: RepositoryReview | null;
   google:
     "missing" | "connected" | "ready" | "revoked" | "mismatch" | "unknown";
   providers: { model: boolean; research: boolean };

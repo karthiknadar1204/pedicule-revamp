@@ -4,6 +4,7 @@ import { z } from "zod/mini";
 import { readGoogleConfig } from "@repo/config";
 import {
   setupActor,
+  WorkspaceError,
   googleService,
   pendingSetups,
   setupService,
@@ -23,8 +24,8 @@ const workItem = z.strictObject({
 });
 const requested = "pedicule/setup.requested";
 function work(items: PendingSetup[]) {
-  return items.flatMap(({ inspection, activation, ...scope }) =>
-    [inspection, activation].flatMap((id) =>
+  return items.flatMap(({ inspection, activation, review, ...scope }) =>
+    [inspection, activation, review].flatMap((id) =>
       id ? [{ id, name: requested, data: { ...scope, id } }] : [],
     ),
   );
@@ -65,6 +66,41 @@ export function setupWorkflows(
       if (!actor) return;
       const service = setupService(database, actor, scope);
       const { site, setup } = await service.current();
+      if (setup.githubJob === id && setup.repository?.ownerId === ownerId) {
+        const repo = setup.repository;
+        await step.run("review-repository", async () => {
+          const { used } = await service.previous();
+          try {
+            const result = await github.review(site, repo, used);
+            const target = result.replacement ?? repo;
+            await service.bind(target, {
+              expected: repo,
+              completed: {
+                job: id,
+                review: {
+                  verdict: result.verdict,
+                  named: result.named,
+                  found: result.found,
+                  matches: result.matches.length,
+                  previous: result.replacement
+                    ? repo.fullName
+                    : (setup.repositoryReview?.previous ?? null),
+                },
+              },
+            });
+          } catch (error) {
+            if (!(error instanceof WorkspaceError)) throw error;
+            if (error.code === "GITHUB_ACCESS") return service.revoke(repo);
+            if (
+              error.code === "GITHUB_CHANGED" ||
+              error.code === "GITHUB_IN_USE"
+            )
+              return service.failed(id);
+            if (error.code !== "SETUP_CHANGED") throw error;
+          }
+        });
+        return;
+      }
       const inspect = setup.inspection === id;
       if (
         !inspect &&

@@ -1,3 +1,4 @@
+import { githubWebhook } from "./setup-github-webhook";
 import { createWorkflows } from "./workflows";
 import { readApiConfig, readAuthConfig, readGoogleConfig } from "@repo/config";
 import { slackInteractions } from "./slack-routes";
@@ -49,6 +50,10 @@ export default createApp(config.BUILD_REVISION, database, ...dispatchers)
   .route(
     "/api/webhooks/resend",
     mailWebhooks(database, process.env.RESEND_WEBHOOK_SECRET),
+  )
+  .route(
+    "/api/webhooks/github",
+    githubWebhook(database, process.env, workflows),
   )
   .route("/api/ingest", siteIngest(database))
   .route(

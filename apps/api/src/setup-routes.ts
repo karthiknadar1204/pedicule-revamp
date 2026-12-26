@@ -10,6 +10,7 @@ import {
   setupEdit,
   setupRepositoryOption,
   type SetupState,
+  type SetupRepository,
 } from "@repo/contracts";
 import {
   setupDirectory,
@@ -64,6 +65,28 @@ export function setupRoutes(
       .catch(() =>
         console.warn(JSON.stringify({ event: "setup_dispatch_pending" })),
       );
+  async function refreshBinding(
+    service: Service,
+    repo: SetupRepository,
+    projectId: string,
+  ) {
+    const { status, repository } = await github.verify(repo);
+    if (status === "revoked") await service.revoke(repo);
+    if (
+      repository &&
+      (repository.fullName !== repo.fullName ||
+        (repo.canPublish && !repository.canPublish)) &&
+      repository.sha === repo.sha &&
+      repository.branch === repo.branch
+    ) {
+      await service.bind(repository, { expected: repo });
+      await notify(projectId);
+      return repository.canPublish
+        ? ("ready" as const)
+        : ("read_only" as const);
+    }
+    return status;
+  }
   const limit = bodyLimit({ maxSize: 32768 });
   api.get("/setup", async (c) =>
     c.json({ projects: await setupDirectory(database, c.var.actor).list() }),
@@ -128,7 +151,7 @@ export function setupRoutes(
             : repo.ownerId !== c.var.actor.id
               ? "revoked"
               : refresh
-                ? github.check(repo)
+                ? refreshBinding(service, repo, projectId)
                 : repo.canPublish
                   ? "ready"
                   : "read_only";
@@ -198,15 +221,47 @@ export function setupRoutes(
     const selected = c.req.valid("json");
     if (used.includes(selected.repositoryId))
       throw new WorkspaceError(409, "GITHUB_IN_USE");
-    const repo = await github.select(
+    const { site, setup } = await c.var.service.current();
+    const args = [
       c.var.sessionId,
       c.var.actor.id,
       c.var.scope,
       prior,
       selected,
-    );
-    await c.var.service.repository(repo);
+    ] as const;
+    let repo: SetupRepository;
+    try {
+      repo = await github.select(...args);
+    } catch (error) {
+      if (!(error instanceof WorkspaceError) || error.code !== "GITHUB_EMPTY")
+        throw error;
+      const candidate = await github.candidate(...args);
+      const recovery = await github.alternative(site, candidate, used);
+      if (!recovery.replacement) throw error;
+      repo = recovery.replacement;
+    }
+    await c.var.service.bind(repo, { expected: setup.repository ?? null });
+    await notify(c.var.scope.projectId);
     return c.json(await c.var.view());
+  });
+  project.post("/github/recheck", json(empty), async (c) => {
+    const { setup } = await c.var.service.current();
+    const repo = setup.repository;
+    if (!repo || repo.ownerId !== c.var.actor.id)
+      throw new WorkspaceError(409, "GITHUB_ACCESS");
+    const status = await refreshBinding(
+      c.var.service,
+      repo,
+      c.var.scope.projectId,
+    );
+    if (status === "ready" || status === "read_only") {
+      await c.var.service.githubEvent(repo.installationId, {
+        action: "added",
+        removed: [],
+      });
+      await notify(c.var.scope.projectId);
+    }
+    return c.json(await c.var.view(true));
   });
   project.delete("/github", async (c) => {
     await c.var.service.repository(null);

@@ -260,6 +260,13 @@
       "when": 1798270904404,
       "tag": "0063_website_setup",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1798272900945,
+      "tag": "0064_github_installations",
+      "breakpoints": true
     }
   ]
 }

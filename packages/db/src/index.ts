@@ -163,5 +163,6 @@ export {
   setupDirectory,
   setupService,
   pendingSetups,
+  githubInstallationEvent,
   type PendingSetup,
 } from "./setup";

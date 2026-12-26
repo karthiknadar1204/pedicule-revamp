@@ -12,6 +12,7 @@ import {
   type SetupSummary,
   type SetupPreferences,
   type SetupRepository,
+  type RepositoryReview,
 } from "@repo/contracts";
 import type { Database } from "./index";
 import { tenant, setScope, required, WorkspaceError, type Tx } from "./tenant";
@@ -268,7 +269,18 @@ async function snapshot(tx: Tx, scope: ProviderScope, site: Site, live: Live) {
   }
   const age = launchAge(setup, earliest, published);
   const repository = setup.repository ?? null;
-  const github = live.github;
+  const github: SetupState["github"] =
+    setup.reconnect && !repository
+      ? "revoked"
+      : live.github !== "ready"
+        ? live.github
+        : setup.githubJob
+          ? "checking"
+          : setup.repositoryReview?.verdict === "mismatch"
+            ? "mismatch"
+            : setup.repositoryReview?.verdict === "failed"
+              ? "unknown"
+              : live.github;
   const providers = { model: !!route, research: !!dfs };
   const revision = createHash("sha256")
     .update(
@@ -323,6 +335,8 @@ async function snapshot(tx: Tx, scope: ProviderScope, site: Site, live: Live) {
     age,
     github,
     repository,
+    reconnect: setup.reconnect ?? null,
+    repositoryReview: setup.repositoryReview ?? null,
     google,
     providers,
     inventory,
@@ -455,18 +469,96 @@ export function setupService(
       used: others.map((row) => row.repository.repositoryId),
     };
   }
-  function repository(value: SetupRepository | null) {
+  function bind(
+    value: SetupRepository | null,
+    change: {
+      expected: SetupRepository | null;
+      completed?: { job: string; review: RepositoryReview };
+    } | null,
+  ) {
+    const expected = change?.expected;
+    const { job, review } = change?.completed ?? {};
     return access("write", async (tx, _site, setup) => {
       if (value && value.ownerId !== actor.id)
         throw new WorkspaceError(403, "GITHUB_ACCESS");
-      if (isDeepStrictEqual(value, setup.repository ?? null)) return;
-      const { launch, repository, ...rest } = setup;
-      await save(tx, value ? { ...rest, repository: value } : rest);
+      if (
+        expected !== undefined &&
+        !isDeepStrictEqual(expected, setup.repository ?? null)
+      )
+        throw new WorkspaceError(409, "SETUP_CHANGED");
+      if (job && job !== setup.githubJob) return;
+      const same = isDeepStrictEqual(value, setup.repository ?? null);
+      if (same && !review && value) return;
+      const {
+        launch,
+        repository,
+        githubJob,
+        reconnect,
+        repositoryReview,
+        ...rest
+      } = setup;
+      if (!value) return save(tx, rest);
+      const keep =
+        same && review?.verdict !== "mismatch" && review?.verdict !== "failed";
+      await save(tx, {
+        ...rest,
+        repository: value,
+        githubJob: review || expected === undefined ? undefined : randomUUID(),
+        repositoryReview: review,
+        launch: keep ? launch : undefined,
+      });
     }).catch((error) => {
       if ((error.cause ?? error).constraint === "setup_owner_repository")
         throw new WorkspaceError(409, "GITHUB_IN_USE");
       throw error;
     });
+  }
+  function githubEvent(
+    installationId: number,
+    event: GithubInstallationChange,
+    expected?: SetupRepository,
+  ) {
+    return access("write", async (tx, _site, setup) => {
+      const repo = setup.repository;
+      if (
+        !repo ||
+        repo.ownerId !== actor.id ||
+        repo.installationId !== installationId ||
+        (expected && !isDeepStrictEqual(expected, repo))
+      )
+        return false;
+      if (event.action === "added") {
+        if (setup.githubJob) return false;
+        await save(tx, { ...setup, githubJob: randomUUID() });
+        return true;
+      }
+      if (
+        event.action === "removed" &&
+        !event.removed.some((r) =>
+          r.id !== undefined
+            ? r.id === repo.repositoryId
+            : r.fullName.toLowerCase() === repo.fullName.toLowerCase(),
+        )
+      )
+        return false;
+      const { repository, repositoryReview, launch, githubJob, ...rest } =
+        setup;
+      await save(tx, { ...rest, reconnect: repo.fullName });
+      return false;
+    });
+  }
+  function revoke(expected: SetupRepository) {
+    return githubEvent(
+      expected.installationId,
+      {
+        action: "removed",
+        removed: [{ id: expected.repositoryId, fullName: expected.fullName }],
+      },
+      expected,
+    );
+  }
+  function repository(value: SetupRepository | null) {
+    return bind(value, null);
   }
   function searched(linkId: string, date: string) {
     return access("write", async (tx, _site, setup) => {
@@ -496,6 +588,19 @@ export function setupService(
   }
   function failed(id: string) {
     return access("write", async (tx, _site, setup) => {
+      if (setup.githubJob === id)
+        return save(tx, {
+          ...setup,
+          githubJob: undefined,
+          launch: undefined,
+          repositoryReview: {
+            verdict: "failed",
+            named: 0,
+            found: 0,
+            matches: 0,
+            previous: null,
+          },
+        });
       if (setup.inspection === id)
         return save(tx, {
           ...setup,
@@ -541,6 +646,9 @@ export function setupService(
   return {
     edit,
     repository,
+    bind,
+    revoke,
+    githubEvent,
     previous,
     inspect,
     inspected,
@@ -557,14 +665,40 @@ export function setupService(
       access("read", (tx, site) => snapshot(tx, scope, site, live)),
   };
 }
+type GithubInstallationChange = {
+  action: "added" | "removed" | "deleted" | "suspend";
+  removed: { id?: number; fullName: string }[];
+};
+export async function githubInstallationEvent(
+  database: Database,
+  installationId: number,
+  event: GithubInstallationChange,
+) {
+  const { rows } = await database.db.execute<
+    ProviderScope & { ownerId: string }
+  >(
+    sql`select "workspaceId","projectId","ownerId" from pedicule.github_projects(${installationId})`,
+  );
+  const queued: string[] = [];
+  for (const { workspaceId, projectId, ownerId } of rows) {
+    const actor = await setupActor(database, ownerId);
+    if (!actor) continue;
+    const service = setupService(database, actor, { workspaceId, projectId });
+    if (await service.githubEvent(installationId, event))
+      queued.push(projectId);
+  }
+  return queued;
+}
 export type PendingSetup = ProviderScope & {
   ownerId: string;
   inspection: string | null;
   activation: string | null;
+  review: string | null;
 };
 export async function pendingSetups(database: Database) {
   const { rows } = await database.db.execute<PendingSetup>(
-    sql`select * from pedicule.setup_pending()`,
+    sql`select *,null::text as review from pedicule.setup_pending()
+    union all select "workspaceId","projectId","ownerId",null,null,review from pedicule.github_projects(null)`,
   );
   return rows;
 }

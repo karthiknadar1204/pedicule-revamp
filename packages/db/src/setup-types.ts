@@ -1,5 +1,6 @@
 import type {
   Qualification,
+  RepositoryReview,
   SetupLaunch,
   SetupPreferences,
   SetupRepository,
@@ -7,6 +8,9 @@ import type {
 export type WebsiteSetup = {
   qualification?: Qualification;
   repository?: SetupRepository;
+  repositoryReview?: RepositoryReview;
+  githubJob?: string;
+  reconnect?: string;
   editorial?: Omit<
     SetupPreferences,
     "company" | "description" | "country" | "language"

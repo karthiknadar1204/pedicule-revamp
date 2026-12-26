@@ -12,6 +12,7 @@ import {
 import { WorkspaceError } from "@repo/db";
 import { Hono } from "hono";
 import { z } from "zod/mini";
+import { recoverRepository, findSiteRepository } from "./setup-github-recovery";
 import type { Identity } from "./google-routes";
 import {
   authorizedRepositories,
@@ -335,6 +336,20 @@ export function setupGithub(
     configured: Boolean(app && cache),
     routes,
     verify,
+    review: (site: string, selected: SetupRepository, used: number[]) =>
+      githubRequest(async () => {
+        if (!app) throw new WorkspaceError(409, "GITHUB_UNAVAILABLE");
+        return recoverRepository(app, site, selected, used);
+      }),
+    alternative: (
+      site: string,
+      selected: Awaited<ReturnType<typeof candidate>>,
+      used: number[],
+    ) =>
+      githubRequest(async () => {
+        if (!app) throw new WorkspaceError(409, "GITHUB_UNAVAILABLE");
+        return findSiteRepository(app, site, selected, used);
+      }),
     check: async (repo: SetupRepository) => (await verify(repo)).status,
     begin: (...params: Parameters<typeof begin>) =>
       githubRequest(() => begin(...params)),
