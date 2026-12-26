@@ -1,6 +1,6 @@
 # Pedicule Phase 2 rebuild plan
 
-**Status** · [Stage 25A](README.md#stage-25a-validation) passed local validation on `phase2-rebuild` from the Stage 24 checkpoint. Stage 25B is next. Production remains unchanged.
+**Status** · [Stage 25A](README.md#stage-25a-validation) and [Stage 25B](README.md#stage-25b-validation) passed local validation on `phase2-rebuild` from the Stage 24 checkpoint. Stage 25C is next. Production remains unchanged.
 
 [Stage index](#stage-index) · [Reference comparison](README.md) · [Missing behaviors](missing.md) · [Magnify evidence](magnify.md) · [Schema review](#schema-review) · [Stage acceptance](#stage-acceptance) · [Previous stage mapping](#previous-stage-mapping)
 
