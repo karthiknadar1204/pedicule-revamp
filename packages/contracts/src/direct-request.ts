@@ -139,17 +139,23 @@ const websiteFormat = {
         {
           type: "array",
           maxItems: rule.max,
-          items: object({
-            ...citation,
-            value:
-              rule.kind === "writingStyle"
-                ? {
-                    ...field(1, limits.offerings.length),
-                    description:
-                      "Describe voice, vocabulary and sentence structure in your own words. Explain how an editor can reproduce them. The exact example belongs in quote alone.",
-                  }
-                : field(1, limits.offerings.length),
-          }),
+          items:
+            rule.kind === "differentiator"
+              ? object({
+                  ...citation,
+                  quote: field(6, limits.differentiators.length),
+                })
+              : object({
+                  ...citation,
+                  value:
+                    rule.kind === "writingStyle"
+                      ? {
+                          ...field(1, limits.offerings.length),
+                          description:
+                            "Describe voice, vocabulary and sentence structure in your own words. Explain how an editor can reproduce them. The exact example belongs in quote alone.",
+                        }
+                      : field(1, limits.offerings.length),
+                }),
         },
       ]),
     ),

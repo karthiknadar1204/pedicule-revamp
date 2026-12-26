@@ -20,7 +20,7 @@ export const websiteProfileLimits = {
 } as const;
 
 export const profileEvidence = {
-  offerings: { kind: "offering", max: 5 },
+  offerings: { kind: "offering", max: 10 },
   audience: { kind: "audience", max: 1 },
   problems: { kind: "problem", max: 3 },
   writingStyle: { kind: "writingStyle", max: 1 },

@@ -367,3 +367,30 @@ test("a saved summary only cites current excerpts that still support the display
   expect(currentClaims(profile, null)).toEqual([]);
   expect(currentClaims(profile, input)).toEqual(profile.claims);
 });
+
+test("product differences show the site's own words even when a summary adds an unrelated benefit", () => {
+  const quote = "Trae tu bicicleta al taller.";
+  const result = readWebsiteProfile(
+    JSON.stringify({
+      ...answer,
+      differentiators: [
+        {
+          subject: "site",
+          page: 1,
+          quote,
+          value: "Recogida gratis a domicilio",
+        },
+        { subject: "site", page: 1, quote: "Inspección gratuita de frenos." },
+      ],
+    }),
+    input.name,
+    profileSources(input),
+  );
+  expect(result?.differentiators).toEqual([quote]);
+  expect(result?.claims.at(-1)).toEqual({
+    kind: "differentiator",
+    value: quote,
+    quote,
+    url,
+  });
+});
