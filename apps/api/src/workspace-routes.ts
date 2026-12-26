@@ -1,3 +1,4 @@
+import type { WorkflowControl } from "./workflows";
 import {
   acceptInput,
   activitySearch,
@@ -44,6 +45,7 @@ export function workspaceRoutes(
   vaultKey: string | undefined,
   credentials: Reporting,
   channels: { email: boolean; slack: boolean },
+  workflows?: WorkflowControl,
 ) {
   const api = new Hono<{ Variables: Variables }>();
 
@@ -269,6 +271,9 @@ export function workspaceRoutes(
   );
   workspace.route("/projects/:projectId/reports", reports);
   workspace.route("/projects/:projectId", libraryRoutes(database));
-  workspace.route("/projects/:projectId", providerRoutes(database, vaultKey));
+  workspace.route(
+    "/projects/:projectId",
+    providerRoutes(database, vaultKey, workflows),
+  );
   return api;
 }

@@ -139,3 +139,15 @@ export { notificationService } from "./notifications";
 export { deliveryConfig, dispatchNotifications } from "./notification-dispatch";
 export { agentStore } from "./agents";
 export { projectModels } from "./automation";
+export {
+  workflowService,
+  workflowRevision,
+  observeWorkflows,
+} from "./workflows";
+export {
+  workflowProvider,
+  type ProviderCall,
+  type ProviderOutcome,
+  type WorkflowProvider,
+} from "./workflow-provider";
+export { workflowRunner, dueWorkflows } from "./workflow-runner";

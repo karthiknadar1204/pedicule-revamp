@@ -1,3 +1,4 @@
+import { createWorkflows } from "./workflows";
 import { readApiConfig, readAuthConfig, readGoogleConfig } from "@repo/config";
 import { slackInteractions } from "./slack-routes";
 import { mailWebhooks } from "./mail-webhooks";
@@ -7,6 +8,7 @@ import {
   dispatchNotifications,
   readSlackConfig,
   openDatabase,
+  workflowProvider,
 } from "@repo/db";
 import { providerWebhooks } from "./provider-webhooks";
 import { siteIngest } from "./site-event-routes";
@@ -18,6 +20,12 @@ import { createAuth } from "./auth";
 export const config = readApiConfig(process.env);
 export const database = openDatabase(config);
 export const auth = createAuth(readAuthConfig(process.env), database);
+export const workflows = createWorkflows(
+  database,
+  config.PROVIDER_VAULT_KEY,
+  process.env,
+  workflowProvider,
+);
 const notifications = deliveryConfig(
   process.env,
   auth.options.baseURL,
@@ -33,6 +41,7 @@ export const dispatchers = [
   ),
 ];
 export default createApp(config.BUILD_REVISION, database, ...dispatchers)
+  .all("/api/inngest", (c) => workflows.handle(c.req.raw))
   .route(
     "/api/webhooks/slack",
     slackInteractions(database, slack, config.PROVIDER_VAULT_KEY),
@@ -55,5 +64,6 @@ export default createApp(config.BUILD_REVISION, database, ...dispatchers)
       readGoogleConfig(process.env),
       slack,
       { email: notifications.email, slack: notifications.slack },
+      workflows,
     ),
   );

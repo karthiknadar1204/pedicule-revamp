@@ -1,3 +1,4 @@
+import type { WorkflowControl } from "./workflows";
 import { agentConsent } from "./agent-consent";
 import { agentOAuth } from "./agent-oauth";
 import { agentAPI } from "./agent-api";
@@ -21,6 +22,7 @@ export function authRoutes(
   credentials?: Reporting,
   slack?: SlackConfig | null,
   channels?: { email: boolean; slack: boolean },
+  workflows?: WorkflowControl,
 ) {
   const routes = new Hono<{ Variables: Identity }>();
 
@@ -122,6 +124,7 @@ export function authRoutes(
       vaultKey,
       credentials ?? null,
       channels ?? { email: false, slack: false },
+      workflows,
     ),
   );
 }

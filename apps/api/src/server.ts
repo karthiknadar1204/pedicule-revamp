@@ -1,6 +1,7 @@
 import app, { config, database, dispatchers } from "./index";
 
 const server = Bun.serve({
+  hostname: process.env.INNGEST_DEV === "1" ? "127.0.0.1" : undefined,
   port: config.API_PORT,
   fetch: app.fetch,
   idleTimeout: 45,

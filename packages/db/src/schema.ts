@@ -6,6 +6,7 @@ export const apiBuilds = pgTable("api_builds", {
     .defaultNow()
     .notNull(),
   observedAt: timestamp("observed_at", { withTimezone: true }),
+  workflowObservedAt: timestamp("workflow_observed_at", { withTimezone: true }),
 });
 
 export * from "./auth-schema";
@@ -29,3 +30,4 @@ export * from "./slack-schema";
 export * from "./notification-schema";
 export * from "./agent-schema";
 export * from "./verification-schema";
+export * from "./workflow-schema";

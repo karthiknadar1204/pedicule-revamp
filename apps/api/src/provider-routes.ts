@@ -1,5 +1,8 @@
+import type { WorkflowControl } from "./workflows";
 import {
   checkInput,
+  startWorkflow,
+  reconcileWorkflow,
   assessmentInput,
   assessmentApprovalInput,
   reanalysisInput,
@@ -19,6 +22,7 @@ import {
 import {
   checkService,
   projectModels,
+  workflowService,
   spendingService,
   type Database,
 } from "@repo/db";
@@ -28,17 +32,26 @@ import { id, json } from "./validation";
 export function providerRoutes(
   database: Database,
   vaultKey: string | undefined,
+  control?: WorkflowControl,
 ) {
   type Variables = {
     actor: CurrentUser;
     workspaceId: string;
     checks: ReturnType<typeof checkService>;
+    workflows: ReturnType<typeof workflowService>;
     models: ReturnType<typeof projectModels>;
     spending: ReturnType<typeof spendingService>;
   };
   const api = new Hono<{ Variables: Variables }>();
   api.use(async (c, next) => {
     const projectId = id(c.req.param("projectId") ?? "", resourceId);
+    c.set(
+      "workflows",
+      workflowService(database, c.var.actor, {
+        workspaceId: c.var.workspaceId,
+        projectId,
+      }),
+    );
     c.set(
       "models",
       projectModels(database, c.var.actor, {
@@ -67,6 +80,53 @@ export function providerRoutes(
       ),
     );
     return next();
+  });
+  function wake(id: string) {
+    void control
+      ?.dispatch(id)
+      .catch(() =>
+        console.warn(JSON.stringify({ event: "workflow_dispatch_deferred" })),
+      );
+    return { id };
+  }
+  api.get("/workflows", async (c) => {
+    const operations = await c.var.workflows.list();
+    const service = (await control?.health()) ?? "disabled";
+    return c.json({ service, operations });
+  });
+  api.post("/workflows", json(startWorkflow), async (c) => {
+    if (!vaultKey || (await control?.health()) !== "ready")
+      return c.json({ code: "WORKFLOW_UNAVAILABLE" }, 503);
+    const { id } = await c.var.workflows.start(c.req.valid("json"));
+    return c.json(wake(id), 202);
+  });
+  api.post("/workflows/:id/cancel", async (c) => {
+    const operation = await c.var.workflows.cancel(
+      id(c.req.param("id"), resourceId),
+    );
+    void control
+      ?.cancel(operation.id)
+      .catch(() =>
+        console.warn(
+          JSON.stringify({ event: "workflow_cancel_delivery_failed" }),
+        ),
+      );
+    return c.json(operation);
+  });
+  api.post("/workflows/:id/retry", async (c) => {
+    if (!vaultKey || (await control?.health()) !== "ready")
+      return c.json({ code: "WORKFLOW_UNAVAILABLE" }, 503);
+    const op = await c.var.workflows.retry(id(c.req.param("id"), resourceId));
+    return c.json(wake(op.id), 202);
+  });
+  api.post("/workflows/:id/reconcile", json(reconcileWorkflow), async (c) => {
+    if (!vaultKey || (await control?.health()) !== "ready")
+      return c.json({ code: "WORKFLOW_UNAVAILABLE" }, 503);
+    const op = await c.var.workflows.reconcile(
+      id(c.req.param("id"), resourceId),
+      c.req.valid("json").responseId,
+    );
+    return c.json(wake(op.id), 202);
   });
   api.get("/models", async (c) => c.json(await c.var.models.get()));
   api.patch("/models", json(modelSettings), async (c) =>

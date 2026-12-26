@@ -1,0 +1,172 @@
+import { Inngest, NonRetriableError } from "inngest";
+import { serve } from "inngest/bun";
+import {
+  workflowEvent,
+  workflowStage,
+  type WorkflowEvent,
+  type WorkflowHistory,
+} from "@repo/contracts";
+import {
+  dueWorkflows,
+  workflowRunner,
+  observeWorkflows,
+  workflowRevision,
+  type Database,
+  type WorkflowProvider,
+} from "@repo/db";
+
+type Environment = Record<string, string | undefined>;
+type Health = WorkflowHistory["service"];
+export type WorkflowControl = {
+  health: () => Promise<Health>;
+  dispatch: (id?: string) => Promise<void>;
+  cancel: (id: string) => Promise<void>;
+};
+const requested = "pedicule/workflow.requested";
+const cancelled = "pedicule/workflow.cancelled";
+const pulse = "pedicule/workflow.health";
+function message(event: WorkflowEvent) {
+  return {
+    name: requested,
+    id: event.id + "-" + event.generation,
+    data: event,
+  };
+}
+function configuration(env: Environment) {
+  const {
+    INNGEST_EVENT_KEY: eventKey,
+    INNGEST_SIGNING_KEY: signingKey,
+    INNGEST_BASE_URL: baseUrl,
+  } = env;
+  const isDev = env.INNGEST_DEV === "1";
+  if (!isDev && !eventKey && !signingKey && !baseUrl) return "disabled";
+  if (!isDev && (!eventKey || !signingKey)) return "misconfigured";
+  if (isDev && (eventKey || signingKey)) return "misconfigured";
+  if (baseUrl) {
+    const url = URL.parse(baseUrl);
+    if (!url || url.username || url.password || url.hash || url.search)
+      return "misconfigured";
+    if (
+      isDev
+        ? !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+        : url.protocol !== "https:"
+    )
+      return "misconfigured";
+  }
+  return { eventKey, signingKey, isDev, baseUrl };
+}
+
+export function createWorkflows(
+  database: Database,
+  vault: string | undefined,
+  env: Environment,
+  provider: WorkflowProvider,
+) {
+  const config = configuration(env);
+  const revision = env.BUILD_REVISION;
+  if (typeof config === "string" || !revision) {
+    const state: Health = typeof config === "string" ? config : "misconfigured";
+    const disabled: WorkflowControl = {
+      health: async () => state,
+      dispatch: async () => {
+        throw new Error("Inngest unavailable");
+      },
+      cancel: async () => {},
+    };
+    return {
+      ...disabled,
+      handle: async (_req: Request) => new Response(null, { status: 503 }),
+    };
+  }
+  const client = new Inngest({ id: "pedicule-workflows", ...config });
+  const runner = workflowRunner(database, vault, provider);
+
+  async function dispatch(id?: string) {
+    const events = await dueWorkflows(database, id);
+    if (events.length) await client.send(events.map(message));
+  }
+  const worker = client.createFunction(
+    {
+      id: "project-workflow",
+      triggers: [{ event: requested }],
+      concurrency: { limit: 1, key: "event.data.resource" },
+      cancelOn: [{ event: cancelled, if: "async.data.id == event.data.id" }],
+      retries: 4,
+      checkpointing: { bufferedSteps: 1, maxRuntime: "30s" },
+    },
+    async ({ event, step, runId }) => {
+      const parsed = workflowEvent.safeParse(event.data);
+      if (!parsed.success)
+        throw new NonRetriableError("Invalid workflow event");
+      const operation = parsed.data;
+      for (const stage of workflowStage.options) {
+        const next = await step.run(stage, async () => {
+          try {
+            return await runner.run(operation, runId, stage);
+          } catch {
+            throw new Error("Workflow step interrupted");
+          }
+        });
+        if (next) {
+          await step.sleepUntil(
+            "wait-for-provider",
+            new Date(Date.parse(next.at) + 1000),
+          );
+          await step.sendEvent("resume", message(next.event));
+          break;
+        }
+      }
+    },
+  );
+  const recover = client.createFunction(
+    {
+      id: "workflow-recovery",
+      triggers: [{ cron: "* * * * *" }, { event: pulse }],
+      retries: 2,
+    },
+    async ({ step }) => {
+      await step.run("heartbeat", () => observeWorkflows(database, revision));
+      const due = await step.run("due", () => dueWorkflows(database));
+      if (due.length) await step.sendEvent("dispatch", due.map(message));
+    },
+  );
+  const handler = serve({ client, functions: [worker, recover] });
+  let lastPulse = 0;
+  const health = async (): Promise<Health> => {
+    const active = await workflowRevision(database, revision);
+    if (config.isDev) {
+      const url = new URL("/health", config.baseUrl ?? "http://127.0.0.1:8288");
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(1500),
+        redirect: "error",
+      }).catch(() => null);
+      await res?.body?.cancel();
+      if (!res?.ok) return "offline";
+    }
+    if (active === revision) return "ready";
+    if (Date.now() - lastPulse > 15000) {
+      lastPulse = Date.now();
+      void client
+        .send({ name: pulse, data: {} })
+        .catch(() =>
+          console.warn(JSON.stringify({ event: "workflow_heartbeat_failed" })),
+        );
+    }
+    return active ? "outdated" : "offline";
+  };
+  return {
+    health,
+    dispatch,
+    async cancel(id: string) {
+      await client.send({ name: cancelled, id: "cancel-" + id, data: { id } });
+    },
+    async handle(req: Request) {
+      if (
+        req.headers.has("origin") ||
+        new URL(req.url).pathname !== "/api/inngest"
+      )
+        return new Response(null, { status: 404 });
+      return handler(req);
+    },
+  };
+}
