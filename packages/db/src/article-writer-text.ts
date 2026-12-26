@@ -48,17 +48,17 @@ export function articleRequest(
       modes[archetype],
       "Write only the article in Markdown. Use a single H1 equal to the approved title. Deliver the answer immediately. Use the exact keyword naturally in the first 120 words. Respect targetWords without padding. Cover the intent, carry out the promised example or decision and keep H2 text identical to the planned headings. Deliver the result of each section in a form the reader can apply. Use meaningful short paragraphs, lists and concrete examples. No HTML, byline, references list or frontmatter.",
       layout.summary
-        ? "Open with a compact block quote summarizing the outcome."
-        : "Open in direct prose without a summary block.",
+        ? "Immediately after H1 open a block quote with > **TL;DR:** and two or three brief sentences stating the answer and the deciding rule."
+        : "Give the answer immediately in two or three sentences of direct prose without a summary block.",
       layout.table
-        ? "Follow the opening with one concise Markdown table with a heading row, separator row and sourced cells."
+        ? "Follow the opening with the planned Markdown table before any H2. Use short cells, headers, a separator row, and a final decision row when appropriate."
         : "Do not put a table in the opening.",
-      "After each externally supported assertion put its exact fact ID in square brackets such as [f2]. Cite distinct sources once per paragraph or row. Use only IDs supplied in the facts. Avoid grouping IDs inside one pair of brackets.",
+      "Place exact fact IDs in square brackets such as [f2] on the most specific claims. Cite the same source once per paragraph and use at most one marker in each table row. Use only IDs supplied in the facts. Avoid grouping IDs inside one pair of brackets.",
       input.internalLinks
-        ? "For product claims cite an actual site ID such as [S1]. Link one or two appropriate pages in context using the exact supplied URL and meaningful anchor text."
+        ? "For product claims cite an actual site ID such as [S1]. Link a relevant guide or tool inline where the reader needs it, using the exact supplied URL and page title. Skip indexes and the homepage for this link."
         : "Omit links and references to this site's pages.",
       layout.faq
-        ? "Finish with a localized FAQ H2 followed by each approved question verbatim on its own line in bold, a blank line, then a complete useful answer with its fact citations."
+        ? "Finish with a localized FAQ H2 followed by each approved question verbatim on its own line in bold, a blank line, then two to four sentences answering it with new details and the appropriate citations."
         : "Omit an FAQ section.",
     ].join("\n"),
     state: {
@@ -74,6 +74,7 @@ export function articleRequest(
         archetype,
         sections,
         layout,
+        glanceTable: layout.table ? (plan.glanceTable ?? null) : null,
         faq: layout.faq ? plan.faq : [],
       },
     },

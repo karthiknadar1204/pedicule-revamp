@@ -32,6 +32,7 @@ export type ArticlePlan = {
   }[];
   faq: string[];
   targetWords: number;
+  glanceTable?: string;
   layout: { summary: boolean; table: boolean; faq: boolean };
   reviews: ArticleReview[];
 };
@@ -87,5 +88,6 @@ export const articleOutline = z.object({
     .check(z.minLength(3), z.maxLength(9)),
   faq: z.optional(z.array(heading)),
   targetWords: z.optional(z.number()),
+  glanceTable: z.optional(bounded(600)),
 });
 export type ArticleOutline = z.infer<typeof articleOutline>;

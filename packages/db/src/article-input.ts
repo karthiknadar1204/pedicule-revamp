@@ -36,6 +36,18 @@ export async function articleAuthorization(
     .update(JSON.stringify([base, ...plans]))
     .digest("hex");
 }
+export function draftOutline(markdown: string) {
+  const body = markdown.replace(/^```[^\n]*\n[\s\S]*?^```[ \t]*$/gm, "");
+  return {
+    opening:
+      body
+        .split("\n")
+        .find((line) => line.trim() && !line.startsWith("#"))
+        ?.slice(0, 120) ?? "",
+    headings: [...body.matchAll(/^##[ \t]+(.+)$/gm)].map((m) => m[1]!.trim()),
+  };
+}
+
 export async function enqueueArticle(
   tx: Tx,
   state: ContentState,
@@ -74,26 +86,28 @@ export async function enqueueArticle(
   );
   const recent = await tx
     .select({
-      plan: runs.plan,
+      title: sql<string>`${runs.plan}->>'title'`,
+      slug: sql<string>`${runs.plan}->>'slug'`,
+      archetype: sql<string>`${runs.plan}->>'archetype'`,
+      keyword: sql<string>`${runs.input}->>'keyword'`,
+      markdown: sql<
+        string | null
+      >`case when row_number() over (order by ${runs.createdAt} desc) <= 20 then ${runs.draft}->>'markdown' end`,
       hue: sql<string>`${runs.draft}#>>'{cover,hue}'`,
     })
     .from(runs)
     .where(and(same, eq(runs.status, "completed")))
     .orderBy(desc(runs.createdAt))
     .limit(1000);
-  const prior = recent.flatMap(({ plan, hue }) =>
-    plan
-      ? [
-          {
-            title: plan.title,
-            slug: plan.slug,
-            headings: plan.sections.map((s) => s.heading),
-            archetype: plan.archetype,
-            opening: plan.introduction,
-            hue: hue ?? "",
-          },
-        ]
-      : [],
+  const prior = recent.map(
+    ({ title, slug, keyword, archetype, markdown, hue }) => ({
+      title,
+      slug,
+      keyword,
+      archetype,
+      hue: hue ?? "",
+      ...draftOutline(markdown ?? ""),
+    }),
   );
   const { rows } = await tx.execute<{ signature: string[] }>(
     sql`select * from pedicule.article_signatures(${scope.workspaceId},${scope.projectId},${idea.keyword},${input.market.country},${input.market.language})`,

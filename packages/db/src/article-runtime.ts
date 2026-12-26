@@ -1,5 +1,6 @@
 import type {
   CrawlPage,
+  ArticleSubmission,
   EvidenceUnread,
   EvidenceRead,
   EvidenceSheet,
@@ -33,6 +34,7 @@ export type ArticleInput = {
   internalLinks: boolean;
   colors: string[];
   prior: {
+    keyword?: string;
     title: string;
     slug: string;
     headings: string[];
@@ -45,6 +47,7 @@ export type ArticleInput = {
   disabledArchetypes: string[];
   latinSlugs: boolean;
   cachedSheet: EvidenceSheet | null;
+  submission?: ArticleSubmission;
 };
 export type ArticleRuntime = {
   model(
