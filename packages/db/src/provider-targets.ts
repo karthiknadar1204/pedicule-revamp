@@ -1,5 +1,7 @@
 import {
   priceVersion,
+  supportsTarget,
+  utilityTarget,
   providerTarget,
   collectionEligible,
   fitsDirectInput,
@@ -55,6 +57,11 @@ export async function targets(
           and ${connections.status}='verified'
           and ${connections.supplier}=${providerCapabilities.settings}->>'supplier'
           and ${connections.verifiedModels} ? (${providerCapabilities.settings}->>'model')
+          and (
+            ${providerCapabilities.settings}->>'channel'<>'router'
+            or ${providerCapabilities.settings}->>'search'<>'true'
+            or ${connections.verifiedModels} ? ('search:'||(${providerCapabilities.settings}->>'model'))
+          )
           and pedicule.connection_granted(${connections.workspaceId},${connections.projectId},${connections.ownerId})
         )`,
     })
@@ -99,19 +106,13 @@ function excluded(
   target: ProviderTarget,
   plan: QuoteInput,
   market: string,
-  connection: ProviderConnection | null,
+  connection: ProviderConnection,
 ) {
   if (target.unavailable) return target.unavailable;
-  if (target.customerOnly && !connection)
-    return "Requires your own verified API key";
   if (!target.markets.includes(market)) return "Market unsupported";
   if (target.disabledMarkets.includes(market)) return "Market disabled";
   if (!target.languages.includes(plan.language)) return "Language unsupported";
-  if (
-    connection &&
-    (connection.supplier !== target.supplier ||
-      !connection.verifiedModels.includes(target.model))
-  )
+  if (!supportsTarget(connection, target))
     return "Connection has no access to this model";
   return null;
 }
@@ -272,7 +273,7 @@ export async function estimate(
   tx: Tx,
   scope: ProviderScope,
   plan: QuoteInput,
-  connection: ProviderConnection | null,
+  assigned: Map<string, ProviderConnection>,
   assessmentId: string | undefined,
 ): Promise<Estimate> {
   const { questions, products, version, website } = await questionSource(
@@ -284,6 +285,22 @@ export async function estimate(
   const selected = plan.targetIds.map((id) =>
     required(catalog.find((t) => t.id === id)),
   );
+  if (
+    (assessmentId || plan.purpose === "onboarding") &&
+    !selected.every(utilityTarget)
+  )
+    throw new WorkspaceError(409, "UNSUPPORTED_PLAN");
+  const connection = required(assigned.get(plan.connectionId));
+  const forTarget = (id: string) =>
+    required(assigned.get(plan.targetConnections?.[id] ?? plan.connectionId));
+  const pins =
+    plan.targetConnections &&
+    Object.fromEntries(
+      selected.map(({ id: targetId }) => {
+        const { id, version, masked } = forTarget(targetId);
+        return [targetId, { id, version, masked }];
+      }),
+    );
   const count = assessmentId ? 1 : questions.length * plan.repeats;
   const languageMismatch = questions.some(
     (q) => q.language.split("-")[0]?.toLowerCase() !== plan.language,
@@ -321,7 +338,7 @@ export async function estimate(
   const coverage = selected.flatMap((target) =>
     plan.markets.map((market) => {
       const reason =
-        excluded(target, plan, market, connection) ??
+        excluded(target, plan, market, forTarget(target.id)) ??
         (target.channel === "app" &&
         questions.some((q) => !collectionEligible(target.id, q.text))
           ? "Unsupported question for this collector"
@@ -359,8 +376,9 @@ export async function estimate(
     coverage,
     cost,
     currency: "USD",
-    connectionVersion: connection?.version ?? null,
-    connectionMask: connection?.masked ?? null,
+    ...(pins && { targetConnections: pins }),
+    connectionVersion: connection.version,
+    connectionMask: connection.masked,
     planned: count * coverage.length,
     eligible,
     ...(assessmentId ? { assessmentId } : {}),

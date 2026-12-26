@@ -1,6 +1,5 @@
 import type { Supplier } from "@repo/contracts";
 import { and, eq, desc, sql } from "drizzle-orm";
-import { balances, lockBudget, periodOf } from "./budgets";
 import {
   billableAttempts,
   holds,
@@ -55,25 +54,7 @@ export function ledger(
         !["reserved", "running"].includes(hold.status)
       )
         throw new WorkspaceError(409, "HOLD_UNAVAILABLE");
-      await lockBudget(tx, scope, hold.funding, hold.period);
       const terms = await recheck(tx, hold);
-      await balances(tx, scope, actorId, hold.period, hold.funding);
-      const [overrun] = await tx
-        .select({ id: usageEvents.id })
-        .from(usageEvents)
-        .innerJoin(
-          billableAttempts,
-          eq(billableAttempts.id, usageEvents.attemptId),
-        )
-        .innerJoin(providerWork, eq(providerWork.id, billableAttempts.workId))
-        .where(
-          and(
-            eq(usageEvents.holdId, hold.id),
-            sql`${usageEvents.amountMicros} > ${providerWork.attemptMicros}`,
-          ),
-        )
-        .limit(1);
-      if (overrun) throw new WorkspaceError(409, "BUDGET_EXCEEDED");
       const [previous] = await tx
         .select({ attempt: billableAttempts.attempt, charge: usageEvents.id })
         .from(billableAttempts)
@@ -93,7 +74,7 @@ export function ledger(
       if (attempt > terms.plan.retries + 1)
         throw new WorkspaceError(409, "RETRY_LIMIT");
       const now = new Date();
-      if (hold.expiresAt <= now || hold.period !== periodOf(now))
+      if (hold.status === "reserved" && hold.expiresAt <= now)
         throw new WorkspaceError(409, "HOLD_EXPIRED");
       const [row] = await tx
         .insert(billableAttempts)

@@ -46,7 +46,8 @@
         "DATABASE_URL_UNPOOLED",
         "DATABASE_URL",
         "WORKER_DATABASE_URL",
-        "DATABASE_POOL_MAX"
+        "DATABASE_POOL_MAX",
+        "PLAYWRIGHT_EXECUTABLE_PATH"
       ],
       "cache": false
     },
@@ -68,9 +69,7 @@
         "RESEND_API_KEY",
         "RESEND_WEBHOOK_SECRET",
         "REPORT_FROM_EMAIL",
-        "REPORT_INBOX_URL",
-        "CHECK_PLATFORM_SUPPLIERS",
-        "CHECK_PLATFORM_ENABLED"
+        "REPORT_INBOX_URL"
       ],
       "env": ["API_PORT", "BUILD_REVISION"],
       "cache": false,
@@ -85,12 +84,7 @@
         "DISPATCH_INTERVAL_MS",
         "CHECK_VAULT_KEY",
         "GOOGLE_REPORTING_CLIENT_ID",
-        "GOOGLE_REPORTING_CLIENT_SECRET",
-        "CHECK_OPENAI_KEY",
-        "CHECK_ANTHROPIC_KEY",
-        "CHECK_GEMINI_KEY",
-        "CHECK_PERPLEXITY_KEY",
-        "CHECK_DATAFORSEO_KEY"
+        "GOOGLE_REPORTING_CLIENT_SECRET"
       ],
       "env": ["BUILD_REVISION"],
       "cache": false,

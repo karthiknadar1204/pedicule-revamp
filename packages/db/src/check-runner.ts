@@ -80,8 +80,10 @@ export function checkRunner({ db }: Database) {
     } catch {
       result = null;
     }
-    const saved = await db.execute<{ saved: boolean }>(
-      sql`select pedicule.save_analysis(${id},${result}::jsonb,${MENTION_RULE}) as saved`,
+    const saved = await saveReceipt(() =>
+      db.execute<{ saved: boolean }>(
+        sql`select pedicule.save_analysis(${id},${result}::jsonb,${MENTION_RULE}) as saved`,
+      ),
     );
     return saved.rows[0]?.saved === true;
   }
@@ -111,12 +113,8 @@ export function checkRunner({ db }: Database) {
     );
     return rows[0]?.job ?? null;
   }
-  function key(
-    credential: EncryptedKey | null,
-    platformKey: string | undefined,
-    vaultKey: string | undefined,
-  ) {
-    if (!credential) return platformKey || null;
+  function key(credential: EncryptedKey | null, vaultKey: string | undefined) {
+    if (!credential) return null;
     try {
       return openCredential(credential, vaultKey);
     } catch {

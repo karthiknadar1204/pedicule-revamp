@@ -105,7 +105,7 @@ test("22B keeps missing capture, failed runs and low coverage separate from perf
   expect(alerts.every((a) => a.drop === null)).toBe(true);
 });
 
-test("22B distinguishes loss of a Google grant, a budget pause and a manual pause", async () => {
+test("22B distinguishes loss of a Google grant, a provider quota pause and a manual pause", async () => {
   const { workspaceId, projectId } = scope;
   const store = googleService(
     api,
@@ -137,7 +137,7 @@ test("22B distinguishes loss of a Google grant, a budget pause and a manual paus
   await db`update google_grants set reconnect=true where id=${grant}`;
   await db`insert into schedules(workspace_id,project_id,owner_id,hostname,quote_id,request_key,timing,missed,cap_micros,template,status,reason)
     select workspace_id,project_id,creator_id,'reports.invalid',id,gen_random_uuid(),
-    '{"timeZone":"UTC","cadence":"weekly","time":"12:00"}','skip',100,'[]','paused','BUDGET_EXCEEDED'
+    '{"timeZone":"UTC","cadence":"weekly","time":"12:00"}','skip',100,'[]','paused','OPENAI_QUOTA_EXHAUSTED'
     from spend_quotes where project_id=${projectId} limit 1`;
   const alerts = await analyze("2026-01-22", 15);
   expect(

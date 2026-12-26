@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { routerMaxPrice, routerModel } from "@repo/contracts";
+import { isRouter } from "@repo/contracts";
 import type {
   ConnectionInput,
   CurrentUser,
   ProviderConnection,
   RotateInput,
-  Supplier,
+  VerifyInput,
   VersionInput,
 } from "@repo/contracts";
 import { and, desc, eq, sql } from "drizzle-orm";
@@ -14,6 +14,8 @@ import { connections } from "./provider-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
 import { sealSecret, openSecret } from "./vault";
+import { validateProvider, verificationTargets } from "./verify-provider";
+import { providerVerifications } from "./verification-schema";
 import { projects } from "./workspace-schema";
 
 type Identity = ProviderScope &
@@ -116,140 +118,6 @@ export async function usableConnection(
   return display(connection);
 }
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-async function metadata(url: string, headers: Record<string, string>) {
-  try {
-    const response = await fetch(url, {
-      method: "GET",
-      headers,
-      redirect: "error",
-      signal: AbortSignal.timeout(8000),
-      cache: "no-store",
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      return null;
-    }
-    const result: unknown = await response.json();
-    return object(result) ? result : null;
-  } catch {
-    return null;
-  }
-}
-
-function listed(data: unknown, id: string) {
-  if (!Array.isArray(data)) return null;
-  const match: unknown = data.find((item) => object(item) && item.id === id);
-  return object(match) ? match : null;
-}
-
-function withinRate(rate: unknown, maximum: number) {
-  if (typeof rate !== "string" || !rate.trim()) return false;
-  const perToken = Number(rate);
-  return perToken >= 0 && perToken <= maximum / 1_000_000;
-}
-
-async function validateRouter(headers: Record<string, string>) {
-  const base = "https://openrouter.ai/api/v1";
-  const data = (await metadata(base + "/key", headers))?.data;
-  if (
-    !object(data) ||
-    typeof data.label !== "string" ||
-    (data.expires_at != null &&
-      !(Date.parse(String(data.expires_at)) > Date.now()))
-  )
-    return null;
-  const models = await metadata(base + "/models/user", headers);
-  const price = listed(models?.data, routerModel)?.pricing;
-  if (
-    !object(price) ||
-    !withinRate(price.prompt, routerMaxPrice.prompt) ||
-    !withinRate(price.completion, routerMaxPrice.completion) ||
-    (price.request !== undefined &&
-      !withinRate(price.request, routerMaxPrice.request))
-  )
-    return null;
-  return [routerModel];
-}
-
-async function validate(supplier: Supplier, key: string) {
-  const bearer = { Authorization: "Bearer " + key };
-  switch (supplier) {
-    case "dataforseo": {
-      const account = await metadata(
-        "https://api.dataforseo.com/v3/appendix/user_data",
-        { Authorization: "Basic " + Buffer.from(key).toString("base64") },
-      );
-      const task = Array.isArray(account?.tasks) ? account.tasks[0] : null;
-      if (
-        account?.status_code !== 20000 ||
-        account.tasks_error !== 0 ||
-        !object(task) ||
-        task.status_code !== 20000 ||
-        !Array.isArray(task.result) ||
-        !object(task.result[0]) ||
-        typeof task.result[0].login !== "string" ||
-        task.result[0].login.toLowerCase() !== key.split(":")[0]?.toLowerCase()
-      )
-        return null;
-      return ["Web app", "Google Search"];
-    }
-    case "anthropic": {
-      const model = "claude-haiku-4-5-20251001";
-      const result = await metadata(
-        "https://api.anthropic.com/v1/models/" + model,
-        {
-          "x-api-key": key,
-          "anthropic-version": "2023-06-01",
-        },
-      );
-      return result?.id === model ? [model] : null;
-    }
-    case "google": {
-      const model = "gemini-3.1-flash-lite";
-      const result = await metadata(
-        "https://generativelanguage.googleapis.com/v1beta/models/" + model,
-        {
-          "x-goog-api-key": key,
-        },
-      );
-      const methods = result?.supportedGenerationMethods;
-      return result?.name === "models/" + model &&
-        Array.isArray(methods) &&
-        methods.includes("generateContent")
-        ? [model]
-        : null;
-    }
-    case "perplexity": {
-      const model = "perplexity/sonar";
-      const result = await metadata(
-        "https://api.perplexity.ai/v1/models",
-        bearer,
-      );
-      return listed(result?.data, model) ? [model] : null;
-    }
-    case "openrouter":
-      return validateRouter(bearer);
-    case "openai": {
-      const models = ["gpt-5.4-nano-2026-03-17", "gpt-5.4-mini-2026-03-17"];
-      const results = await Promise.all(
-        models.map(async (model) => {
-          const result = await metadata(
-            "https://api.openai.com/v1/models/" + model,
-            bearer,
-          );
-          return result?.id === model ? model : null;
-        }),
-      );
-      const verified = results.filter((model) => model !== null);
-      return verified.length ? verified : null;
-    }
-  }
-}
-
 export function credentialService(
   database: Database,
   actor: CurrentUser,
@@ -348,15 +216,58 @@ export function credentialService(
     return display(updated);
   }
 
-  function rotate(id: string, { version, key }: RotateInput) {
+  async function validate(id: string, input: VerifyInput | RotateInput) {
+    const { version, targetId } = input;
+    const replacing = "key" in input;
+    const { row, targets } = await manage("read", async (tx) => {
+      const row = await current(tx, id, version, !replacing);
+      return {
+        row,
+        targets: await verificationTargets(tx, row.supplier, targetId),
+      };
+    });
+    const next = { ownerId: actor.id, version: version + 1 };
+    const candidate = replacing
+      ? seal({ ...row, ...next }, input.key, vaultKey)
+      : null;
+    const key = replacing ? input.key : openCredential(row, vaultKey);
+    const { supplier } = row;
+    const { models, receipt } = await validateProvider(supplier, key, targets);
+    if (receipt) {
+      const { searchCalls, ...usage } = receipt;
+      await manage("write", async (tx) => {
+        await tx.insert(providerVerifications).values({
+          ...scope,
+          connectionId: id,
+          version: replacing ? next.version : version,
+          supplier,
+          searches: searchCalls,
+          ...usage,
+        });
+      });
+    }
+    if (!models.length) throw new WorkspaceError(409, "VALIDATION_FAILED");
     return manage("write", async (tx) => {
-      const row = await current(tx, id, version, false);
-      const next = { ownerId: actor.id, version: version + 1 };
-      return save(tx, row, {
-        ...next,
-        ...seal({ ...row, ...next }, key, vaultKey),
+      const active = await current(tx, id, version, !replacing);
+      if (
+        !isRouter(supplier) &&
+        replacing &&
+        active.verifiedModels.some((model) => !models.includes(model))
+      )
+        throw new WorkspaceError(409, "VALIDATION_FAILED");
+      const verifiedModels =
+        !replacing && isRouter(supplier)
+          ? [...new Set([...active.verifiedModels, ...models])]
+          : models;
+      return save(tx, active, {
+        ...(candidate && { ...candidate, ...next }),
+        verifiedModels,
+        status: "verified",
       });
     });
+  }
+  function rotate(id: string, input: RotateInput) {
+    return validate(id, input);
   }
 
   function revoke(id: string, { version }: VersionInput) {
@@ -371,20 +282,8 @@ export function credentialService(
     });
   }
 
-  async function verify(id: string, { version }: VersionInput) {
-    const row = await manage("read", (tx) => current(tx, id, version, true));
-    const models = await validate(row.supplier, openCredential(row, vaultKey));
-    const result = await manage("write", async (tx) => {
-      const active = await current(tx, id, version, true);
-      if (active.updatedAt.getTime() !== row.updatedAt.getTime())
-        throw new WorkspaceError(409, "STALE_CONNECTION");
-      return save(tx, active, {
-        verifiedModels: models ?? [],
-        status: models ? "verified" : "unverified",
-      });
-    });
-    if (!models) throw new WorkspaceError(409, "VALIDATION_FAILED");
-    return result;
+  function verify(id: string, input: VerifyInput) {
+    return validate(id, input);
   }
 
   return { list, add, rotate, revoke, verify };

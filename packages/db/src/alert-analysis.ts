@@ -239,20 +239,16 @@ async function collectionAlerts(
   const paused = rows.flatMap((r) =>
     r.status === "paused" && r.reason ? [r.reason] : [],
   );
-  const budget = paused.filter((r) =>
-    [
-      "BUDGET_EXCEEDED",
-      "OPENAI_QUOTA_EXHAUSTED",
-      "OPENAI_SPEND_LIMIT",
-    ].includes(r),
+  const quota = paused.filter((r) =>
+    ["OPENAI_QUOTA_EXHAUSTED", "OPENAI_SPEND_LIMIT"].includes(r),
   );
-  if (budget.length)
+  if (quota.length)
     alerts.push(
       warning(
         "budget",
         "schedules",
-        "Monitoring paused at a spending limit",
-        `${count(budget.length, "schedule")} paused. Review project spending limits and provider quota before resuming.`,
+        "Provider quota reached",
+        `${count(quota.length, "schedule")} paused. Check the provider account quota before resuming.`,
       ),
     );
   const active = rows.some((r) => r.status === "active");
@@ -282,7 +278,7 @@ async function collectionAlerts(
       ),
     )
     .limit(1);
-  if (missed.length || paused.length > budget.length + grant.length)
+  if (missed.length || paused.length > quota.length + grant.length)
     alerts.push(
       warning(
         "failure",

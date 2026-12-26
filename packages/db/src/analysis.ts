@@ -5,14 +5,13 @@ import {
   observationRoute,
   assessmentModel,
   fitsDirectInput,
-  assessmentMicros,
   can,
   type LibraryContext,
-  type Funding,
   type Mention,
   type MentionEntity,
   type Judgment,
   type CurrentUser,
+  type ModelPin,
   type ReanalysisInput,
   type AssessmentInput,
 } from "@repo/contracts";
@@ -28,6 +27,7 @@ import {
   entityMentions,
 } from "./analysis-schema";
 import { quotes } from "./provider-schema";
+import { assessmentRoute } from "./automation";
 import { tenant, authorize, required, WorkspaceError, type Tx } from "./tenant";
 import type { PlannedQuestion } from "./schedule-schema";
 
@@ -69,7 +69,12 @@ function confirmed(mentions: Mention[]) {
   return [...names.values()];
 }
 
-function assessmentQuestion(text: string, mentions: Mention[], market: string) {
+function assessmentQuestion(
+  text: string,
+  mentions: Mention[],
+  market: string,
+  route: ModelPin,
+) {
   const items = confirmed(mentions)
     .slice(0, 8)
     .map(({ name, quote, start, end, recommended }) => ({
@@ -86,10 +91,10 @@ function assessmentQuestion(text: string, mentions: Mention[], market: string) {
   if (
     Buffer.byteLength(question) > 5400 ||
     !fitsDirectInput(
-      "openai",
+      route.supplier,
       {
         purpose: "assessment",
-        model: assessmentModel,
+        model: route.model,
         outputTokens: 1024,
         instructions,
         question,
@@ -113,6 +118,7 @@ type Entry = Version & {
   sources: unknown[];
   judgments: Judgment[];
   jobStatus: string | null;
+  model: string | null;
   error: string | null;
   costMicros: number | null;
 };
@@ -142,7 +148,7 @@ function present(row: Entry) {
               tone: "unknown",
               recommended: null,
               excerpt: null,
-              model: assessmentModel,
+              model: row.model ?? assessmentModel,
             },
         );
   return {
@@ -162,7 +168,6 @@ export function analysisService(
   scope: ProviderScope,
   library: ReturnType<typeof libraryService>,
   spending: ReturnType<typeof spendingService>,
-  suppliers: readonly string[],
   vault: boolean,
 ) {
   const { workspaceId, projectId } = scope;
@@ -188,7 +193,7 @@ export function analysisService(
   async function entries(tx: Tx, id: string) {
     const fields =
       await tx.execute<Entry>(sql`select v.revision,v.rule,v.status,case when j.id is null then v.denial end as denial,v.created_at as "createdAt",v.query_state as "queryState",
-      c.error,case when j.id is null then c.status else 'queued' end as "jobStatus",c.cost_micros::int as "costMicros",
+      c.error,c.input->>'model' as model,case when j.id is null then c.status else 'queued' end as "jobStatus",c.cost_micros::int as "costMicros",
       coalesce((select jsonb_agg(m.data order by m.position) from entity_mentions m where m.answer_id=v.answer_id and m.revision=v.revision),'[]') mentions,
       coalesce((select jsonb_agg(q.data order by q.position) from answer_queries q where q.answer_id=v.answer_id and q.revision=v.revision),'[]') queries,
       coalesce((select jsonb_agg(s.data order by s.position) from answer_sources s where s.answer_id=v.answer_id and s.revision=v.revision),'[]') sources,
@@ -198,22 +203,19 @@ export function analysisService(
       where v.workspace_id=${workspaceId} and v.project_id=${projectId} and v.answer_id=${id} order by v.revision desc`);
     return fields.rows;
   }
-  function available(funding: Funding) {
-    return funding === "customer" ? vault : suppliers.includes("openai");
-  }
-
   function history(id: string) {
     return scoped(workspaceId, projectId, "read", async (tx, role) => {
-      const { measurement } = await original(tx, id);
+      await original(tx, id);
       const rows = await entries(tx, id);
+      const available =
+        can(role, "spend") && vault
+          ? await assessmentRoute(tx, scope)
+          : undefined;
       return analysisHistory.parse({
+        quote: available?.quote,
         versions: rows.filter((r) => r.status !== "queued").map(present),
         pending: rows.some((r) => r.status === "queued"),
-        canAssess:
-          can(role, "spend") &&
-          available(measurement.input.funding) &&
-          (measurement.input.funding !== "customer" ||
-            measurement.input.route.supplier === "openai"),
+        canAssess: !!available,
       });
     });
   }
@@ -308,7 +310,8 @@ export function analysisService(
     tx: Tx,
     id: string,
     input: AssessmentInput,
-    auto: Funding | null,
+    auto: boolean,
+    pin?: ModelPin,
   ) {
     const requestKey = input.requestKey.toLowerCase();
     const { data, measurement } = await original(tx, id);
@@ -318,8 +321,6 @@ export function analysisService(
     if (v.assessmentKey === requestKey || v.deniedKeys.includes(requestKey))
       return null;
     if (auto) {
-      if (auto !== measurement.input.funding)
-        throw new WorkspaceError(409, "QUOTE_CHANGED");
       const assessed = await tx
         .select({ id: versions.id })
         .from(versions)
@@ -339,11 +340,7 @@ export function analysisService(
       if (queued.rowCount) throw new WorkspaceError(409, "ANALYSIS_PENDING");
     }
     if (v.assessmentId) throw new WorkspaceError(409, "ALREADY_ASSESSED");
-    const question = assessmentQuestion(
-      data.text,
-      await mentions(tx, v),
-      measurement.input.market,
-    );
+    const evidence = await mentions(tx, v);
     const [source] = await tx
       .select({ data: quotes.data })
       .from(quotes)
@@ -352,18 +349,25 @@ export function analysisService(
     const filter = and(versionScope, eq(versions.id, v.id));
     try {
       await tx.transaction(async (nested) => {
-        if (
-          !available(plan.funding) ||
-          plan.funding !== measurement.input.funding ||
-          (plan.funding === "customer" &&
-            measurement.input.route.supplier !== "openai")
-        )
-          throw new WorkspaceError(409, "PROVIDER_UNAVAILABLE");
+        const connection = vault && (await assessmentRoute(nested, scope, pin));
+        if (!connection)
+          throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
+        if (connection.quote.proof !== input.proof)
+          throw new WorkspaceError(409, "QUOTE_CHANGED");
+        const question = assessmentQuestion(
+          data.text,
+          evidence,
+          measurement.input.market,
+          connection.pin,
+        );
         const quote = await spending.assessmentQuote(
           nested,
           {
             ...plan,
-            targetIds: ["nano"],
+            connectionId: connection.connectionId,
+            targetConnections: undefined,
+            funding: "customer",
+            targetIds: [connection.targetId],
             markets: [measurement.input.market],
             inputTokens: 8192,
             outputTokens: 1024,
@@ -376,10 +380,9 @@ export function analysisService(
         );
         const target = required(quote.data.targets[0]);
         if (
-          quote.data.cost.total !== input.maximumMicros ||
-          input.maximumMicros !== assessmentMicros ||
-          target.model !== assessmentModel ||
-          quote.data.connectionVersion !== source!.data.connectionVersion
+          target.model !== connection.pin.model ||
+          quote.data.cost.total !== connection.quote.unitMicros ||
+          quote.data.connectionVersion !== connection.pin.version
         )
           throw new WorkspaceError(409, "QUOTE_CHANGED");
         const hold = await spending.reserveCheck(
@@ -401,10 +404,10 @@ export function analysisService(
             language: "en",
             instructions,
             question,
-            maximumMicros: input.maximumMicros,
+            maximumMicros: quote.data.cost.total,
             search: false,
             price: required(target.price),
-            funding: plan.funding,
+            funding: "customer",
             inputTokens: 8192,
             outputTokens: 1024,
           },
@@ -424,12 +427,7 @@ export function analysisService(
     } catch (error) {
       if (
         !(error instanceof WorkspaceError) ||
-        ![
-          "BUDGET_EXCEEDED",
-          "PROVIDER_UNAVAILABLE",
-          "CONNECTION_UNAVAILABLE",
-          "FUNDING_UNAVAILABLE",
-        ].includes(error.code)
+        !["PROVIDER_UNAVAILABLE", "CONNECTION_UNAVAILABLE"].includes(error.code)
       )
         throw error;
       await tx
@@ -447,7 +445,7 @@ export function analysisService(
   async function assess(id: string, input: AssessmentInput) {
     await scoped(workspaceId, projectId, "write", async (tx, role) => {
       authorize(role, "spend");
-      await reserveAssessment(tx, id, input, null);
+      await reserveAssessment(tx, id, input, false);
     });
     return history(id);
   }
@@ -456,7 +454,7 @@ export function analysisService(
     actor,
     scope,
     async (tx) => catalogEntities(await library.currentCatalog(tx)),
-    available,
+    vault,
     reserveAssessment,
   );
   return { history, reanalyze, assess, automation };

@@ -108,7 +108,6 @@ const owner = [
   ...admin,
   "projects.create",
   "members.manage",
-  "billing.manage",
   "spend",
   "exports.sensitive",
   "agents.manage",

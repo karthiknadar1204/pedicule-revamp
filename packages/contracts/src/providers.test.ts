@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 import {
-  budgetInput,
   directRequestBody,
+  verificationBody,
+  matchesRoute,
+  monitoringEndpoint,
+  supportsTarget,
   fitsDirectInput,
   fitsInputLimit,
   connectionInput,
@@ -11,7 +14,6 @@ import {
   reserveInput,
   rotateInput,
   versionInput,
-  type BudgetInput,
   type ProviderConnection,
   type ProviderTarget,
   type QuoteInput,
@@ -28,7 +30,8 @@ const plan: QuoteInput = {
   retries: 2,
   judgment: true,
   rendering: true,
-  funding: "trial",
+  funding: "customer",
+  connectionId: crypto.randomUUID(),
 };
 
 const target: ProviderTarget = {
@@ -66,17 +69,22 @@ const target: ProviderTarget = {
 test("quotes cap attempts and tokens and bind customer funding to one connection", () => {
   const connectionId = crypto.randomUUID();
   expect(quoteInput.parse(plan)).toEqual(plan);
+  expect(quoteInput.parse({ ...plan, funding: undefined })).toEqual(plan);
   expect(
     quoteInput.safeParse({ ...plan, funding: "customer", connectionId })
       .success,
   ).toBe(true);
   for (const change of [
-    { connectionId },
+    { connectionId: undefined },
     { funding: "managed", connectionId },
-    { funding: "customer" },
+    { funding: "trial" },
     { targetIds: [] },
     { targetIds: ["nano", "NANO"] },
-    { targetIds: ["a", "b", "c", "d", "e"] },
+    { targetIds: Array.from({ length: 1001 }, (_, i) => String(i)) },
+    { targetConnections: {} },
+    { targetConnections: { nano: crypto.randomUUID() } },
+    { targetConnections: { other: crypto.randomUUID() } },
+    { targetConnections: { mini: plan.connectionId } },
     { markets: ["India", " India "] },
     { markets: [] },
     { markets: Array.from({ length: 9 }, (_, index) => String(index)) },
@@ -94,7 +102,7 @@ test("quotes cap attempts and tokens and bind customer funding to one connection
     expect(quoteInput.safeParse({ ...plan, ...change }).success).toBe(false);
 });
 
-test("the spending ceiling rounds each token fee up per observation and retries every enabled fee", () => {
+test("the estimate rounds each token fee up per observation and retries every enabled fee", () => {
   expect(quoteCost(target, plan, 3)).toEqual({
     input: 615,
     output: 486,
@@ -146,25 +154,7 @@ test("no eligible observations cost zero and unsafe charges are rejected", () =>
     ).toThrow();
 });
 
-test("budget caps and accepted observation counts require exact integers", () => {
-  const budget: BudgetInput = {
-    funding: "customer",
-    limitMicros: 10_000_000_000,
-    limitUnits: 100_000,
-  };
-  expect(budgetInput.parse(budget)).toEqual(budget);
-  expect(
-    budgetInput.safeParse({ ...budget, limitMicros: 0, limitUnits: 0 }).success,
-  ).toBe(true);
-  for (const change of [
-    { limitMicros: -1 },
-    { limitMicros: 0.1 },
-    { limitMicros: 10_000_000_001 },
-    { limitUnits: 100_001 },
-    { limitUnits: 0.5 },
-    { spentMicros: 0 },
-  ])
-    expect(budgetInput.safeParse({ ...budget, ...change }).success).toBe(false);
+test("accepted observation counts require exact integers", () => {
   const requestKey = crypto.randomUUID();
   expect(reserveInput.parse({ requestKey, eligible: 18 })).toEqual({
     requestKey,
@@ -248,7 +238,7 @@ test("direct request sizing includes UTF-8, JSON escaping, search tools and outp
   ).toBe(false);
 });
 
-test("customer measurements keep search off and OpenRouter pinned to a single priced model", () => {
+test("search, structured outputs and model verification follow the chosen provider protocol", () => {
   const input = {
     purpose: "measurement",
     model: "openai/gpt-5.4-mini",
@@ -258,30 +248,138 @@ test("customer measurements keep search off and OpenRouter pinned to a single pr
     outputTokens: 512,
     search: false,
   } as const;
-  for (const supplier of [
-    "google",
-    "anthropic",
-    "perplexity",
-    "openrouter",
+  for (const [supplier, model, tool] of [
+    ["google", "gemini-3.1-flash-lite", { google_search: {} }],
+    [
+      "anthropic",
+      "claude-haiku-4-5-20251001",
+      { name: "web_search", max_uses: 1 },
+    ],
+    ["perplexity", "perplexity/sonar", { type: "web_search" }],
+    ["concentrate", input.model, { type: "web_search_preview" }],
+    ["merge", input.model, { type: "web_search_preview" }],
+    [
+      "openrouter",
+      "anthropic/claude-haiku-4.5",
+      { name: "web_search", max_uses: 1 },
+    ],
   ] as const) {
-    expect(directRequestBody(supplier, { ...input, search: true })).toBeNull();
     expect(
-      directRequestBody(supplier, { ...input, purpose: "assessment" }),
-    ).toBeNull();
-    expect(
-      directRequestBody(supplier, { ...input, purpose: "onboarding" }),
-    ).toBeNull();
+      directRequestBody(supplier, { ...input, model, search: true }),
+    ).toMatchObject({ tools: [tool] });
+    expect(directRequestBody(supplier, { ...input, model })).not.toHaveProperty(
+      "tools",
+    );
+    expect(verificationBody(supplier, model, true)).toMatchObject({
+      tools: [tool],
+    });
   }
+  for (const purpose of ["assessment", "onboarding"] as const) {
+    expect(
+      directRequestBody("google", {
+        ...input,
+        model: "gemini-3.1-flash-lite",
+        purpose,
+      }),
+    ).toMatchObject({
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseJsonSchema: { type: "object" },
+      },
+    });
+    expect(
+      directRequestBody("anthropic", {
+        ...input,
+        model: "claude-haiku-4-5-20251001",
+        purpose,
+      }),
+    ).toMatchObject({
+      output_config: {
+        format: { type: "json_schema", schema: { type: "object" } },
+      },
+    });
+    for (const supplier of [
+      "perplexity",
+      "openrouter",
+      "concentrate",
+      "merge",
+    ] as const)
+      expect(directRequestBody(supplier, { ...input, purpose })).toBeNull();
+  }
+  expect(
+    verificationBody("openai", "gpt-5.4-nano-2026-03-17", false),
+  ).toMatchObject({ store: false, max_output_tokens: 64 });
+  expect(
+    directRequestBody("openrouter", { ...input, search: true }),
+  ).toBeNull();
   expect(
     directRequestBody("openrouter", { ...input, model: "openrouter/auto" }),
   ).toBeNull();
-  expect(directRequestBody("openrouter", input)).toMatchObject({
+  expect(
+    directRequestBody("openrouter", {
+      ...input,
+      model: "google/gemini-3.1-flash-lite",
+    }),
+  ).toMatchObject({
+    provider: { only: ["google-vertex"], allow_fallbacks: false },
+  });
+  const request = directRequestBody("openrouter", input);
+  expect(request).not.toHaveProperty("provider.max_price");
+  expect(request).toMatchObject({
     max_tokens: 512,
     provider: {
       only: ["openai"],
       allow_fallbacks: false,
       require_parameters: true,
-      max_price: { prompt: "0.75", completion: "4.5", request: "0" },
     },
   });
+});
+
+test("a routed model needs separate proof of web search on the same supplier", () => {
+  const model = "anthropic/claude-haiku-4-5";
+  const route = {
+    ...target,
+    channel: "router",
+    supplier: "merge",
+    model,
+  } as const;
+  const key = {
+    status: "verified" as const,
+    supplier: route.supplier,
+    verifiedModels: [model],
+  };
+  expect(supportsTarget(key, { ...route, search: false })).toBe(true);
+  expect(supportsTarget(key, route)).toBe(false);
+  key.verifiedModels.push("search:" + model);
+  expect(supportsTarget(key, route)).toBe(true);
+  expect(supportsTarget(key, { ...route, supplier: "concentrate" })).toBe(
+    false,
+  );
+  expect(supportsTarget({ ...key, status: "revoked" }, route)).toBe(false);
+  const secret = crypto.randomUUID();
+  for (const [supplier, host] of [
+    ["merge", "api-gateway.merge.dev"],
+    ["concentrate", "api.concentrate.ai"],
+  ] as const) {
+    const endpoint = monitoringEndpoint(supplier, model, secret)!;
+    expect(new URL(endpoint.url).hostname).toBe(host);
+    expect(endpoint.url).not.toContain(secret);
+    expect(endpoint.headers["anthropic-version"]).toBe("2023-06-01");
+    expect(monitoringEndpoint(supplier, "other", secret)).toBeNull();
+  }
+});
+
+test("receipts accept known model versions without allowing a different model or provider", () => {
+  const router = {
+    supplier: "openrouter",
+    model: "anthropic/claude-haiku-4.5",
+  } as const;
+  expect(matchesRoute(router, "claude-haiku-4-5-20251001")).toBe(true);
+  expect(matchesRoute(router, "anthropic/claude-haiku-4-5")).toBe(true);
+  expect(matchesRoute(router, "other/claude-haiku-4.5")).toBe(false);
+  expect(matchesRoute(router, "claude-sonnet-4-6")).toBe(false);
+  const gpt = { supplier: "merge", model: "openai/gpt-5.4-mini" } as const;
+  expect(matchesRoute(gpt, "gpt-5.4-mini-2026-03-17")).toBe(true);
+  expect(matchesRoute(gpt, "gpt-5.4-mini-unknown")).toBe(false);
+  expect(matchesRoute(gpt, "gpt-5.4-nano-2026-03-17")).toBe(false);
 });

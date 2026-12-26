@@ -52,8 +52,6 @@ export const checkInput = z.strictObject({
   requestKey: resourceId,
 });
 export const checkSettings = z.object({
-  platformReady: z.boolean(),
-  platformTargets: z.array(z.string()),
   customerReady: z.boolean(),
   onboardingReady: z.boolean(),
   scheduleReady: z.boolean(),

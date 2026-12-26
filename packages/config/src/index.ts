@@ -20,11 +20,6 @@ const worker = workerDatabase.and(
   z.object({
     BUILD_REVISION: revision,
     REDIS_URL: redisUrl,
-    CHECK_OPENAI_KEY: z.string().min(16).optional(),
-    CHECK_ANTHROPIC_KEY: z.string().min(16).optional(),
-    CHECK_GEMINI_KEY: z.string().min(16).optional(),
-    CHECK_PERPLEXITY_KEY: z.string().min(16).optional(),
-    CHECK_DATAFORSEO_KEY: z.string().min(3).optional(),
     CHECK_VAULT_KEY: z.string().base64().optional(),
     QUEUE_PREFIX: z
       .string()
@@ -41,16 +36,6 @@ const worker = workerDatabase.and(
 
 const api = database.extend({
   OPENAI_WEBHOOK_SECRET: z.string().min(16).optional(),
-  CHECK_PLATFORM_SUPPLIERS: z
-    .string()
-    .transform((value) => value.split(","))
-    .pipe(
-      z.array(
-        z.enum(["openai", "anthropic", "google", "perplexity", "dataforseo"]),
-      ),
-    )
-    .optional(),
-  CHECK_PLATFORM_ENABLED: z.enum(["0", "1"]).optional(),
   PROVIDER_VAULT_KEY: z
     .string()
     .regex(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/)

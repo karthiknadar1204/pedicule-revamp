@@ -55,7 +55,6 @@ export const scheduleInput = z.strictObject({
   setVersion: positive,
   timing,
   missed,
-  capMicros: positive,
 });
 
 export const scheduleAction = z.strictObject({

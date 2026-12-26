@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, randomBytes } from "node:crypto";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import {
   assessmentModel,
@@ -23,6 +23,7 @@ import {
   spendingService,
   workspaceService,
 } from "../src";
+import { projectCredential } from "./project-credential";
 import { catalogEntities } from "../src/analysis";
 import {
   answers,
@@ -235,15 +236,22 @@ async function store(
   samples: Sample[],
 ) {
   const { workspaceId, projectId } = scope;
-  const spending = spendingService(
+  const vault = randomBytes(32).toString("base64");
+  const spending = spendingService(api, actor, workspaceId, projectId, vault);
+  const { supplier } = required(
+    (await spending.targets()).find((t) => t.id === targetId),
+  );
+  const key = await projectCredential(
     api,
     actor,
     workspaceId,
     projectId,
-    undefined,
+    supplier,
+    vault,
   );
   const quote = await spending.preview({
     setId: set.id,
+    connectionId: key.id,
     targetIds: [targetId],
     markets: [market],
     language,
@@ -253,8 +261,9 @@ async function store(
     retries: 0,
     judgment: false,
     rendering: false,
-    funding: "trial",
+    funding: "customer",
   });
+  await spending.credentials.revoke(key.id, { version: key.version });
   const target = observationRoute.parse(quote.targets[0]);
   const [price] = await owner.db
     .select()
@@ -316,7 +325,7 @@ async function store(
         route,
         repeat,
         promptId,
-        funding: "trial",
+        funding: "customer",
         maximumMicros: rates.observation,
         setVersion: set.version,
         language,
@@ -401,7 +410,7 @@ async function store(
       requestKey: randomUUID(),
       fingerprint: randomUUID(),
       period: required(samples[0]).date.slice(0, 7),
-      funding: "trial",
+      funding: "customer",
       status: "settled",
       amountMicros: 0,
       units: samples.length,

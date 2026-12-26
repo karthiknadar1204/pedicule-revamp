@@ -150,7 +150,7 @@ test("21A–C · review, publish, measure, roll back and reopen without overwrit
       dueDate: null,
     });
     expect(action.ownerName).toBe("Editor");
-    await db`update actions set accepted_at=${monday} where id=${id}`;
+    await db`update actions set accepted_at=${monday.toISOString()} where id=${id}`;
     const url = "http://reports.invalid/accounting";
     async function inspect(address: string) {
       action = await service.update(id, {
@@ -188,8 +188,8 @@ test("21A–C · review, publish, measure, roll back and reopen without overwrit
         })
       ).records,
     ).toHaveLength(0);
-    await db`update page_versions set observed_at=${monday} where id=${first}`;
-    await db`update page_inspections set created_at=${monday} where task_id=${first}`;
+    await db`update page_versions set observed_at=${monday.toISOString()} where id=${first}`;
+    await db`update page_inspections set created_at=${monday.toISOString()} where task_id=${first}`;
     description =
       "Acme helps freelancers reconcile a bank statement in four steps. Select a month, import transactions, match each receipt and confirm the balance.";
     const after = await inspect(url);

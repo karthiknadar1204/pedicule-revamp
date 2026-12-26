@@ -22,6 +22,8 @@ export const supplier = z.enum([
   "google",
   "perplexity",
   "openrouter",
+  "concentrate",
+  "merge",
   "dataforseo",
 ]);
 export const routeSupplier = supplier;
@@ -66,7 +68,11 @@ export const providerTarget = z.object({
 });
 
 export const connectionInput = z.strictObject({ supplier, key });
-export const rotateInput = z.strictObject({ version: positive, key });
+export const verifyInput = z.strictObject({
+  version: positive,
+  targetId: z.optional(targetId),
+});
+export const rotateInput = z.strictObject({ ...verifyInput.shape, key });
 export const versionInput = z.strictObject({ version: positive });
 export const providerConnection = z.strictObject({
   id: resourceId,
@@ -78,24 +84,6 @@ export const providerConnection = z.strictObject({
   status: z.enum(["unverified", "verified", "revoked"]),
   verifiedModels: z.array(model),
   updatedAt: date,
-});
-
-export const budgetInput = z.strictObject({
-  funding,
-  limitMicros: range(0, 10_000_000_000),
-  limitUnits: range(0, 100_000),
-});
-export const budgetBalance = z.object({
-  ...budgetInput.shape,
-  period: z.string().check(z.regex(/^\d{4}-(0[1-9]|1[0-2])$/)),
-  currency,
-  spentMicros: count,
-  spentUnits: count,
-  heldMicros: count,
-  heldUnits: count,
-  availableMicros: count,
-  availableUnits: count,
-  enabled: z.boolean(),
 });
 
 function distinct(values: string[]) {
@@ -112,6 +100,23 @@ export const topicVariation = z.strictObject({
   count: range(1, 20),
 });
 export type TopicVariation = z.infer<typeof topicVariation>;
+export function supportsTarget(
+  connection: Pick<
+    ProviderConnection,
+    "status" | "supplier" | "verifiedModels"
+  >,
+  target: ObservationRoute,
+) {
+  return (
+    connection.status === "verified" &&
+    connection.supplier === target.supplier &&
+    connection.verifiedModels.includes(target.model) &&
+    (target.channel !== "router" ||
+      !target.search ||
+      connection.verifiedModels.includes("search:" + target.model))
+  );
+}
+
 export const quoteInput = z
   .strictObject({
     setId: z.optional(resourceId),
@@ -119,7 +124,7 @@ export const quoteInput = z
     variation: z.optional(topicVariation),
     targetIds: z
       .array(targetId)
-      .check(z.minLength(1), z.maxLength(4), z.refine(distinct)),
+      .check(z.minLength(1), z.maxLength(1000), z.refine(distinct)),
     markets: z
       .array(market)
       .check(z.minLength(1), z.maxLength(8), z.refine(distinct)),
@@ -130,15 +135,27 @@ export const quoteInput = z
     retries: range(0, 2),
     judgment: z.boolean(),
     rendering: z.boolean(),
-    funding,
-    connectionId: z.optional(resourceId),
+    funding: z._default(z.literal("customer"), "customer"),
+    connectionId: resourceId,
+    targetConnections: z.optional(z.record(targetId, resourceId)),
   })
   .check(
+    z.refine(({ targetConnections, targetIds, connectionId }) => {
+      if (!targetConnections) return true;
+      const overrides = Object.entries(targetConnections);
+      return (
+        overrides.length > 0 &&
+        overrides.every(
+          ([target, key]) =>
+            targetIds.indexOf(target) > 0 &&
+            key.toLowerCase() !== connectionId.toLowerCase(),
+        )
+      );
+    }),
     z.refine((plan) =>
       plan.purpose === "onboarding"
         ? !plan.setId &&
           plan.targetIds.length === 1 &&
-          plan.targetIds[0] === "nano" &&
           plan.markets.length === 1 &&
           plan.repeats === 1 &&
           plan.retries === 0 &&
@@ -148,10 +165,6 @@ export const quoteInput = z
           plan.inputTokens === 8192 &&
           plan.outputTokens === (plan.variation ? 3072 : 1800)
         : !!plan.setId && !plan.variation,
-    ),
-    z.refine(
-      (plan) =>
-        (plan.funding === "customer") === (plan.connectionId !== undefined),
     ),
   );
 
@@ -176,6 +189,16 @@ export const spendQuote = z.object({
   targets: z.array(providerTarget),
   connectionVersion: z.nullable(positive),
   connectionMask: z.nullable(item(120)),
+  targetConnections: z.optional(
+    z.record(
+      targetId,
+      z.object({
+        id: resourceId,
+        version: positive,
+        masked: item(120),
+      }),
+    ),
+  ),
   planned: count,
   eligible: count,
   coverage: z.array(coverage),
@@ -199,10 +222,24 @@ export const spendHold = z.object({
   createdAt: date,
   expiresAt: date,
 });
+const utilitySelection = z.object({
+  targetId: z.string(),
+  connectionId: resourceId,
+});
 export const providerState = z.object({
+  automation: z.optional(
+    z.object({
+      onboarding: z.optional(utilitySelection),
+      assessment: z.optional(utilitySelection),
+    }),
+  ),
   targets: z.array(providerTarget),
   connections: z.array(providerConnection),
-  budgets: z.array(budgetBalance),
+  usage: z.object({
+    period: z.string(),
+    spentMicros: count,
+    spentUnits: count,
+  }),
   holds: z.array(spendHold),
   sets: z.array(setSummary),
   vaultReady: z.boolean(),
@@ -213,11 +250,10 @@ export type Supplier = z.infer<typeof supplier>;
 export type PriceVersion = z.infer<typeof priceVersion>;
 export type ProviderTarget = z.infer<typeof providerTarget>;
 export type ConnectionInput = z.infer<typeof connectionInput>;
+export type VerifyInput = z.infer<typeof verifyInput>;
 export type RotateInput = z.infer<typeof rotateInput>;
 export type VersionInput = z.infer<typeof versionInput>;
 export type ProviderConnection = z.infer<typeof providerConnection>;
-export type BudgetInput = z.infer<typeof budgetInput>;
-export type BudgetBalance = z.infer<typeof budgetBalance>;
 export type MarketInput = z.infer<typeof marketInput>;
 export type QuoteInput = z.infer<typeof quoteInput>;
 export type CostBreakdown = z.infer<typeof costBreakdown>;

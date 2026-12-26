@@ -14,7 +14,6 @@ test("privileged operations are independent of project editing", () => {
   expect(can("admin", "connections.manage")).toBe(true);
   for (const permission of [
     "members.manage",
-    "billing.manage",
     "spend",
     "exports.sensitive",
     "agents.manage",
