@@ -1,3 +1,4 @@
+import type { WebsiteSetup } from "./setup-types";
 import type { SiteRead } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import {
@@ -30,6 +31,7 @@ export const siteProfiles = pgTable(
     hostname: text("hostname").notNull(),
     url: text("url").notNull(),
     company: text("company").notNull().default(""),
+    setup: jsonb("setup").$type<WebsiteSetup>(),
     brandNames: jsonb("brand_names")
       .$type<{ aliases: string[]; exclusions: string[] }>()
       .notNull()

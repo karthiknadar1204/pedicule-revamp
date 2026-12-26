@@ -253,6 +253,13 @@
       "when": 1798268348751,
       "tag": "0062_site_inventory",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798270904404,
+      "tag": "0063_website_setup",
+      "breakpoints": true
     }
   ]
 }
