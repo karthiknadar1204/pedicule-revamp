@@ -289,6 +289,7 @@ test("file routes omit API, internal and private destinations and preserve dynam
     ["src/app/(landing)/pricing/page.tsx", "/pricing"],
     ["src/routes/+page.svelte", "/"],
     ["app/routes/news._index.tsx", "/news"],
+    ["app/routes/(site).news._index.tsx", "/news"],
     ["src/pages/index.astro", "/"],
     ["index.html", "/"],
     ["pricing/index.html", "/pricing"],
@@ -336,4 +337,112 @@ test("framework detection keeps unresolved builds explicit", () => {
       "",
     ).packageManager,
   ).toBeNull();
+});
+
+test("live titles disambiguate unconventional collection field names without trusting stale slugs", () => {
+  const items = collection.map(({ slug, title, body }) => ({
+    permalink: slug,
+    labelForIndex: title,
+    body,
+  }));
+  const pages = collection.map(({ slug, title }) => ({
+    url: "https://publication.example/blog/" + slug + "/",
+    title: title + " | Field notes",
+    h1: null,
+  }));
+  const inspectCollection = () =>
+    analyzeImplementation({
+      root: "",
+      paths: ["stories.ts"],
+      files: new Map([
+        ["stories.ts", "export const stories=" + JSON.stringify(items)],
+      ]),
+      routes: posts,
+      pages,
+    });
+  expect(inspectCollection().articles.store).toMatchObject({
+    titleKey: "labelForIndex",
+    slugKey: "permalink",
+    format: "code",
+    matched: 3,
+  });
+  items[0]!.labelForIndex = "Replaced article";
+  expect(inspectCollection().articles.kind).toBe("uncertain");
+  const files = Object.fromEntries(
+    collection.map((post, i) => [
+      "data/" + post.slug + ".json",
+      JSON.stringify(collection[(i + 1) % collection.length]),
+    ]),
+  );
+  expect(inspect(files, posts, "").articles.kind).toBe("uncertain");
+});
+
+test("native suggestions exclude occupied routes, wildcard roots, headers and existing collections", () => {
+  const base = {
+    "app/page.tsx": "<main/>",
+    "vercel.json": JSON.stringify({
+      headers: [{ source: "/articles/:path*", headers: [] }],
+      rewrites: [
+        {
+          source: "/blog/:path*",
+          destination: "https://publisher.example/:path*",
+        },
+      ],
+    }),
+  };
+  expect(inspect(base, [], "")).toMatchObject({
+    suggestedRoute: "/articles",
+    forwarded: ["/blog"],
+  });
+  expect(
+    inspect(
+      { ...base, "app/(public)/articles/[...path]/page.tsx": "<main/>" },
+      [],
+      "",
+    ).suggestedRoute,
+  ).toBe("/guides");
+  expect(
+    inspect(
+      { ...base, "src/routes/_layout/articles_.$slug.tsx": "<main/>" },
+      ["/guides"],
+      "",
+    ).suggestedRoute,
+  ).toBeNull();
+  expect(
+    inspect({ ...base, "app/[[...slug]]/page.tsx": "<main/>" }, [], "")
+      .suggestedRoute,
+  ).toBeNull();
+  expect(
+    inspect({ "app/page.tsx": "", "guides/test.mdx": story("Test") }, [], "")
+      .suggestedRoute,
+  ).toBeNull();
+  for (const path of [
+    "src/pages/Login.tsx",
+    "src/pages/demo.test.tsx",
+    "public/googleff12a.html",
+  ])
+    expect(fileRoute(path)).toBeNull();
+});
+
+test("public page imports select shared nested components without including unrelated features or dynamic links", () => {
+  const report = inspect(
+    {
+      "src/app/page.tsx":
+        'import { Banner } from "@/components/banner"; export const metadata = {}; <a href="/docs?ref=hero">Start</a>',
+      "src/components/banner/index.tsx": 'import { Mark } from "../mark";',
+      "src/components/mark.tsx": 'import { Banner } from "./banner"; <img/>',
+      "src/components/other.tsx": "const metadata = readImage()",
+      "src/jobs.ts": "const metadata = readImage()",
+      "src/use.ts":
+        '<a href="/billing">Pay</a><a href={`/result/${id}`}>View</a>',
+    },
+    [],
+    "",
+  );
+  expect(report.components).toEqual([
+    "src/components/banner/index.tsx",
+    "src/components/mark.tsx",
+  ]);
+  expect(report.metadata).toEqual(["src/app/page.tsx"]);
+  expect(report.internalLinks).toEqual(["/docs"]);
 });

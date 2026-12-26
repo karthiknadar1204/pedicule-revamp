@@ -88,7 +88,7 @@ export function conventions(
     if (!/\.(?:[cm]?[jt]sx?|html?|astro|vue|svelte|css|scss|less)$/i.test(path))
       continue;
     if (
-      /(?:\b(?:generateMetadata|metadata\s*[:=]|useHead\(|useSeoMeta\()|<meta\b)/.test(
+      /(?:\b(?:generateMetadata|export\s+(?:const|let)\s+metadata\s*[:=]|metadataBase\s*:|useHead\(|useSeoMeta\()|<meta\b)/.test(
         source,
       )
     )
@@ -99,7 +99,11 @@ export function conventions(
       )
     )
       openGraph.push(path);
-    if (/\b(?:sitemap(?:\.xml|\s*\()|MetadataRoute\.Sitemap)\b/.test(source))
+    if (
+      /\b(?:function\s+sitemap\s*\(|MetadataRoute\.Sitemap\b|generateSitemaps\b)/.test(
+        source,
+      )
+    )
       sitemaps.push(path);
     if (/["']next\/image["']/.test(source)) images.add("next/image");
     if (/["']astro:assets["']/.test(source)) images.add("astro:assets");

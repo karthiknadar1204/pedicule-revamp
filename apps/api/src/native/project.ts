@@ -1,10 +1,12 @@
-import type { NativeImplementation } from "@repo/contracts";
+import { posix } from "node:path";
+import type { CrawlPage, NativeImplementation } from "@repo/contracts";
 
 export type Project = {
   root: string;
   paths: string[];
   files: ReadonlyMap<string, string>;
   routes: string[];
+  pages?: Pick<CrawlPage, "url" | "title" | "h1">[];
 };
 
 const unsafe =
@@ -36,18 +38,57 @@ export function scope(project: Project) {
   return { prefix, paths, files };
 }
 
+const moduleName = (path: string) =>
+  path
+    .replace(/\.(?:[cm]?[jt]sx?|astro|svelte|vue)$/, "")
+    .replace(/\/index$/, "");
+
 export function withSharedUI(
   project: Project,
   paths: string[],
   files: ReadonlyMap<string, string>,
+  templates: string[],
 ) {
   const imports = new Set<string>();
-  for (const source of files.values()) {
+  const modules = new Map(paths.map((path) => [moduleName(path), path]));
+  const used = new Set([
+    ...templates,
+    ...paths.filter((path) =>
+      /(?:^|\/)(?:layout|_app|\+layout|main|app)\.[jt]sx?$/.test(path),
+    ),
+  ]);
+  for (const path of used) {
+    const source = files.get(path);
+    if (!source) continue;
     for (const match of source.matchAll(
-      /(?:\bfrom\s*|\bimport\s*\(?\s*)["']((?:@[\w.-]+\/)?[\w.-]+)/g,
-    ))
-      imports.add(match[1]!);
+      /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([@\w./~-]{1,250})["']/g,
+    )) {
+      const spec = match[1]!;
+      const local = spec.startsWith(".")
+        ? [posix.join(posix.dirname(path), spec)]
+        : /^[@~]\//.test(spec)
+          ? ["", "src"].map((base) =>
+              posix.join(project.root, base, spec.slice(2)),
+            )
+          : [];
+      if (!local.length)
+        imports.add(
+          spec
+            .split("/")
+            .slice(0, spec.startsWith("@") ? 2 : 1)
+            .join("/"),
+        );
+      for (const candidate of local) {
+        const resolved = modules.get(moduleName(candidate));
+        if (resolved) used.add(resolved);
+      }
+    }
   }
+  const component = /(?:^|\/)(?:components?|ui)\//;
+  const traced = [...used].some((path) => component.test(path));
+  const selected = traced
+    ? paths.filter((path) => !component.test(path) || used.has(path))
+    : paths;
   const shared = new Set<string>();
   for (const [path, body] of project.files) {
     if (!/^(?:packages|libs)\/[^/]+\/package\.json$/.test(path)) continue;
@@ -74,7 +115,7 @@ export function withSharedUI(
     extra.push(path);
     all.set(path, body);
   }
-  return { paths: [...paths, ...extra.sort()], files: all };
+  return { paths: [...selected, ...extra.sort()], files: all };
 }
 
 type Manager = NonNullable<NativeImplementation["packageManager"]>;

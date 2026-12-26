@@ -13,6 +13,7 @@ function articles(
   prefix: string,
   paths: string[],
   files: ReadonlyMap<string, string>,
+  pages: Project["pages"],
 ): { articles: Articles; articleRoutes: string[] } {
   const { patterns, sections, forwarded, dynamic, specialist } = map;
   const base = {
@@ -35,7 +36,7 @@ function articles(
   }
   const active = patterns.filter((p) => !specialist.has(p.base));
   const folder = markdown(paths, files, prefix, active);
-  const { matches, mixed } = findStore(active, files);
+  const { matches, mixed } = findStore(active, files, pages);
   const hit = matches[0];
   if (mixed || (hit && folder?.pattern === hit.pattern))
     return unresolved(
@@ -119,20 +120,26 @@ function articles(
 
 export function analyzeImplementation(project: Project): NativeImplementation {
   const { prefix, paths, files } = scope(project);
-  const ui = withSharedUI(project, paths, files);
   const map = pageMap(project, prefix, paths, files);
   const { articles: collection, articleRoutes } = articles(
     map,
     prefix,
     paths,
     files,
+    project.pages,
   );
+  if (collection.template) map.templates.push(collection.template);
+  const ui = withSharedUI(project, paths, files, map.templates);
   return {
     root: project.root,
     ...projectStack(project, prefix, paths),
     articles: collection,
     articleRoutes,
     exampleRoutes: map.examples.slice(0, 6),
+    suggestedRoute:
+      collection.kind === "none" || collection.kind === "forwarded"
+        ? map.suggestedRoute
+        : null,
     occupied: [...map.occupied].sort().slice(0, 100),
     forwarded: [...map.forwarded].sort().slice(0, 24),
     internalLinks: [...map.internalLinks].slice(0, 24),

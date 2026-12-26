@@ -2,13 +2,15 @@ import { parse } from "@babel/parser";
 import type { Expression } from "@babel/types";
 import type { ArticleStore } from "@repo/contracts";
 import { posix } from "node:path";
-import { editorial, type Pattern } from "./routes";
+import type { Project } from "./project";
+import { editorial, publicPath, type Pattern } from "./routes";
 
 type Row = Record<string, unknown>;
 type Source = {
   path: string;
   collection: string[];
   entries: Row[];
+  fileSlugs?: string[];
   format: ArticleStore["format"];
 };
 const name = /^[\p{L}_][\p{L}\p{N}_-]{0,63}$/u;
@@ -64,7 +66,7 @@ function literal(node: Expression, depth: number): unknown {
 function sources(
   path: string,
   text: string,
-  byFile: Map<string, Row[]>,
+  byFile: Map<string, Map<string, Row>>,
   slugs: Set<string>,
 ) {
   const sources: Source[] = [];
@@ -89,8 +91,8 @@ function sources(
     const stem = posix.basename(path, ".json");
     if (slugs.has(stem) && row(value)) {
       const key = posix.join(posix.dirname(path), "{slug}.json");
-      if (!byFile.has(key)) byFile.set(key, []);
-      byFile.get(key)!.push(value);
+      if (!byFile.has(key)) byFile.set(key, new Map());
+      byFile.get(key)!.set(stem, value);
     }
     scan(value, []);
   } else {
@@ -123,7 +125,32 @@ function sources(
   return sources;
 }
 
-function verify(source: Source, pattern: Pattern) {
+function normalizeTitle(text: string) {
+  return text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function pageTitles(pages: Project["pages"]) {
+  const titles = new Map<string, string[]>();
+  for (const { url, title, h1 } of pages ?? []) {
+    const route = publicPath(URL.parse(url)?.pathname ?? "");
+    if (!route) continue;
+    const names = [h1 ?? "", title ?? "", title?.split(/ [|–—] /)[0] ?? ""]
+      .map(normalizeTitle)
+      .filter(Boolean);
+    if (names.length) titles.set(route, names);
+  }
+  return titles;
+}
+
+function verify(
+  source: Source,
+  pattern: Pattern,
+  titles: Map<string, string[]>,
+) {
   const { entries, path, collection, format } = source;
   const fields = Object.keys(entries[0]!).filter(
     (k) => name.test(k) && entries.every((item) => Object.hasOwn(item, k)),
@@ -140,15 +167,33 @@ function verify(source: Source, pattern: Pattern) {
   });
   if (slugs.length !== 1) return;
   const { key: slugKey, values, routes } = slugs[0]!;
-  if (format === "file" && !values.every((slug) => pattern.records.has(slug)))
+  if (
+    source.fileSlugs &&
+    !values.every(
+      (slug, i) => slug === source.fileSlugs![i] && pattern.records.has(slug),
+    )
+  )
     return;
-  const titleKey = strings.find(
+  const evidence = values.flatMap((slug, i) => {
+    const route = pattern.records.get(slug);
+    const live = route && titles.get(route.replace(/\/$/, ""));
+    return live ? [{ live, entry: entries[i]! }] : [];
+  });
+  const possible = strings.filter(
     (field) =>
       field !== slugKey &&
-      /^(?:title|headline|heading|headingText|name|postTitle|articleTitle)$/i.test(
-        field,
+      evidence.every(({ live, entry }) =>
+        live.includes(normalizeTitle(entry[field] as string)),
       ),
   );
+  const titleKey =
+    evidence.length && possible.length === 1
+      ? possible[0]
+      : possible.find((field) =>
+          /^(?:title|headline|heading|headingText|name|postTitle|articleTitle)$/i.test(
+            field,
+          ),
+        );
   if (!titleKey) return;
   const dateKey = strings.find((k) =>
     /^(?:date|published(?:At)?|pubDate|datePublished)$/i.test(k),
@@ -188,6 +233,7 @@ function verify(source: Source, pattern: Pattern) {
 export function findStore(
   patterns: Pattern[],
   files: ReadonlyMap<string, string>,
+  pages: Project["pages"],
 ) {
   const relevant = patterns.filter(
     (p) => editorial.test(p.base) || p.records.size >= 2,
@@ -196,7 +242,7 @@ export function findStore(
   const slugs = new Set(
     relevant.flatMap((pattern) => [...pattern.records.keys()]),
   );
-  const byFile = new Map<string, Row[]>();
+  const byFile = new Map<string, Map<string, Row>>();
   const candidates: Source[] = [];
   const paths = [...files.keys()].filter(
     (path) =>
@@ -221,19 +267,27 @@ export function findStore(
       continue;
     }
   }
-  for (const [path, entries] of byFile)
-    candidates.push({ path, entries, collection: [], format: "file" });
+  for (const [path, rows] of byFile)
+    candidates.push({
+      path,
+      entries: [...rows.values()],
+      fileSlugs: [...rows.keys()],
+      collection: [],
+      format: "file",
+    });
+  const titles = pageTitles(pages);
   const matches = [];
   for (const candidate of candidates) {
     for (const pattern of relevant) {
-      const match = verify(candidate, pattern);
+      const match = verify(candidate, pattern, titles);
       if (match) matches.push(match);
       if (matches.length > 1) return { matches, mixed: true };
     }
   }
   const mix = matches.some((m) =>
     relevant.some(
-      (p) => p.address !== m.pattern && m.pattern.startsWith(p.base + "/"),
+      (p) =>
+        p.address !== m.pattern && m.pattern.startsWith(p.base + "/{slug}"),
     ),
   );
   return { matches, mixed: mix };

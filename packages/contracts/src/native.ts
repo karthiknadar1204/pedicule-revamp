@@ -36,6 +36,7 @@ export type NativeImplementation = {
     reason: string;
   };
   occupied: string[];
+  suggestedRoute: string | null;
   forwarded: string[];
   layouts: string[];
   components: string[];
