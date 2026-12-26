@@ -64,6 +64,8 @@ const errors: Record<string, string> = {
   INTERRUPTED: "The website scan stopped before it could finish.",
   MODEL_UNAVAILABLE:
     "The selected model is unavailable. Check access in AI providers.",
+  PROVIDER_RETRY:
+    "The provider temporarily limited requests. The business profile will retry automatically.",
   PROVIDER_REJECTED:
     "The provider rejected the profile request. Check the model and key.",
   INVALID_RESULT: "The model did not return a usable business profile.",
@@ -81,6 +83,8 @@ const statuses = {
 };
 
 function profileMessage(report: WebsiteInventory) {
+  if (report.profileError === "PROVIDER_RETRY" && report.nextAt)
+    return errors.PROVIDER_RETRY + " Next attempt · " + time(report.nextAt);
   if (report.profileStatus === "running" || report.profileStatus === "queued")
     return "Preparing the business profile…";
   if (report.profileError && errors[report.profileError])
@@ -184,7 +188,9 @@ export function Inventory({
   const snapshot = report?.snapshot;
   const scanning = report?.status === "queued" || report?.status === "running";
   const generating =
-    report?.profileStatus === "queued" || report?.profileStatus === "running";
+    report?.profileStatus === "queued" ||
+    report?.profileStatus === "running" ||
+    report?.profileError === "PROVIDER_RETRY";
   const service = state?.service;
   const ready = service === "ready";
   const api = path + "/inventory";
@@ -214,7 +220,13 @@ export function Inventory({
           );
         if (service === "offline" || service === "outdated")
           timer = setTimeout(read, 15000);
-        else if (service === "ready" && (busy || !inventory))
+        else if (
+          service === "ready" &&
+          (busy ||
+            !inventory ||
+            inventory.profileError === "PROVIDER_RETRY" ||
+            inventory.status === "idle")
+        )
           timer = setTimeout(read, busy ? 3000 : 15000);
       } catch {
         if (!controller.signal.aborted) setFailed(true);
@@ -303,13 +315,17 @@ export function Inventory({
         report.profileStatus !== "uncertain" && (
           <Button
             disabled={pending || !ready || scanning}
-            variant="outline"
-            className="justify-self-start"
+            variant="ghost"
+            size="sm"
+            aria-label={
+              report.profile
+                ? "Regenerate business profile"
+                : "Generate business profile"
+            }
             onClick={() => setConfirm("profile")}
           >
-            {report.profile
-              ? "Regenerate business profile"
-              : "Generate business profile"}
+            <RefreshCw />
+            {report.profile ? "Regenerate" : "Generate profile"}
           </Button>
         )}
     </>
@@ -393,7 +409,13 @@ export function Inventory({
               </time>
             </div>
           )}
-          {report?.profile?.short && <p>{report.profile.short}</p>}
+          {!!report?.profile?.claims.length && (
+            <p>
+              {report.profile.claims.length} supporting{" "}
+              {report.profile.claims.length === 1 ? "excerpt" : "excerpts"} ·{" "}
+              {report.profileLocked ? "Owner edited" : "AI summary"}
+            </p>
+          )}
           {report &&
             (generating ||
               report.profileStatus === "uncertain" ||

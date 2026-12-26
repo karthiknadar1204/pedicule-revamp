@@ -48,7 +48,11 @@ test("a verified project can keep owner-supplied business details when scanning 
         .getByRole("button", { name: "Save business profile" })
         .click();
       await expect(editor).toBeHidden();
-      await expect(report.getByText("Furniture made to order.")).toBeVisible();
+      await expect(
+        page
+          .getByRole("region", { name: "Website", exact: true })
+          .getByText("Furniture made to order.", { exact: true }),
+      ).toBeVisible();
       const profile = await page.request.get(api + "/site-profile");
       await expect(profile).toBeOK();
       expect((await profile.json()).profile).toMatchObject({

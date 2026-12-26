@@ -70,8 +70,13 @@ export function Business({
           <p className="text-muted-foreground">
             Excerpts from the website used to prepare the profile.
           </p>
-          {profile.claims.map(({ url, quote, value }, i) => (
+          {profile.claims.map(({ url, quote, value, kind }, i) => (
             <div key={i} className="grid gap-1 border-l-2 pl-3">
+              {kind && (
+                <span className="text-xs text-muted-foreground first-letter:uppercase">
+                  {kind === "writingStyle" ? "Writing style" : kind}
+                </span>
+              )}
               {value && value !== quote && <strong>{value}</strong>}
               <blockquote>{quote}</blockquote>
               <Source url={url} />

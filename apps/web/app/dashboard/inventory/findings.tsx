@@ -295,17 +295,15 @@ export function Findings({
         </div>
         <TabsContent value="business" className="min-h-0 overflow-y-auto">
           <DetailBody>
-            {profileState}
-            {edit && (
-              <Button
-                variant="outline"
-                className="justify-self-start"
-                onClick={edit}
-              >
-                <Pencil />
-                {profile ? "Edit business profile" : "Describe business"}
-              </Button>
-            )}
+            <div className="flex flex-wrap items-center gap-2 empty:hidden">
+              {edit && (
+                <Button variant="outline" size="sm" onClick={edit}>
+                  <Pencil />
+                  {profile ? "Edit business profile" : "Describe business"}
+                </Button>
+              )}
+              {profileState}
+            </div>
             {profile && <Business profile={profile} locked={profileLocked} />}
           </DetailBody>
         </TabsContent>
