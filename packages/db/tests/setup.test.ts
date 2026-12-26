@@ -1,0 +1,420 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { randomBytes, randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
+import { qualification, setupRepository } from "@repo/contracts";
+import {
+  authSchema,
+  googleService,
+  openDatabase,
+  siteService,
+  workspaceService,
+  setupDirectory,
+  setupService,
+  pendingSetups,
+} from "../src";
+import { connect } from "../src/connection";
+import { launchAge } from "../src/setup-rules";
+
+const config = readDatabaseConfig(process.env);
+const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
+for (const url of [config.DATABASE_URL, DATABASE_URL_UNPOOLED]) {
+  if (!["localhost", "127.0.0.1"].includes(new URL(url).hostname))
+    throw new Error("Onboarding tests require local PostgreSQL");
+}
+const api = openDatabase(config),
+  admin = connect(DATABASE_URL_UNPOOLED, 1);
+const identity = () => ({
+  id: randomUUID(),
+  name: "Publisher",
+  email: randomUUID() + "@example.org",
+  emailVerified: true,
+  createdAt: new Date(),
+});
+const owner = identity(),
+  visitor = identity();
+const accounts = workspaceService(api, owner);
+const sites = setupDirectory(api, owner);
+const unavailable = { github: "missing", available: false } as const;
+function qualify(path: string) {
+  return qualification.parse({
+    url: "https://studio.example.org/" + path,
+    checkedAt: new Date().toISOString(),
+    verdict: "ready",
+    destination: null,
+    platform: "static",
+    framework: "Astro",
+    host: null,
+    confidence: "medium",
+    signals: ["Astro detected"],
+    hasBlog: true,
+    company: "Studio",
+    country: "CA",
+    language: "fr",
+    confirmed: false,
+    canContinue: true,
+  });
+}
+async function workspace() {
+  return (await accounts.createWorkspace("Studio")).id;
+}
+beforeAll(async () => {
+  const { rows } = await api.db.execute(
+    sql`select rolsuper, rolbypassrls from pg_roles where rolname=current_user`,
+  );
+  expect(rows[0]).toMatchObject({ rolsuper: false, rolbypassrls: false });
+  await api.db.insert(authSchema.user).values([owner, visitor]);
+});
+afterAll(async () => {
+  await admin`delete from "user" where id in (${owner.id},${visitor.id})`;
+  await Promise.all([api.close(), admin.close()]);
+});
+
+test("concurrent callbacks share one project and inspection while independent folders resume by address", async () => {
+  const workspaceId = await workspace();
+  const first = qualify("courses");
+  const before = await sites.list();
+  await expect(
+    sites.open({ ...first, canContinue: false }, { workspaceId }),
+  ).rejects.toMatchObject({ code: "QUALIFICATION_REQUIRED" });
+  expect(await sites.list()).toEqual(before);
+  const rows = await Promise.all(
+    Array.from({ length: 5 }, () => sites.open(first, { workspaceId })),
+  );
+  expect(new Set(rows.map((r) => r.projectId)).size).toBe(1);
+  const primary = rows[0]!;
+  const alias = await sites.open(
+    { ...first, url: "https://www.studio.example.org/courses/" },
+    { workspaceId },
+  );
+  expect(alias.projectId).toBe(primary.projectId);
+  const second = await sites.open(qualify("store"), { workspaceId });
+  expect(second.projectId).not.toBe(primary.projectId);
+  expect(
+    (await sites.list()).filter((s) => s.workspaceId === workspaceId),
+  ).toHaveLength(2);
+  expect(await sites.open(qualify("store/"), { workspaceId })).toEqual(second);
+  const service = setupService(api, owner, primary);
+  const jobs = (await pendingSetups(api)).filter(
+    (s) => s.projectId === primary.projectId,
+  );
+  expect(jobs).toHaveLength(1);
+  expect(await service.inspect()).toBe(jobs[0]!.inspection!);
+  expect(await service.state(unavailable)).toMatchObject({
+    preferences: { company: "Studio", country: "CA", language: "fr" },
+    step: "github",
+    verified: false,
+    canActivate: false,
+  });
+  await expect(
+    sites.open(qualify("other"), { workspaceId, projectId: second.projectId }),
+  ).rejects.toMatchObject({ code: "PRIMARY_DOMAIN_SET" });
+});
+
+test("a monitoring project keeps its proof, profile, and project identity through setup and revocation", async () => {
+  const workspaceId = await workspace();
+  const projectId = (await accounts.createProject(workspaceId, "Existing")).id;
+  const input = qualify("portfolio/");
+  const monitor = siteService(api, owner, workspaceId, projectId);
+  await monitor.add({ url: input.url });
+  const hostname = new URL(input.url).hostname;
+  await monitor.issue({ hostname, method: "dns" });
+  await admin`update verification_challenges set verified_at=now(),checked_at=now() where project_id=${projectId}`;
+  const row = await sites.open(input, { workspaceId });
+  expect(row.projectId).toBe(projectId);
+  const service = setupService(api, owner, { workspaceId, projectId });
+  const initial = await service.state(unavailable);
+  expect(initial.verified).toBe(true);
+  const prior = await monitor.get();
+  await service.edit({ company: "Atelier du Nord" });
+  expect(await monitor.get()).toMatchObject({
+    profile: {
+      company: "Atelier du Nord",
+      description: prior!.profile.description,
+    },
+    domains: prior!.domains,
+  });
+  await admin`update verification_challenges set last_error='missing' where project_id=${projectId}`;
+  expect(await service.state(unavailable)).toMatchObject({
+    verified: false,
+    canActivate: false,
+    preferences: { company: "Atelier du Nord" },
+  });
+  expect((await monitor.get())?.domains[0]?.status).toBe("invalid");
+});
+
+test("other workspaces cannot read or mutate setup and project editors cannot administer it", async () => {
+  const workspaceId = await workspace();
+  const { projectId } = await sites.open(qualify("public"), { workspaceId });
+  const hidden = setupService(api, visitor, { workspaceId, projectId });
+  const guest = setupDirectory(api, visitor);
+  expect(await guest.list()).toEqual([]);
+  await expect(
+    guest.open(qualify("other"), { workspaceId }),
+  ).rejects.toMatchObject({ status: 404 });
+  for (const attempt of [
+    hidden.current,
+    hidden.previous,
+    hidden.inspect,
+    () => hidden.edit({ review: true }),
+    () => hidden.repository(null),
+  ]) {
+    await expect(attempt()).rejects.toMatchObject({ status: 404 });
+  }
+  const wrong = setupService(api, owner, {
+    workspaceId: await workspace(),
+    projectId,
+  });
+  await expect(wrong.current()).rejects.toMatchObject({ status: 404 });
+  const { token } = await accounts.invite(workspaceId, {
+    role: "editor",
+    email: visitor.email,
+    projectIds: [projectId],
+  });
+  await workspaceService(api, visitor).accept(token);
+  expect(await guest.list()).toEqual([]);
+  await expect(hidden.current()).rejects.toMatchObject({ code: "OWNER_ONLY" });
+  await expect(hidden.edit({ review: true })).rejects.toMatchObject({
+    code: "OWNER_ONLY",
+  });
+  expect(
+    (
+      await setupService(api, owner, { workspaceId, projectId }).state(
+        unavailable,
+      )
+    ).preferences.review,
+  ).toBe(false);
+});
+
+test("repository selection survives resume, blocks duplicate assignment and rejects changed or revoked launch inputs", async () => {
+  const workspaceId = await workspace();
+  const first = setupService(
+    api,
+    owner,
+    await sites.open(qualify("new"), { workspaceId }),
+  );
+  const second = setupService(
+    api,
+    owner,
+    await sites.open(qualify("home"), { workspaceId }),
+  );
+  const target = setupRepository.parse({
+    installationId: 123,
+    repositoryId: 456,
+    fullName: "studio/docs",
+    branch: "main",
+    sha: "a".repeat(40),
+    login: "studio",
+    ownerId: owner.id,
+    githubUserId: 7,
+    canPublish: true,
+  });
+  await first.repository(target);
+  expect(await second.previous()).toEqual({
+    prior: target,
+    used: [target.repositoryId],
+  });
+  await expect(
+    second.repository({ ...target, ownerId: visitor.id }),
+  ).rejects.toMatchObject({ code: "GITHUB_ACCESS" });
+  await expect(second.repository(target)).rejects.toMatchObject({
+    code: "GITHUB_IN_USE",
+  });
+  const live = { github: "ready", available: true } as const;
+  expect((await first.state(live)).step).toBe("google");
+  const ready = await first.state({ ...live, google: "ready" });
+  expect(ready).toMatchObject({ step: "providers", canActivate: false });
+  for (const github of [
+    "revoked",
+    "unknown",
+    "read_only",
+    "changed",
+  ] as const) {
+    expect(await first.state({ ...live, github })).toMatchObject({
+      step: "github",
+      canActivate: false,
+    });
+  }
+  await expect(
+    first.activate(ready.revision, { ...live, github: "revoked" }),
+  ).rejects.toMatchObject({ code: "SETUP_INCOMPLETE" });
+  await first.repository({ ...target, sha: "b".repeat(40) });
+  await expect(first.activate(ready.revision, live)).rejects.toMatchObject({
+    code: "SETUP_CHANGED",
+  });
+  await first.repository(null);
+  expect(await second.previous()).toEqual({ prior: null, used: [] });
+  await second.repository(target);
+  expect((await second.state(live)).repository).toEqual(target);
+});
+
+test("editorial controls normalize supported values, preserve concurrent changes and reject invalid edits atomically", async () => {
+  const row = await sites.open(qualify("marketing"), {
+    workspaceId: await workspace(),
+  });
+  const service = setupService(api, owner, row);
+  const maxFact = "t".repeat(240);
+  await Promise.all([
+    service.edit({ country: "CA", language: "en", review: true }),
+    service.edit({
+      ownerFacts: ["   First   fact here ", "", "first FACT here ", maxFact],
+      houseRules: "   Use SI units  ",
+    }),
+    service.edit({
+      disabledTypes: ["tutorial", "tutorial", "opinion", "comparison"],
+      disabledBlocks: ["faq", "cover", "faq"],
+    }),
+  ]);
+  expect((await service.state(unavailable)).preferences).toMatchObject({
+    country: "CA",
+    language: "en",
+    review: true,
+    houseRules: "Use SI units",
+    ownerFacts: ["First fact here", maxFact],
+    disabledTypes: ["tutorial", "comparison", "opinion"],
+    disabledBlocks: ["cover", "faq"],
+  });
+  await service.edit({ country: "FR", language: "fr" });
+  const saved = (await service.state(unavailable)).preferences;
+  expect(saved).toMatchObject({ country: "FR", language: "fr" });
+  await expect(
+    service.edit({ country: "IN", language: "fr" }),
+  ).rejects.toMatchObject({ code: "SETUP_MARKET" });
+  for (const change of [
+    { ownerFacts: ["a".repeat(7)] },
+    { ownerFacts: [maxFact + "x"] },
+    { ownerFacts: Array<string>(9).fill(maxFact) },
+    { houseRules: "a".repeat(2001) },
+    { disabledTypes: ["tutorial", "opinion", "comparison", "reference"] },
+    { launchDate: "2024-02-31" },
+  ]) {
+    await expect(
+      service.edit({ ...change, review: false }),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  }
+  expect((await service.state(unavailable)).preferences).toEqual(saved);
+});
+
+test("inspection and age evidence are bound to the site, current job and connected search property", async () => {
+  const q = qualify("lessons");
+  const row = await sites.open(q, { workspaceId: await workspace() });
+  const service = setupService(api, owner, row);
+  const id = (await service.inspect())!;
+  const age = { registeredAt: "2010-04-01", archivedAt: "2019-05-04" };
+  await service.inspected(randomUUID(), q, age);
+  await service.inspected(id, qualify("wrong"), age);
+  expect((await service.current()).setup).toMatchObject({ inspection: id });
+  expect((await service.current()).setup.age).toBeUndefined();
+  await service.inspected(id, q, age);
+  await service.inspected(id, q, { registeredAt: null, archivedAt: null });
+  expect(await service.inspect()).toBeUndefined();
+  expect(
+    (await pendingSetups(api)).some((p) => p.projectId === row.projectId),
+  ).toBeFalse();
+  const link = randomUUID();
+  await service.searched(link, "2018-04-05");
+  await service.searched(link, "2021-02-01");
+  const { setup } = await service.current();
+  expect(setup.search).toEqual({ linkId: link, date: "2018-04-05" });
+  expect((await service.state(unavailable)).age).toMatchObject({
+    ...age,
+    source: "archive",
+    launchedAt: age.archivedAt,
+  });
+  await service.edit({ launchDate: "2020-02-01" });
+  expect((await service.state(unavailable)).age).toMatchObject({
+    source: "owner",
+    launchedAt: "2020-02-01",
+  });
+  await service.edit({ launchDate: null });
+  expect((await service.state(unavailable)).age.source).toBe("archive");
+  expect(launchAge(setup, "2020-01-01", "2016-01-01").source).toBe("archive");
+  expect(launchAge(setup, age.archivedAt, null).source).toBe("search");
+  const registration = { age: { ...age, archivedAt: null } };
+  expect(launchAge(registration, null, null)).toMatchObject({
+    source: null,
+    launchedAt: null,
+  });
+  expect(launchAge(registration, null, "2020-02-01")).toMatchObject({
+    source: "site",
+    launchedAt: "2020-02-01",
+  });
+  const edge = new Date();
+  edge.setUTCMonth(edge.getUTCMonth() - 16);
+  edge.setUTCDate(edge.getUTCDate() + 7);
+  expect(
+    launchAge(registration, edge.toISOString().slice(0, 10), null),
+  ).toMatchObject({ source: "search", atLeast: true });
+  edge.setUTCDate(edge.getUTCDate() + 1);
+  expect(
+    launchAge(registration, edge.toISOString().slice(0, 10), null).atLeast,
+  ).toBeFalse();
+});
+
+test("signed-in personal setup resumes the root and keeps search evidence scoped to each linked folder", async () => {
+  const root = await sites.open(qualify(""), {});
+  const { workspaceId } = root;
+  expect((await accounts.listWorkspaces()).find((w) => w.personal)?.id).toBe(
+    workspaceId,
+  );
+  expect(await sites.open(qualify(""), {})).toEqual(root);
+  const folder = await sites.open(qualify("articles/"), {});
+  expect(folder.projectId).not.toBe(root.projectId);
+  const key = randomBytes(32).toString("base64");
+  const search = googleService(api, owner, workspaceId, folder.projectId, key);
+  const main = googleService(api, owner, workspaceId, root.projectId, key);
+  const rootSetup = setupService(api, owner, root);
+  const nested = setupService(api, owner, folder);
+  const grant = await search.connect(
+    {
+      subject: randomUUID(),
+      email: owner.email,
+      accessToken: randomUUID(),
+      refreshToken: randomUUID(),
+      expiresAt: new Date(Date.now() + 60000),
+      services: ["search"],
+      scopes: ["webmasters.readonly"],
+    },
+    ["search"],
+  );
+  expect((await rootSetup.state(unavailable)).google).toBe("connected");
+  const domain = {
+    service: "search" as const,
+    name: "Studio",
+    siteUrl: root.url,
+    id: "sc-domain:example.org",
+    timeZone: "America/Los_Angeles",
+    streamId: null,
+  };
+  const rootId = await main.link(grant, domain);
+  const broad = await search.link(grant, domain);
+  await nested.searched(broad, "2019-01-01");
+  expect(await nested.state(unavailable)).toMatchObject({
+    google: "mismatch",
+    age: { source: null },
+  });
+  expect((await rootSetup.state(unavailable)).google).toBe("ready");
+  await search.unlink(broad);
+  const exact = await search.link(grant, {
+    ...domain,
+    id: folder.url,
+    siteUrl: folder.url,
+  });
+  expect(await nested.state(unavailable)).toMatchObject({
+    google: "ready",
+    age: { source: null },
+  });
+  await nested.searched(exact, "2021-02-01");
+  expect(await nested.state(unavailable)).toMatchObject({
+    google: "ready",
+    age: { source: "search", launchedAt: "2021-02-01" },
+  });
+  expect((await rootSetup.state(unavailable)).age.source).toBeNull();
+  await admin`update google_grants set reconnect=true where id=${grant}`;
+  expect(await nested.state(unavailable)).toMatchObject({
+    google: "revoked",
+    age: { source: null },
+  });
+  expect((await rootSetup.state(unavailable)).google).toBe("revoked");
+  await main.unlink(rootId);
+});
